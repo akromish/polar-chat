@@ -1,0 +1,113 @@
+#[cfg(all(test, target_os = "macos"))]
+mod snapshot;
+mod theme;
+mod thread_view;
+mod ui;
+mod workspace;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Result;
+use gpui::{
+    App, Bounds, KeyBinding, Menu, MenuItem, SharedString, TitlebarOptions, WindowBounds,
+    WindowOptions, actions, prelude::*, px, size,
+};
+use gpui_platform::application;
+use polar_core::{HarnessRegistry, Settings, ThreadStore, paths};
+use polar_harness_replay::ReplayHarness;
+
+use crate::workspace::Workspace;
+
+actions!(polar_chat, [Quit, NewChat]);
+
+/// The pause between replayed events, slow enough to watch text stream in.
+const REPLAY_DELAY: Duration = Duration::from_millis(45);
+
+fn main() {
+    application().run(|cx: &mut App| {
+        if let Err(error) = start(cx) {
+            eprintln!("Polar Chat could not start: {error:#}");
+            cx.quit();
+        }
+    });
+}
+
+fn start(cx: &mut App) -> Result<()> {
+    let data_dir = paths::data_dir()?;
+    let store = ThreadStore::open(&data_dir)?;
+
+    // Broken settings should not keep the app from opening: fall back to
+    // defaults and say so in the window.
+    let (settings, startup_problem) = match Settings::load(&paths::settings_file(&data_dir)) {
+        Ok(settings) => (settings, None),
+        Err(error) => (
+            Settings::default(),
+            Some(SharedString::from(format!(
+                "Using default settings: {error:#}"
+            ))),
+        ),
+    };
+
+    let mut harnesses = HarnessRegistry::default();
+    harnesses.register(Arc::new(ReplayHarness::demo(REPLAY_DELAY)));
+
+    let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
+    let opening = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Polar Chat".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        move |_, cx| {
+            let workspace = cx.new(|cx| {
+                Workspace::new(
+                    store,
+                    harnesses,
+                    settings.default_harness,
+                    data_dir.join("scratch"),
+                    startup_problem,
+                    cx,
+                )
+            });
+            let weak_workspace = workspace.downgrade();
+            cx.on_action(move |_: &NewChat, cx| {
+                weak_workspace
+                    .update(cx, |workspace, cx| workspace.new_default_chat(cx))
+                    .ok();
+            });
+            workspace
+        },
+    );
+    cx.spawn(async move |cx| {
+        if let Err(error) = opening.await {
+            eprintln!("Polar Chat could not open its window: {error:#}");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-n", NewChat, None),
+    ]);
+    cx.set_menus([
+        Menu::new("Polar Chat").items([MenuItem::action("Quit Polar Chat", Quit)]),
+        Menu::new("File").items([MenuItem::action("New Chat", NewChat)]),
+    ]);
+
+    // This is a one-window app, so closing the window quits it.
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.quit();
+        }
+    })
+    .detach();
+
+    cx.activate(true);
+    Ok(())
+}
