@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 polar-core = { path = "crates/core" }
+polar-harness-claude = { path = "crates/harness-claude" }
 polar-harness-replay = { path = "crates/harness-replay" }
 polar-harness-testkit = { path = "crates/harness-testkit" }
 

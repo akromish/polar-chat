@@ -8,9 +8,10 @@ Built with Rust and [GPUI](https://gpui.rs). macOS first.
 
 ## Status
 
-Early. The window, sidebar, transcript, approvals, message composer, storage
-and the harness interface exist. The only harness so far is a replay harness
-that plays back a recorded session. Next: the Claude Code adapter.
+Early, but usable with Claude Code: you can chat with it, approve or deny its
+tool calls, stop a turn, and pick a conversation back up later. Each chat
+currently works in its own empty scratch folder. Next: choosing a project
+folder per chat, then the Codex adapter.
 
 ## Layout
 
@@ -18,6 +19,7 @@ that plays back a recorded session. Next: the Claude Code adapter.
 crates/
   core/             threads, the event format, the Harness trait, the headless
                     thread runtime, storage
+  harness-claude/   Claude Code, driven over the CLI's streaming JSON protocol
   harness-replay/   a fake harness that plays back a recorded session
   harness-testkit/  the contract every harness adapter must pass
   app/              the GPUI window: sidebar, transcript, requests, composer
@@ -31,7 +33,9 @@ events in `core::event`, and must pass the contract in `harness-testkit`.
 
 ## Running
 
-Requires Rust (stable) and, on macOS, the Xcode Command Line Tools.
+Requires Rust (stable) and, on macOS, the Xcode Command Line Tools. To chat
+with Claude Code, install its CLI and sign in with it once; the app uses that
+login and stores no credentials of its own.
 
 ```sh
 cargo run -p polar-chat
@@ -51,6 +55,15 @@ cargo test --workspace             # everything, including the snapshot test
 The snapshot tests draw the real window off-screen and write PNGs to
 `target/snapshots/`, so the UI can be inspected without launching the app.
 `gallery.png` shows every kind of transcript row and every tool state at once.
+
+No test calls a model. The Claude Code adapter is tested against sessions
+recorded from the real CLI (`crates/harness-claude/tests/fixtures`), replayed
+both through the translator directly and through a fake CLI process. One test
+does talk to the real CLI and is skipped unless asked for:
+
+```sh
+cargo test -p polar-harness-claude -- --ignored live
+```
 
 Guidance for coding agents working in this repo is in [AGENTS.md](AGENTS.md).
 

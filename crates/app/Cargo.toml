@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 polar-core.workspace = true
+polar-harness-claude.workspace = true
 polar-harness-replay.workspace = true
 anyhow.workspace = true
 gpui.workspace = true

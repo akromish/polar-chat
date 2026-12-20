@@ -4374,6 +4374,7 @@ dependencies = [
  "gpui_platform",
  "gpui_platform_apple",
  "polar-core",
+ "polar-harness-claude",
  "polar-harness-replay",
  "tempfile",
 ]
@@ -4390,6 +4391,18 @@ dependencies = [
  "serde_json",
  "tempfile",
  "uuid",
+]
+
+[[package]]
+name = "polar-harness-claude"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "polar-core",
+ "polar-harness-testkit",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

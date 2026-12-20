@@ -1,8 +1,9 @@
 //! User preferences, stored as a hand-editable `settings.json`.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,9 @@ use crate::store::write_atomically;
 pub struct Settings {
     /// The harness a new chat starts with.
     pub default_harness: Option<HarnessId>,
+    /// Where to find a harness's CLI, for harnesses that are not found
+    /// automatically, e.g. `{"claude": "/opt/tools/claude"}`.
+    pub harness_paths: BTreeMap<HarnessId, PathBuf>,
 }
 
 impl Settings {
@@ -51,6 +55,7 @@ mod tests {
         let path = dir.path().join("nested").join("settings.json");
         let settings = Settings {
             default_harness: Some(HarnessId::new("claude")),
+            harness_paths: [(HarnessId::new("claude"), "/opt/tools/claude".into())].into(),
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), settings);

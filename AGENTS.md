@@ -31,6 +31,20 @@ The rules are listed at the top of `crates/harness-testkit/src/lib.rs`.
 - Scripts in `fixtures/` are checked against the contract automatically. A
   script may stop mid-turn but must not break a rule.
 
+## Harness adapters
+
+- Keep protocol knowledge and process handling apart, as `harness-claude`
+  does: `translate.rs` turns the CLI's lines into events and is tested with
+  no process; `process.rs` only runs the CLI and moves lines.
+- Learn a CLI's behaviour by recording it, not from memory.
+  `crates/harness-claude/tools/record.py` records a real session and
+  sanitizes it. Recordings contain the recorder's paths, MCP servers and
+  account details until sanitized; never commit a raw one.
+- A new behaviour gets a recorded fixture and a test that replays it. Do not
+  hand-write what you think the CLI sends.
+- The `live` test is the only thing that may call a real model, and only
+  when someone asks for it. It uses real quota.
+
 ## Changing the UI
 
 - Third-party widgets (`gpui_component`) are used only inside

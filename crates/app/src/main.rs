@@ -15,7 +15,8 @@ use gpui::{
     WindowOptions, actions, prelude::*, px, size,
 };
 use gpui_platform::application;
-use polar_core::{HarnessRegistry, Settings, ThreadStore, paths};
+use polar_core::{HarnessId, HarnessRegistry, Settings, ThreadStore, paths};
+use polar_harness_claude::ClaudeHarness;
 use polar_harness_replay::ReplayHarness;
 
 use crate::workspace::Workspace;
@@ -53,7 +54,15 @@ fn start(cx: &mut App) -> Result<()> {
     };
 
     let mut harnesses = HarnessRegistry::default();
-    harnesses.register(Arc::new(ReplayHarness::demo(REPLAY_DELAY)));
+    let claude_path = settings
+        .harness_paths
+        .get(&HarnessId::new(ClaudeHarness::ID))
+        .cloned();
+    harnesses.register(Arc::new(ClaudeHarness::discover(claude_path)));
+    // The replay harness is a development aid, so release builds leave it out.
+    if cfg!(debug_assertions) {
+        harnesses.register(Arc::new(ReplayHarness::demo(REPLAY_DELAY)));
+    }
 
     let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
     let opening = cx.open_window(
