@@ -48,3 +48,7 @@ cargo test --workspace             # everything, including the snapshot test
 The snapshot test draws the real window off-screen and writes
 `target/snapshots/workspace.png`, so the UI can be inspected without launching
 the app.
+
+## License
+
+[MIT](LICENSE)
