@@ -1,0 +1,26 @@
+{"type":"turn_started"}
+{"type":"item_started","item":{"id":"msg-1","kind":"assistant_message","text":""}}
+{"type":"text_delta","item_id":"msg-1","delta":"This is a "}
+{"type":"text_delta","item_id":"msg-1","delta":"recorded session, "}
+{"type":"text_delta","item_id":"msg-1","delta":"played back by the "}
+{"type":"text_delta","item_id":"msg-1","delta":"replay harness. "}
+{"type":"text_delta","item_id":"msg-1","delta":"No model was called "}
+{"type":"text_delta","item_id":"msg-1","delta":"and no tokens were spent.\n\n"}
+{"type":"text_delta","item_id":"msg-1","delta":"Let me look at "}
+{"type":"text_delta","item_id":"msg-1","delta":"the workspace manifest."}
+{"type":"item_completed","item":{"id":"msg-1","kind":"assistant_message","text":"This is a recorded session, played back by the replay harness. No model was called and no tokens were spent.\n\nLet me look at the workspace manifest."}}
+{"type":"item_started","item":{"id":"tool-1","kind":"tool_call","name":"Read","input":"Cargo.toml","output":null,"status":"running"}}
+{"type":"item_completed","item":{"id":"tool-1","kind":"tool_call","name":"Read","input":"Cargo.toml","output":"[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]","status":"succeeded"}}
+{"type":"item_started","item":{"id":"msg-2","kind":"assistant_message","text":""}}
+{"type":"text_delta","item_id":"msg-2","delta":"The workspace has "}
+{"type":"text_delta","item_id":"msg-2","delta":"three crates: "}
+{"type":"text_delta","item_id":"msg-2","delta":"`core` holds threads, "}
+{"type":"text_delta","item_id":"msg-2","delta":"storage and the "}
+{"type":"text_delta","item_id":"msg-2","delta":"harness interface; "}
+{"type":"text_delta","item_id":"msg-2","delta":"`harness-replay` is "}
+{"type":"text_delta","item_id":"msg-2","delta":"what you are "}
+{"type":"text_delta","item_id":"msg-2","delta":"watching now; "}
+{"type":"text_delta","item_id":"msg-2","delta":"and `app` is "}
+{"type":"text_delta","item_id":"msg-2","delta":"the window drawing this."}
+{"type":"item_completed","item":{"id":"msg-2","kind":"assistant_message","text":"The workspace has three crates: `core` holds threads, storage and the harness interface; `harness-replay` is what you are watching now; and `app` is the window drawing this."}}
+{"type":"turn_completed"}
