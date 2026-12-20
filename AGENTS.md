@@ -1,0 +1,55 @@
+# Polar Chat agent instructions
+
+## Layout and boundaries
+
+- `crates/core`: threads, the event format, the `Harness` trait, the headless
+  `ThreadRuntime`, and storage. No UI code, and nothing specific to one harness.
+- `crates/harness-*`: one crate per harness adapter. An adapter turns one CLI's
+  output into `polar_core::HarnessEvent`s and nothing else.
+- `crates/harness-testkit`: the contract every adapter must pass.
+- `crates/app`: the GPUI window, and the only crate that depends on GPUI.
+
+Put logic in `core`, where it is tested without a window. In `app`,
+`thread.rs` feeds session events to the runtime and `thread_view.rs` only
+draws. The UI decides what to offer from `Capabilities`, never from a
+harness's name.
+
+## Before handing off
+
+```sh
+cargo fmt --all
+cargo clippy --workspace --all-targets   # no warnings
+cargo test --workspace
+```
+
+## The harness contract
+
+The rules are listed at the top of `crates/harness-testkit/src/lib.rs`.
+
+- Every adapter crate runs `assert_harness_contract` in its tests.
+- To change a rule, change the validator and its test in the same commit.
+- Scripts in `fixtures/` are checked against the contract automatically. A
+  script may stop mid-turn but must not break a rule.
+
+## Changing the UI
+
+- GPUI is pre-1.0 and thinly documented. Read the crate source in
+  `~/.cargo/registry/src/*/gpui-0.3.0` (start with `examples/`) instead of
+  guessing an API.
+- After a UI change, run `cargo test -p polar-chat snapshot` and look at the
+  images in `target/snapshots/`.
+- A new kind of transcript row, or a new state of one, goes into
+  `fixtures/gallery.jsonl` so that it shows up in `gallery.png`.
+
+## Tests
+
+- Add a test when it protects behaviour that the types and existing tests
+  would miss: saved data, the event contract, state transitions. Skip tests
+  for mechanical changes.
+- Tests run against the replay harness. Never call a real model from a test.
+
+## Saved data
+
+- `meta.json` carries a `version`. Files written by older versions must keep
+  loading; when the layout changes, add a test that parses the old shape.
+- `log.jsonl` is append-only. Never rewrite it in place.
