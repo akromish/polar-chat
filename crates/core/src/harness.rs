@@ -9,7 +9,7 @@ use anyhow::Result;
 use async_channel::Receiver;
 use serde::{Deserialize, Serialize};
 
-use crate::event::HarnessEvent;
+use crate::event::{HarnessEvent, Response, SessionRef};
 
 /// Names a harness, e.g. `"claude"` or `"codex"`. A string, so that adding a
 /// harness never requires changing this crate.
@@ -33,19 +33,24 @@ impl fmt::Display for HarnessId {
     }
 }
 
+/// What a harness can do. The app decides what to offer from these, never
+/// from the harness's name. Declare only what the harness really supports.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Capabilities {
+    /// A session can be continued later from a [`SessionRef`].
+    pub resume: bool,
+    /// A turn in progress can be stopped.
+    pub interrupt: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionOptions {
     /// The folder the agent works in.
     pub working_dir: PathBuf,
     pub model: Option<String>,
-    /// A session id from an earlier `SessionStarted`, to continue that session.
-    pub resume_session_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Decision {
-    Allow,
-    Deny,
+    /// A reference from an earlier `SessionUpdated`, to continue that session.
+    /// Only set for harnesses that declare `resume`.
+    pub resume: Option<SessionRef>,
 }
 
 /// A kind of agent the app can talk to. Starts sessions.
@@ -55,6 +60,8 @@ pub trait Harness: Send + Sync {
     /// The name shown in the UI.
     fn name(&self) -> &str;
 
+    fn capabilities(&self) -> Capabilities;
+
     fn start(&self, options: SessionOptions) -> Result<SessionHandle>;
 }
 
@@ -63,10 +70,11 @@ pub trait Session: Send {
     /// Starts a turn with the user's message.
     fn send(&mut self, text: &str) -> Result<()>;
 
-    /// Answers a `PermissionRequested` event.
-    fn respond(&mut self, request_id: &str, decision: Decision) -> Result<()>;
+    /// Answers a `RequestOpened` event.
+    fn respond(&mut self, request_id: &str, response: Response) -> Result<()>;
 
-    /// Stops the turn in progress, if any.
+    /// Stops the turn in progress, if any. The turn still ends with a
+    /// `TurnEnded` event.
     fn interrupt(&mut self) -> Result<()>;
 }
 

@@ -1,6 +1,7 @@
 #[cfg(all(test, target_os = "macos"))]
 mod snapshot;
 mod theme;
+mod thread;
 mod thread_view;
 mod ui;
 mod workspace;

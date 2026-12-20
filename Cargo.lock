@@ -3724,6 +3724,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "dirs",
+ "polar-harness-replay",
  "serde",
  "serde_json",
  "tempfile",
@@ -3737,7 +3738,15 @@ dependencies = [
  "anyhow",
  "async-channel",
  "polar-core",
+ "polar-harness-testkit",
  "serde_json",
+]
+
+[[package]]
+name = "polar-harness-testkit"
+version = "0.1.0"
+dependencies = [
+ "polar-core",
 ]
 
 [[package]]

@@ -10,3 +10,6 @@ polar-core.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+polar-harness-testkit.workspace = true

@@ -48,6 +48,10 @@ pub fn user_bubble() -> Rgba {
     rgb(0x243244)
 }
 
+pub fn accent() -> Rgba {
+    rgb(0x5aa2f7)
+}
+
 pub fn success() -> Rgba {
     rgb(0x6cc48a)
 }

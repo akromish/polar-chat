@@ -1,0 +1,16 @@
+{"type":"turn_started"}
+{"type":"item_started","item":{"id":"think-1","kind":"reasoning","text":""}}
+{"type":"text_delta","item_id":"think-1","delta":"The user wants to see every kind of row. "}
+{"type":"text_delta","item_id":"think-1","delta":"I will show each one in turn."}
+{"type":"item_completed","item":{"id":"think-1","kind":"reasoning","text":"The user wants to see every kind of row. I will show each one in turn."}}
+{"type":"item_completed","item":{"id":"msg-1","kind":"assistant_message","text":"Every kind of transcript row appears below.\n\nThis second paragraph checks the spacing between paragraphs inside one message."}}
+{"type":"item_completed","item":{"id":"tool-ok","kind":"tool_call","name":"Read","input":"README.md","output":"# Polar Chat\n\nA native desktop chat app.","status":"succeeded"}}
+{"type":"item_completed","item":{"id":"tool-failed","kind":"tool_call","name":"Bash","input":"cargo build","output":"error[E0425]: cannot find value `x` in this scope","status":"failed"}}
+{"type":"item_completed","item":{"id":"tool-denied","kind":"tool_call","name":"Write","input":".env","output":null,"status":"denied"}}
+{"type":"item_completed","item":{"id":"tool-cancelled","kind":"tool_call","name":"Bash","input":"sleep 600","output":null,"status":"cancelled"}}
+{"type":"item_started","item":{"id":"tool-running","kind":"tool_call","name":"Grep","input":"TODO","output":null,"status":"running"}}
+{"type":"item_started","item":{"id":"tool-approval","kind":"tool_call","name":"Bash","input":"rm -rf target","output":null,"status":"running"}}
+{"type":"item_started","item":{"id":"msg-streaming","kind":"assistant_message","text":""}}
+{"type":"text_delta","item_id":"msg-streaming","delta":"This message is still streaming, so it has no final form yet"}
+{"type":"request_opened","request":{"id":"req-question","kind":"question","prompt":"Which crate should the Claude adapter live in?","choices":["harness-claude","core"]}}
+{"type":"request_opened","request":{"id":"req-approval","item_id":"tool-approval","kind":"approval","title":"Bash","detail":"rm -rf target","options":["accept","accept_for_session","accept_always","decline"]}}

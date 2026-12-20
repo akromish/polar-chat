@@ -3,11 +3,16 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use gpui::{Context, Entity, FontWeight, SharedString, Subscription, Window, div, prelude::*, px};
-use polar_core::{HarnessId, HarnessRegistry, ThreadId, ThreadMeta, ThreadStore};
+use gpui::{
+    App, Context, Entity, FontWeight, Rgba, SharedString, Subscription, Window, div, prelude::*, px,
+};
+use polar_core::{
+    DEFAULT_TITLE, HarnessId, HarnessRegistry, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore,
+};
 
 use crate::theme;
-use crate::thread_view::{DEFAULT_TITLE, MetaChanged, ThreadView};
+use crate::thread::{Thread, ThreadEvent};
+use crate::thread_view::ThreadView;
 use crate::ui::{button, problem_banner};
 
 const SIDEBAR_WIDTH: f32 = 260.;
@@ -29,8 +34,9 @@ pub struct Workspace {
 }
 
 struct OpenThread {
+    thread: Entity<Thread>,
     view: Entity<ThreadView>,
-    _meta_changed: Subscription,
+    _events: Subscription,
 }
 
 impl Workspace {
@@ -92,18 +98,32 @@ impl Workspace {
                 return;
             };
             let harness = self.harnesses.get(&meta.harness);
-            let store = self.store.clone();
-            let view = cx.new(|_| ThreadView::new(meta, store, harness));
-            let _meta_changed = cx.subscribe(&view, |this, view, _: &MetaChanged, cx| {
-                let meta = view.read(cx).meta().clone();
-                this.update_meta(meta);
+            let title = meta.title.clone();
+            let runtime = match ThreadRuntime::open(meta, self.store.clone(), harness) {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    self.problem = Some(format!("Could not open \"{title}\": {error:#}").into());
+                    cx.notify();
+                    return;
+                }
+            };
+            let thread = cx.new(|_| Thread::new(runtime));
+            let view = cx.new(|cx| ThreadView::new(thread.clone(), cx));
+            // Any change can alter the sidebar: the title, the order, or
+            // whether the thread is running or waiting on the user.
+            let _events = cx.subscribe(&thread, |this, thread, event: &ThreadEvent, cx| {
+                if let ThreadEvent::MetaChanged = event {
+                    let meta = thread.read(cx).runtime().meta().clone();
+                    this.update_meta(meta);
+                }
                 cx.notify();
             });
             self.open.insert(
                 id.clone(),
                 OpenThread {
+                    thread,
                     view,
-                    _meta_changed,
+                    _events,
                 },
             );
         }
@@ -111,9 +131,13 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(crate) fn active_thread(&self) -> Option<Entity<ThreadView>> {
-        let open = self.open.get(self.active.as_ref()?)?;
-        Some(open.view.clone())
+    fn active_open(&self) -> Option<&OpenThread> {
+        self.open.get(self.active.as_ref()?)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_thread(&self) -> Option<Entity<Thread>> {
+        Some(self.active_open()?.thread.clone())
     }
 
     #[cfg(test)]
@@ -140,6 +164,21 @@ impl Workspace {
         }
     }
 
+    /// The second line of a sidebar row: what the thread is doing if it is
+    /// doing something, otherwise which harness it uses.
+    fn row_status(&self, meta: &ThreadMeta, cx: &App) -> (SharedString, Rgba) {
+        if let Some(open) = self.open.get(&meta.id) {
+            let transcript = open.thread.read(cx).runtime().transcript();
+            if !transcript.requests().is_empty() {
+                return ("Needs your answer".into(), theme::accent());
+            }
+            if transcript.is_turn_active() {
+                return ("Responding…".into(), theme::muted());
+            }
+        }
+        (self.harness_name(&meta.harness), theme::muted())
+    }
+
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let new_chat_buttons = self.harnesses.iter().enumerate().map(|(index, harness)| {
             let id = harness.id();
@@ -153,6 +192,7 @@ impl Workspace {
         let rows = self.threads.iter().enumerate().map(|(index, meta)| {
             let id = meta.id.clone();
             let is_active = self.active.as_ref() == Some(&meta.id);
+            let (status, status_color) = self.row_status(meta, cx);
             div()
                 .id(("thread", index))
                 .px_3()
@@ -170,12 +210,7 @@ impl Workspace {
                         .truncate()
                         .child(SharedString::from(meta.title.clone())),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::muted())
-                        .child(self.harness_name(&meta.harness)),
-                )
+                .child(div().text_xs().text_color(status_color).child(status))
         });
 
         div()
@@ -215,8 +250,8 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let main = match self.active_thread() {
-            Some(view) => div().flex_1().min_w_0().h_full().child(view),
+        let main = match self.active_open() {
+            Some(open) => div().flex_1().min_w_0().h_full().child(open.view.clone()),
             None => div()
                 .flex_1()
                 .h_full()

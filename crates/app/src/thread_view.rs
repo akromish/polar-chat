@@ -1,240 +1,66 @@
-//! One open conversation: its transcript, its harness session, and the view
-//! that draws them.
+//! Draws one thread: its transcript, any requests waiting on the user, and
+//! the composer. All state lives in the [`Thread`] it observes.
 
-use std::fs;
-use std::sync::Arc;
-
-use anyhow::{Context as _, Result, bail};
 use gpui::{
-    AnyElement, Context, EventEmitter, FollowMode, FontWeight, ListAlignment, ListState,
-    SharedString, Task, Window, div, list, prelude::*, px, relative,
+    AnyElement, App, Context, Entity, FollowMode, FontWeight, ListAlignment, ListState, Rgba,
+    SharedString, Subscription, Window, div, list, prelude::*, px, relative,
 };
-use polar_core::{
-    Harness, HarnessEvent, Item, ItemKind, Session, SessionHandle, SessionOptions, ThreadMeta,
-    ThreadStore, ToolStatus, Transcript,
-};
+use polar_core::{Decision, Item, ItemKind, Request, RequestKind, Response, ToolStatus};
 
 use crate::theme;
+use crate::thread::{Thread, ThreadEvent};
 use crate::ui::{button, problem_banner};
-
-pub const DEFAULT_TITLE: &str = "New chat";
 
 /// Sent by the placeholder composer until text input exists.
 const DEMO_MESSAGE: &str = "Show me the demo";
 
-const MAX_TITLE_CHARS: usize = 60;
 const CONTENT_WIDTH: f32 = 760.;
 
-/// Emitted when the thread's title, session id or timestamps change.
-pub struct MetaChanged;
-
 pub struct ThreadView {
-    meta: ThreadMeta,
-    store: ThreadStore,
-    /// `None` when the thread was made with a harness this build lacks.
-    harness: Option<Arc<dyn Harness>>,
-    transcript: Transcript,
-    session: Option<Box<dyn Session>>,
+    thread: Entity<Thread>,
     list_state: ListState,
-    problem: Option<SharedString>,
-    _events: Option<Task<()>>,
+    _subscriptions: [Subscription; 2],
 }
 
-impl EventEmitter<MetaChanged> for ThreadView {}
-
 impl ThreadView {
-    pub fn new(meta: ThreadMeta, store: ThreadStore, harness: Option<Arc<dyn Harness>>) -> Self {
-        let (items, problem) = match store.load_items(&meta.id) {
-            Ok(items) => (items, None),
-            Err(error) => (
-                Vec::new(),
-                Some(format!("Could not load this chat: {error:#}").into()),
-            ),
-        };
-        let list_state = ListState::new(items.len(), ListAlignment::Top, px(1000.));
+    pub fn new(thread: Entity<Thread>, cx: &mut Context<Self>) -> Self {
+        let item_count = thread.read(cx).runtime().transcript().items().len();
+        let list_state = ListState::new(item_count, ListAlignment::Top, px(1000.));
         list_state.set_follow_mode(FollowMode::Tail);
 
+        let transcript_changes = cx.subscribe(&thread, |this, _, event: &ThreadEvent, cx| {
+            if let ThreadEvent::TranscriptChanged { updated } = event {
+                this.sync_list(updated, cx);
+            }
+        });
+        let redraw = cx.observe(&thread, |_, _, cx| cx.notify());
+
         Self {
-            meta,
-            store,
-            harness,
-            transcript: Transcript::from_items(items),
-            session: None,
+            thread,
             list_state,
-            problem,
-            _events: None,
+            _subscriptions: [transcript_changes, redraw],
         }
     }
 
-    pub fn meta(&self) -> &ThreadMeta {
-        &self.meta
-    }
-
-    #[cfg(test)]
-    pub(crate) fn transcript(&self) -> &Transcript {
-        &self.transcript
-    }
-
-    pub(crate) fn send(&mut self, text: &str, cx: &mut Context<Self>) {
-        if self.transcript.is_turn_active() {
-            return;
+    /// Tells the list which rows were added and which changed height, so it
+    /// keeps its scroll position instead of starting over.
+    fn sync_list(&mut self, updated: &[usize], cx: &mut Context<Self>) {
+        let item_count = self.thread.read(cx).runtime().transcript().items().len();
+        let known = self.list_state.item_count();
+        if item_count > known {
+            self.list_state.splice(known..known, item_count - known);
         }
-        self.problem = None;
-        if let Err(error) = self.try_send(text, cx) {
-            self.report(error);
-        }
-        cx.notify();
-    }
-
-    fn try_send(&mut self, text: &str, cx: &mut Context<Self>) -> Result<()> {
-        if self.session.is_none() {
-            self.start_session(cx)?;
-        }
-        let Some(session) = self.session.as_mut() else {
-            bail!("the session did not start");
-        };
-        session.send(text)?;
-
-        let index = self.transcript.items().len();
-        let item = self.transcript.push_user_message(text);
-        self.list_state.splice(index..index, 1);
-
-        if self.meta.title == DEFAULT_TITLE {
-            self.meta.title = title_from(text);
-        }
-        self.meta.touch();
-        // The meta is saved first because that is what creates the thread's
-        // folder the first time.
-        self.save_meta(cx)?;
-        self.store.append_item(&self.meta.id, &item)
-    }
-
-    fn start_session(&mut self, cx: &mut Context<Self>) -> Result<()> {
-        let Some(harness) = self.harness.clone() else {
-            bail!(
-                "This chat uses the \"{}\" harness, which this build does not include.",
-                self.meta.harness
-            );
-        };
-        fs::create_dir_all(&self.meta.working_dir)
-            .with_context(|| format!("creating {}", self.meta.working_dir.display()))?;
-
-        let SessionHandle { session, events } = harness.start(SessionOptions {
-            working_dir: self.meta.working_dir.clone(),
-            model: self.meta.model.clone(),
-            resume_session_id: self.meta.harness_session_id.clone(),
-        })?;
-        self.session = Some(session);
-        self._events = Some(cx.spawn(async move |this, cx| {
-            while let Ok(event) = events.recv().await {
-                if this
-                    .update(cx, |this, cx| this.on_event(event, cx))
-                    .is_err()
-                {
-                    return;
-                }
-            }
-            this.update(cx, |this, cx| this.on_session_closed(cx)).ok();
-        }));
-        Ok(())
-    }
-
-    fn on_event(&mut self, event: HarnessEvent, cx: &mut Context<Self>) {
-        let mut meta_changed = false;
-        match &event {
-            HarnessEvent::SessionStarted { session_id } => {
-                if self.meta.harness_session_id.as_deref() != Some(session_id) {
-                    self.meta.harness_session_id = Some(session_id.clone());
-                    meta_changed = true;
-                }
-            }
-            HarnessEvent::TurnCompleted | HarnessEvent::Error { .. } => {
-                self.meta.touch();
-                meta_changed = true;
-            }
-            _ => {}
-        }
-        let touched_id = match &event {
-            HarnessEvent::ItemStarted { item } | HarnessEvent::ItemCompleted { item } => {
-                Some(item.id.clone())
-            }
-            HarnessEvent::TextDelta { item_id, .. } => Some(item_id.clone()),
-            _ => None,
-        };
-
-        let count_before = self.transcript.items().len();
-        let completed = self.transcript.apply(event);
-        self.sync_list(count_before, touched_id.as_deref());
-
-        let mut saved = Ok(());
-        if let Some(item) = completed {
-            saved = self.store.append_item(&self.meta.id, &item);
-        }
-        if meta_changed {
-            saved = saved.and(self.save_meta(cx));
-        }
-        if let Err(error) = saved {
-            self.report(error);
-        }
-        cx.notify();
-    }
-
-    /// Tells the list which rows were added and which existing row changed
-    /// height, so it keeps its scroll position instead of starting over.
-    fn sync_list(&mut self, count_before: usize, touched_id: Option<&str>) {
-        let items = self.transcript.items();
-        if items.len() > count_before {
-            self.list_state
-                .splice(count_before..count_before, items.len() - count_before);
-        }
-        let touched_index = touched_id.and_then(|id| items.iter().rposition(|item| item.id == id));
-        if let Some(index) = touched_index.filter(|index| *index < count_before) {
+        for &index in updated {
             self.list_state.remeasure_items(index..index + 1);
         }
     }
 
-    fn on_session_closed(&mut self, cx: &mut Context<Self>) {
-        self.session = None;
-        if self.transcript.is_turn_active() {
-            self.on_event(
-                HarnessEvent::Error {
-                    message: "The harness stopped before finishing the turn.".into(),
-                },
-                cx,
-            );
-        }
-    }
-
-    fn interrupt(&mut self, cx: &mut Context<Self>) {
-        if let Some(session) = self.session.as_mut()
-            && let Err(error) = session.interrupt()
-        {
-            self.report(error);
-            cx.notify();
-        }
-    }
-
-    fn save_meta(&mut self, cx: &mut Context<Self>) -> Result<()> {
-        self.store.save_meta(&self.meta)?;
-        cx.emit(MetaChanged);
-        Ok(())
-    }
-
-    fn report(&mut self, error: anyhow::Error) {
-        self.problem = Some(format!("{error:#}").into());
-    }
-
-    fn harness_name(&self) -> SharedString {
-        match &self.harness {
-            Some(harness) => harness.name().to_owned().into(),
-            None => format!("{} (not available)", self.meta.harness).into(),
-        }
-    }
-
-    fn render_item(&self, index: usize) -> AnyElement {
-        let Some(item) = self.transcript.items().get(index) else {
+    fn render_item(&self, index: usize, cx: &App) -> AnyElement {
+        let transcript = self.thread.read(cx).runtime().transcript();
+        let Some(item) = transcript.items().get(index) else {
             return div().into_any_element();
         };
+        let awaiting_approval = transcript.request_for_item(&item.id).is_some();
         div()
             .w_full()
             .flex()
@@ -245,21 +71,126 @@ impl ThreadView {
                     .max_w(px(CONTENT_WIDTH))
                     .px_6()
                     .py_2()
-                    .child(render_item_body(item)),
+                    .child(render_item_body(item, awaiting_approval)),
             )
             .into_any_element()
     }
 
-    fn render_composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let turn_active = self.transcript.is_turn_active();
-        let action = if turn_active {
-            button("stop", "Stop").on_click(cx.listener(|this, _, _, cx| this.interrupt(cx)))
+    /// The requests the harness is waiting on, docked above the composer so
+    /// they stay in view wherever the transcript is scrolled.
+    fn render_requests(&self, requests: &[Request], cx: &mut Context<Self>) -> Option<AnyElement> {
+        if requests.is_empty() {
+            return None;
+        }
+        let cards = requests.iter().enumerate().map(|(index, request)| {
+            let (heading, detail, answers) = match &request.kind {
+                RequestKind::Approval {
+                    title,
+                    detail,
+                    options,
+                } => (
+                    format!("Allow {title}?"),
+                    Some(detail.clone()),
+                    options
+                        .iter()
+                        .map(|decision| {
+                            (
+                                decision_label(*decision).to_owned(),
+                                Response::Decision(*decision),
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                ),
+                RequestKind::Question { prompt, choices } => (
+                    prompt.clone(),
+                    choices.is_empty().then(|| {
+                        "Answering this needs text input, which is not built yet.".to_owned()
+                    }),
+                    choices
+                        .iter()
+                        .map(|choice| (choice.clone(), Response::Answer(choice.clone())))
+                        .collect(),
+                ),
+            };
+            let buttons = answers
+                .into_iter()
+                .enumerate()
+                .map(|(option, (label, response))| {
+                    let request_id = request.id.clone();
+                    button(("answer", option), label).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.thread.update(cx, |thread, cx| {
+                                thread.respond(&request_id, response.clone(), cx);
+                            });
+                        },
+                    ))
+                });
+
+            div()
+                .id(("request", index))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded_md()
+                .border_1()
+                .border_color(theme::accent())
+                .bg(theme::surface())
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(SharedString::from(heading)),
+                )
+                .when_some(detail, |card, detail| {
+                    card.child(
+                        div()
+                            .text_sm()
+                            .font_family(theme::MONO_FONT)
+                            .text_color(theme::muted())
+                            .child(SharedString::from(detail)),
+                    )
+                })
+                .child(div().flex().flex_wrap().gap_2().children(buttons))
+        });
+
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap_2()
+                .px_4()
+                .pt_3()
+                .children(cards)
+                .into_any_element(),
+        )
+    }
+
+    fn render_composer(
+        &self,
+        turn_active: bool,
+        can_interrupt: bool,
+        harness_name: &str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let action = if !turn_active {
+            Some(
+                button("send-demo", "Send demo message").on_click(cx.listener(|this, _, _, cx| {
+                    this.thread
+                        .update(cx, |thread, cx| thread.send(DEMO_MESSAGE, cx));
+                })),
+            )
+        } else if can_interrupt {
+            Some(
+                button("stop", "Stop").on_click(cx.listener(|this, _, _, cx| {
+                    this.thread.update(cx, |thread, cx| thread.interrupt(cx));
+                })),
+            )
         } else {
-            button("send-demo", "Send demo message")
-                .on_click(cx.listener(|this, _, _, cx| this.send(DEMO_MESSAGE, cx)))
+            None
         };
         let hint: SharedString = if turn_active {
-            format!("{} is responding…", self.harness_name()).into()
+            format!("{harness_name} is responding…").into()
         } else {
             "Text input is not built yet. This sends a fixed message.".into()
         };
@@ -271,15 +202,25 @@ impl ThreadView {
             .gap_3()
             .px_4()
             .py_3()
-            .border_t_1()
-            .border_color(theme::border())
-            .child(action)
+            .children(action)
             .child(div().text_sm().text_color(theme::muted()).child(hint))
     }
 }
 
 impl Render for ThreadView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Copy out what the frame needs, so the thread is not borrowed while
+        // building elements that capture `cx`.
+        let thread = self.thread.read(cx);
+        let runtime = thread.runtime();
+        let title = SharedString::from(runtime.meta().title.clone());
+        let harness_name = runtime.harness_name();
+        let can_interrupt = runtime.capabilities().interrupt;
+        let turn_active = runtime.transcript().is_turn_active();
+        let is_empty = runtime.transcript().items().is_empty();
+        let requests = runtime.transcript().requests().to_vec();
+        let problem = thread.problem();
+
         let header = div()
             .flex()
             .flex_none()
@@ -293,17 +234,17 @@ impl Render for ThreadView {
                 div()
                     .font_weight(FontWeight::MEDIUM)
                     .truncate()
-                    .child(SharedString::from(self.meta.title.clone())),
+                    .child(title),
             )
             .child(
                 div()
                     .flex_none()
                     .text_sm()
                     .text_color(theme::muted())
-                    .child(self.harness_name()),
+                    .child(SharedString::from(harness_name.clone())),
             );
 
-        let transcript = if self.transcript.items().is_empty() {
+        let transcript = if is_empty {
             div()
                 .flex_1()
                 .flex()
@@ -315,7 +256,7 @@ impl Render for ThreadView {
         } else {
             list(
                 self.list_state.clone(),
-                cx.processor(|this, index: usize, _window, _cx| this.render_item(index)),
+                cx.processor(|this, index: usize, _window, cx| this.render_item(index, cx)),
             )
             .flex_1()
             .into_any_element()
@@ -329,12 +270,43 @@ impl Render for ThreadView {
             .bg(theme::background())
             .child(header)
             .child(transcript)
-            .children(self.problem.clone().map(problem_banner))
-            .child(self.render_composer(cx))
+            .children(problem.map(problem_banner))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .border_t_1()
+                    .border_color(theme::border())
+                    .children(self.render_requests(&requests, cx))
+                    .child(self.render_composer(turn_active, can_interrupt, &harness_name, cx)),
+            )
     }
 }
 
-fn render_item_body(item: &Item) -> AnyElement {
+fn decision_label(decision: Decision) -> &'static str {
+    match decision {
+        Decision::Accept => "Allow",
+        Decision::AcceptForSession => "Allow for this session",
+        Decision::AcceptAlways => "Always allow",
+        Decision::Decline => "Deny",
+    }
+}
+
+fn tool_status(status: ToolStatus, awaiting_approval: bool) -> (&'static str, Rgba) {
+    if awaiting_approval {
+        return ("needs approval", theme::accent());
+    }
+    match status {
+        ToolStatus::Running => ("running", theme::muted()),
+        ToolStatus::Succeeded => ("done", theme::success()),
+        ToolStatus::Failed => ("failed", theme::danger()),
+        ToolStatus::Denied => ("denied", theme::danger()),
+        ToolStatus::Cancelled => ("cancelled", theme::muted()),
+    }
+}
+
+fn render_item_body(item: &Item, awaiting_approval: bool) -> AnyElement {
     match &item.kind {
         ItemKind::UserMessage { text } => div()
             .flex()
@@ -355,17 +327,30 @@ fn render_item_body(item: &Item) -> AnyElement {
             .child(SharedString::from(text.clone()))
             .into_any_element(),
 
+        ItemKind::Reasoning { text } => div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .pl_3()
+            .border_l_2()
+            .border_color(theme::border())
+            .text_sm()
+            .text_color(theme::muted())
+            .child(div().font_weight(FontWeight::MEDIUM).child("Thinking"))
+            .child(
+                div()
+                    .line_height(relative(1.5))
+                    .child(SharedString::from(text.clone())),
+            )
+            .into_any_element(),
+
         ItemKind::ToolCall {
             name,
             input,
             output,
             status,
         } => {
-            let (status_label, status_color) = match status {
-                ToolStatus::Running => ("running", theme::muted()),
-                ToolStatus::Succeeded => ("done", theme::success()),
-                ToolStatus::Failed => ("failed", theme::danger()),
-            };
+            let (status_label, status_color) = tool_status(*status, awaiting_approval);
             div()
                 .rounded_md()
                 .border_1()
@@ -421,47 +406,5 @@ fn render_item_body(item: &Item) -> AnyElement {
             .text_color(theme::danger())
             .child(SharedString::from(message.clone()))
             .into_any_element(),
-    }
-}
-
-/// A sidebar title from the first message: its first line, cut to a
-/// reasonable length.
-fn title_from(text: &str) -> String {
-    let first_line = text.lines().next().unwrap_or_default().trim();
-    if first_line.is_empty() {
-        return DEFAULT_TITLE.to_owned();
-    }
-    let mut title: String = first_line.chars().take(MAX_TITLE_CHARS).collect();
-    if first_line.chars().count() > MAX_TITLE_CHARS {
-        title.push('…');
-    }
-    title
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn title_is_the_first_line() {
-        assert_eq!(title_from("  Fix the build\nand more"), "Fix the build");
-    }
-
-    #[test]
-    fn long_titles_are_cut_with_an_ellipsis() {
-        let title = title_from(&"é".repeat(MAX_TITLE_CHARS + 5));
-        assert_eq!(title.chars().count(), MAX_TITLE_CHARS + 1);
-        assert!(title.ends_with('…'));
-    }
-
-    #[test]
-    fn exactly_max_length_is_not_cut() {
-        let text = "a".repeat(MAX_TITLE_CHARS);
-        assert_eq!(title_from(&text), text);
-    }
-
-    #[test]
-    fn blank_message_keeps_the_default_title() {
-        assert_eq!(title_from("  \n"), DEFAULT_TITLE);
     }
 }

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::event::Item;
-use crate::thread::{ThreadId, ThreadMeta};
+use crate::thread::{META_VERSION, ThreadId, ThreadMeta};
 
 const META_FILE: &str = "meta.json";
 const LOG_FILE: &str = "log.jsonl";
@@ -33,8 +33,9 @@ impl ThreadStore {
 
     /// All threads, most recently updated first.
     ///
-    /// A folder whose `meta.json` is missing or unreadable is left out, so one
-    /// damaged thread cannot empty the whole list.
+    /// A folder whose `meta.json` is missing, unreadable, or written by a
+    /// newer version of the app is left out, so one thread this build cannot
+    /// handle does not empty the whole list.
     pub fn list(&self) -> Result<Vec<ThreadMeta>> {
         let mut threads = Vec::new();
         for entry in fs::read_dir(&self.threads_dir)
@@ -44,7 +45,9 @@ impl ThreadStore {
             let Ok(bytes) = fs::read(&meta_path) else {
                 continue;
             };
-            if let Ok(meta) = serde_json::from_slice::<ThreadMeta>(&bytes) {
+            if let Ok(meta) = serde_json::from_slice::<ThreadMeta>(&bytes)
+                && meta.version <= META_VERSION
+            {
                 threads.push(meta);
             }
         }
@@ -125,7 +128,7 @@ pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::event::ItemKind;
+    use crate::event::{ItemKind, SessionRef};
     use crate::harness::HarnessId;
 
     fn store() -> (tempfile::TempDir, ThreadStore) {
@@ -170,7 +173,10 @@ mod tests {
         store.save_meta(&thread).unwrap();
 
         thread.title = "second title".into();
-        thread.harness_session_id = Some("abc".into());
+        thread.session = Some(SessionRef {
+            native_id: "abc".into(),
+            resume_cursor: None,
+        });
         store.save_meta(&thread).unwrap();
 
         assert_eq!(store.list().unwrap(), [thread]);
@@ -231,6 +237,18 @@ mod tests {
             .unwrap();
 
         assert!(store.load_items(&thread.id).is_err());
+    }
+
+    #[test]
+    fn a_thread_from_a_newer_version_is_left_out_of_the_list() {
+        let (_dir, store) = store();
+        store.save_meta(&meta("readable", 1)).unwrap();
+        let mut newer = meta("from the future", 2);
+        newer.version = META_VERSION + 1;
+        store.save_meta(&newer).unwrap();
+
+        let titles: Vec<String> = store.list().unwrap().into_iter().map(|m| m.title).collect();
+        assert_eq!(titles, ["readable"]);
     }
 
     #[test]

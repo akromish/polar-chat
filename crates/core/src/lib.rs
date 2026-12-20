@@ -4,16 +4,21 @@
 pub mod event;
 pub mod harness;
 pub mod paths;
+pub mod runtime;
 pub mod settings;
 pub mod store;
 pub mod thread;
 pub mod transcript;
 
-pub use event::{HarnessEvent, Item, ItemKind, PermissionRequest, ToolStatus};
-pub use harness::{
-    Decision, Harness, HarnessId, HarnessRegistry, Session, SessionHandle, SessionOptions,
+pub use event::{
+    Decision, HarnessEvent, Item, ItemKind, Request, RequestKind, Response, SessionRef, ToolStatus,
+    TurnOutcome,
 };
+pub use harness::{
+    Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle, SessionOptions,
+};
+pub use runtime::{Sent, ThreadRuntime, Update};
 pub use settings::Settings;
 pub use store::ThreadStore;
-pub use thread::{ThreadId, ThreadMeta};
-pub use transcript::Transcript;
+pub use thread::{DEFAULT_TITLE, ThreadId, ThreadMeta};
+pub use transcript::{Change, Transcript};
