@@ -5,7 +5,9 @@ use gpui::{
     AnyElement, App, Context, Entity, FollowMode, FontWeight, ListAlignment, ListState, Rgba,
     SharedString, Subscription, Window, div, list, prelude::*, px, relative,
 };
-use polar_core::{Decision, Item, ItemKind, Request, RequestKind, Response, ToolStatus};
+use polar_core::{
+    Decision, Item, ItemKind, PermissionMode, Request, RequestKind, Response, ToolStatus,
+};
 
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
@@ -213,8 +215,32 @@ impl ThreadView {
         turn_active: bool,
         can_interrupt: bool,
         awaiting_typed_answer: bool,
+        permission_mode: Option<PermissionMode>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        // Shown only when the harness has modes to choose between. Clicking
+        // steps through them, but never into full access.
+        let mode_control = permission_mode.map(|mode| {
+            div()
+                .id("permission-mode")
+                .flex_none()
+                .px_2()
+                .py_1p5()
+                .rounded_md()
+                .cursor_pointer()
+                .text_sm()
+                .text_color(match mode {
+                    PermissionMode::FullAccess => theme::danger(),
+                    _ => theme::muted(),
+                })
+                .hover(|style| style.bg(theme::button()))
+                .child(permission_mode_label(mode))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.thread
+                        .update(cx, |thread, cx| thread.cycle_permission_mode(cx));
+                }))
+        });
+
         let submit = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
             this.input.update(cx, |input, cx| input.submit(cx));
         });
@@ -243,6 +269,7 @@ impl ThreadView {
                 .border_color(theme::border())
                 .bg(theme::surface())
                 .child(div().flex_1().min_w_0().child(self.input.clone()))
+                .children(mode_control)
                 .children(action),
         )
     }
@@ -261,6 +288,8 @@ impl Render for ThreadView {
         let is_empty = runtime.transcript().items().is_empty();
         let requests = runtime.transcript().requests().to_vec();
         let awaiting_typed_answer = runtime.transcript().text_question().is_some();
+        let permission_mode =
+            (runtime.capabilities().permission_modes.len() > 1).then(|| runtime.permission_mode());
         let problem = thread.problem();
 
         let header = div()
@@ -325,9 +354,19 @@ impl Render for ThreadView {
                         turn_active,
                         can_interrupt,
                         awaiting_typed_answer,
+                        permission_mode,
                         cx,
                     )),
             )
+    }
+}
+
+fn permission_mode_label(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::Ask => "Ask first",
+        PermissionMode::AcceptEdits => "Accept edits",
+        PermissionMode::Plan => "Plan only",
+        PermissionMode::FullAccess => "Full access",
     }
 }
 

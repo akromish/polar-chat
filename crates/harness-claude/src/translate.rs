@@ -21,14 +21,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use polar_core::{
-    Decision, HarnessEvent, Item, ItemKind, Request, RequestKind, Response, SessionRef, ToolStatus,
-    TurnOutcome,
+    Decision, HarnessEvent, Item, ItemKind, PermissionMode, Request, RequestKind, Response,
+    SessionRef, ToolStatus, TurnOutcome,
 };
 use serde_json::{Value, json};
 
 /// Input keys worth showing as a tool call's one-line summary, in order of
 /// preference.
-const SUMMARY_KEYS: [&str; 9] = [
+const SUMMARY_KEYS: [&str; 10] = [
     "command",
     "file_path",
     "path",
@@ -38,7 +38,39 @@ const SUMMARY_KEYS: [&str; 9] = [
     "query",
     "prompt",
     "description",
+    // What the CLI asks approval for when it leaves plan mode.
+    "plan",
 ];
+
+/// The permission modes this adapter maps, and what the CLI calls them.
+pub const PERMISSION_MODES: [PermissionMode; 4] = [
+    PermissionMode::Ask,
+    PermissionMode::AcceptEdits,
+    PermissionMode::Plan,
+    PermissionMode::FullAccess,
+];
+
+pub fn cli_mode(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::Ask => "default",
+        PermissionMode::AcceptEdits => "acceptEdits",
+        PermissionMode::Plan => "plan",
+        PermissionMode::FullAccess => "bypassPermissions",
+    }
+}
+
+/// The CLI has modes this app has no equivalent for (`auto`, `dontAsk`);
+/// those map to nothing.
+fn mode_from_cli(name: &str) -> Option<PermissionMode> {
+    match name {
+        // Newer CLIs call the default mode "manual".
+        "default" | "manual" => Some(PermissionMode::Ask),
+        "acceptEdits" => Some(PermissionMode::AcceptEdits),
+        "plan" => Some(PermissionMode::Plan),
+        "bypassPermissions" => Some(PermissionMode::FullAccess),
+        _ => None,
+    }
+}
 
 const DECLINED_MESSAGE: &str = "The user declined this action.";
 
@@ -54,6 +86,9 @@ pub struct Output {
 pub struct Translator {
     /// Stripped from the front of paths shown in tool summaries.
     working_dir: PathBuf,
+    /// The permission mode the CLI is believed to be in.
+    mode: PermissionMode,
+    mode_changes_sent: u32,
     turn_active: bool,
     interrupt_requested: bool,
     interrupts_sent: u32,
@@ -83,9 +118,12 @@ struct PendingApproval {
 }
 
 impl Translator {
-    pub fn new(working_dir: impl Into<PathBuf>) -> Self {
+    /// `mode` is the permission mode the CLI was started in.
+    pub fn new(working_dir: impl Into<PathBuf>, mode: PermissionMode) -> Self {
         Self {
             working_dir: working_dir.into(),
+            mode,
+            mode_changes_sent: 0,
             turn_active: false,
             interrupt_requested: false,
             interrupts_sent: 0,
@@ -147,6 +185,22 @@ impl Translator {
             "type": "control_request",
             "request_id": format!("polar-interrupt-{}", self.interrupts_sent),
             "request": { "subtype": "interrupt" },
+        }))
+    }
+
+    /// The line that switches the running CLI to another permission mode.
+    /// The CLI only enters its bypass mode at launch, so full access cannot
+    /// be switched to here.
+    pub fn set_permission_mode(&mut self, mode: PermissionMode) -> Result<Value> {
+        if mode == PermissionMode::FullAccess {
+            bail!("Claude Code can only be given full access when a chat's session starts.");
+        }
+        self.mode = mode;
+        self.mode_changes_sent += 1;
+        Ok(json!({
+            "type": "control_request",
+            "request_id": format!("polar-mode-{}", self.mode_changes_sent),
+            "request": { "subtype": "set_permission_mode", "mode": cli_mode(mode) },
         }))
     }
 
@@ -253,6 +307,17 @@ impl Translator {
                     resume_cursor: None,
                 },
             });
+            // The CLI changes mode by itself, e.g. when the user allows edits
+            // for the rest of the session, and it can refuse a change we
+            // asked for. What it reports each turn is the truth.
+            if let Some(mode) = message["permissionMode"].as_str().and_then(mode_from_cli)
+                && mode != self.mode
+            {
+                self.mode = mode;
+                output
+                    .events
+                    .push(HarnessEvent::PermissionModeChanged { mode });
+            }
         }
     }
 

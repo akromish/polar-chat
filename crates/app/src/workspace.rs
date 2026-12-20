@@ -7,7 +7,8 @@ use gpui::{
     App, Context, Entity, FontWeight, Rgba, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use polar_core::{
-    DEFAULT_TITLE, HarnessId, HarnessRegistry, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore,
+    DEFAULT_TITLE, HarnessId, HarnessRegistry, PermissionMode, ThreadId, ThreadMeta, ThreadRuntime,
+    ThreadStore,
 };
 
 use crate::theme;
@@ -17,6 +18,20 @@ use crate::ui::{button, problem_banner};
 
 const SIDEBAR_WIDTH: f32 = 260.;
 
+/// What a workspace is opened with.
+pub struct WorkspaceOptions {
+    pub store: ThreadStore,
+    pub harnesses: HarnessRegistry,
+    /// The harness new chats use, if it is one of `harnesses`.
+    pub default_harness: Option<HarnessId>,
+    /// The one folder every new chat works in.
+    pub working_dir: PathBuf,
+    /// The permission mode new chats start in.
+    pub permission_mode: PermissionMode,
+    /// Something that went wrong before the window opened, to show in it.
+    pub startup_problem: Option<SharedString>,
+}
+
 pub struct Workspace {
     store: ThreadStore,
     harnesses: HarnessRegistry,
@@ -24,6 +39,7 @@ pub struct Workspace {
     default_harness: Option<HarnessId>,
     /// The one folder every new chat works in.
     working_dir: PathBuf,
+    permission_mode: PermissionMode,
     /// Newest first. Includes new threads that have not been saved yet.
     threads: Vec<ThreadMeta>,
     /// Threads opened this run. They stay alive when not selected, so a turn
@@ -40,15 +56,15 @@ struct OpenThread {
 }
 
 impl Workspace {
-    pub fn new(
-        store: ThreadStore,
-        harnesses: HarnessRegistry,
-        preferred_harness: Option<HarnessId>,
-        working_dir: PathBuf,
-        startup_problem: Option<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(options: WorkspaceOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let WorkspaceOptions {
+            store,
+            harnesses,
+            default_harness: preferred_harness,
+            working_dir,
+            permission_mode,
+            startup_problem,
+        } = options;
         let (threads, list_problem) = match store.list() {
             Ok(threads) => (threads, None),
             Err(error) => (
@@ -65,6 +81,7 @@ impl Workspace {
             harnesses,
             default_harness,
             working_dir,
+            permission_mode,
             threads,
             open: HashMap::new(),
             active: None,
@@ -88,7 +105,8 @@ impl Workspace {
     fn new_chat(&mut self, harness: HarnessId, window: &mut Window, cx: &mut Context<Self>) {
         let id = ThreadId::generate();
         let working_dir = self.working_dir.clone();
-        let meta = ThreadMeta::new(id.clone(), DEFAULT_TITLE, harness, working_dir);
+        let mut meta = ThreadMeta::new(id.clone(), DEFAULT_TITLE, harness, working_dir);
+        meta.permission_mode = self.permission_mode;
         self.threads.insert(0, meta);
         self.select(id, window, cx);
     }

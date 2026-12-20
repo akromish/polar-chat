@@ -81,6 +81,20 @@ impl Thread {
         }
     }
 
+    /// Steps to the next permission mode, as a click on the mode control
+    /// does. The change applies at once if a session is running.
+    pub fn cycle_permission_mode(&mut self, cx: &mut Context<Self>) {
+        let supported = self.runtime.capabilities().permission_modes;
+        let next = self.runtime.permission_mode().next_in(supported);
+        if next == self.runtime.permission_mode() {
+            return;
+        }
+        match self.runtime.set_permission_mode(next) {
+            Ok(update) => self.publish(update, cx),
+            Err(error) => self.report(error, cx),
+        }
+    }
+
     /// Answers a request. Returns whether the answer was delivered.
     pub fn respond(
         &mut self,

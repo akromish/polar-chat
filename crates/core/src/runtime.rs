@@ -10,7 +10,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use async_channel::Receiver;
 
-use crate::event::{HarnessEvent, Response, TurnOutcome};
+use crate::event::{HarnessEvent, PermissionMode, Response, TurnOutcome};
 use crate::harness::{Capabilities, Harness, Session, SessionHandle, SessionOptions};
 use crate::store::ThreadStore;
 use crate::thread::{DEFAULT_TITLE, ThreadMeta, title_from};
@@ -96,6 +96,46 @@ impl ThreadRuntime {
             .unwrap_or_default()
     }
 
+    /// The mode this thread runs in: the one it was given if its harness
+    /// supports that, and otherwise the first the harness does support.
+    pub fn permission_mode(&self) -> PermissionMode {
+        let supported = self.capabilities().permission_modes;
+        let wanted = self.meta.permission_mode;
+        if supported.is_empty() || supported.contains(&wanted) {
+            return wanted;
+        }
+        supported[0]
+    }
+
+    /// Changes the thread's permission mode, now if a session is running and
+    /// from the next session otherwise.
+    pub fn set_permission_mode(&mut self, mode: PermissionMode) -> Result<Update> {
+        if !self.capabilities().permission_modes.contains(&mode) {
+            bail!(
+                "{} does not have that permission mode.",
+                self.harness_name()
+            );
+        }
+        if let Some(session) = self.session.as_mut() {
+            session.set_permission_mode(mode)?;
+        }
+        self.meta.permission_mode = mode;
+        Ok(Update {
+            meta_changed: true,
+            save_error: self.save_meta_if_saved().err(),
+            ..Update::default()
+        })
+    }
+
+    /// A thread that has never been sent a message is not on disk yet, and
+    /// changing a setting on it should not put it there.
+    fn save_meta_if_saved(&self) -> Result<()> {
+        if self.transcript.items().is_empty() {
+            return Ok(());
+        }
+        self.store.save_meta(&self.meta)
+    }
+
     /// Starts a turn with the user's message, starting a session first if
     /// none is running.
     pub fn send(&mut self, text: &str) -> Result<Sent> {
@@ -161,6 +201,7 @@ impl ThreadRuntime {
             working_dir: self.meta.working_dir.clone(),
             model: self.meta.model.clone(),
             resume,
+            permission_mode: self.permission_mode(),
         })?;
         self.session = Some(session);
         self.generation += 1;
@@ -202,6 +243,12 @@ impl ThreadRuntime {
             HarnessEvent::SessionUpdated { session } => {
                 if self.meta.session.as_ref() != Some(session) {
                     self.meta.session = Some(session.clone());
+                    meta_changed = true;
+                }
+            }
+            HarnessEvent::PermissionModeChanged { mode } => {
+                if self.meta.permission_mode != *mode {
+                    self.meta.permission_mode = *mode;
                     meta_changed = true;
                 }
             }

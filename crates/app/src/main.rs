@@ -19,7 +19,7 @@ use polar_core::{HarnessId, HarnessRegistry, Settings, ThreadStore, paths};
 use polar_harness_claude::ClaudeHarness;
 use polar_harness_replay::ReplayHarness;
 
-use crate::workspace::Workspace;
+use crate::workspace::{Workspace, WorkspaceOptions};
 
 actions!(polar_chat, [Quit, NewChat]);
 
@@ -90,11 +90,14 @@ fn start(cx: &mut App) -> Result<()> {
         move |window, cx| {
             let workspace = cx.new(|cx| {
                 Workspace::new(
-                    store,
-                    harnesses,
-                    settings.default_harness,
-                    working_dir,
-                    startup_problem,
+                    WorkspaceOptions {
+                        store,
+                        harnesses,
+                        default_harness: settings.default_harness,
+                        working_dir,
+                        permission_mode: settings.permission_mode,
+                        startup_problem,
+                    },
                     window,
                     cx,
                 )

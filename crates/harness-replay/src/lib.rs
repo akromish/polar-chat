@@ -9,19 +9,23 @@
 //! Declining an approval marks its tool call denied and skips the rest of
 //! that tool call's scripted events. A script may stop mid-turn, which
 //! leaves the turn running: useful for showing states that are in progress.
+//!
+//! It has two permission modes. In `Ask` it plays requests as scripted. In
+//! `FullAccess` it leaves them out and carries on as if each was accepted.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use async_channel::Sender;
 use polar_core::{
-    Capabilities, Decision, Harness, HarnessEvent, HarnessId, Item, ItemKind, Request, Response,
-    Session, SessionHandle, SessionOptions, SessionRef, ToolStatus, TurnOutcome,
+    Capabilities, Decision, Harness, HarnessEvent, HarnessId, Item, ItemKind, PermissionMode,
+    Request, Response, Session, SessionHandle, SessionOptions, SessionRef, ToolStatus, TurnOutcome,
 };
 
 const DEMO_SCRIPT: &str = include_str!("../../../fixtures/demo.jsonl");
@@ -74,6 +78,7 @@ impl Harness for ReplayHarness {
         Capabilities {
             resume: true,
             interrupt: true,
+            permission_modes: &[PermissionMode::Ask, PermissionMode::FullAccess],
         }
     }
 
@@ -93,6 +98,7 @@ impl Harness for ReplayHarness {
                 events_tx,
                 turn: 0,
                 control: None,
+                mode: Arc::new(Mutex::new(options.permission_mode)),
             }),
             events: events_rx,
         })
@@ -106,6 +112,8 @@ struct ReplaySession {
     turn: u32,
     /// The handles into the turn being played, replaced on each send.
     control: Option<TurnControl>,
+    /// Shared with the turn being played, so a change applies at once.
+    mode: Arc<Mutex<PermissionMode>>,
 }
 
 struct TurnControl {
@@ -130,6 +138,7 @@ impl Session for ReplaySession {
             events_tx: self.events_tx.clone(),
             interrupted,
             responses: responses_rx,
+            mode: self.mode.clone(),
         };
         thread::spawn(move || playback.run());
         Ok(())
@@ -150,6 +159,11 @@ impl Session for ReplaySession {
         }
         Ok(())
     }
+
+    fn set_permission_mode(&mut self, mode: PermissionMode) -> Result<()> {
+        *self.mode.lock().unwrap_or_else(PoisonError::into_inner) = mode;
+        Ok(())
+    }
 }
 
 /// One turn being played on its own thread.
@@ -160,6 +174,7 @@ struct Playback {
     events_tx: Sender<HarnessEvent>,
     interrupted: Arc<AtomicBool>,
     responses: mpsc::Receiver<(String, Response)>,
+    mode: Arc<Mutex<PermissionMode>>,
 }
 
 enum Waited {
@@ -178,6 +193,8 @@ impl Playback {
         let mut answers: HashMap<String, Response> = HashMap::new();
         // Items whose remaining scripted events are skipped.
         let mut skipped: HashSet<String> = HashSet::new();
+        // Requests left out because nothing needs asking in full access.
+        let mut unasked: HashSet<String> = HashSet::new();
 
         for event in self.script.iter() {
             let event = for_turn(event, self.turn);
@@ -199,7 +216,14 @@ impl Playback {
                     started.insert(item.id.clone(), item.clone());
                 }
                 HarnessEvent::RequestOpened { request } => {
+                    if self.never_asks() {
+                        unasked.insert(request.id.clone());
+                        continue;
+                    }
                     requests.insert(request.id.clone(), request.clone());
+                }
+                HarnessEvent::RequestResolved { request_id } if unasked.remove(request_id) => {
+                    continue;
                 }
                 HarnessEvent::RequestResolved { request_id } => {
                     // The script resolves this request here, so this is
@@ -245,6 +269,10 @@ impl Playback {
 
     fn emit(&self, event: HarnessEvent) -> bool {
         self.events_tx.send_blocking(event).is_ok()
+    }
+
+    fn never_asks(&self) -> bool {
+        *self.mode.lock().unwrap_or_else(PoisonError::into_inner) == PermissionMode::FullAccess
     }
 
     /// Waits for the answer to one request, keeping answers to others.
@@ -309,6 +337,7 @@ fn for_turn(event: &HarnessEvent, turn: u32) -> HarnessEvent {
         }
         HarnessEvent::RequestResolved { request_id } => suffix(request_id),
         HarnessEvent::SessionUpdated { .. }
+        | HarnessEvent::PermissionModeChanged { .. }
         | HarnessEvent::TurnStarted
         | HarnessEvent::TurnEnded { .. } => {}
     }
@@ -325,6 +354,7 @@ mod tests {
             working_dir: "/tmp".into(),
             model: None,
             resume: None,
+            permission_mode: PermissionMode::Ask,
         }
     }
 
@@ -473,6 +503,64 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn full_access_never_asks() {
+        let harness = ReplayHarness::demo(Duration::ZERO);
+        let mut handle = harness
+            .start(SessionOptions {
+                permission_mode: PermissionMode::FullAccess,
+                ..options()
+            })
+            .unwrap();
+        handle.events.recv_blocking().unwrap();
+        handle.session.send("hello").unwrap();
+
+        // Nothing here answers a request, so this only ends if none is asked.
+        let mut transcript = Transcript::default();
+        loop {
+            let event = handle.events.recv_blocking().unwrap();
+            assert!(
+                !matches!(
+                    event,
+                    HarnessEvent::RequestOpened { .. } | HarnessEvent::RequestResolved { .. }
+                ),
+                "full access asked: {event:?}"
+            );
+            let ended = matches!(event, HarnessEvent::TurnEnded { .. });
+            transcript.apply(event);
+            if ended {
+                break;
+            }
+        }
+        assert!(matches!(
+            &transcript.items()[1].kind,
+            ItemKind::ToolCall {
+                status: ToolStatus::Succeeded,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn the_mode_can_change_while_a_session_runs() {
+        let harness = ReplayHarness::demo(Duration::ZERO);
+        let mut handle = start(&harness);
+        handle
+            .session
+            .set_permission_mode(PermissionMode::FullAccess)
+            .unwrap();
+        handle.session.send("hello").unwrap();
+        loop {
+            match handle.events.recv_blocking().unwrap() {
+                HarnessEvent::RequestOpened { .. } => {
+                    panic!("asked after switching to full access")
+                }
+                HarnessEvent::TurnEnded { .. } => break,
+                _ => {}
+            }
+        }
     }
 
     #[test]

@@ -21,6 +21,7 @@
 //! 9. A turn that ends `Completed` leaves no item or request open.
 //! 10. A harness that declares `resume` reports its session before its first
 //!     turn ends.
+//! 11. A harness only reports a permission mode it declares.
 
 use std::collections::{HashMap, HashSet};
 use std::mem::discriminant;
@@ -78,6 +79,13 @@ impl Validator {
         };
         match event {
             HarnessEvent::SessionUpdated { .. } => self.session_reported = true,
+            HarnessEvent::PermissionModeChanged { mode } => {
+                if !self.capabilities.permission_modes.contains(mode) {
+                    return Err(format!(
+                        "the harness reported {mode:?}, a permission mode it does not declare"
+                    ));
+                }
+            }
             HarnessEvent::TurnStarted => {
                 if self.turn_active {
                     return Err("a turn is already running".into());
@@ -236,6 +244,7 @@ fn name(event: &HarnessEvent) -> &'static str {
         HarnessEvent::ItemCompleted { .. } => "ItemCompleted",
         HarnessEvent::RequestOpened { .. } => "RequestOpened",
         HarnessEvent::RequestResolved { .. } => "RequestResolved",
+        HarnessEvent::PermissionModeChanged { .. } => "PermissionModeChanged",
         HarnessEvent::TurnEnded { .. } => "TurnEnded",
     }
 }
@@ -340,7 +349,7 @@ fn first_answer(request: &Request) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use polar_core::{Decision, SessionRef, ToolStatus};
+    use polar_core::{Decision, PermissionMode, SessionRef, ToolStatus};
 
     fn message(id: &str, text: &str) -> Item {
         Item {
@@ -448,6 +457,7 @@ mod tests {
         let capabilities = Capabilities {
             resume: true,
             interrupt: true,
+            ..Capabilities::default()
         };
         assert_eq!(validate(&events, capabilities), Ok(()));
     }
@@ -601,7 +611,7 @@ mod tests {
     fn a_resuming_harness_must_report_its_session() {
         let capabilities = Capabilities {
             resume: true,
-            interrupt: false,
+            ..Capabilities::default()
         };
         let error = validate(&[TurnStarted, ended(Completed)], capabilities).unwrap_err();
         assert!(error.contains("has not reported its session"), "{error}");
@@ -609,5 +619,24 @@ mod tests {
             validate(&[TurnStarted, ended(Completed)], Capabilities::default()),
             Ok(())
         );
+    }
+
+    #[test]
+    fn a_reported_permission_mode_must_be_a_declared_one() {
+        let changed = HarnessEvent::PermissionModeChanged {
+            mode: PermissionMode::AcceptEdits,
+        };
+        let declares_it = Capabilities {
+            permission_modes: &[PermissionMode::Ask, PermissionMode::AcceptEdits],
+            ..Capabilities::default()
+        };
+        // Allowed between turns as well as inside one.
+        assert_eq!(
+            validate(std::slice::from_ref(&changed), declares_it),
+            Ok(())
+        );
+
+        let error = validate(&[changed], Capabilities::default()).unwrap_err();
+        assert!(error.contains("does not declare"), "{error}");
     }
 }

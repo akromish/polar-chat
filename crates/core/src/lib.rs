@@ -11,8 +11,8 @@ pub mod thread;
 pub mod transcript;
 
 pub use event::{
-    Decision, HarnessEvent, Item, ItemKind, Request, RequestKind, Response, SessionRef, ToolStatus,
-    TurnOutcome,
+    Decision, HarnessEvent, Item, ItemKind, PermissionMode, Request, RequestKind, Response,
+    SessionRef, ToolStatus, TurnOutcome,
 };
 pub use harness::{
     Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle, SessionOptions,

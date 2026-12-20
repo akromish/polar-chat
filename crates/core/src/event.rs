@@ -67,6 +67,43 @@ pub enum ToolStatus {
     Cancelled,
 }
 
+/// How much an agent may do without asking. These are this app's own terms;
+/// each adapter maps them onto what its harness calls them, and declares
+/// which ones it supports.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionMode {
+    /// Ask before changing files or running commands.
+    #[default]
+    Ask,
+    /// Change files without asking; still ask before running commands.
+    AcceptEdits,
+    /// Look and plan only. Change nothing.
+    Plan,
+    /// Never ask.
+    FullAccess,
+}
+
+impl PermissionMode {
+    /// The mode a click on the mode control selects: the next of `supported`
+    /// after this one, wrapping around. `FullAccess` is never stepped into,
+    /// only out of, so that it cannot be reached by an idle click.
+    pub fn next_in(self, supported: &[PermissionMode]) -> PermissionMode {
+        let cycle: Vec<PermissionMode> = supported
+            .iter()
+            .copied()
+            .filter(|mode| *mode != PermissionMode::FullAccess)
+            .collect();
+        let Some(first) = cycle.first().copied() else {
+            return self;
+        };
+        match cycle.iter().position(|mode| *mode == self) {
+            Some(position) => cycle[(position + 1) % cycle.len()],
+            None => first,
+        }
+    }
+}
+
 /// What the harness needs in order to continue a session later.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionRef {
@@ -166,8 +203,58 @@ pub enum HarnessEvent {
     RequestResolved {
         request_id: String,
     },
+    /// The harness changed permission mode by itself, e.g. after the user
+    /// allowed something for the rest of the session.
+    PermissionModeChanged {
+        mode: PermissionMode,
+    },
     /// Exactly one of these ends every turn, however it ended.
     TurnEnded {
         outcome: TurnOutcome,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PermissionMode::{self, AcceptEdits, Ask, FullAccess, Plan};
+
+    #[test]
+    fn a_click_cycles_through_the_supported_modes() {
+        let all = [Ask, AcceptEdits, Plan, FullAccess];
+        assert_eq!(Ask.next_in(&all), AcceptEdits);
+        assert_eq!(AcceptEdits.next_in(&all), Plan);
+        assert_eq!(
+            Plan.next_in(&all),
+            Ask,
+            "wraps without entering full access"
+        );
+    }
+
+    #[test]
+    fn full_access_can_be_left_but_not_entered_by_clicking() {
+        let all = [Ask, AcceptEdits, Plan, FullAccess];
+        assert_eq!(FullAccess.next_in(&all), Ask);
+        for mode in [Ask, AcceptEdits, Plan] {
+            assert_ne!(mode.next_in(&all), FullAccess);
+        }
+        assert_eq!(Ask.next_in(&[Ask, FullAccess]), Ask);
+    }
+
+    #[test]
+    fn with_nothing_to_cycle_through_the_mode_stays() {
+        assert_eq!(Plan.next_in(&[]), Plan);
+        assert_eq!(FullAccess.next_in(&[FullAccess]), FullAccess);
+        // A mode the harness lacks moves to one it has.
+        assert_eq!(Plan.next_in(&[Ask]), Ask);
+    }
+
+    #[test]
+    fn modes_are_stored_in_snake_case() {
+        assert_eq!(
+            serde_json::to_string(&AcceptEdits).unwrap(),
+            "\"accept_edits\""
+        );
+        let mode: PermissionMode = serde_json::from_str("\"full_access\"").unwrap();
+        assert_eq!(mode, FullAccess);
+    }
 }

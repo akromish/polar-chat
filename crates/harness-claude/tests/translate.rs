@@ -1,16 +1,17 @@
 //! The translator, replayed against sessions recorded from the real CLI.
 
 use polar_core::{
-    Capabilities, Decision, HarnessEvent, Item, ItemKind, RequestKind, Response, SessionRef,
-    ToolStatus, TurnOutcome,
+    Capabilities, Decision, HarnessEvent, Item, ItemKind, PermissionMode, RequestKind, Response,
+    SessionRef, ToolStatus, TurnOutcome,
 };
-use polar_harness_claude::translate::Translator;
+use polar_harness_claude::translate::{PERMISSION_MODES, Translator};
 use polar_harness_testkit::validate;
 use serde_json::{Value, json};
 
 const CAPABILITIES: Capabilities = Capabilities {
     resume: true,
     interrupt: true,
+    permission_modes: &PERMISSION_MODES,
 };
 
 fn fixture(name: &str) -> String {
@@ -22,7 +23,7 @@ fn fixture(name: &str) -> String {
 /// the recording shows was done, and returns every event produced. The
 /// events must form a valid stream.
 fn replay(name: &str) -> Vec<HarnessEvent> {
-    let mut translator = Translator::new("/work");
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
     let mut events = Vec::new();
     for raw in fixture(name).lines() {
         let entry: Value = serde_json::from_str(raw).unwrap();
@@ -261,7 +262,7 @@ fn commands_produce_the_lines_the_cli_expects() {
         })
     );
 
-    let mut translator = Translator::new("/work");
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
     assert_eq!(
         translator.interrupt(),
         None,
@@ -291,7 +292,7 @@ fn approval_answers_map_to_cli_permission_results() {
         })))
     };
 
-    let mut translator = Translator::new("/work");
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
     let opened = ask(&mut translator, "r1");
     // The tool call was never announced, so the request stands alone.
     assert!(matches!(
@@ -350,7 +351,7 @@ fn approval_answers_map_to_cli_permission_results() {
 
 #[test]
 fn a_request_the_adapter_cannot_handle_is_refused_not_ignored() {
-    let mut translator = Translator::new("/work");
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
     let output = translator.handle_line(&line(json!({
         "type": "control_request",
         "request_id": "r9",
@@ -369,7 +370,7 @@ fn a_request_the_adapter_cannot_handle_is_refused_not_ignored() {
 
 #[test]
 fn a_cancelled_request_is_resolved() {
-    let mut translator = Translator::new("/work");
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
     translator.begin_turn();
     translator.handle_line(&line(json!({
         "type": "control_request",
@@ -390,7 +391,7 @@ fn a_cancelled_request_is_resolved() {
 
 #[test]
 fn failures_and_noise() {
-    let mut translator = Translator::new("/work");
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
     // Lines that are not JSON, or not a known kind, are ignored.
     assert_eq!(translator.handle_line("not json").events, []);
     assert_eq!(
@@ -439,7 +440,7 @@ fn failures_and_noise() {
 
 #[test]
 fn a_turn_the_cli_starts_by_itself_is_still_a_turn() {
-    let mut translator = Translator::new("/work");
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
     let started = translator.handle_line(&line(json!({
         "type": "stream_event",
         "event": { "type": "message_start", "message": { "id": "msg_1" } },
@@ -450,7 +451,7 @@ fn a_turn_the_cli_starts_by_itself_is_still_a_turn() {
 
 #[test]
 fn subagent_messages_are_left_out() {
-    let mut translator = Translator::new("/work");
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
     translator.begin_turn();
     let output = translator.handle_line(&line(json!({
         "type": "assistant",
@@ -462,7 +463,7 @@ fn subagent_messages_are_left_out() {
 
 #[test]
 fn a_completed_turn_closes_what_the_cli_left_open() {
-    let mut translator = Translator::new("/work");
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
     translator.begin_turn();
     translator.handle_line(&line(json!({
         "type": "assistant",
@@ -480,5 +481,117 @@ fn a_completed_turn_closes_what_the_cli_left_open() {
             HarnessEvent::ItemCompleted { item },
             HarnessEvent::TurnEnded { outcome: TurnOutcome::Completed },
         ] if matches!(item.kind, ItemKind::ToolCall { status: ToolStatus::Cancelled, .. })
+    ));
+}
+
+fn init(mode: &str) -> String {
+    line(json!({
+        "type": "system",
+        "subtype": "init",
+        "session_id": "s1",
+        "permissionMode": mode,
+    }))
+}
+
+fn mode_changes(events: &[HarnessEvent]) -> Vec<PermissionMode> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            HarnessEvent::PermissionModeChanged { mode } => Some(*mode),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_mode_the_cli_moves_to_by_itself_is_reported_once() {
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
+    translator.begin_turn();
+
+    // Nothing to report while the CLI agrees, under either of its names.
+    assert_eq!(
+        mode_changes(&translator.handle_line(&init("default")).events),
+        []
+    );
+    assert_eq!(
+        mode_changes(&translator.handle_line(&init("manual")).events),
+        []
+    );
+
+    // The user allowed edits for the session, and the CLI switched.
+    assert_eq!(
+        mode_changes(&translator.handle_line(&init("acceptEdits")).events),
+        [PermissionMode::AcceptEdits]
+    );
+    assert_eq!(
+        mode_changes(&translator.handle_line(&init("acceptEdits")).events),
+        []
+    );
+
+    // A CLI mode this app has no word for is not reported as something else.
+    assert_eq!(
+        mode_changes(&translator.handle_line(&init("dontAsk")).events),
+        []
+    );
+}
+
+#[test]
+fn changing_mode_sends_the_clis_name_for_it() {
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
+    let request = translator
+        .set_permission_mode(PermissionMode::Plan)
+        .unwrap();
+    assert_eq!(
+        request["request"],
+        json!({ "subtype": "set_permission_mode", "mode": "plan" })
+    );
+    // Having asked for plan, the CLI confirming it is not news.
+    translator.begin_turn();
+    assert_eq!(
+        mode_changes(&translator.handle_line(&init("plan")).events),
+        []
+    );
+
+    // If the CLI did not go along with it, what it says wins.
+    assert_eq!(
+        mode_changes(&translator.handle_line(&init("default")).events),
+        [PermissionMode::Ask]
+    );
+}
+
+#[test]
+fn full_access_cannot_be_switched_to_mid_session() {
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
+    let error = translator
+        .set_permission_mode(PermissionMode::FullAccess)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("when a chat's session starts"),
+        "{error}"
+    );
+
+    // It can be left, though.
+    let mut translator = Translator::new("/work", PermissionMode::FullAccess);
+    assert!(translator.set_permission_mode(PermissionMode::Ask).is_ok());
+}
+
+#[test]
+fn a_plan_awaiting_approval_shows_the_plan() {
+    let mut translator = Translator::new("/work", PermissionMode::Plan);
+    translator.begin_turn();
+    let output = translator.handle_line(&line(json!({
+        "type": "control_request",
+        "request_id": "r1",
+        "request": {
+            "subtype": "can_use_tool",
+            "tool_name": "ExitPlanMode",
+            "input": { "plan": "1. Read the code\n2. Fix the bug" },
+            "tool_use_id": "toolu_1",
+        },
+    })));
+    assert!(matches!(
+        &output.events[..],
+        [HarnessEvent::RequestOpened { request }]
+            if matches!(&request.kind, RequestKind::Approval { detail, .. } if detail.starts_with("1. Read the code"))
     ));
 }

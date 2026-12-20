@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::event::PermissionMode;
 use crate::harness::HarnessId;
 use crate::paths;
 use crate::store::write_atomically;
@@ -20,6 +21,10 @@ pub struct Settings {
     /// projects to pick: agents are told where to go in the conversation.
     /// When unset, chats share an empty folder of the app's own.
     pub working_dir: Option<PathBuf>,
+    /// The permission mode a new chat starts in: `"ask"`, `"accept_edits"`,
+    /// `"plan"` or `"full_access"`. A chat's mode can be changed afterwards,
+    /// but this is the only way into full access.
+    pub permission_mode: PermissionMode,
     /// The harness a new chat starts with.
     pub default_harness: Option<HarnessId>,
     /// Where to find a harness's CLI, for harnesses that are not found
@@ -68,6 +73,7 @@ mod tests {
         let path = dir.path().join("nested").join("settings.json");
         let settings = Settings {
             working_dir: Some("~/git".into()),
+            permission_mode: PermissionMode::AcceptEdits,
             default_harness: Some(HarnessId::new("claude")),
             harness_paths: [(HarnessId::new("claude"), "/opt/tools/claude".into())].into(),
         };

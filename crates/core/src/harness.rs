@@ -9,7 +9,7 @@ use anyhow::Result;
 use async_channel::Receiver;
 use serde::{Deserialize, Serialize};
 
-use crate::event::{HarnessEvent, Response, SessionRef};
+use crate::event::{HarnessEvent, PermissionMode, Response, SessionRef};
 
 /// Names a harness, e.g. `"claude"` or `"codex"`. A string, so that adding a
 /// harness never requires changing this crate.
@@ -41,6 +41,9 @@ pub struct Capabilities {
     pub resume: bool,
     /// A turn in progress can be stopped.
     pub interrupt: bool,
+    /// The permission modes the harness really enforces. Empty means it has
+    /// no notion of them, and the app offers no choice.
+    pub permission_modes: &'static [PermissionMode],
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +54,9 @@ pub struct SessionOptions {
     /// A reference from an earlier `SessionUpdated`, to continue that session.
     /// Only set for harnesses that declare `resume`.
     pub resume: Option<SessionRef>,
+    /// One of the modes the harness declares, or the default if it declares
+    /// none.
+    pub permission_mode: PermissionMode,
 }
 
 /// A kind of agent the app can talk to. Starts sessions.
@@ -76,6 +82,10 @@ pub trait Session: Send {
     /// Stops the turn in progress, if any. The turn still ends with a
     /// `TurnEnded` event.
     fn interrupt(&mut self) -> Result<()>;
+
+    /// Changes the permission mode of the running session. Fails if the
+    /// harness cannot make this change without restarting.
+    fn set_permission_mode(&mut self, mode: PermissionMode) -> Result<()>;
 }
 
 /// A running session: commands go in through `session`, events come out of

@@ -9,8 +9,8 @@ Built with Rust and [GPUI](https://gpui.rs). macOS first.
 ## Status
 
 Early, but usable with Claude Code: you can chat with it, approve or deny its
-tool calls, stop a turn, and pick a conversation back up later. Next:
-permission modes, then the Codex adapter.
+tool calls, choose how much it may do without asking, stop a turn, and pick a
+conversation back up later. Next: the Codex adapter.
 
 ## Layout
 
@@ -60,9 +60,36 @@ Until you set it, chats share an empty folder of the app's own, so an agent
 cannot touch anything of yours by default. A short `AGENTS.md` in the folder
 you choose, listing what each subfolder is, helps the agent find its way.
 
-Other settings: `default_harness` (e.g. `"claude"`) and `harness_paths`
-(e.g. `{"claude": "/path/to/claude"}`) for a CLI that is not found
-automatically.
+## Permissions
+
+Each chat has a permission mode, shown next to the Send button. Clicking it
+steps through the modes its harness supports:
+
+| Mode | What the agent may do without asking |
+| --- | --- |
+| Ask first | Nothing that changes files or runs commands |
+| Accept edits | Change files; commands still ask |
+| Plan only | Look and plan; change nothing |
+| Full access | Everything |
+
+The mode is passed to the harness, which is what enforces it; Polar Chat does
+not second-guess it. A change applies to the running session at once.
+
+Clicking never steps into full access. The only way in is to make it the
+default for new chats in `settings.json`:
+
+```json
+{
+  "permission_mode": "full_access"
+}
+```
+
+The values are `ask` (the default), `accept_edits`, `plan` and `full_access`.
+
+## Other settings
+
+`default_harness` (e.g. `"claude"`) and `harness_paths` (e.g.
+`{"claude": "/path/to/claude"}`) for a CLI that is not found automatically.
 
 ## Development loop
 

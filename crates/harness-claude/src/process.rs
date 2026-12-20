@@ -12,10 +12,10 @@ use std::thread;
 
 use anyhow::{Context, Result, bail};
 use async_channel::Sender;
-use polar_core::{HarnessEvent, Response, Session, SessionHandle, SessionOptions};
+use polar_core::{HarnessEvent, PermissionMode, Response, Session, SessionHandle, SessionOptions};
 use serde_json::Value;
 
-use crate::translate::Translator;
+use crate::translate::{Translator, cli_mode};
 
 /// How much of the CLI's error output is kept to explain a failure.
 const STDERR_TAIL_BYTES: usize = 2000;
@@ -69,6 +69,8 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
             // Routes permission prompts to us over the same pipes.
             "--permission-prompt-tool",
             "stdio",
+            "--permission-mode",
+            cli_mode(options.permission_mode),
         ])
         .current_dir(&options.working_dir)
         // When this app is itself started from a Claude Code session, the
@@ -94,7 +96,10 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
 
     let (events_tx, events_rx) = async_channel::unbounded();
     let shared = Arc::new(Shared {
-        translator: Mutex::new(Translator::new(&options.working_dir)),
+        translator: Mutex::new(Translator::new(
+            &options.working_dir,
+            options.permission_mode,
+        )),
         stdin: Mutex::new(Some(stdin)),
         events: events_tx,
         child: Mutex::new(child),
@@ -191,6 +196,12 @@ impl Session for ClaudeSession {
             Some(line) => self.shared.write(&line),
             None => Ok(()),
         }
+    }
+
+    fn set_permission_mode(&mut self, mode: PermissionMode) -> Result<()> {
+        let mut translator = lock(&self.shared.translator);
+        let line = translator.set_permission_mode(mode)?;
+        self.shared.write(&line)
     }
 }
 

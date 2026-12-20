@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use polar_core::{Capabilities, HarnessEvent, SessionOptions};
+use polar_core::{Capabilities, HarnessEvent, PermissionMode, SessionOptions};
 use polar_harness_replay::ReplayHarness;
 use polar_harness_testkit::{assert_harness_contract, validate};
 
@@ -18,6 +18,7 @@ fn replay_harness_follows_the_contract() {
             working_dir: working_dir.clone(),
             model: None,
             resume: None,
+            permission_mode: PermissionMode::Ask,
         },
     );
     let _ = fs::remove_dir_all(working_dir);

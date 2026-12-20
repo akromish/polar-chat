@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::event::SessionRef;
+use crate::event::{PermissionMode, SessionRef};
 use crate::harness::HarnessId;
 
 /// The title a thread has until its first message names it.
@@ -53,6 +53,9 @@ pub struct ThreadMeta {
     /// The harness's reference for its session, once it has reported one.
     #[serde(default)]
     pub session: Option<SessionRef>,
+    /// How much the agent may do without asking in this thread.
+    #[serde(default)]
+    pub permission_mode: PermissionMode,
     /// Milliseconds since the Unix epoch.
     pub created_at: u64,
     pub updated_at: u64,
@@ -78,6 +81,7 @@ impl ThreadMeta {
             model: None,
             working_dir,
             session: None,
+            permission_mode: PermissionMode::default(),
             created_at: now,
             updated_at: now,
         }
@@ -151,6 +155,7 @@ mod tests {
         let meta: ThreadMeta = serde_json::from_str(old).unwrap();
         assert_eq!(meta.version, 1);
         assert_eq!(meta.session, None);
+        assert_eq!(meta.permission_mode, PermissionMode::Ask);
         assert_eq!(meta.title, "Show me the demo");
     }
 }

@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use polar_core::runtime::SessionEvents;
 use polar_core::{
-    DEFAULT_TITLE, Decision, Harness, HarnessEvent, HarnessId, ItemKind, Response, SessionRef,
-    ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, ToolStatus, TurnOutcome,
+    DEFAULT_TITLE, Decision, Harness, HarnessEvent, HarnessId, ItemKind, PermissionMode, Response,
+    SessionRef, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, ToolStatus, TurnOutcome,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -277,4 +277,118 @@ fn a_damaged_transcript_is_not_opened() {
     .unwrap();
 
     assert!(ThreadRuntime::open(fixture.meta.clone(), fixture.store.clone(), None).is_err());
+}
+
+#[test]
+fn a_threads_permission_mode_reaches_the_harness() {
+    let mut fixture = fixture();
+    fixture.meta.permission_mode = PermissionMode::FullAccess;
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    assert_eq!(runtime.permission_mode(), PermissionMode::FullAccess);
+
+    let events = runtime.send("go").unwrap().events.unwrap();
+    // In full access the replay harness asks nothing, so the turn finishes
+    // without anything here answering a request.
+    loop {
+        let event = events.receiver.recv_blocking().unwrap();
+        assert!(
+            !matches!(event, HarnessEvent::RequestOpened { .. }),
+            "asked in full access"
+        );
+        let ended = matches!(event, HarnessEvent::TurnEnded { .. });
+        runtime.handle_event(events.generation, event);
+        if ended {
+            break;
+        }
+    }
+    assert_eq!(runtime.transcript().items().len(), 4);
+}
+
+#[test]
+fn changing_the_mode_applies_to_the_running_session_and_is_saved() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let events = runtime.send("one").unwrap().events.unwrap();
+    pump(&mut runtime, &events, Decision::Accept);
+
+    let update = runtime
+        .set_permission_mode(PermissionMode::FullAccess)
+        .unwrap();
+    assert!(update.meta_changed && update.save_error.is_none());
+    assert_eq!(
+        fixture.store.list().unwrap()[0].permission_mode,
+        PermissionMode::FullAccess
+    );
+
+    // The same session, with no restart, now asks nothing.
+    assert!(runtime.send("two").unwrap().events.is_none());
+    loop {
+        let event = events.receiver.recv_blocking().unwrap();
+        assert!(!matches!(event, HarnessEvent::RequestOpened { .. }));
+        let ended = matches!(event, HarnessEvent::TurnEnded { .. });
+        runtime.handle_event(events.generation, event);
+        if ended {
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_mode_the_harness_lacks_is_refused_and_falls_back() {
+    let mut fixture = fixture();
+    // The replay harness has no plan mode.
+    fixture.meta.permission_mode = PermissionMode::Plan;
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    assert_eq!(
+        runtime.permission_mode(),
+        PermissionMode::Ask,
+        "a thread never runs in a mode its harness does not have"
+    );
+    assert!(
+        runtime
+            .set_permission_mode(PermissionMode::AcceptEdits)
+            .is_err()
+    );
+    assert_eq!(
+        runtime.meta().permission_mode,
+        PermissionMode::Plan,
+        "a refused change changes nothing"
+    );
+}
+
+#[test]
+fn changing_the_mode_of_an_unsent_thread_does_not_save_it() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+
+    runtime
+        .set_permission_mode(PermissionMode::FullAccess)
+        .unwrap();
+
+    assert_eq!(runtime.permission_mode(), PermissionMode::FullAccess);
+    assert!(
+        fixture.store.list().unwrap().is_empty(),
+        "still nothing on disk"
+    );
+}
+
+#[test]
+fn a_mode_change_the_harness_reports_updates_the_thread() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::from_millis(20)));
+    let events = runtime.send("go").unwrap().events.unwrap();
+
+    let update = runtime.handle_event(
+        events.generation,
+        HarnessEvent::PermissionModeChanged {
+            mode: PermissionMode::FullAccess,
+        },
+    );
+
+    assert!(update.meta_changed);
+    assert_eq!(runtime.meta().permission_mode, PermissionMode::FullAccess);
+    assert_eq!(
+        fixture.store.list().unwrap()[0].permission_mode,
+        PermissionMode::FullAccess
+    );
 }

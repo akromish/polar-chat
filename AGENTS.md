@@ -44,6 +44,10 @@ The rules are listed at the top of `crates/harness-testkit/src/lib.rs`.
   hand-write what you think the CLI sends.
 - The `live` test is the only thing that may call a real model, and only
   when someone asks for it. It uses real quota.
+- Permission modes are this app's own four terms (`PermissionMode`). An
+  adapter maps them to its harness's names and declares only the ones the
+  harness really enforces. Never imitate a mode the harness lacks by
+  answering requests on the user's behalf.
 
 ## Changing the UI
 

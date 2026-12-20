@@ -86,7 +86,7 @@ impl Transcript {
             ..Change::default()
         };
         match event {
-            HarnessEvent::SessionUpdated { .. } => {}
+            HarnessEvent::SessionUpdated { .. } | HarnessEvent::PermissionModeChanged { .. } => {}
             HarnessEvent::TurnStarted => self.turn_active = true,
             HarnessEvent::ItemStarted { item } => {
                 if !self.open.contains(&item.id) {

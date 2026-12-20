@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use polar_core::{
-    Decision, Harness, HarnessEvent, ItemKind, RequestKind, Response, SessionHandle,
-    SessionOptions, SessionRef, ToolStatus, TurnOutcome,
+    Decision, Harness, HarnessEvent, ItemKind, PermissionMode, RequestKind, Response,
+    SessionHandle, SessionOptions, SessionRef, ToolStatus, TurnOutcome,
 };
 use polar_harness_claude::ClaudeHarness;
 use polar_harness_testkit::assert_harness_contract;
@@ -58,6 +58,7 @@ impl Fake {
             working_dir,
             model: None,
             resume: None,
+            permission_mode: PermissionMode::Ask,
         }
     }
 
@@ -148,6 +149,7 @@ fn starts_the_cli_with_the_streaming_and_permission_options() {
                 native_id: "earlier-session".into(),
                 resume_cursor: None,
             }),
+            permission_mode: PermissionMode::AcceptEdits,
             ..fake.options()
         })
         .unwrap();
@@ -159,6 +161,7 @@ fn starts_the_cli_with_the_streaming_and_permission_options() {
         "--input-format stream-json",
         "--include-partial-messages",
         "--permission-prompt-tool stdio",
+        "--permission-mode acceptEdits",
         "--model opus",
         "--resume earlier-session",
     ] {
@@ -262,12 +265,37 @@ fn a_cli_that_dies_mid_turn_fails_the_turn_and_closes_the_session() {
 }
 
 #[test]
+fn the_mode_can_be_changed_on_a_running_session() {
+    let fake = fake("text-two-turns", &[]);
+    let mut handle = fake.start();
+    handle
+        .session
+        .set_permission_mode(PermissionMode::Plan)
+        .unwrap();
+    assert!(
+        handle
+            .session
+            .set_permission_mode(PermissionMode::FullAccess)
+            .is_err(),
+        "full access needs a new session"
+    );
+
+    // The session still works afterwards.
+    handle.session.send("hello").unwrap();
+    assert_eq!(
+        outcome(&read_until(&handle, turn_ended)),
+        &TurnOutcome::Completed
+    );
+}
+
+#[test]
 fn a_missing_cli_is_explained() {
     let error = ClaudeHarness::new(None)
         .start(SessionOptions {
             working_dir: PathBuf::from("/tmp"),
             model: None,
             resume: None,
+            permission_mode: PermissionMode::Ask,
         })
         .err()
         .unwrap();
@@ -278,6 +306,7 @@ fn a_missing_cli_is_explained() {
             working_dir: PathBuf::from("/tmp"),
             model: None,
             resume: None,
+            permission_mode: PermissionMode::Ask,
         })
         .err()
         .unwrap();
@@ -307,6 +336,7 @@ fn live_claude_follows_the_contract() {
             // The smallest model keeps this cheap.
             model: Some("haiku".into()),
             resume: None,
+            permission_mode: PermissionMode::Ask,
         },
     );
 }

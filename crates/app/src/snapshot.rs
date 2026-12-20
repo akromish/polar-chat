@@ -16,13 +16,13 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, Entity, HeadlessAppContext, Keystroke, WindowHandle, px, size};
 use polar_core::{
-    Decision, HarnessId, HarnessRegistry, Item, ItemKind, Response, ThreadId, ThreadMeta,
-    ThreadStore, ToolStatus,
+    Decision, HarnessId, HarnessRegistry, Item, ItemKind, PermissionMode, Response, ThreadId,
+    ThreadMeta, ThreadStore, ToolStatus,
 };
 use polar_harness_replay::ReplayHarness;
 
 use crate::thread::Thread;
-use crate::workspace::Workspace;
+use crate::workspace::{Workspace, WorkspaceOptions};
 
 const GALLERY_SCRIPT: &str = include_str!("../../../fixtures/gallery.jsonl");
 
@@ -57,7 +57,20 @@ fn open_workspace(
         .open_window(size(px(window_size.0), px(window_size.1)), {
             let store = store.clone();
             move |window, cx| {
-                cx.new(|cx| Workspace::new(store, harnesses, None, working_dir, None, window, cx))
+                cx.new(|cx| {
+                    Workspace::new(
+                        WorkspaceOptions {
+                            store,
+                            harnesses,
+                            default_harness: None,
+                            working_dir,
+                            permission_mode: PermissionMode::Ask,
+                            startup_problem: None,
+                        },
+                        window,
+                        cx,
+                    )
+                })
             }
         })
         .unwrap();
