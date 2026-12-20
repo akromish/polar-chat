@@ -1,0 +1,244 @@
+//! Threads on disk. Each thread is a folder:
+//!
+//! ```text
+//! threads/<thread-id>/meta.json   the ThreadMeta
+//! threads/<thread-id>/log.jsonl   finished items, one per line, append-only
+//! ```
+
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+
+use crate::event::Item;
+use crate::thread::{ThreadId, ThreadMeta};
+
+const META_FILE: &str = "meta.json";
+const LOG_FILE: &str = "log.jsonl";
+
+#[derive(Debug, Clone)]
+pub struct ThreadStore {
+    threads_dir: PathBuf,
+}
+
+impl ThreadStore {
+    /// Opens the store under `data_dir`, creating it if needed.
+    pub fn open(data_dir: &Path) -> Result<Self> {
+        let threads_dir = data_dir.join("threads");
+        fs::create_dir_all(&threads_dir)
+            .with_context(|| format!("creating {}", threads_dir.display()))?;
+        Ok(Self { threads_dir })
+    }
+
+    /// All threads, most recently updated first.
+    ///
+    /// A folder whose `meta.json` is missing or unreadable is left out, so one
+    /// damaged thread cannot empty the whole list.
+    pub fn list(&self) -> Result<Vec<ThreadMeta>> {
+        let mut threads = Vec::new();
+        for entry in fs::read_dir(&self.threads_dir)
+            .with_context(|| format!("reading {}", self.threads_dir.display()))?
+        {
+            let meta_path = entry?.path().join(META_FILE);
+            let Ok(bytes) = fs::read(&meta_path) else {
+                continue;
+            };
+            if let Ok(meta) = serde_json::from_slice::<ThreadMeta>(&bytes) {
+                threads.push(meta);
+            }
+        }
+        threads.sort_by_key(|meta| std::cmp::Reverse(meta.updated_at));
+        Ok(threads)
+    }
+
+    /// Writes `meta.json`, creating the thread's folder if this is a new thread.
+    pub fn save_meta(&self, meta: &ThreadMeta) -> Result<()> {
+        let path = self.thread_dir(&meta.id).join(META_FILE);
+        write_atomically(&path, &serde_json::to_vec_pretty(meta)?)
+    }
+
+    pub fn append_item(&self, id: &ThreadId, item: &Item) -> Result<()> {
+        let path = self.thread_dir(id).join(LOG_FILE);
+        let mut line = serde_json::to_vec(item)?;
+        line.push(b'\n');
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        file.write_all(&line)
+            .with_context(|| format!("appending to {}", path.display()))?;
+        Ok(())
+    }
+
+    /// The thread's saved items in order. A thread with no log yet has none.
+    pub fn load_items(&self, id: &ThreadId) -> Result<Vec<Item>> {
+        let path = self.thread_dir(id).join(LOG_FILE);
+        if !path.exists() {
+            return Ok(Vec::new());
+        }
+        let text =
+            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        let mut items = Vec::with_capacity(lines.len());
+        for (index, line) in lines.iter().enumerate() {
+            match serde_json::from_str::<Item>(line) {
+                Ok(item) => items.push(item),
+                // A crash mid-append can cut the last line short. Drop it and
+                // keep everything before it.
+                Err(_) if index == lines.len() - 1 => {}
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("{} line {}", path.display(), index + 1));
+                }
+            }
+        }
+        Ok(items)
+    }
+
+    fn thread_dir(&self, id: &ThreadId) -> PathBuf {
+        self.threads_dir.join(id.as_str())
+    }
+}
+
+/// Writes `bytes` to `path` through a temporary file and a rename, so a crash
+/// never leaves a half-written file. Creates the parent folder if needed.
+pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+    }
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let temp = PathBuf::from(temp);
+    File::create(&temp)
+        .and_then(|mut file| file.write_all(bytes))
+        .with_context(|| format!("writing {}", temp.display()))?;
+    fs::rename(&temp, path).with_context(|| format!("replacing {}", path.display()))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::ItemKind;
+    use crate::harness::HarnessId;
+
+    fn store() -> (tempfile::TempDir, ThreadStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ThreadStore::open(dir.path()).unwrap();
+        (dir, store)
+    }
+
+    fn meta(title: &str, updated_at: u64) -> ThreadMeta {
+        let mut meta = ThreadMeta::new(
+            ThreadId::generate(),
+            title,
+            HarnessId::new("replay"),
+            "/tmp".into(),
+        );
+        meta.updated_at = updated_at;
+        meta
+    }
+
+    fn message(id: &str, text: &str) -> Item {
+        Item {
+            id: id.into(),
+            kind: ItemKind::AssistantMessage { text: text.into() },
+        }
+    }
+
+    #[test]
+    fn lists_threads_newest_first() {
+        let (_dir, store) = store();
+        store.save_meta(&meta("old", 100)).unwrap();
+        store.save_meta(&meta("new", 300)).unwrap();
+        store.save_meta(&meta("middle", 200)).unwrap();
+
+        let titles: Vec<String> = store.list().unwrap().into_iter().map(|m| m.title).collect();
+        assert_eq!(titles, ["new", "middle", "old"]);
+    }
+
+    #[test]
+    fn saving_meta_again_replaces_it() {
+        let (_dir, store) = store();
+        let mut thread = meta("first title", 100);
+        store.save_meta(&thread).unwrap();
+
+        thread.title = "second title".into();
+        thread.harness_session_id = Some("abc".into());
+        store.save_meta(&thread).unwrap();
+
+        assert_eq!(store.list().unwrap(), [thread]);
+    }
+
+    #[test]
+    fn items_round_trip_in_order() {
+        let (_dir, store) = store();
+        let thread = meta("t", 1);
+        store.save_meta(&thread).unwrap();
+        assert_eq!(store.load_items(&thread.id).unwrap(), []);
+
+        let items = [message("a", "one"), message("b", "two\nlines")];
+        for item in &items {
+            store.append_item(&thread.id, item).unwrap();
+        }
+        assert_eq!(store.load_items(&thread.id).unwrap(), items);
+    }
+
+    #[test]
+    fn a_cut_off_last_line_is_dropped() {
+        let (dir, store) = store();
+        let thread = meta("t", 1);
+        store.save_meta(&thread).unwrap();
+        store
+            .append_item(&thread.id, &message("a", "kept"))
+            .unwrap();
+
+        let log = dir
+            .path()
+            .join("threads")
+            .join(thread.id.as_str())
+            .join(LOG_FILE);
+        let mut file = OpenOptions::new().append(true).open(log).unwrap();
+        file.write_all(br#"{"id":"b","kind":"assistant_mess"#)
+            .unwrap();
+
+        assert_eq!(
+            store.load_items(&thread.id).unwrap(),
+            [message("a", "kept")]
+        );
+    }
+
+    #[test]
+    fn a_damaged_line_in_the_middle_is_an_error() {
+        let (dir, store) = store();
+        let thread = meta("t", 1);
+        store.save_meta(&thread).unwrap();
+
+        let log = dir
+            .path()
+            .join("threads")
+            .join(thread.id.as_str())
+            .join(LOG_FILE);
+        fs::write(&log, "not json\n").unwrap();
+        store
+            .append_item(&thread.id, &message("a", "after"))
+            .unwrap();
+
+        assert!(store.load_items(&thread.id).is_err());
+    }
+
+    #[test]
+    fn a_folder_without_meta_is_left_out_of_the_list() {
+        let (dir, store) = store();
+        store.save_meta(&meta("good", 1)).unwrap();
+        fs::create_dir_all(dir.path().join("threads").join("stray")).unwrap();
+
+        assert_eq!(store.list().unwrap().len(), 1);
+    }
+}
