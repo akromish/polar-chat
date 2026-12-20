@@ -14,7 +14,7 @@ use polar_core::{
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::thread_view::ThreadView;
-use crate::ui::{button, problem_banner};
+use crate::ui::{problem_banner, quiet_button};
 
 const SIDEBAR_WIDTH: f32 = 260.;
 
@@ -210,11 +210,14 @@ impl Workspace {
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let new_chat_buttons = self.harnesses.iter().enumerate().map(|(index, harness)| {
             let id = harness.id();
-            button(
-                ("new-chat", index),
-                format!("New chat · {}", harness.name()),
+            // With one harness there is nothing to tell apart.
+            let label = match self.harnesses.iter().count() {
+                1 => "+  New chat".to_owned(),
+                _ => format!("+  New chat · {}", harness.name()),
+            };
+            quiet_button(("new-chat", index), label).on_click(
+                cx.listener(move |this, _, window, cx| this.new_chat(id.clone(), window, cx)),
             )
-            .on_click(cx.listener(move |this, _, window, cx| this.new_chat(id.clone(), window, cx)))
         });
 
         let rows = self.threads.iter().enumerate().map(|(index, meta)| {
@@ -257,11 +260,21 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .gap_2()
-                    .p_3()
-                    .child(div().font_weight(FontWeight::MEDIUM).child("Polar Chat"))
+                    .gap_0p5()
+                    .px_2()
+                    .pt_3()
+                    .pb_2()
+                    // Padded like the rows below, so all the text lines up.
+                    .child(
+                        div()
+                            .px_3()
+                            .pb_1()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Polar Chat"),
+                    )
                     .children(new_chat_buttons),
             )
+            .child(div().flex_none().mx_2().h_px().bg(theme::border()))
             .child(
                 div()
                     .id("thread-list")
@@ -272,7 +285,7 @@ impl Workspace {
                     .flex_col()
                     .gap_0p5()
                     .px_2()
-                    .pb_2()
+                    .py_2()
                     .children(rows),
             )
     }

@@ -48,6 +48,22 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> State
         .child(label.into())
 }
 
+/// A button that stays out of the way: plain text until hovered. For actions
+/// that sit beside a list with a selection, where a filled button would read
+/// as a second highlighted row.
+pub fn quiet_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px_3()
+        .py_1p5()
+        .rounded_md()
+        .cursor_pointer()
+        .text_sm()
+        .text_color(theme::muted())
+        .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
+        .child(label.into())
+}
+
 /// A strip reporting something that went wrong.
 pub fn problem_banner(message: SharedString) -> Div {
     div()
