@@ -41,7 +41,24 @@ impl Thread {
         self.problem.clone()
     }
 
-    pub fn send(&mut self, text: &str, cx: &mut Context<Self>) {
+    /// Handles text the user submitted from the composer. If the harness is
+    /// waiting on a typed answer, the text answers it; otherwise it starts a
+    /// turn. Returns whether the text was taken, so the composer knows to
+    /// clear itself. Text submitted while a turn is running is not taken.
+    pub fn submit(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let transcript = self.runtime.transcript();
+        if let Some(question) = transcript.text_question() {
+            let request_id = question.id.clone();
+            return self.respond(&request_id, Response::Answer(text.to_owned()), cx);
+        }
+        if transcript.is_turn_active() {
+            return false;
+        }
+        self.send(text, cx)
+    }
+
+    /// Starts a turn. Returns whether the message was sent.
+    pub fn send(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         self.problem = None;
         match self.runtime.send(text) {
             Ok(sent) => {
@@ -49,8 +66,12 @@ impl Thread {
                     self.pump(events, cx);
                 }
                 self.publish(sent.update, cx);
+                true
             }
-            Err(error) => self.report(error, cx),
+            Err(error) => {
+                self.report(error, cx);
+                false
+            }
         }
     }
 
@@ -60,9 +81,19 @@ impl Thread {
         }
     }
 
-    pub fn respond(&mut self, request_id: &str, response: Response, cx: &mut Context<Self>) {
-        if let Err(error) = self.runtime.respond(request_id, response) {
-            self.report(error, cx);
+    /// Answers a request. Returns whether the answer was delivered.
+    pub fn respond(
+        &mut self,
+        request_id: &str,
+        response: Response,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match self.runtime.respond(request_id, response) {
+            Ok(()) => true,
+            Err(error) => {
+                self.report(error, cx);
+                false
+            }
         }
     }
 

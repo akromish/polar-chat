@@ -11,6 +11,7 @@ polar-harness-replay.workspace = true
 anyhow.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
+gpui-component.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

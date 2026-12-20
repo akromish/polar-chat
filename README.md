@@ -8,9 +8,9 @@ Built with Rust and [GPUI](https://gpui.rs). macOS first.
 
 ## Status
 
-Early. The window, sidebar, transcript, approvals, storage and the harness
-interface exist. The only harness so far is a replay harness that plays back a
-recorded session. Next: text input, then the Claude Code adapter.
+Early. The window, sidebar, transcript, approvals, message composer, storage
+and the harness interface exist. The only harness so far is a replay harness
+that plays back a recorded session. Next: the Claude Code adapter.
 
 ## Layout
 

@@ -9,24 +9,23 @@ use polar_core::{Decision, Item, ItemKind, Request, RequestKind, Response, ToolS
 
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
-use crate::ui::{button, problem_banner};
-
-/// Sent by the placeholder composer until text input exists.
-const DEMO_MESSAGE: &str = "Show me the demo";
+use crate::ui::{TextInput, TextInputEvent, button, problem_banner};
 
 const CONTENT_WIDTH: f32 = 760.;
 
 pub struct ThreadView {
     thread: Entity<Thread>,
     list_state: ListState,
-    _subscriptions: [Subscription; 2],
+    input: Entity<TextInput>,
+    _subscriptions: [Subscription; 3],
 }
 
 impl ThreadView {
-    pub fn new(thread: Entity<Thread>, cx: &mut Context<Self>) -> Self {
+    pub fn new(thread: Entity<Thread>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let item_count = thread.read(cx).runtime().transcript().items().len();
         let list_state = ListState::new(item_count, ListAlignment::Top, px(1000.));
         list_state.set_follow_mode(FollowMode::Tail);
+        let input = cx.new(|cx| TextInput::new("Message", window, cx));
 
         let transcript_changes = cx.subscribe(&thread, |this, _, event: &ThreadEvent, cx| {
             if let ThreadEvent::TranscriptChanged { updated } = event {
@@ -34,12 +33,52 @@ impl ThreadView {
             }
         });
         let redraw = cx.observe(&thread, |_, _, cx| cx.notify());
+        let submitted = cx.subscribe_in(
+            &input,
+            window,
+            |this, _, event: &TextInputEvent, window, cx| {
+                let TextInputEvent::Submitted(text) = event;
+                this.submit(text, window, cx);
+            },
+        );
 
         Self {
             thread,
             list_state,
-            _subscriptions: [transcript_changes, redraw],
+            input,
+            _subscriptions: [transcript_changes, redraw, submitted],
         }
+    }
+
+    pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    /// Hands submitted text to the thread, and clears the field if the
+    /// thread took it. Text it did not take stays for another try.
+    fn submit(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let taken = self.thread.update(cx, |thread, cx| thread.submit(text, cx));
+        if taken {
+            self.input.update(cx, |input, cx| input.clear(window, cx));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn type_and_submit(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.input.update(cx, |input, cx| {
+            input.set_text(text, window, cx);
+            input.submit(cx);
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn input_text(&self, cx: &App) -> String {
+        self.input.read(cx).text(cx)
     }
 
     /// Tells the list which rows were added and which changed height, so it
@@ -103,9 +142,9 @@ impl ThreadView {
                 ),
                 RequestKind::Question { prompt, choices } => (
                     prompt.clone(),
-                    choices.is_empty().then(|| {
-                        "Answering this needs text input, which is not built yet.".to_owned()
-                    }),
+                    choices
+                        .is_empty()
+                        .then(|| "Type your answer below.".to_owned()),
                     choices
                         .iter()
                         .map(|choice| (choice.clone(), Response::Answer(choice.clone())))
@@ -142,10 +181,11 @@ impl ThreadView {
                         .child(SharedString::from(heading)),
                 )
                 .when_some(detail, |card, detail| {
+                    let is_approval = matches!(request.kind, RequestKind::Approval { .. });
                     card.child(
                         div()
                             .text_sm()
-                            .font_family(theme::MONO_FONT)
+                            .when(is_approval, |detail| detail.font_family(theme::MONO_FONT))
                             .text_color(theme::muted())
                             .child(SharedString::from(detail)),
                     )
@@ -166,20 +206,22 @@ impl ThreadView {
         )
     }
 
+    /// The text field and its one button. The button answers a typed
+    /// question if one is open, stops a running turn, or sends.
     fn render_composer(
         &self,
         turn_active: bool,
         can_interrupt: bool,
-        harness_name: &str,
+        awaiting_typed_answer: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let action = if !turn_active {
-            Some(
-                button("send-demo", "Send demo message").on_click(cx.listener(|this, _, _, cx| {
-                    this.thread
-                        .update(cx, |thread, cx| thread.send(DEMO_MESSAGE, cx));
-                })),
-            )
+        let submit = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+            this.input.update(cx, |input, cx| input.submit(cx));
+        });
+        let action = if awaiting_typed_answer {
+            Some(button("answer", "Answer").on_click(submit))
+        } else if !turn_active {
+            Some(button("send", "Send").on_click(submit))
         } else if can_interrupt {
             Some(
                 button("stop", "Stop").on_click(cx.listener(|this, _, _, cx| {
@@ -189,21 +231,20 @@ impl ThreadView {
         } else {
             None
         };
-        let hint: SharedString = if turn_active {
-            format!("{harness_name} is responding…").into()
-        } else {
-            "Text input is not built yet. This sends a fixed message.".into()
-        };
 
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_3()
-            .px_4()
-            .py_3()
-            .children(action)
-            .child(div().text_sm().text_color(theme::muted()).child(hint))
+        div().flex_none().px_4().py_3().child(
+            div()
+                .flex()
+                .items_end()
+                .gap_2()
+                .p_2()
+                .rounded_lg()
+                .border_1()
+                .border_color(theme::border())
+                .bg(theme::surface())
+                .child(div().flex_1().min_w_0().child(self.input.clone()))
+                .children(action),
+        )
     }
 }
 
@@ -219,6 +260,7 @@ impl Render for ThreadView {
         let turn_active = runtime.transcript().is_turn_active();
         let is_empty = runtime.transcript().items().is_empty();
         let requests = runtime.transcript().requests().to_vec();
+        let awaiting_typed_answer = runtime.transcript().text_question().is_some();
         let problem = thread.problem();
 
         let header = div()
@@ -279,7 +321,12 @@ impl Render for ThreadView {
                     .border_t_1()
                     .border_color(theme::border())
                     .children(self.render_requests(&requests, cx))
-                    .child(self.render_composer(turn_active, can_interrupt, &harness_name, cx)),
+                    .child(self.render_composer(
+                        turn_active,
+                        can_interrupt,
+                        awaiting_typed_answer,
+                        cx,
+                    )),
             )
     }
 }

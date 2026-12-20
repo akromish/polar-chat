@@ -46,6 +46,7 @@ impl Workspace {
         preferred_harness: Option<HarnessId>,
         scratch_dir: PathBuf,
         startup_problem: Option<SharedString>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let (threads, list_problem) = match store.list() {
@@ -70,29 +71,29 @@ impl Workspace {
             problem: startup_problem.or(list_problem),
         };
         if let Some(latest) = workspace.threads.first().map(|meta| meta.id.clone()) {
-            workspace.select(latest, cx);
+            workspace.select(latest, window, cx);
         }
         workspace
     }
 
     /// Starts a chat with the default harness.
-    pub fn new_default_chat(&mut self, cx: &mut Context<Self>) {
+    pub fn new_default_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(harness) = self.default_harness.clone() {
-            self.new_chat(harness, cx);
+            self.new_chat(harness, window, cx);
         }
     }
 
     /// Adds a thread and selects it. Nothing is written to disk until its
     /// first message, so an unused new chat leaves no trace.
-    fn new_chat(&mut self, harness: HarnessId, cx: &mut Context<Self>) {
+    fn new_chat(&mut self, harness: HarnessId, window: &mut Window, cx: &mut Context<Self>) {
         let id = ThreadId::generate();
         let working_dir = self.scratch_dir.join(id.as_str());
         let meta = ThreadMeta::new(id.clone(), DEFAULT_TITLE, harness, working_dir);
         self.threads.insert(0, meta);
-        self.select(id, cx);
+        self.select(id, window, cx);
     }
 
-    fn select(&mut self, id: ThreadId, cx: &mut Context<Self>) {
+    fn select(&mut self, id: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         if !self.open.contains_key(&id) {
             let Some(meta) = self.threads.iter().find(|meta| meta.id == id).cloned() else {
                 return;
@@ -108,7 +109,7 @@ impl Workspace {
                 }
             };
             let thread = cx.new(|_| Thread::new(runtime));
-            let view = cx.new(|cx| ThreadView::new(thread.clone(), cx));
+            let view = cx.new(|cx| ThreadView::new(thread.clone(), window, cx));
             // Any change can alter the sidebar: the title, the order, or
             // whether the thread is running or waiting on the user.
             let _events = cx.subscribe(&thread, |this, thread, event: &ThreadEvent, cx| {
@@ -127,6 +128,10 @@ impl Workspace {
                 },
             );
         }
+        if let Some(open) = self.open.get(&id) {
+            open.view
+                .update(cx, |view, cx| view.focus_input(window, cx));
+        }
         self.active = Some(id);
         cx.notify();
     }
@@ -138,6 +143,11 @@ impl Workspace {
     #[cfg(test)]
     pub(crate) fn active_thread(&self) -> Option<Entity<Thread>> {
         Some(self.active_open()?.thread.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_view(&self) -> Option<Entity<ThreadView>> {
+        Some(self.active_open()?.view.clone())
     }
 
     #[cfg(test)]
@@ -186,7 +196,7 @@ impl Workspace {
                 ("new-chat", index),
                 format!("New chat · {}", harness.name()),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.new_chat(id.clone(), cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.new_chat(id.clone(), window, cx)))
         });
 
         let rows = self.threads.iter().enumerate().map(|(index, meta)| {
@@ -203,7 +213,9 @@ impl Workspace {
                 .when(!is_active, |row| {
                     row.hover(|style| style.bg(theme::hover()))
                 })
-                .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.select(id.clone(), window, cx)),
+                )
                 .child(
                     div()
                         .text_sm()

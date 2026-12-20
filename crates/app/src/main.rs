@@ -35,6 +35,8 @@ fn main() {
 }
 
 fn start(cx: &mut App) -> Result<()> {
+    ui::init(cx);
+
     let data_dir = paths::data_dir()?;
     let store = ThreadStore::open(&data_dir)?;
 
@@ -63,7 +65,7 @@ fn start(cx: &mut App) -> Result<()> {
             }),
             ..Default::default()
         },
-        move |_, cx| {
+        move |window, cx| {
             let workspace = cx.new(|cx| {
                 Workspace::new(
                     store,
@@ -71,16 +73,22 @@ fn start(cx: &mut App) -> Result<()> {
                     settings.default_harness,
                     data_dir.join("scratch"),
                     startup_problem,
+                    window,
                     cx,
                 )
             });
             let weak_workspace = workspace.downgrade();
+            let window_handle = window.window_handle();
             cx.on_action(move |_: &NewChat, cx| {
-                weak_workspace
-                    .update(cx, |workspace, cx| workspace.new_default_chat(cx))
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        weak_workspace
+                            .update(cx, |workspace, cx| workspace.new_default_chat(window, cx))
+                            .ok();
+                    })
                     .ok();
             });
-            workspace
+            ui::window_root(workspace, window, cx)
         },
     );
     cx.spawn(async move |cx| {

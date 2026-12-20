@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, Entity, HeadlessAppContext, WindowHandle, px, size};
+use gpui::{App, AppContext as _, Entity, HeadlessAppContext, Keystroke, WindowHandle, px, size};
 use polar_core::{
     Decision, HarnessId, HarnessRegistry, Item, ItemKind, Response, ThreadId, ThreadMeta,
     ThreadStore, ToolStatus,
@@ -51,11 +51,14 @@ fn open_workspace(
         Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
+    cx.update(crate::ui::init);
     let scratch_dir = data.path().join("scratch");
     let window = cx
         .open_window(size(px(window_size.0), px(window_size.1)), {
             let store = store.clone();
-            move |_, cx| cx.new(|cx| Workspace::new(store, harnesses, None, scratch_dir, None, cx))
+            move |window, cx| {
+                cx.new(|cx| Workspace::new(store, harnesses, None, scratch_dir, None, window, cx))
+            }
         })
         .unwrap();
     Harnessed {
@@ -79,6 +82,19 @@ impl Harnessed {
             assert!(Instant::now() < deadline, "timed out waiting until {what}");
             thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// Presses keys as a user would, e.g. `"h i shift-enter enter"`.
+    fn press(&mut self, keystrokes: &'static str) {
+        for keystroke in keystrokes.split(' ') {
+            let keystroke = Keystroke::parse(keystroke).unwrap();
+            self.cx
+                .update_window(self.window.into(), |_, window, cx| {
+                    window.dispatch_keystroke(keystroke, cx);
+                })
+                .unwrap();
+        }
+        self.cx.run_until_parked();
     }
 
     fn active_thread(&mut self) -> Entity<Thread> {
@@ -115,15 +131,50 @@ fn workspace_with_a_replayed_chat() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
 
-    // One chat left empty, then one that plays a full turn.
-    let thread = app
+    // One chat left empty, then one that plays a full turn, sent the way a
+    // user sends it: typed into the composer and submitted.
+    let (thread, view) = app
         .window
-        .update(&mut app.cx, |workspace, _, cx| {
-            workspace.new_default_chat(cx);
-            workspace.new_default_chat(cx);
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.new_default_chat(window, cx);
+            workspace.new_default_chat(window, cx);
             let thread = workspace.active_thread().expect("the new chat is selected");
-            thread.update(cx, |thread, cx| thread.send("Show me the demo", cx));
-            thread
+            let view = workspace.active_view().expect("the new chat is selected");
+            view.update(cx, |view, cx| {
+                view.type_and_submit("Show me the demo", window, cx);
+            });
+            (thread, view)
+        })
+        .unwrap();
+
+    // Text submitted while the turn runs is not sent, and is not lost.
+    app.wait_until("the message is sent", |cx| {
+        thread.read(cx).runtime().transcript().is_turn_active()
+    });
+    app.cx
+        .update(|cx| assert_eq!(view.read(cx).input_text(cx), "", "sent text is cleared"));
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.type_and_submit("too early", window, cx));
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+    app.cx.update(|cx| {
+        assert_eq!(view.read(cx).input_text(cx), "too early");
+        let user_messages = thread
+            .read(cx)
+            .runtime()
+            .transcript()
+            .items()
+            .iter()
+            .filter(|item| matches!(item.kind, ItemKind::UserMessage { .. }))
+            .count();
+        assert_eq!(user_messages, 1, "the second message was not sent");
+    });
+    // Empty the field again so the picture shows its placeholder.
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.type_and_submit("", window, cx));
         })
         .unwrap();
 
@@ -165,6 +216,64 @@ fn workspace_with_a_replayed_chat() {
     assert_eq!(app.store.load_items(&saved[0].id).unwrap().len(), 4);
 
     app.save_snapshot("workspace.png", SIZE);
+}
+
+/// The keyboard path, end to end: a new chat has the composer focused, typed
+/// characters land in it, Shift+Enter breaks the line, and Enter sends.
+#[test]
+fn typing_in_the_composer_and_pressing_enter_sends() {
+    const SIZE: (f32, f32) = (900., 600.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::from_millis(50)), SIZE, |_| {});
+    let (thread, view) = app
+        .window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.new_default_chat(window, cx);
+            (
+                workspace.active_thread().unwrap(),
+                workspace.active_view().unwrap(),
+            )
+        })
+        .unwrap();
+    // Keys are routed by what the last frame drew, so draw one first.
+    app.cx.run_until_parked();
+    app.cx.capture_screenshot(app.window.into()).unwrap();
+
+    app.press("h i shift-enter y o");
+    app.cx.update(|cx| {
+        assert_eq!(view.read(cx).input_text(cx), "hi\nyo");
+        assert!(thread.read(cx).runtime().transcript().items().is_empty());
+    });
+
+    app.press("enter");
+    app.cx.update(|cx| {
+        let transcript = thread.read(cx).runtime().transcript();
+        assert_eq!(
+            transcript.items()[0].kind,
+            ItemKind::UserMessage {
+                text: "hi\nyo".into()
+            }
+        );
+        assert!(transcript.is_turn_active());
+        assert_eq!(
+            view.read(cx).input_text(cx),
+            "",
+            "the field clears after sending"
+        );
+    });
+
+    // Enter on an empty field sends nothing.
+    app.press("enter");
+    app.cx.update(|cx| {
+        let user_messages = thread
+            .read(cx)
+            .runtime()
+            .transcript()
+            .items()
+            .iter()
+            .filter(|item| matches!(item.kind, ItemKind::UserMessage { .. }))
+            .count();
+        assert_eq!(user_messages, 1);
+    });
 }
 
 #[test]

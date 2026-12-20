@@ -33,11 +33,20 @@ The rules are listed at the top of `crates/harness-testkit/src/lib.rs`.
 
 ## Changing the UI
 
+- Third-party widgets (`gpui_component`) are used only inside
+  `crates/app/src/ui/`, wrapped in types this app owns such as `TextInput`.
+  The rest of the app must not name that library; a test enforces this. To
+  use another of its widgets, add a wrapper in `ui/` and use the wrapper.
+- Colors come from `crates/app/src/theme.rs`. Wrappers draw their own border
+  and background and turn the library's off.
+
 - GPUI is pre-1.0 and thinly documented. Read the crate source in
   `~/.cargo/registry/src/*/gpui-0.3.0` (start with `examples/`) instead of
   guessing an API.
 - After a UI change, run `cargo test -p polar-chat snapshot` and look at the
-  images in `target/snapshots/`.
+  images in `target/snapshots/`. Those tests can also press keys in the
+  off-screen window (`press("h i enter")`), which is how to check keyboard
+  behaviour.
 - A new kind of transcript row, or a new state of one, goes into
   `fixtures/gallery.jsonl` so that it shows up in `gallery.png`.
 

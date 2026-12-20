@@ -1,6 +1,6 @@
 //! The in-memory state of one conversation, built by applying harness events.
 
-use crate::event::{HarnessEvent, Item, ItemKind, Request, ToolStatus, TurnOutcome};
+use crate::event::{HarnessEvent, Item, ItemKind, Request, RequestKind, ToolStatus, TurnOutcome};
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Transcript {
@@ -57,6 +57,13 @@ impl Transcript {
         self.requests
             .iter()
             .find(|request| request.item_id.as_deref() == Some(item_id))
+    }
+
+    /// The oldest open question that takes any text as its answer.
+    pub fn text_question(&self) -> Option<&Request> {
+        self.requests.iter().find(|request| {
+            matches!(&request.kind, RequestKind::Question { choices, .. } if choices.is_empty())
+        })
     }
 
     /// Records what the user sent and marks the turn as running. Harnesses do
@@ -202,7 +209,7 @@ fn new_item_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::event::{Decision, RequestKind};
+    use crate::event::Decision;
 
     fn assistant(id: &str, text: &str) -> Item {
         Item {
@@ -403,6 +410,37 @@ mod tests {
             request_id: "r1".into(),
         });
         assert_eq!(again.updated, Vec::<usize>::new());
+    }
+
+    #[test]
+    fn only_a_question_without_choices_takes_typed_text() {
+        let question = |id: &str, choices: &[&str]| HarnessEvent::RequestOpened {
+            request: Request {
+                id: id.into(),
+                item_id: None,
+                kind: RequestKind::Question {
+                    prompt: "Which?".into(),
+                    choices: choices.iter().map(|choice| choice.to_string()).collect(),
+                },
+            },
+        };
+        let mut transcript = Transcript::default();
+        transcript.apply(HarnessEvent::TurnStarted);
+        transcript.apply(HarnessEvent::RequestOpened {
+            request: approval("r1", "t1"),
+        });
+        transcript.apply(question("q1", &["a", "b"]));
+        assert_eq!(transcript.text_question(), None);
+
+        transcript.apply(question("q2", &[]));
+        transcript.apply(question("q3", &[]));
+        assert_eq!(
+            transcript
+                .text_question()
+                .map(|request| request.id.as_str()),
+            Some("q2"),
+            "the oldest one is answered first"
+        );
     }
 
     #[test]

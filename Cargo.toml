@@ -26,6 +26,8 @@ gpui = "0.3.0"
 # Xcode Command Line Tools and not a full Xcode install.
 gpui_platform = { version = "0.3.0", features = ["font-kit", "runtime_shaders"] }
 gpui_platform_apple = "0.3.0"
+# Third-party widgets. Only crates/app/src/ui may import this; see AGENTS.md.
+gpui-component = "1.0.0"
 
 [profile.dev]
 # Line tables keep backtraces useful while cutting link time.
