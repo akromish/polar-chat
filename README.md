@@ -9,9 +9,8 @@ Built with Rust and [GPUI](https://gpui.rs). macOS first.
 ## Status
 
 Early, but usable with Claude Code: you can chat with it, approve or deny its
-tool calls, stop a turn, and pick a conversation back up later. Each chat
-currently works in its own empty scratch folder. Next: choosing a project
-folder per chat, then the Codex adapter.
+tool calls, stop a turn, and pick a conversation back up later. Next:
+permission modes, then the Codex adapter.
 
 ## Layout
 
@@ -43,6 +42,27 @@ cargo run -p polar-chat
 
 Threads and settings are stored in `~/Library/Application Support/Polar Chat`.
 Set `POLAR_CHAT_DATA_DIR` to use a different folder.
+
+## Where chats work
+
+There are no projects or folders to pick. Every chat works in one folder, and
+you tell the agent where to go in the conversation ("in jobradar, fix the
+login bug"). Set that folder once in `settings.json`, to somewhere that
+contains your work:
+
+```json
+{
+  "working_dir": "~/git"
+}
+```
+
+Until you set it, chats share an empty folder of the app's own, so an agent
+cannot touch anything of yours by default. A short `AGENTS.md` in the folder
+you choose, listing what each subfolder is, helps the agent find its way.
+
+Other settings: `default_harness` (e.g. `"claude"`) and `harness_paths`
+(e.g. `{"claude": "/path/to/claude"}`) for a CLI that is not found
+automatically.
 
 ## Development loop
 

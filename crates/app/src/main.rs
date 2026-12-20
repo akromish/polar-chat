@@ -53,6 +53,19 @@ fn start(cx: &mut App) -> Result<()> {
         ),
     };
 
+    // A configured folder that does not exist is more likely a typo than a
+    // wish, so it is reported, not created.
+    let mut working_dir = settings.resolve_working_dir(&data_dir);
+    let mut startup_problem = startup_problem;
+    if settings.working_dir.is_some() && !working_dir.is_dir() {
+        startup_problem = Some(SharedString::from(format!(
+            "The working_dir in settings.json, {}, is not a folder. New chats will use {} instead.",
+            working_dir.display(),
+            paths::default_working_dir(&data_dir).display(),
+        )));
+        working_dir = paths::default_working_dir(&data_dir);
+    }
+
     let mut harnesses = HarnessRegistry::default();
     let claude_path = settings
         .harness_paths
@@ -80,7 +93,7 @@ fn start(cx: &mut App) -> Result<()> {
                     store,
                     harnesses,
                     settings.default_harness,
-                    data_dir.join("scratch"),
+                    working_dir,
                     startup_problem,
                     window,
                     cx,

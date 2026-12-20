@@ -52,12 +52,12 @@ fn open_workspace(
         gpui_platform::current_headless_renderer,
     );
     cx.update(crate::ui::init);
-    let scratch_dir = data.path().join("scratch");
+    let working_dir = data.path().join("workspace");
     let window = cx
         .open_window(size(px(window_size.0), px(window_size.1)), {
             let store = store.clone();
             move |window, cx| {
-                cx.new(|cx| Workspace::new(store, harnesses, None, scratch_dir, None, window, cx))
+                cx.new(|cx| Workspace::new(store, harnesses, None, working_dir, None, window, cx))
             }
         })
         .unwrap();

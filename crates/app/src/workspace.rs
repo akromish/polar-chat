@@ -22,8 +22,8 @@ pub struct Workspace {
     harnesses: HarnessRegistry,
     /// The harness `new_default_chat` uses. `None` only if none are registered.
     default_harness: Option<HarnessId>,
-    /// Each new thread gets its own working folder under here.
-    scratch_dir: PathBuf,
+    /// The one folder every new chat works in.
+    working_dir: PathBuf,
     /// Newest first. Includes new threads that have not been saved yet.
     threads: Vec<ThreadMeta>,
     /// Threads opened this run. They stay alive when not selected, so a turn
@@ -44,7 +44,7 @@ impl Workspace {
         store: ThreadStore,
         harnesses: HarnessRegistry,
         preferred_harness: Option<HarnessId>,
-        scratch_dir: PathBuf,
+        working_dir: PathBuf,
         startup_problem: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -64,7 +64,7 @@ impl Workspace {
             store,
             harnesses,
             default_harness,
-            scratch_dir,
+            working_dir,
             threads,
             open: HashMap::new(),
             active: None,
@@ -87,7 +87,7 @@ impl Workspace {
     /// first message, so an unused new chat leaves no trace.
     fn new_chat(&mut self, harness: HarnessId, window: &mut Window, cx: &mut Context<Self>) {
         let id = ThreadId::generate();
-        let working_dir = self.scratch_dir.join(id.as_str());
+        let working_dir = self.working_dir.clone();
         let meta = ThreadMeta::new(id.clone(), DEFAULT_TITLE, harness, working_dir);
         self.threads.insert(0, meta);
         self.select(id, window, cx);
