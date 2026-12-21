@@ -13,8 +13,8 @@ use crate::composer::{self, CONTENT_WIDTH};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::ui::{
-    Icon, TOP_FADE_HEIGHT, TextInput, TextInputEvent, button, disclosure, harness_logo, markdown,
-    problem_banner, round_button, title_bar, top_fade, working,
+    Icon, TextInput, TextInputEvent, button, disclosure, harness_logo, markdown, problem_banner,
+    round_button, title_bar, working,
 };
 
 pub struct ThreadView {
@@ -186,7 +186,6 @@ impl ThreadView {
                     .w_full()
                     .max_w(px(CONTENT_WIDTH))
                     .px_6()
-                    .when(index == 0, |first| first.pt(px(TOP_FADE_HEIGHT)))
                     .children(fold)
                     .children(body),
             )
@@ -503,6 +502,8 @@ impl Render for ThreadView {
         let header = title_bar()
             .px_6()
             .gap_3()
+            .border_b_1()
+            .border_color(theme::border())
             .child(
                 div()
                     .min_w_0()
@@ -532,19 +533,12 @@ impl Render for ThreadView {
                 .child("No messages yet.")
                 .into_any_element()
         } else {
-            div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .child(
-                    list(
-                        self.list_state.clone(),
-                        cx.processor(|this, index: usize, _window, cx| this.render_item(index, cx)),
-                    )
-                    .size_full(),
-                )
-                .child(top_fade())
-                .into_any_element()
+            list(
+                self.list_state.clone(),
+                cx.processor(|this, index: usize, _window, cx| this.render_item(index, cx)),
+            )
+            .flex_1()
+            .into_any_element()
         };
 
         div()

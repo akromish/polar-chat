@@ -8,9 +8,9 @@ use std::f32::consts::TAU;
 use std::time::Duration;
 
 use gpui::{
-    AnyView, App, AppContext as _, Div, ElementId, Entity, Hsla, Img, MouseButton, Pixels, Point,
-    SharedString, Stateful, Svg, TimedTransformation, Transformation, Window, div, img,
-    linear_color_stop, linear_gradient, point, prelude::*, px, radians, svg,
+    AnyView, App, AppContext as _, Div, ElementId, Entity, Img, MouseButton, Pixels, Point,
+    SharedString, Stateful, Svg, TimedTransformation, Transformation, Window, div, img, point,
+    prelude::*, px, radians, svg,
 };
 use gpui_component::theme::{Theme, ThemeMode};
 
@@ -147,23 +147,6 @@ pub fn title_bar() -> Div {
         .on_mouse_down(MouseButton::Left, |_, window, _| {
             window.start_window_move();
         })
-}
-
-pub const TOP_FADE_HEIGHT: f32 = 28.;
-
-pub fn top_fade() -> Div {
-    let ground: Hsla = theme::background().into();
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .h(px(TOP_FADE_HEIGHT))
-        .bg(linear_gradient(
-            180.,
-            linear_color_stop(ground, 0.),
-            linear_color_stop(ground.opacity(0.), 1.),
-        ))
 }
 
 pub fn disclosure(id: impl Into<ElementId>, open: bool) -> Stateful<Div> {

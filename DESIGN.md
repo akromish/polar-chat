@@ -308,9 +308,6 @@ request. A 2 px rule down the left marks an aside: reasoning, a quotation.
 surface. Only what floats over the window casts one: a menu and a modal,
 with `shadow_lg`, a border, and for a modal the scrim. Nothing is
 translucent or blurred, and no surface in the window carries a gradient.
-The one exception is `ui::top_fade`: the transcript has no line under the
-title bar, and instead fades into `background` over its top 28 px as it
-scrolls beneath.
 
 **Dots.** The pole recurs as the app's smallest shape: a filled circle for
 a position on a scale, such as the reasoning level, with the chosen one
@@ -424,7 +421,8 @@ right. A harness with no logo shows its name there. `hover` under the
 pointer, `selected` when open. Rows are ordered by latest activity.
 
 **Chat header.** The title in Medium, then the harness's logo and what the
-chat runs on in 14 px `muted`. It has no border.
+chat runs on in 14 px `muted`, over a hairline. The transcript scrolls
+under the hairline with no fade.
 
 **Problem banner** (`ui::problem_banner`). One line of `danger` text over a
 hairline. No fill and no icon.
