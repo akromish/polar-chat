@@ -1,6 +1,6 @@
 use polar_core::{
     Capabilities, Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind, Model,
-    PermissionMode, RequestKind, Response, SessionRef, ToolStatus, TurnOutcome,
+    PermissionMode, RequestKind, Response, RunSettings, SessionRef, ToolStatus, TurnOutcome,
 };
 use polar_harness_claude::translate::{
     PERMISSION_MODES, Translator, cli_effort, completion, listed_model_ids, models, settings_flag,
@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 const CAPABILITIES: Capabilities = Capabilities {
     resume: true,
     interrupt: true,
+    switch_model: true,
     permission_modes: &PERMISSION_MODES,
 };
 
@@ -777,4 +778,34 @@ fn a_failed_one_off_answer_says_why() {
             .starts_with("Claude Code could not answer: "),
         "{error}"
     );
+}
+
+#[test]
+fn switching_model_sets_the_model_then_the_level_and_every_switch() {
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
+    let lines = translator.switch_model(&RunSettings {
+        model: Some("sonnet".into()),
+        effort: Some(Effort::Low),
+        toggles: vec!["fast".into()],
+    });
+    let requests: Vec<&Value> = lines.iter().map(|line| &line["request"]).collect();
+    assert_eq!(
+        requests,
+        [
+            &json!({ "subtype": "set_model", "model": "sonnet" }),
+            &json!({
+                "subtype": "apply_flag_settings",
+                "settings": { "effortLevel": "low", "fastMode": true, "ultracode": false },
+            }),
+        ]
+    );
+
+    let lines = translator.switch_model(&RunSettings::default());
+    assert_eq!(lines.len(), 1, "no model means only the flags are sent");
+    assert_eq!(
+        lines[0]["request"]["settings"],
+        json!({ "effortLevel": null, "fastMode": false, "ultracode": false }),
+        "no level puts the model back on its own default"
+    );
+    assert_eq!(lines[0]["request_id"], "polar-flags-2");
 }

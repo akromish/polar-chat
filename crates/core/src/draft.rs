@@ -1,19 +1,17 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::event::PermissionMode;
 use crate::harness::{Harness, HarnessId, HarnessRegistry};
-use crate::model::{Effort, Model, Toggle};
+use crate::model::{Effort, Model, ModelPick, Toggle};
 use crate::thread::{DEFAULT_TITLE, ThreadId, ThreadMeta};
 
 pub struct Draft {
     harnesses: HarnessRegistry,
     harness: Option<HarnessId>,
     models: BTreeMap<HarnessId, Vec<Model>>,
-    wanted_model: Option<String>,
-    wanted_effort: Option<Effort>,
-    wanted_toggles: BTreeSet<String>,
+    pick: ModelPick,
     wanted_mode: PermissionMode,
 }
 
@@ -38,9 +36,11 @@ impl Draft {
             harnesses,
             harness,
             models: BTreeMap::new(),
-            wanted_model: last_chat.and_then(|meta| meta.model.clone()),
-            wanted_effort: last_chat.and_then(|meta| meta.effort),
-            wanted_toggles: BTreeSet::new(),
+            pick: ModelPick::new(
+                last_chat.and_then(|meta| meta.model.clone()),
+                last_chat.and_then(|meta| meta.effort),
+                [],
+            ),
             wanted_mode: permission_mode,
         }
     }
@@ -65,13 +65,19 @@ impl Draft {
         self.models.get(harness).map_or(&[], Vec::as_slice)
     }
 
+    fn current_models(&self) -> &[Model] {
+        match &self.harness {
+            Some(harness) => self.models(harness),
+            None => &[],
+        }
+    }
+
+    pub fn pick(&self) -> &ModelPick {
+        &self.pick
+    }
+
     pub fn model(&self) -> Option<&Model> {
-        let models = self.models(self.harness.as_ref()?);
-        models
-            .iter()
-            .find(|model| Some(&model.id) == self.wanted_model.as_ref())
-            .or_else(|| models.iter().find(|model| model.is_default))
-            .or_else(|| models.first())
+        self.pick.model(self.current_models())
     }
 
     pub fn select_model(&mut self, harness: &HarnessId, model: Option<&str>) {
@@ -79,43 +85,34 @@ impl Draft {
             return;
         }
         if self.harness.as_ref() != Some(harness) || model.is_some() {
-            self.wanted_model = model.map(str::to_owned);
+            self.pick.select_model(model);
         }
         self.harness = Some(harness.clone());
     }
 
     pub fn effort_choices(&self) -> &[Effort] {
-        self.model().map_or(&[], |model| model.efforts.as_slice())
+        self.pick.effort_choices(self.current_models())
     }
 
     pub fn effort(&self) -> Option<Effort> {
-        let Some(model) = self.model() else {
-            return self.wanted_effort;
-        };
-        self.wanted_effort
-            .filter(|effort| model.efforts.contains(effort))
-            .or(model.default_effort)
+        self.pick.effort(self.current_models())
     }
 
     pub fn select_effort(&mut self, effort: Effort) {
-        if self.effort_choices().contains(&effort) {
-            self.wanted_effort = Some(effort);
-        }
+        let models = self.current_models().to_vec();
+        self.pick.select_effort(&models, effort);
     }
 
     pub fn toggles(&self) -> &[Toggle] {
-        self.model().map_or(&[], |model| model.toggles.as_slice())
+        self.pick.toggles(self.current_models())
     }
 
     pub fn is_on(&self, toggle: &str) -> bool {
-        self.wanted_toggles.contains(toggle) && self.toggles().iter().any(|t| t.id == toggle)
+        self.pick.is_on(self.current_models(), toggle)
     }
 
     pub fn set_toggle(&mut self, toggle: &str, on: bool) {
-        match on {
-            true => self.wanted_toggles.insert(toggle.to_owned()),
-            false => self.wanted_toggles.remove(toggle),
-        };
+        self.pick.set_toggle(toggle, on);
     }
 
     fn supported_modes(&self) -> &'static [PermissionMode] {
@@ -147,17 +144,10 @@ impl Draft {
         let harness = self.harness.clone()?;
         let mut meta = ThreadMeta::new(ThreadId::generate(), DEFAULT_TITLE, harness, working_dir);
         meta.permission_mode = self.permission_mode();
-        meta.model = match self.model() {
-            Some(model) => Some(model.id.clone()),
-            None => self.wanted_model.clone(),
-        };
-        meta.effort = self.effort();
-        meta.toggles = self
-            .toggles()
-            .iter()
-            .filter(|toggle| self.is_on(&toggle.id))
-            .map(|toggle| toggle.id.clone())
-            .collect();
+        let settings = self.pick.settle(self.current_models());
+        meta.model = settings.model;
+        meta.effort = settings.effort;
+        meta.toggles = settings.toggles;
         Some(meta)
     }
 }

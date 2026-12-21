@@ -9,7 +9,8 @@ use std::{env, thread};
 use anyhow::{Context, Result, bail};
 use async_channel::Sender;
 use polar_core::{
-    HarnessEvent, Model, PermissionMode, Prompt, Response, Session, SessionHandle, SessionOptions,
+    HarnessEvent, Model, PermissionMode, Prompt, Response, RunSettings, Session, SessionHandle,
+    SessionOptions,
 };
 use serde_json::{Value, json};
 
@@ -331,6 +332,14 @@ impl Session for ClaudeSession {
         let mut translator = lock(&self.shared.translator);
         let line = translator.set_permission_mode(mode)?;
         self.shared.write(&line)
+    }
+
+    fn switch_model(&mut self, settings: &RunSettings) -> Result<()> {
+        let mut translator = lock(&self.shared.translator);
+        for line in translator.switch_model(settings) {
+            self.shared.write(&line)?;
+        }
+        Ok(())
     }
 }
 

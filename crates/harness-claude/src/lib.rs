@@ -45,6 +45,7 @@ impl Harness for ClaudeHarness {
         Capabilities {
             resume: true,
             interrupt: true,
+            switch_model: true,
             permission_modes: &translate::PERMISSION_MODES,
         }
     }

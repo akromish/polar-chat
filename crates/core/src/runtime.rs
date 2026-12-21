@@ -12,6 +12,7 @@ use crate::event::{
     HarnessEvent, Image, ItemKind, PermissionMode, Response, ToolKind, TurnOutcome,
 };
 use crate::harness::{Capabilities, Harness, Session, SessionHandle, SessionOptions};
+use crate::model::RunSettings;
 use crate::store::ThreadStore;
 use crate::thread::{DEFAULT_TITLE, ThreadMeta, title_from};
 use crate::transcript::{Change, Transcript};
@@ -109,6 +110,34 @@ impl ThreadRuntime {
         self.meta
             .permission_mode
             .resolve_in(self.capabilities().permission_modes)
+    }
+
+    pub fn run_settings(&self) -> RunSettings {
+        RunSettings {
+            model: self.meta.model.clone(),
+            effort: self.meta.effort,
+            toggles: self.meta.toggles.clone(),
+        }
+    }
+
+    pub fn switch_model(&mut self, settings: RunSettings) -> Result<Update> {
+        if !self.capabilities().switch_model {
+            bail!("{} cannot change model during a chat.", self.harness_name());
+        }
+        if settings == self.run_settings() {
+            return Ok(Update::default());
+        }
+        if let Some(session) = self.session.as_mut() {
+            session.switch_model(&settings)?;
+        }
+        self.meta.model = settings.model;
+        self.meta.effort = settings.effort;
+        self.meta.toggles = settings.toggles;
+        Ok(Update {
+            meta_changed: true,
+            save_error: self.save_meta_if_saved().err(),
+            ..Update::default()
+        })
     }
 
     pub fn set_permission_mode(&mut self, mode: PermissionMode) -> Result<Update> {

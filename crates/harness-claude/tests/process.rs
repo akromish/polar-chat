@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use polar_core::{
     Decision, Effort, Harness, HarnessEvent, ItemKind, ModelChoice, PermissionMode, Prompt,
-    RequestKind, Response, SessionHandle, SessionOptions, SessionRef, ToolStatus, TurnOutcome,
+    RequestKind, Response, RunSettings, SessionHandle, SessionOptions, SessionRef, ToolStatus,
+    TurnOutcome,
 };
 use polar_harness_claude::ClaudeHarness;
 use polar_harness_testkit::assert_harness_contract;
@@ -487,4 +488,23 @@ fn a_missing_cli_cannot_name_chats() {
         text: "hi".into(),
     };
     assert!(harness.complete(&prompt).is_err());
+}
+
+#[test]
+fn the_model_can_be_switched_on_a_running_session() {
+    let fake = fake("text-two-turns", &[]);
+    let mut handle = fake.start();
+    handle
+        .session
+        .switch_model(&RunSettings {
+            model: Some("sonnet".into()),
+            effort: Some(Effort::Low),
+            toggles: Vec::new(),
+        })
+        .unwrap();
+    handle.session.send("hello").unwrap();
+    assert_eq!(
+        outcome(&read_until(&handle, turn_ended)),
+        &TurnOutcome::Completed
+    );
 }

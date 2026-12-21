@@ -20,7 +20,7 @@ pub use fold::{Layout, Place, Turn, duration_label};
 pub use harness::{
     Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle, SessionOptions,
 };
-pub use model::{Effort, Model, ModelChoice, Prompt, Toggle};
+pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Toggle};
 pub use runtime::{Sent, ThreadRuntime, Update};
 pub use settings::{Settings, ThemeChoice, TitleChoice};
 pub use store::ThreadStore;

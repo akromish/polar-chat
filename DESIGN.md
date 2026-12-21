@@ -208,7 +208,9 @@ functions in `theme.rs`; never write a hex value in a view.
   on you. No status gets a filled pill, and no status is shown by color
   alone: the word is always there.
 - **Danger is for consequences.** Red text marks a failure or a choice that
-  removes a safeguard, such as full access. It is not for emphasis.
+  removes a safeguard, such as full access in the permission menu. A
+  control showing a choice already made stays `muted`, full access
+  included. It is not for emphasis.
 - **Theirs keeps its color.** A harness's logo is drawn in its own colors
   through `ui::harness_logo`. It is the only saturated warm thing the app
   draws on purpose.

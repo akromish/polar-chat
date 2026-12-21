@@ -164,6 +164,12 @@ impl Workspace {
     fn models_loaded(&mut self, harness: HarnessId, models: Vec<Model>, cx: &mut Context<Self>) {
         self.home
             .update(cx, |home, cx| home.set_models(&harness, models.clone(), cx));
+        for open in self.open.values() {
+            if open.thread.read(cx).runtime().meta().harness == harness {
+                open.view
+                    .update(cx, |view, cx| view.set_models(models.clone(), cx));
+            }
+        }
         self.models.insert(harness, models);
         self.refresh_title_source(cx);
     }
@@ -322,9 +328,15 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> anyhow::Result<OpenThread> {
         let harness = self.harnesses.get(&meta.harness);
+        let meta_harness = meta.harness.clone();
         let runtime = ThreadRuntime::open(meta, self.store.clone(), harness)?;
         let thread = cx.new(|_| Thread::new(runtime));
-        let view = cx.new(|cx| ThreadView::new(thread.clone(), window, cx));
+        let models = self.models.get(&meta_harness).cloned().unwrap_or_default();
+        let view = cx.new(|cx| {
+            let mut view = ThreadView::new(thread.clone(), window, cx);
+            view.set_models(models, cx);
+            view
+        });
         let _events = cx.subscribe(&thread, |this, thread, event: &ThreadEvent, cx| {
             if let ThreadEvent::MetaChanged = event {
                 let meta = thread.read(cx).runtime().meta().clone();

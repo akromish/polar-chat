@@ -5,16 +5,17 @@ use gpui::{
     SharedString, Subscription, Window, div, img, list, prelude::*, px, relative,
 };
 use polar_core::{
-    Decision, FileChange, Image, ItemKind, Layout, PermissionMode, Place, Request, RequestKind,
-    Response, ThreadRuntime, ToolStatus, Turn,
+    Decision, FileChange, Image, ItemKind, Layout, Model, ModelPick, PermissionMode, Place,
+    Request, RequestKind, Response, ThreadRuntime, ToolStatus, Turn,
 };
 
 use crate::composer::{self, CONTENT_WIDTH};
+use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::ui::{
-    Icon, TextInput, TextInputEvent, button, disclosure, harness_logo, markdown, problem_banner,
-    round_button, title_bar, working,
+    Icon, Placement, SliderEvent, TextInput, TextInputEvent, button, disclosure, harness_logo,
+    markdown, popup, problem_banner, round_button, title_bar, working,
 };
 
 pub struct ThreadView {
@@ -22,6 +23,9 @@ pub struct ThreadView {
     list_state: ListState,
     input: Entity<TextInput>,
     mode_menu_open: bool,
+    model_menu_open: bool,
+    effort_drag: Option<f32>,
+    models: Vec<Model>,
     layout: Layout,
     open_turns: HashSet<usize>,
     open_items: HashSet<String>,
@@ -55,6 +59,9 @@ impl ThreadView {
             list_state,
             input,
             mode_menu_open: false,
+            model_menu_open: false,
+            effort_drag: None,
+            models: Vec::new(),
             layout: Layout::default(),
             open_turns: HashSet::new(),
             open_items: HashSet::new(),
@@ -62,6 +69,107 @@ impl ThreadView {
         };
         view.refresh_layout(cx);
         view
+    }
+
+    pub fn set_models(&mut self, models: Vec<Model>, cx: &mut Context<Self>) {
+        self.models = models;
+        cx.notify();
+    }
+
+    fn pick(&self, cx: &Context<Self>) -> ModelPick {
+        let meta = self.thread.read(cx).runtime().meta();
+        ModelPick::new(meta.model.clone(), meta.effort, meta.toggles.clone())
+    }
+
+    fn change_pick(&mut self, change: impl FnOnce(&mut ModelPick), cx: &mut Context<Self>) {
+        let mut pick = self.pick(cx);
+        change(&mut pick);
+        let settings = pick.settle(&self.models);
+        self.thread
+            .update(cx, |thread, cx| thread.switch_model(settings, cx));
+    }
+
+    fn handle_model_menu(&mut self, event: &ModelMenuEvent, cx: &mut Context<Self>) {
+        match event {
+            ModelMenuEvent::Browse(_) => {}
+            ModelMenuEvent::Model(_, model) => {
+                self.change_pick(|pick| pick.select_model(model.as_deref()), cx);
+            }
+            ModelMenuEvent::Effort(SliderEvent::Moved(position)) => {
+                self.effort_drag = Some(*position);
+            }
+            ModelMenuEvent::Effort(SliderEvent::Released(position)) => {
+                self.effort_drag = None;
+                let models = self.models.clone();
+                if let Some(level) = released_effort(&models, &self.pick(cx), *position) {
+                    self.change_pick(|pick| pick.select_effort(&models, level), cx);
+                }
+            }
+            ModelMenuEvent::Toggle(toggle) => {
+                let models = self.models.clone();
+                let on = self.pick(cx).is_on(&models, toggle);
+                self.change_pick(|pick| pick.set_toggle(toggle, !on), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_model_menu(&mut self, cx: &mut Context<Self>) {
+        self.model_menu_open = true;
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn menu_event(&mut self, event: ModelMenuEvent, cx: &mut Context<Self>) {
+        self.handle_model_menu(&event, cx);
+    }
+
+    fn render_model_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let runtime = self.thread.read(cx).runtime();
+        if !runtime.capabilities().switch_model || self.models.is_empty() {
+            return None;
+        }
+        let harness = runtime.meta().harness.clone();
+        let harness_name = runtime.harness_name();
+        let pick = self.pick(cx);
+        let trigger =
+            model_menu::trigger("chat-model", &harness, &harness_name, &self.models, &pick)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.model_menu_open = !this.model_menu_open;
+                    this.mode_menu_open = false;
+                    cx.notify();
+                }));
+        Some(
+            div()
+                .relative()
+                .child(trigger)
+                .when(self.model_menu_open, |wrapper| {
+                    let menu = ModelMenu {
+                        rail: vec![RailItem {
+                            id: harness.clone(),
+                            name: harness_name.clone(),
+                        }],
+                        current: harness.clone(),
+                        browsing: harness.clone(),
+                        browsing_name: harness_name.clone(),
+                        browsing_models: &self.models,
+                        current_models: &self.models,
+                        pick: &pick,
+                        effort_drag: self.effort_drag,
+                    }
+                    .render(cx.listener(
+                        |this, event: &ModelMenuEvent, _, cx| this.handle_model_menu(event, cx),
+                    ));
+                    let dismiss = cx.listener(|this, _, _, cx| {
+                        this.model_menu_open = false;
+                        this.effort_drag = None;
+                        cx.notify();
+                    });
+                    wrapper.child(popup(Placement::AboveRight, menu, window, dismiss))
+                })
+                .into_any_element(),
+        )
     }
 
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -417,6 +525,7 @@ impl ThreadView {
                 window,
                 cx.listener(|this, _, _, cx| {
                     this.mode_menu_open = !this.mode_menu_open;
+                    this.model_menu_open = false;
                     cx.notify();
                 }),
                 cx.listener(|this, mode: &PermissionMode, _, cx| {
@@ -467,7 +576,14 @@ impl ThreadView {
                 working.then(composer::working_status),
                 action,
             ))
-            .child(div().flex().justify_end().children(mode_control))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_1()
+                    .children(self.render_model_picker(window, cx))
+                    .children(mode_control),
+            )
     }
 }
 
@@ -481,7 +597,12 @@ impl Render for ThreadView {
             Some(_) => Vec::new(),
             None => vec![runtime.harness_name()],
         };
-        running_on.extend(runtime.meta().model.clone());
+        running_on.extend(runtime.meta().model.as_ref().map(|id| {
+            match self.models.iter().find(|model| model.id == *id) {
+                Some(model) => model.name.clone(),
+                None => id.clone(),
+            }
+        }));
         running_on.extend(
             runtime
                 .meta()

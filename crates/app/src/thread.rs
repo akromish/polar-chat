@@ -1,6 +1,6 @@
 use gpui::{Context, EventEmitter, SharedString, Task};
 use polar_core::runtime::SessionEvents;
-use polar_core::{PermissionMode, Response, ThreadRuntime, Update};
+use polar_core::{PermissionMode, Response, RunSettings, ThreadRuntime, Update};
 
 pub enum ThreadEvent {
     TranscriptChanged { updated: Vec<usize> },
@@ -88,6 +88,13 @@ impl Thread {
             return;
         }
         match self.runtime.set_permission_mode(mode) {
+            Ok(update) => self.publish(update, cx),
+            Err(error) => self.report(error, cx),
+        }
+    }
+
+    pub fn switch_model(&mut self, settings: RunSettings, cx: &mut Context<Self>) {
+        match self.runtime.switch_model(settings) {
             Ok(update) => self.publish(update, cx),
             Err(error) => self.report(error, cx),
         }

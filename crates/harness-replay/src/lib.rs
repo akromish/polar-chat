@@ -10,8 +10,8 @@ use anyhow::{Context, Result, bail};
 use async_channel::Sender;
 use polar_core::{
     Capabilities, Decision, Harness, HarnessEvent, HarnessId, Item, ItemKind, ModelChoice,
-    PermissionMode, Prompt, Request, Response, Session, SessionHandle, SessionOptions, SessionRef,
-    ToolKind, ToolStatus, TurnOutcome,
+    PermissionMode, Prompt, Request, Response, RunSettings, Session, SessionHandle, SessionOptions,
+    SessionRef, ToolKind, ToolStatus, TurnOutcome,
 };
 
 const DEMO_SCRIPT: &str = include_str!("../../../fixtures/demo.jsonl");
@@ -67,6 +67,7 @@ impl Harness for ReplayHarness {
         Capabilities {
             resume: true,
             interrupt: true,
+            switch_model: true,
             permission_modes: &[PermissionMode::Ask, PermissionMode::FullAccess],
         }
     }
@@ -171,6 +172,10 @@ impl Session for ReplaySession {
 
     fn set_permission_mode(&mut self, mode: PermissionMode) -> Result<()> {
         *self.mode.lock().unwrap_or_else(PoisonError::into_inner) = mode;
+        Ok(())
+    }
+
+    fn switch_model(&mut self, _settings: &RunSettings) -> Result<()> {
         Ok(())
     }
 }

@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -39,4 +41,189 @@ pub struct Model {
     pub efforts: Vec<Effort>,
     pub default_effort: Option<Effort>,
     pub toggles: Vec<Toggle>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunSettings {
+    pub model: Option<String>,
+    pub effort: Option<Effort>,
+    pub toggles: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModelPick {
+    model: Option<String>,
+    effort: Option<Effort>,
+    toggles: BTreeSet<String>,
+}
+
+impl ModelPick {
+    pub fn new(
+        model: Option<String>,
+        effort: Option<Effort>,
+        toggles: impl IntoIterator<Item = String>,
+    ) -> Self {
+        Self {
+            model,
+            effort,
+            toggles: toggles.into_iter().collect(),
+        }
+    }
+
+    pub fn wanted_model(&self) -> Option<&str> {
+        self.model.as_deref()
+    }
+
+    pub fn model<'a>(&self, models: &'a [Model]) -> Option<&'a Model> {
+        models
+            .iter()
+            .find(|model| Some(&model.id) == self.model.as_ref())
+            .or_else(|| models.iter().find(|model| model.is_default))
+            .or_else(|| models.first())
+    }
+
+    pub fn select_model(&mut self, model: Option<&str>) {
+        self.model = model.map(str::to_owned);
+    }
+
+    pub fn effort_choices<'a>(&self, models: &'a [Model]) -> &'a [Effort] {
+        self.model(models)
+            .map_or(&[], |model| model.efforts.as_slice())
+    }
+
+    pub fn effort(&self, models: &[Model]) -> Option<Effort> {
+        let Some(model) = self.model(models) else {
+            return self.effort;
+        };
+        self.effort
+            .filter(|effort| model.efforts.contains(effort))
+            .or(model.default_effort)
+    }
+
+    pub fn select_effort(&mut self, models: &[Model], effort: Effort) {
+        if self.effort_choices(models).contains(&effort) {
+            self.effort = Some(effort);
+        }
+    }
+
+    pub fn toggles<'a>(&self, models: &'a [Model]) -> &'a [Toggle] {
+        self.model(models)
+            .map_or(&[], |model| model.toggles.as_slice())
+    }
+
+    pub fn is_on(&self, models: &[Model], toggle: &str) -> bool {
+        self.toggles.contains(toggle) && self.toggles(models).iter().any(|t| t.id == toggle)
+    }
+
+    pub fn set_toggle(&mut self, toggle: &str, on: bool) {
+        match on {
+            true => self.toggles.insert(toggle.to_owned()),
+            false => self.toggles.remove(toggle),
+        };
+    }
+
+    pub fn settle(&self, models: &[Model]) -> RunSettings {
+        RunSettings {
+            model: match self.model(models) {
+                Some(model) => Some(model.id.clone()),
+                None => self.model.clone(),
+            },
+            effort: self.effort(models),
+            toggles: self
+                .toggles(models)
+                .iter()
+                .filter(|toggle| self.is_on(models, &toggle.id))
+                .map(|toggle| toggle.id.clone())
+                .collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(id: &str, is_default: bool, efforts: &[Effort], toggles: &[&str]) -> Model {
+        Model {
+            id: id.into(),
+            name: id.into(),
+            description: String::new(),
+            is_default,
+            efforts: efforts.to_vec(),
+            default_effort: efforts.first().copied(),
+            toggles: toggles
+                .iter()
+                .map(|id| Toggle {
+                    id: (*id).into(),
+                    name: (*id).into(),
+                    description: String::new(),
+                })
+                .collect(),
+        }
+    }
+
+    fn models() -> Vec<Model> {
+        vec![
+            model("big", true, &[Effort::High, Effort::Low], &["fast"]),
+            model("small", false, &[Effort::Medium], &[]),
+        ]
+    }
+
+    #[test]
+    fn a_pick_from_a_saved_chat_settles_to_what_it_saved() {
+        let models = models();
+        let pick = ModelPick::new(Some("big".into()), Some(Effort::Low), ["fast".into()]);
+        assert_eq!(
+            pick.settle(&models),
+            RunSettings {
+                model: Some("big".into()),
+                effort: Some(Effort::Low),
+                toggles: vec!["fast".into()],
+            }
+        );
+    }
+
+    #[test]
+    fn switching_model_keeps_what_still_applies_and_drops_the_rest() {
+        let models = models();
+        let mut pick = ModelPick::new(Some("big".into()), Some(Effort::Low), ["fast".into()]);
+        pick.select_model(Some("small"));
+        assert_eq!(
+            pick.settle(&models),
+            RunSettings {
+                model: Some("small".into()),
+                effort: Some(Effort::Medium),
+                toggles: Vec::new(),
+            }
+        );
+        pick.select_model(Some("big"));
+        assert_eq!(
+            pick.settle(&models).toggles,
+            ["fast"],
+            "a switch the other model lacked comes back with this one"
+        );
+    }
+
+    #[test]
+    fn before_the_models_are_known_a_pick_passes_through() {
+        let pick = ModelPick::new(Some("big".into()), Some(Effort::Low), ["fast".into()]);
+        assert_eq!(
+            pick.settle(&[]),
+            RunSettings {
+                model: Some("big".into()),
+                effort: Some(Effort::Low),
+                toggles: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn an_effort_the_model_lacks_is_not_selected() {
+        let models = models();
+        let mut pick = ModelPick::default();
+        pick.select_effort(&models, Effort::Max);
+        assert_eq!(pick.effort(&models), Some(Effort::High));
+        pick.select_effort(&models, Effort::Low);
+        assert_eq!(pick.effort(&models), Some(Effort::Low));
+    }
 }

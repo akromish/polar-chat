@@ -113,8 +113,18 @@ turns and validates what it emits.
   `--bare`: it reads no OAuth login, so it fails for subscription users.
   `record.py --complete` records with the same flags; change both together.
 - The model, reasoning level and switches are chosen before a chat starts
-  and saved in its `meta.json`. They are not changed on a running chat,
-  though Claude Code would allow it (`set_model`, `apply_flag_settings`).
+  and saved in its `meta.json`. A chat can change them later, among its own
+  harness's models only, if the harness declares `switch_model`; the change
+  is sent to a running session (`Session::switch_model`) and saved, so a
+  resumed session starts on it. Claude Code takes `set_model`, then
+  `apply_flag_settings` with the level and every switch (a null level puts
+  the model back on its own default). It answers both on the control
+  channel, but the adapter does not read the answers, so a refusal is not
+  shown.
+- The rules for which model, level and switches are in effect live in
+  `core`'s `ModelPick`, shared by the home screen's `Draft` and by a chat.
+  The menu that shows them is `model_menu.rs`, shared by both screens; a
+  chat gives it one harness, so it draws no rail.
 - Permission modes are this app's own four terms (`PermissionMode`). An
   adapter maps them to its harness's names and declares only the ones the
   harness really enforces. Never imitate a mode the harness lacks by

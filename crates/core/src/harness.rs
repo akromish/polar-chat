@@ -8,7 +8,7 @@ use async_channel::Receiver;
 use serde::{Deserialize, Serialize};
 
 use crate::event::{HarnessEvent, PermissionMode, Response, SessionRef, ToolKind};
-use crate::model::{Effort, Model, ModelChoice, Prompt};
+use crate::model::{Effort, Model, ModelChoice, Prompt, RunSettings};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -34,6 +34,7 @@ impl fmt::Display for HarnessId {
 pub struct Capabilities {
     pub resume: bool,
     pub interrupt: bool,
+    pub switch_model: bool,
     pub permission_modes: &'static [PermissionMode],
 }
 
@@ -81,6 +82,10 @@ pub trait Session: Send {
     fn interrupt(&mut self) -> Result<()>;
 
     fn set_permission_mode(&mut self, mode: PermissionMode) -> Result<()>;
+
+    fn switch_model(&mut self, _settings: &RunSettings) -> Result<()> {
+        bail!("This harness cannot change model during a chat.")
+    }
 }
 
 pub struct SessionHandle {

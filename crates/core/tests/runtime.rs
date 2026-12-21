@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use polar_core::runtime::SessionEvents;
 use polar_core::{
-    DEFAULT_TITLE, Decision, Harness, HarnessEvent, HarnessId, Image, ItemKind, PermissionMode,
-    Response, SessionRef, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, ToolStatus,
-    TurnOutcome,
+    DEFAULT_TITLE, Decision, Effort, Harness, HarnessEvent, HarnessId, Image, ItemKind,
+    PermissionMode, Response, RunSettings, SessionRef, ThreadId, ThreadMeta, ThreadRuntime,
+    ThreadStore, ToolStatus, TurnOutcome,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -502,4 +502,45 @@ fn a_generated_title_replaces_the_first_line_and_is_saved() {
     );
     assert_eq!(fixture.store.list().unwrap()[0].title, "Chat titles");
     assert!(!runtime.retitle("Chat titles", "Chat titles").unwrap());
+}
+
+#[test]
+fn switching_model_applies_to_the_session_and_is_saved() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let settings = RunSettings {
+        model: Some("small".into()),
+        effort: Some(Effort::Low),
+        toggles: vec!["fast".into()],
+    };
+    let update = runtime.switch_model(settings.clone()).unwrap();
+    assert!(update.meta_changed);
+    assert!(
+        fixture.store.list().unwrap().is_empty(),
+        "an unsent chat is not saved"
+    );
+
+    let sent = runtime.send("hi").unwrap();
+    pump(&mut runtime, &sent.events.unwrap(), Decision::Accept);
+    let bigger = RunSettings {
+        model: Some("big".into()),
+        ..settings.clone()
+    };
+    runtime.switch_model(bigger.clone()).unwrap();
+    assert_eq!(runtime.run_settings(), bigger);
+    let saved = &fixture.store.list().unwrap()[0];
+    assert_eq!(saved.model.as_deref(), Some("big"));
+    assert_eq!(saved.effort, Some(Effort::Low));
+    assert_eq!(saved.toggles, ["fast"]);
+
+    let again = runtime.switch_model(bigger).unwrap();
+    assert!(!again.meta_changed, "the same settings change nothing");
+}
+
+#[test]
+fn a_harness_that_cannot_switch_model_refuses() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, None);
+    let error = runtime.switch_model(RunSettings::default()).unwrap_err();
+    assert!(error.to_string().contains("cannot change model"), "{error}");
 }

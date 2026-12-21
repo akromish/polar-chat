@@ -1,6 +1,7 @@
 mod composer;
 mod dock_icon;
 mod home_view;
+mod model_menu;
 mod settings_view;
 #[cfg(all(test, target_os = "macos"))]
 mod snapshot;

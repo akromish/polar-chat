@@ -823,3 +823,89 @@ fn the_title_model_is_chosen_from_the_default_harnesss_models() {
         .update(|cx| settings.update(cx, |settings, cx| settings.open_title_menu(cx)));
     app.save_snapshot("settings-title.png", SIZE);
 }
+
+struct ReplayWithModels(ReplayHarness);
+
+impl Harness for ReplayWithModels {
+    fn id(&self) -> HarnessId {
+        self.0.id()
+    }
+
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.0.capabilities()
+    }
+
+    fn models(&self) -> anyhow::Result<Vec<Model>> {
+        Lookalike.models()
+    }
+
+    fn start(&self, options: SessionOptions) -> anyhow::Result<SessionHandle> {
+        self.0.start(options)
+    }
+}
+
+#[test]
+fn a_chat_can_switch_model_and_level_on_its_own_harness() {
+    use crate::model_menu::ModelMenuEvent;
+    use crate::ui::{SliderEvent, stop_position};
+
+    const SIZE: (f32, f32) = (1100., 720.);
+    let harness = ReplayWithModels(ReplayHarness::demo(Duration::ZERO));
+    let mut app = open_workspace(harness, SIZE, |_| {});
+    let home = app.home();
+    app.wait_until("the models are listed", |cx| {
+        home.read(cx).model_id().is_some()
+    });
+    let (thread, view) = app.start_chat("Show me the demo");
+    app.wait_until("the approval request opens", |cx| {
+        !thread.read(cx).runtime().transcript().requests().is_empty()
+    });
+    app.cx.update(|cx| {
+        let meta = thread.read(cx).runtime().meta();
+        assert_eq!(meta.model.as_deref(), Some("opus"));
+        assert_eq!(meta.effort, Some(Effort::High));
+    });
+
+    app.cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.menu_event(
+                ModelMenuEvent::Model(HarnessId::new(ReplayHarness::ID), Some("sonnet".into())),
+                cx,
+            );
+        })
+    });
+    app.cx.update(|cx| {
+        let meta = thread.read(cx).runtime().meta();
+        assert_eq!(meta.model.as_deref(), Some("sonnet"));
+        assert_eq!(
+            meta.effort,
+            Some(Effort::High),
+            "the level carries over when the new model has it"
+        );
+        assert_eq!(thread.read(cx).problem(), None);
+    });
+
+    app.cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.menu_event(ModelMenuEvent::Effort(SliderEvent::Moved(0.1)), cx);
+            view.menu_event(
+                ModelMenuEvent::Effort(SliderEvent::Released(stop_position(0, 5))),
+                cx,
+            );
+        })
+    });
+    app.cx.update(|cx| {
+        assert_eq!(thread.read(cx).runtime().meta().effort, Some(Effort::Low));
+    });
+    let saved = app.store.list().unwrap();
+    assert_eq!(saved[0].model.as_deref(), Some("sonnet"));
+    assert_eq!(saved[0].effort, Some(Effort::Low));
+
+    app.cx
+        .update(|cx| view.update(cx, |view, cx| view.open_model_menu(cx)));
+    app.save_snapshot("chat-models.png", SIZE);
+}

@@ -116,16 +116,12 @@ pub fn permission_picker(
     on_pick: impl Fn(&PermissionMode, &mut Window, &mut App) + 'static,
     on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    let color = match current {
-        PermissionMode::FullAccess => theme::danger(),
-        _ => theme::muted(),
-    };
     let trigger = picker(
         "permission-mode",
         None::<Div>,
         permission_label(current),
         None,
-        color,
+        theme::muted(),
     )
     .on_click(on_toggle);
 

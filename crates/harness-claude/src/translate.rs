@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, anyhow, bail};
 use polar_core::{
     Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind, Model, ModelChoice,
-    PermissionMode, Prompt, Request, RequestKind, Response, SessionRef, Toggle, ToolKind,
-    ToolStatus, TurnOutcome,
+    PermissionMode, Prompt, Request, RequestKind, Response, RunSettings, SessionRef, Toggle,
+    ToolKind, ToolStatus, TurnOutcome,
 };
 use serde_json::{Value, json};
 
@@ -252,6 +252,7 @@ pub struct Translator {
     working_dir: PathBuf,
     mode: PermissionMode,
     mode_changes_sent: u32,
+    model_switches_sent: u32,
     turn_active: bool,
     interrupt_requested: bool,
     interrupts_sent: u32,
@@ -276,6 +277,7 @@ impl Translator {
             working_dir: working_dir.into(),
             mode,
             mode_changes_sent: 0,
+            model_switches_sent: 0,
             turn_active: false,
             interrupt_requested: false,
             interrupts_sent: 0,
@@ -335,6 +337,31 @@ impl Translator {
             "request_id": format!("polar-interrupt-{}", self.interrupts_sent),
             "request": { "subtype": "interrupt" },
         }))
+    }
+
+    pub fn switch_model(&mut self, settings: &RunSettings) -> Vec<Value> {
+        self.model_switches_sent += 1;
+        let switch = self.model_switches_sent;
+        let mut lines = Vec::new();
+        if let Some(model) = &settings.model {
+            lines.push(control_request(
+                &format!("polar-model-{switch}"),
+                json!({ "subtype": "set_model", "model": model }),
+            ));
+        }
+        let on = |toggle: &str| settings.toggles.iter().any(|id| id == toggle);
+        lines.push(control_request(
+            &format!("polar-flags-{switch}"),
+            json!({
+                "subtype": "apply_flag_settings",
+                "settings": {
+                    "effortLevel": settings.effort.map(cli_effort),
+                    "fastMode": on(TOGGLE_FAST),
+                    "ultracode": on(TOGGLE_ULTRACODE),
+                },
+            }),
+        ));
+        lines
     }
 
     pub fn set_permission_mode(&mut self, mode: PermissionMode) -> Result<Value> {
