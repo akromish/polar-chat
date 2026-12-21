@@ -89,6 +89,7 @@ pub struct Settings {
     pub title_model: TitleChoice,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
+    pub panel_width: Option<f32>,
     pub harness_paths: BTreeMap<HarnessId, PathBuf>,
 }
 
@@ -267,6 +268,7 @@ mod tests {
             title_model: TitleChoice::Model("haiku".into()),
             sidebar_width: Some(320.),
             sidebar_hidden: true,
+            panel_width: Some(520.),
             harness_paths: [(HarnessId::new("claude"), "/opt/tools/claude".into())].into(),
         };
         settings.save(&path).unwrap();

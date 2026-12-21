@@ -173,6 +173,7 @@ functions in `theme.rs`; never write a hex value in a view.
 | `muted` | `#8496aa` | `#556779` | What is glanced at: labels, details, resting icons, tool input and output. |
 | `hover` | `#131c27` | `#e3ecf4` | A row under the pointer. |
 | `selected` | `#1a2838` | `#d6e5f2` | The current row. |
+| `selection` | `#1f3a57` | `#cfe2f5` | Text you selected, in the composer and the terminal. |
 | `button` | `#1f2c3c` | `#e3ecf4` | A resting button, a track, a control under the pointer. |
 | `button_hover` | `#293a4f` | `#d3e0ec` | A button under the pointer. |
 | `user_bubble` | `#1b3450` | `#d9ebf9` | What the user said. |
@@ -215,6 +216,21 @@ functions in `theme.rs`; never write a hex value in a view.
 - **Theirs keeps its color.** A harness's logo is drawn in its own colors
   through `ui::harness_logo`. It is the only saturated warm thing the app
   draws on purpose.
+- **The terminal's 16 colors are theirs.** Programs choose them, so they
+  are the one place warm hues appear in text on purpose. Each palette has
+  its own set (`theme::ansi`), tuned to sit with the cold ground: the
+  normal colors are soft, the bright ones lighter in the dark palette and
+  darker in the light one, where lighter would wash out. Bright black is a
+  touch lighter than `muted` in the dark palette and darker in the light
+  one, because shells use it for dim text that must still read on a
+  selection.
+
+  | | Black | Red | Green | Yellow | Blue | Magenta | Cyan | White |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Dark | `#1f2c3c` | `#f58a87` | `#6fcf97` | `#e5c07b` | `#82aaff` | `#c3a6ff` | `#7cd5e6` | `#c5d1dd` |
+  | Dark bright | `#96a7ba` | `#ff9c9e` | `#93e0b2` | `#f2d699` | `#a8c4ff` | `#d8c5ff` | `#a4e6f0` | `#e4edf6` |
+  | Light | `#15202b` | `#ae3326` | `#176e3c` | `#7f5600` | `#1f5fbf` | `#8a3fb8` | `#0a6873` | `#c9d5e1` |
+  | Light bright | `#4d5e70` | `#a12f23` | `#14633a` | `#744e00` | `#184f9f` | `#73339a` | `#095c66` | `#e3ecf4` |
 - **A new color goes in both palettes** and gets a row in the table above.
   Before adding one, check that an existing role does not already say it.
 
@@ -227,7 +243,10 @@ nothing depends on seeing it.
 
 A test in `theme.rs` holds the palettes to the 4.5:1 floor. It lists which
 role is drawn on which ground; a color that starts carrying text somewhere
-new gets that pairing added there.
+new gets that pairing added there. Another holds every terminal color to
+the floor on the page and on `selection`, apart from the ones that serve
+as a ground in that palette: black in the dark one, white and bright white
+in the light one.
 
 ## Type
 
@@ -241,7 +260,7 @@ Menlo.
 | 20 | Medium | The title of a screen or panel, such as Settings. |
 | 16 | Regular | The name of a setting. |
 | 14 | Regular | Transcript prose, the user's messages, the composer, controls, menus, sidebar rows, steps of work, descriptions. `theme::TEXT_SIZE`. |
-| 12 | Regular | The status line under a title, menu headings and descriptions, tool output, diffs. |
+| 12 | Regular | The status line under a title, menu headings and descriptions, tool output, diffs, the terminal (on 16 px lines). |
 
 - Two weights: Regular and Medium. Medium names a thing: the app, the open
   chat, a tool, the question in a request, "Thinking". Bold appears only
@@ -277,6 +296,7 @@ Fixed measures:
 | --- | --- |
 | Window | 620 by 480 at least: the narrowest sidebar beside the narrowest page |
 | Sidebar | 260 wide by default; dragged from 200 to 480 |
+| Panel | 480 wide by default; dragged from 320 to 960 |
 | Title bar | 48 high |
 | Transcript column | 760 at most and 90% of the page, centered; the composer shares it |
 | Home column | 570 |
@@ -486,6 +506,49 @@ hairline (16 above the row's own 8), and the last row ends 16 above the
 row's own bottom space, so scrolled to the end it clears the composer by
 32. Both gaps belong to the end rows and scroll away with them.
 
+**Panel** (`panel.rs`). What a chat opens beside itself, on the right,
+on the page color behind a hairline. Each chat has its own. The button that
+shows and hides it (`Icon::Panel`, also Cmd+J) sits at the window's top
+right and never moves, so the panel's header and, while it is closed, the
+chat's header leave room for it. Its left edge drags like the sidebar's,
+and a double click puts the width back to 480. Empty, or after the `+`
+at the end of its tabs, it lists what it can open under "Open beside this
+chat": a row with the thing's icon, its name, a 12 px detail in `muted`
+(in mono for the folder a terminal starts in) and its key at the right.
+
+**Tabs.** The panel's 48 px header is a row of tabs, one for each thing
+open, then the `+` that shows the list again. A tab is 28 high with radius
+6: the thing's 14 px icon in `muted`, its name in 14 px cut short with an
+ellipsis at 180 wide, and a 12 px close button. The current tab is
+`selected` with `text`; the others are `muted`, with `hover` and `text`
+under the pointer. A terminal is named by the title its shell sets, else
+"Terminal"; a page by its title, else its host, else "New tab". The
+current thing's actions sit at the header's right, before the panel's
+button.
+
+**Terminal** (`terminal_view.rs`). The shell's screen, drawn by the app
+cell by cell in mono 12 on 16 px lines, 12 in from the panel's edges.
+Colors come from `theme::ansi` and the page's `text` and `background`. The
+cursor is a `text` block while the terminal has the keyboard and an
+outline when it does not. A selection is `selection` behind the text; with
+one, the header offers "Add to chat" (Cmd+L), which puts the text in the
+composer as a fenced block and sends nothing.
+
+**Browser** (`browser_view.rs`). A web page, drawn by macOS's own web view
+under the app's content, so menus can still open over it. A 40 px toolbar
+over a hairline holds back, forward and reload (stop while loading) as
+28 px icon buttons, then the address field: a `surface` box with a border,
+radius 6 and 14 px text, with the accent border while it has the keyboard.
+A button that can do nothing has its icon in `border` and no hover. Before
+the first page, the body says what can be typed, in `muted`; a page that
+fails to load gets a problem banner under the toolbar, in WebKit's words.
+While a page is catching up with a resize, the strip it has not drawn yet
+takes the page's own background color.
+
+**Key hint** (`ui::key_hint`). The key that does a thing, in a 20 px
+bordered chip with radius 6 and 12 px `muted` text, at the right of the
+row it opens.
+
 **Problem banner** (`ui::problem_banner`). One line of `danger` text over a
 hairline. No fill and no icon.
 
@@ -529,6 +592,10 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
   harness: the four permission modes and the reasoning levels.
 - Use the ellipsis character, not three full stops. No emoji.
 - Paths, commands and code are shown exactly as they are, in mono.
+- What the panel offers is named for what it is: "Terminal", "Browser".
+  The panel itself is not named in the window; the empty panel says "Open
+  beside this chat". The menu bar says "Toggle Panel". The address field
+  says "Search or enter an address".
 
 ## Where the app does not match yet
 

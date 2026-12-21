@@ -7,6 +7,14 @@
 - `crates/harness-*`: one crate per harness adapter. An adapter turns one CLI's
   output into `polar_core::HarnessEvent`s and nothing else.
 - `crates/harness-testkit`: the contract every adapter must pass.
+- `crates/terminal`: the terminal behind a chat's panel. It runs the shell
+  on a pseudo-terminal and keeps its screen with Ghostty's libghostty-vt.
+  No UI code, and its public types name nothing from Ghostty.
+- `crates/ghostty-sys`: builds libghostty-vt from `vendor/ghostty` (a git
+  submodule pinned to one commit) with Zig, and generates its bindings.
+  Nothing else.
+- `crates/browser`: the browser behind a chat's panel, on macOS's WKWebView.
+  No GPUI; it hands the app the web view and reports what the page does.
 - `crates/app`: the GPUI window, and the only crate that depends on GPUI.
 
 Put logic in `core`, where it is tested without a window. In `app`,
@@ -14,6 +22,10 @@ Put logic in `core`, where it is tested without a window. In `app`,
 draws; the choices on the home screen are `core`'s `Draft`, and
 `home_view.rs` only draws them. The UI decides what to offer from `Capabilities`, never from a
 harness's name.
+
+Building needs Zig 0.17 (`brew install zig`) and the submodule
+(`git submodule update --init --depth 1`). The first build of
+libghostty-vt takes about two minutes; after that it is cached.
 
 ## Code comments
 
@@ -221,6 +233,59 @@ turns and validates what it emits.
   refresh and capture once more before the one you save.
 - A new kind of transcript row, or a new state of one, goes into
   `fixtures/gallery.jsonl` so that it shows up in `gallery.png`.
+
+## The terminal
+
+- `crates/terminal` owns the shell and its screen and is tested without a
+  window. `terminal_view.rs` only draws a `Screen` and turns GPUI's key,
+  mouse and scroll events into `Key`, `Gesture` and `scroll` calls;
+  `panel.rs` decides what the panel shows.
+- Only `crates/terminal` uses `polar-ghostty-sys`, and only its `vt.rs`
+  calls into the library. Keep Ghostty's types out of its public API, so
+  the engine can change inside that crate.
+- Ghostty encodes keys, pastes, selections and copied text. Do not rebuild
+  any of them in Rust; ask the library.
+- GPUI matches key bindings before the focused element sees the key. A
+  binding without Command in a context above the terminal would take that
+  key from the shell. The picker's T lives in `SurfacePicker`, which only
+  the empty panel has; terminal shortcuts use Command.
+- What happens in a terminal reaches a chat only when the user chooses
+  "Add to chat". Never send terminal text to a harness on your own: it can
+  hold secrets, and it costs tokens.
+- A test may start `/bin/sh -c` with a fixed script (`snapshot::test_shell`
+  does), never the user's login shell, whose startup files change what it
+  prints.
+- To move the Ghostty pin, check out the new commit in `vendor/ghostty`,
+  rebuild, and read what changed in the `include/ghostty/vt/*.h` headers
+  that `vt.rs` uses. bindgen leaves out constants defined with a cast, such
+  as `GHOSTTY_STYLE_FLAG_*`, so `vt.rs` defines them itself; check them
+  against `style.h`.
+
+## The browser
+
+- `crates/browser` owns the WKWebView, through the typed `objc2-web-kit`
+  bindings, and turns what WebKit reports into `BrowserEvent`s and a
+  `Page`. `browser_view.rs` puts the view in the window with GPUI's
+  `NativeView` and draws the toolbar; `panel.rs` decides the tabs. Turning
+  typed text into an address is `polar_browser::resolve`, tested without
+  WebKit.
+- The page sees every key before the app. A shortcut that must work over a
+  page is reserved in `BrowserView::new` with `reserve_action`; a new
+  app-wide shortcut goes there too.
+- The mouse over the page goes to the page. A drag that can cross it must be
+  followed by an element in front of it, as the workspace's resizing
+  overlay is.
+- Every browser shares WebKit's default data store, so a sign-in holds
+  across chats and launches.
+- The scripts the app adds to pages run in WebKit's isolated client world,
+  and their messages are the only ones the app reads, so a page cannot
+  pretend to be them. Keep any new script there.
+- What a page shows is untrusted, like a model's text. Nothing from a page
+  reaches a chat or a harness unless the user asks.
+- WebKit only starts on the main thread. `crates/browser/tests/web_view.rs`
+  runs with `harness = false` to drive a real web view there; the app's
+  off-screen tests run elsewhere, so they see the browser's error message
+  instead of a page.
 
 ## Tests
 

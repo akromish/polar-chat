@@ -11,6 +11,7 @@ use polar_core::{
 
 use crate::composer;
 use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
+use crate::panel;
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::ui::{
@@ -25,6 +26,7 @@ pub struct ThreadView {
     mode_menu_open: bool,
     model_menu_open: bool,
     sidebar_hidden: bool,
+    panel_open: bool,
     effort_drag: Option<f32>,
     models: Vec<Model>,
     layout: Layout,
@@ -63,6 +65,7 @@ impl ThreadView {
             mode_menu_open: false,
             model_menu_open: false,
             sidebar_hidden: false,
+            panel_open: false,
             effort_drag: None,
             models: Vec::new(),
             layout: Layout::default(),
@@ -77,6 +80,11 @@ impl ThreadView {
 
     pub fn set_sidebar_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         self.sidebar_hidden = hidden;
+        cx.notify();
+    }
+
+    pub fn set_panel_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.panel_open = open;
         cx.notify();
     }
 
@@ -183,6 +191,19 @@ impl ThreadView {
 
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    pub fn add_to_composer(&mut self, block: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            let typed = input.text(cx);
+            let separator = match () {
+                _ if typed.is_empty() || typed.ends_with("\n\n") => "",
+                _ if typed.ends_with('\n') => "\n",
+                _ => "\n\n",
+            };
+            input.append(&format!("{separator}{block}\n"), window, cx);
+            input.focus(window, cx);
+        });
     }
 
     fn submit(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -639,6 +660,7 @@ impl Render for ThreadView {
             .when(self.sidebar_hidden, |header| {
                 header.pl(ui::after_sidebar_toggle(window))
             })
+            .when(!self.panel_open, |header| header.pr(px(panel::TOGGLE_ROOM)))
             .gap_3()
             .border_b_1()
             .border_color(theme::border())

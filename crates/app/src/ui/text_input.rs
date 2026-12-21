@@ -39,6 +39,15 @@ impl TextInput {
             .update(cx, |state, cx| state.set_value(text, window, cx));
     }
 
+    pub fn append(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_owned();
+        self.state.update(cx, |state, cx| {
+            let end = state.value().len();
+            state.set_selected_range(end..end, cx);
+            state.insert(text, window, cx);
+        });
+    }
+
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_text("", window, cx);
     }

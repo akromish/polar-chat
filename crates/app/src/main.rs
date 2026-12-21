@@ -1,11 +1,14 @@
+mod browser_view;
 mod composer;
 mod dock_icon;
 mod greeting;
 mod home_view;
 mod model_menu;
+mod panel;
 mod settings_view;
 #[cfg(all(test, target_os = "macos"))]
 mod snapshot;
+mod terminal_view;
 mod theme;
 mod thread;
 mod thread_view;
@@ -27,7 +30,7 @@ use polar_harness_replay::ReplayHarness;
 
 use crate::workspace::{WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, Workspace, WorkspaceOptions};
 
-actions!(polar_chat, [Quit, NewChat, ToggleSidebar]);
+actions!(polar_chat, [Quit, NewChat, ToggleSidebar, TogglePanel]);
 
 const REPLAY_DELAY: Duration = Duration::from_millis(45);
 
@@ -109,6 +112,8 @@ fn start(cx: &mut App) -> Result<()> {
                         title_model: settings.title_model,
                         sidebar_width: settings.sidebar_width,
                         sidebar_hidden: settings.sidebar_hidden,
+                        panel_width: settings.panel_width,
+                        terminal_command: None,
                         settings_file,
                         startup_problem,
                     },
@@ -133,7 +138,10 @@ fn start(cx: &mut App) -> Result<()> {
     cx.set_menus([
         Menu::new("Polar Chat").items([MenuItem::action("Quit Polar Chat", Quit)]),
         Menu::new("File").items([MenuItem::action("New Chat", NewChat)]),
-        Menu::new("View").items([MenuItem::action("Toggle Sidebar", ToggleSidebar)]),
+        Menu::new("View").items([
+            MenuItem::action("Toggle Sidebar", ToggleSidebar),
+            MenuItem::action("Toggle Panel", TogglePanel),
+        ]),
     ]);
 
     cx.on_window_closed(|cx, _| {
@@ -152,6 +160,24 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-n", NewChat, None),
         KeyBinding::new("cmd-s", ToggleSidebar, None),
+        KeyBinding::new("cmd-j", TogglePanel, None),
+        KeyBinding::new("cmd-c", terminal_view::Copy, Some(terminal_view::CONTEXT)),
+        KeyBinding::new("cmd-v", terminal_view::Paste, Some(terminal_view::CONTEXT)),
+        KeyBinding::new("cmd-l", panel::AddToChat, Some(terminal_view::CONTEXT)),
+        KeyBinding::new("t", panel::OpenTerminal, Some(panel::PICKER_CONTEXT)),
+        KeyBinding::new("b", panel::OpenBrowser, Some(panel::PICKER_CONTEXT)),
+        KeyBinding::new(
+            "cmd-l",
+            browser_view::FocusAddress,
+            Some(browser_view::CONTEXT),
+        ),
+        KeyBinding::new("cmd-r", browser_view::Reload, Some(browser_view::CONTEXT)),
+        KeyBinding::new("cmd-[", browser_view::GoBack, Some(browser_view::CONTEXT)),
+        KeyBinding::new(
+            "cmd-]",
+            browser_view::GoForward,
+            Some(browser_view::CONTEXT),
+        ),
     ]);
 }
 
@@ -168,13 +194,28 @@ fn handle_workspace_actions(
                 .ok();
         }
     });
-    cx.on_action(move |_: &NewChat, cx| {
+    cx.on_action({
+        let workspace = workspace.clone();
+        move |_: &NewChat, cx| {
+            let workspace = workspace.clone();
+            cx.defer(move |cx| {
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        workspace
+                            .update(cx, |workspace, cx| workspace.new_chat(window, cx))
+                            .ok();
+                    })
+                    .ok();
+            });
+        }
+    });
+    cx.on_action(move |_: &TogglePanel, cx| {
         let workspace = workspace.clone();
         cx.defer(move |cx| {
             window_handle
                 .update(cx, |_, window, cx| {
                     workspace
-                        .update(cx, |workspace, cx| workspace.new_chat(window, cx))
+                        .update(cx, |workspace, cx| workspace.toggle_panel(window, cx))
                         .ok();
                 })
                 .ok();

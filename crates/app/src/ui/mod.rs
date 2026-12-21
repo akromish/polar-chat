@@ -1,4 +1,5 @@
 mod assets;
+mod line_input;
 mod markdown;
 mod menu;
 mod slider;
@@ -15,6 +16,7 @@ use gpui::{
 use gpui_component::theme::{Theme, ThemeMode};
 
 pub use assets::Assets;
+pub use line_input::{LineInput, LineInputEvent};
 pub use markdown::markdown;
 pub use menu::{Choice, Placement, menu, popup};
 #[cfg(test)]
@@ -49,6 +51,7 @@ pub fn apply_theme(scheme: theme::Scheme, cx: &mut App) {
         colors.table_head = theme::surface().into();
         colors.table_head_foreground = theme::muted().into();
         colors.table_hover = theme::hover().into();
+        colors.selection = theme::selection().into();
         colors.mono_font_family = theme::MONO_FONT.into();
         colors.font_size = px(theme::TEXT_SIZE);
     });
@@ -57,28 +60,40 @@ pub fn apply_theme(scheme: theme::Scheme, cx: &mut App) {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
+    ArrowLeft,
+    ArrowRight,
     ArrowUp,
     Check,
     ChevronDown,
     ChevronRight,
     Close,
+    Globe,
+    Panel,
     Plus,
+    Reload,
     Settings,
     Sidebar,
     Stop,
+    Terminal,
 }
 
 pub fn icon(icon: Icon) -> Svg {
     let name = match icon {
+        Icon::ArrowLeft => "arrow-left",
+        Icon::ArrowRight => "arrow-right",
         Icon::ArrowUp => "arrow-up",
         Icon::Check => "check",
         Icon::ChevronDown => "chevron-down",
         Icon::ChevronRight => "chevron-right",
         Icon::Close => "close",
+        Icon::Globe => "globe",
+        Icon::Panel => "panel",
         Icon::Plus => "plus",
+        Icon::Reload => "reload",
         Icon::Settings => "settings",
         Icon::Sidebar => "sidebar",
         Icon::Stop => "stop",
+        Icon::Terminal => "terminal",
     };
     svg()
         .path(SharedString::from(format!("icons/{name}.svg")))
@@ -139,6 +154,8 @@ const WINDOW_BUTTONS_END: f32 = 86.;
 const FULLSCREEN_START: f32 = 12.;
 
 pub const ICON_BUTTON_SIZE: f32 = 28.;
+
+const KEY_HINT_SIZE: f32 = 20.;
 
 pub fn sidebar_toggle_left(window: &Window) -> Pixels {
     match window.is_fullscreen() {
@@ -239,6 +256,23 @@ pub fn quiet_icon_button(
         .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
         .child(icon(glyph).text_color(theme::muted()))
         .child(label.into())
+}
+
+pub fn key_hint(key: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .min_w(px(KEY_HINT_SIZE))
+        .h(px(KEY_HINT_SIZE))
+        .px_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .border_1()
+        .border_color(theme::border())
+        .text_xs()
+        .text_color(theme::muted())
+        .child(key.into())
 }
 
 pub fn title_text(title: impl Into<SharedString>) -> Div {

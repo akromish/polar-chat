@@ -21,6 +21,16 @@ use crate::workspace::{Workspace, WorkspaceOptions};
 
 const GALLERY_SCRIPT: &str = include_str!("../../../fixtures/gallery.jsonl");
 
+fn test_shell() -> polar_terminal::Command {
+    polar_terminal::Command {
+        program: "/bin/sh".into(),
+        args: vec![
+            "-c".into(),
+            "printf 'hello from the shell\\n'; exec cat".into(),
+        ],
+    }
+}
+
 struct Harnessed {
     cx: HeadlessAppContext,
     window: WindowHandle<Workspace>,
@@ -76,6 +86,8 @@ fn open_workspace_with(
                             title_model: TitleChoice::HarnessDefault,
                             sidebar_width: None,
                             sidebar_hidden: false,
+                            panel_width: None,
+                            terminal_command: Some(test_shell()),
                             settings_file,
                             startup_problem: None,
                         },
@@ -1356,4 +1368,273 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     hover(&mut app, at(100., 0));
     hover(&mut app, at(215., 0));
     app.save_snapshot("sidebar-complete-hover-light.png", SIZE);
+}
+
+fn with_app_keys(app: &mut Harnessed) {
+    let workspace = app
+        .window
+        .update(&mut app.cx, |_, _, cx| cx.weak_entity())
+        .unwrap();
+    let window = app.window.into();
+    app.cx.update(|cx| {
+        crate::bind_keys(cx);
+        crate::handle_workspace_actions(workspace, window, cx);
+    });
+}
+
+fn open_terminal(app: &mut Harnessed) -> Entity<crate::terminal_view::TerminalView> {
+    app.press("cmd-j");
+    let window = app.window;
+    let (panel, open) = app
+        .cx
+        .update(|cx| window.read(cx).unwrap().active_panel())
+        .expect("a chat is open");
+    assert!(open, "Cmd+J opens the panel");
+    app.press("t");
+    let terminal = app
+        .cx
+        .update(|cx| panel.read(cx).terminal())
+        .expect("T starts a terminal");
+    app.wait_until("the shell prints its greeting", |cx| {
+        terminal
+            .read(cx)
+            .terminal()
+            .text()
+            .contains("hello from the shell")
+    });
+    terminal
+}
+
+#[test]
+fn the_panel_opens_a_terminal_beside_the_chat_and_takes_the_keyboard() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    with_app_keys(&mut app);
+    let (thread, view) = app.start_chat("Show me the demo");
+    app.wait_until("the approval request opens", |cx| {
+        !thread.read(cx).runtime().transcript().requests().is_empty()
+    });
+
+    app.press("cmd-j");
+    app.save_snapshot("panel.png", SIZE);
+    app.press("cmd-j");
+    app.cx.update(|cx| {
+        assert!(
+            view.read(cx).input_text(cx).is_empty(),
+            "T is not typed anywhere while the panel is closed"
+        )
+    });
+
+    let terminal = open_terminal(&mut app);
+    app.press("e c h o space h i enter");
+    app.wait_until("cat echoes the line back", |cx| {
+        terminal
+            .read(cx)
+            .terminal()
+            .text()
+            .contains("echo hi\necho hi")
+    });
+    app.cx.update(|cx| {
+        assert!(
+            view.read(cx).input_text(cx).is_empty(),
+            "keys typed into the terminal stay out of the composer"
+        )
+    });
+    app.save_snapshot("terminal.png", SIZE);
+    app.cx
+        .update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Light, cx));
+    app.cx.run_until_parked();
+    app.cx.capture_screenshot(app.window.into()).unwrap();
+    app.save_snapshot("terminal-light.png", SIZE);
+    app.cx
+        .update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Dark, cx));
+
+    app.press("ctrl-d");
+    let window = app.window;
+    app.wait_until(
+        "the shell exits and the panel offers a terminal again",
+        |cx| {
+            let (panel, _) = window.read(cx).unwrap().active_panel().unwrap();
+            panel.read(cx).terminal().is_none()
+        },
+    );
+
+    app.press("cmd-j");
+    app.press("o k");
+    app.cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).input_text(cx),
+            "ok",
+            "closing the panel gives the composer the keyboard"
+        )
+    });
+}
+
+#[test]
+fn a_selection_in_the_terminal_is_added_to_the_chat() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    with_app_keys(&mut app);
+    let (thread, view) = app.start_chat("Show me the demo");
+    app.wait_until("the approval request opens", |cx| {
+        !thread.read(cx).runtime().transcript().requests().is_empty()
+    });
+    let terminal = open_terminal(&mut app);
+
+    let at = |app: &mut Harnessed, column: u16, right_half: bool| {
+        app.cx
+            .update(|cx| terminal.read(cx).point_in_cell(column, 0, right_half))
+    };
+    let start = at(&mut app, 0, false);
+    let end = at(&mut app, 4, true);
+    let outside = gpui::point(end.x, px(SIZE.1 - 4.));
+    app.mouse(MouseDownEvent {
+        button: MouseButton::Left,
+        position: start,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    app.mouse(MouseMoveEvent {
+        position: end,
+        pressed_button: Some(MouseButton::Left),
+        modifiers: Modifiers::default(),
+    });
+    app.mouse(MouseUpEvent {
+        button: MouseButton::Left,
+        position: end,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    });
+    app.mouse(MouseMoveEvent {
+        position: outside,
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    });
+    app.cx.update(|cx| {
+        assert_eq!(
+            terminal.read(cx).terminal().selection_text().as_deref(),
+            Some("hello")
+        )
+    });
+    app.save_snapshot("terminal-selection.png", SIZE);
+
+    app.press("cmd-l");
+    app.cx.update(|cx| {
+        assert_eq!(view.read(cx).input_text(cx), "```\nhello\n```\n");
+        assert_eq!(
+            terminal.read(cx).terminal().selection_text(),
+            None,
+            "the selection is spent"
+        );
+    });
+    app.press("w h y ?");
+    app.cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).input_text(cx),
+            "```\nhello\n```\nwhy?",
+            "the composer has the keyboard after adding"
+        )
+    });
+}
+
+#[test]
+fn the_panel_width_is_dragged_and_saved() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    with_app_keys(&mut app);
+    app.start_chat("Show me the demo");
+    app.press("cmd-j");
+    let window = app.window;
+    let width = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).unwrap().panel_width());
+    let edge = SIZE.0 - width(&mut app) + 2.;
+    let y = px(400.);
+    app.mouse(MouseDownEvent {
+        button: MouseButton::Left,
+        position: gpui::point(px(edge), y),
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    app.mouse(MouseMoveEvent {
+        position: gpui::point(px(SIZE.0 - 600.), y),
+        pressed_button: Some(MouseButton::Left),
+        modifiers: Modifiers::default(),
+    });
+    app.mouse(MouseUpEvent {
+        button: MouseButton::Left,
+        position: gpui::point(px(SIZE.0 - 600.), y),
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    });
+    assert_eq!(width(&mut app), 600.);
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(app._data.path().join("settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["panel_width"], serde_json::json!(600.0));
+}
+
+#[test]
+fn the_panel_holds_a_terminal_and_a_browser_in_tabs() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    with_app_keys(&mut app);
+    let (thread, view) = app.start_chat("Show me the demo");
+    app.wait_until("the approval request opens", |cx| {
+        !thread.read(cx).runtime().transcript().requests().is_empty()
+    });
+    open_terminal(&mut app);
+
+    let window = app.window;
+    let panel = app
+        .cx
+        .update(|cx| window.read(cx).unwrap().active_panel())
+        .unwrap()
+        .0;
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            panel.update(cx, |panel, cx| panel.show_picker(window, cx))
+        })
+        .unwrap();
+    app.press("b");
+    app.cx.update(|cx| {
+        let panel = panel.read(cx);
+        assert_eq!(
+            panel.tab_count(),
+            2,
+            "the terminal stays open beside the browser"
+        );
+        assert!(panel.browser().is_some(), "B opens a browser tab");
+    });
+    app.save_snapshot("panel-tabs.png", SIZE);
+
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            panel.update(cx, |panel, cx| panel.activate(0, window, cx))
+        })
+        .unwrap();
+    let terminal = app
+        .cx
+        .update(|cx| panel.read(cx).terminal())
+        .expect("the first tab is the terminal");
+    app.press("o k enter");
+    app.wait_until("the terminal takes the keys again", |cx| {
+        terminal.read(cx).terminal().text().contains("ok\nok")
+    });
+    app.cx
+        .update(|cx| assert!(view.read(cx).input_text(cx).is_empty()));
+
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            panel.update(cx, |panel, cx| panel.close(1, window, cx))
+        })
+        .unwrap();
+    app.cx.update(|cx| {
+        let panel = panel.read(cx);
+        assert_eq!(panel.tab_count(), 1);
+        assert!(
+            panel.terminal().is_some(),
+            "closing the browser leaves the terminal"
+        );
+    });
 }

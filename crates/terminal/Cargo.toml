@@ -1,0 +1,12 @@
+[package]
+name = "polar-terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+portable-pty = "0.9"
+polar-ghostty-sys = { path = "../ghostty-sys" }
+anyhow.workspace = true
+async-channel.workspace = true

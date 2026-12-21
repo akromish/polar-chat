@@ -45,6 +45,7 @@ struct Palette {
     muted: u32,
     hover: u32,
     selected: u32,
+    selection: u32,
     button: u32,
     button_hover: u32,
     user_bubble: u32,
@@ -54,6 +55,7 @@ struct Palette {
     danger: u32,
     added: u32,
     removed: u32,
+    ansi: [u32; 16],
 }
 
 const DARK: Palette = Palette {
@@ -65,6 +67,7 @@ const DARK: Palette = Palette {
     muted: 0x8496aa,
     hover: 0x131c27,
     selected: 0x1a2838,
+    selection: 0x1f3a57,
     button: 0x1f2c3c,
     button_hover: 0x293a4f,
     user_bubble: 0x1b3450,
@@ -74,6 +77,10 @@ const DARK: Palette = Palette {
     danger: 0xf2777a,
     added: 0x12291f,
     removed: 0x2e1a1f,
+    ansi: [
+        0x1f2c3c, 0xf58a87, 0x6fcf97, 0xe5c07b, 0x82aaff, 0xc3a6ff, 0x7cd5e6, 0xc5d1dd, 0x96a7ba,
+        0xff9c9e, 0x93e0b2, 0xf2d699, 0xa8c4ff, 0xd8c5ff, 0xa4e6f0, 0xe4edf6,
+    ],
 };
 
 const LIGHT: Palette = Palette {
@@ -85,6 +92,7 @@ const LIGHT: Palette = Palette {
     muted: 0x556779,
     hover: 0xe3ecf4,
     selected: 0xd6e5f2,
+    selection: 0xcfe2f5,
     button: 0xe3ecf4,
     button_hover: 0xd3e0ec,
     user_bubble: 0xd9ebf9,
@@ -94,6 +102,10 @@ const LIGHT: Palette = Palette {
     danger: 0xc0392b,
     added: 0xe2f4e8,
     removed: 0xfbe5e5,
+    ansi: [
+        0x15202b, 0xae3326, 0x176e3c, 0x7f5600, 0x1f5fbf, 0x8a3fb8, 0x0a6873, 0xc9d5e1, 0x4d5e70,
+        0xa12f23, 0x14633a, 0x744e00, 0x184f9f, 0x73339a, 0x095c66, 0xe3ecf4,
+    ],
 };
 
 fn palette() -> &'static Palette {
@@ -137,6 +149,10 @@ pub fn selected() -> Rgba {
     rgb(palette().selected)
 }
 
+pub fn selection() -> Rgba {
+    rgb(palette().selection)
+}
+
 pub fn button() -> Rgba {
     rgb(palette().button)
 }
@@ -178,6 +194,10 @@ pub fn removed() -> Rgba {
 
 pub fn danger() -> Rgba {
     rgb(palette().danger)
+}
+
+pub fn ansi() -> [Rgba; 16] {
+    palette().ansi.map(rgb)
 }
 
 pub fn scrim() -> Rgba {
@@ -244,6 +264,7 @@ mod tests {
                         user_bubble,
                         added,
                         removed,
+                        palette.selection,
                     ],
                 ),
                 ("muted", palette.muted, &resting),
@@ -262,6 +283,26 @@ mod tests {
                     assert!(
                         ratio >= 4.5,
                         "{name} {role} on #{ground:06x} is {ratio:.2}:1"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_colors_are_readable_on_the_terminal_and_its_selection() {
+        let grounds_not_inks: [(&str, &Palette, &[usize]); 2] =
+            [("dark", &DARK, &[0]), ("light", &LIGHT, &[7, 15])];
+        for (name, palette, backdrops) in grounds_not_inks {
+            for (index, ink) in palette.ansi.iter().enumerate() {
+                if backdrops.contains(&index) {
+                    continue;
+                }
+                for ground in [palette.background, palette.selection] {
+                    let ratio = contrast(*ink, ground);
+                    assert!(
+                        ratio >= 4.5,
+                        "{name} terminal color {index} on #{ground:06x} is {ratio:.2}:1"
                     );
                 }
             }

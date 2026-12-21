@@ -35,11 +35,14 @@ events in `core::event`, and must pass the contract in `harness-testkit`.
 
 ## Running
 
-Requires Rust (stable) and, on macOS, the Xcode Command Line Tools. To chat
-with Claude Code, install its CLI and sign in with it once; the app uses that
-login and stores no credentials of its own.
+Requires Rust (stable), Zig 0.17 (`brew install zig`) and, on macOS, the
+Xcode Command Line Tools. Zig builds the terminal's engine, Ghostty's
+libghostty-vt, which is a git submodule. To chat with Claude Code, install
+its CLI and sign in with it once; the app uses that login and stores no
+credentials of its own.
 
 ```sh
+git submodule update --init --depth 1
 cargo run -p polar-chat
 ```
 

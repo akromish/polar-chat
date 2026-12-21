@@ -13,8 +13,10 @@ use polar_core::{
     ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, age_label, now_millis, split_completed,
     title,
 };
+use polar_terminal::Command;
 
 use crate::home_view::{HomeEvent, HomeView};
+use crate::panel::{Panel, PanelEvent};
 use crate::settings_view::{SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
@@ -28,6 +30,9 @@ const SIDEBAR_WIDTH: f32 = 260.;
 const SIDEBAR_MIN_WIDTH: f32 = 200.;
 const SIDEBAR_MAX_WIDTH: f32 = 480.;
 const MAIN_MIN_WIDTH: f32 = 420.;
+const PANEL_WIDTH: f32 = 480.;
+const PANEL_MIN_WIDTH: f32 = 320.;
+const PANEL_MAX_WIDTH: f32 = 960.;
 pub const WINDOW_MIN_WIDTH: f32 = SIDEBAR_MIN_WIDTH + MAIN_MIN_WIDTH;
 pub const WINDOW_MIN_HEIGHT: f32 = 480.;
 const RESIZE_HANDLE_WIDTH: f32 = 6.;
@@ -57,6 +62,17 @@ fn sidebar_width_within(wanted: f32, window_width: f32) -> f32 {
     wanted.clamp(SIDEBAR_MIN_WIDTH, room.max(SIDEBAR_MIN_WIDTH))
 }
 
+fn panel_width_within(wanted: f32, room_beside_sidebar: f32) -> f32 {
+    let room = (room_beside_sidebar - MAIN_MIN_WIDTH).min(PANEL_MAX_WIDTH);
+    wanted.clamp(PANEL_MIN_WIDTH, room.max(PANEL_MIN_WIDTH))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Edge {
+    Sidebar,
+    Panel,
+}
+
 const AGE_REFRESH: Duration = Duration::from_secs(20);
 
 const DELETE_PROMPT_WIDTH: f32 = 380.;
@@ -73,6 +89,8 @@ pub struct WorkspaceOptions {
     pub title_model: TitleChoice,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
+    pub panel_width: Option<f32>,
+    pub terminal_command: Option<Command>,
     pub settings_file: PathBuf,
     pub startup_problem: Option<SharedString>,
 }
@@ -94,7 +112,9 @@ pub struct Workspace {
     models: HashMap<HarnessId, Vec<Model>>,
     sidebar_width: f32,
     sidebar_hidden: bool,
-    sidebar_resizing: bool,
+    panel_width: f32,
+    terminal_command: Option<Command>,
+    resizing: Option<Edge>,
     peek: Peek,
     peek_epoch: usize,
     peek_armed: bool,
@@ -123,7 +143,9 @@ struct RowStatus {
 struct OpenThread {
     thread: Entity<Thread>,
     view: Entity<ThreadView>,
-    _events: Subscription,
+    panel: Entity<Panel>,
+    panel_open: bool,
+    _events: [Subscription; 2],
 }
 
 impl Workspace {
@@ -138,6 +160,8 @@ impl Workspace {
             title_model,
             sidebar_width,
             sidebar_hidden,
+            panel_width,
+            terminal_command,
             settings_file,
             startup_problem,
         } = options;
@@ -222,7 +246,11 @@ impl Workspace {
                 .filter(|width| width.is_finite())
                 .unwrap_or(SIDEBAR_WIDTH),
             sidebar_hidden,
-            sidebar_resizing: false,
+            panel_width: panel_width
+                .filter(|width| width.is_finite())
+                .unwrap_or(PANEL_WIDTH),
+            terminal_command,
+            resizing: None,
             peek: Peek::Closed,
             peek_epoch: 0,
             peek_armed: true,
@@ -325,23 +353,77 @@ impl Workspace {
         self.peek
     }
 
-    fn resize_sidebar(&mut self, width: f32, cx: &mut Context<Self>) {
-        self.sidebar_width = width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
+    fn resize(&mut self, edge: Edge, pointer_x: f32, window_width: f32, cx: &mut Context<Self>) {
+        match edge {
+            Edge::Sidebar => {
+                self.sidebar_width = pointer_x.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
+            }
+            Edge::Panel => {
+                self.panel_width =
+                    (window_width - pointer_x).clamp(PANEL_MIN_WIDTH, PANEL_MAX_WIDTH);
+            }
+        }
         cx.notify();
     }
 
     fn finish_resizing(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_resizing = false;
-        let saved = Settings::write_one(&self.settings_file, "sidebar_width", self.sidebar_width);
+        let saved = match self.resizing.take() {
+            Some(Edge::Sidebar) => {
+                Settings::write_one(&self.settings_file, "sidebar_width", self.sidebar_width)
+            }
+            Some(Edge::Panel) => {
+                Settings::write_one(&self.settings_file, "panel_width", self.panel_width)
+            }
+            None => Ok(()),
+        };
         self.report_save(saved);
         cx.notify();
     }
 
-    fn reset_sidebar_width(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_width = SIDEBAR_WIDTH;
-        let saved = Settings::write_one(&self.settings_file, "sidebar_width", None::<f32>);
+    fn reset_width(&mut self, edge: Edge, cx: &mut Context<Self>) {
+        let key = match edge {
+            Edge::Sidebar => {
+                self.sidebar_width = SIDEBAR_WIDTH;
+                "sidebar_width"
+            }
+            Edge::Panel => {
+                self.panel_width = PANEL_WIDTH;
+                "panel_width"
+            }
+        };
+        let saved = Settings::write_one(&self.settings_file, key, None::<f32>);
         self.report_save(saved);
         cx.notify();
+    }
+
+    pub fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self
+            .active
+            .as_ref()
+            .and_then(|active| self.open.get_mut(active))
+        else {
+            return;
+        };
+        open.panel_open = !open.panel_open;
+        let panel_open = open.panel_open;
+        let (view, panel) = (open.view.clone(), open.panel.clone());
+        view.update(cx, |view, cx| view.set_panel_open(panel_open, cx));
+        match panel_open {
+            true => panel.update(cx, |panel, cx| panel.focus(window, cx)),
+            false => view.update(cx, |view, cx| view.focus_input(window, cx)),
+        }
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_panel(&self) -> Option<(Entity<Panel>, bool)> {
+        let open = self.active_open()?;
+        Some((open.panel.clone(), open.panel_open))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn panel_width(&self) -> f32 {
+        self.panel_width
     }
 
     fn report_save(&mut self, saved: anyhow::Result<()>) {
@@ -551,17 +633,30 @@ impl Workspace {
             view.set_sidebar_hidden(sidebar_hidden, cx);
             view
         });
-        let _events = cx.subscribe(&thread, |this, thread, event: &ThreadEvent, cx| {
+        let thread_events = cx.subscribe(&thread, |this, thread, event: &ThreadEvent, cx| {
             if let ThreadEvent::MetaChanged = event {
                 let meta = thread.read(cx).runtime().meta().clone();
                 this.update_meta(meta);
             }
             cx.notify();
         });
+        let working_dir = thread.read(cx).runtime().meta().working_dir.clone();
+        let panel = cx.new(|cx| Panel::new(working_dir, self.terminal_command.clone(), cx));
+        let panel_events = cx.subscribe_in(&panel, window, {
+            let view = view.downgrade();
+            move |_, _, event: &PanelEvent, window, cx| {
+                let PanelEvent::AddToChat(text) = event;
+                let block = crate::panel::fence(text);
+                view.update(cx, |view, cx| view.add_to_composer(&block, window, cx))
+                    .ok();
+            }
+        });
         Ok(OpenThread {
             thread,
             view,
-            _events,
+            panel,
+            panel_open: false,
+            _events: [thread_events, panel_events],
         })
     }
 
@@ -1065,9 +1160,9 @@ impl Workspace {
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     match event.click_count {
-                        2 => this.reset_sidebar_width(cx),
+                        2 => this.reset_width(Edge::Sidebar, cx),
                         _ => {
-                            this.sidebar_resizing = true;
+                            this.resizing = Some(Edge::Sidebar);
                             cx.notify();
                         }
                     }
@@ -1080,7 +1175,9 @@ impl Workspace {
                     .bottom_0()
                     .right_0()
                     .w(px(2.))
-                    .when(self.sidebar_resizing, |line| line.bg(theme::muted()))
+                    .when(self.resizing == Some(Edge::Sidebar), |line| {
+                        line.bg(theme::muted())
+                    })
                     .group_hover("sidebar-resize", |line| line.bg(theme::muted())),
             );
 
@@ -1174,6 +1271,65 @@ impl Workspace {
         .size_full()
     }
 
+    fn render_panel(&self, open: &OpenThread, window: &Window, cx: &mut Context<Self>) -> Div {
+        let window_width = f32::from(window.viewport_size().width);
+        let beside_sidebar = match self.sidebar_hidden {
+            true => window_width,
+            false => window_width - sidebar_width_within(self.sidebar_width, window_width),
+        };
+        let resizing = self.resizing == Some(Edge::Panel);
+        let resize_handle = div()
+            .id("panel-resize")
+            .group("panel-resize")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .w(px(RESIZE_HANDLE_WIDTH))
+            .cursor_col_resize()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    match event.click_count {
+                        2 => this.reset_width(Edge::Panel, cx),
+                        _ => {
+                            this.resizing = Some(Edge::Panel);
+                            cx.notify();
+                        }
+                    }
+                }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .w(px(2.))
+                    .when(resizing, |line| line.bg(theme::muted()))
+                    .group_hover("panel-resize", |line| line.bg(theme::muted())),
+            );
+        div()
+            .relative()
+            .flex_none()
+            .w(px(panel_width_within(self.panel_width, beside_sidebar)))
+            .h_full()
+            .border_l_1()
+            .border_color(theme::border())
+            .child(open.panel.clone())
+            .child(resize_handle)
+    }
+
+    fn render_panel_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let inset = (ui::TITLE_BAR_HEIGHT - ui::ICON_BUTTON_SIZE) / 2.;
+        div().absolute().top(px(inset)).right(px(inset)).child(
+            icon_button("toggle-panel", Icon::Panel)
+                .occlude()
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
+        )
+    }
+
     fn render_sidebar_toggle(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .absolute()
@@ -1186,32 +1342,34 @@ impl Workspace {
             )
     }
 
-    fn render_resizing(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_resizing(&self, edge: Edge, cx: &mut Context<Self>) -> impl IntoElement {
         let workspace = cx.entity().downgrade();
         let follow = canvas(
             |_, _, _| (),
             move |_, (), window, _| {
                 window.on_mouse_event({
                     let workspace = workspace.clone();
-                    move |event: &MouseMoveEvent, phase, _, cx| {
+                    move |event: &MouseMoveEvent, phase, window, cx| {
                         if phase != DispatchPhase::Capture {
                             return;
                         }
-                        let width = f32::from(event.position.x);
+                        let x = f32::from(event.position.x);
+                        let window_width = f32::from(window.viewport_size().width);
                         workspace
                             .update(cx, |this, cx| match event.pressed_button {
-                                Some(MouseButton::Left) => this.resize_sidebar(width, cx),
+                                Some(MouseButton::Left) => this.resize(edge, x, window_width, cx),
                                 _ => this.finish_resizing(cx),
                             })
                             .ok();
                     }
                 });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                        let width = f32::from(event.position.x);
+                        let x = f32::from(event.position.x);
+                        let window_width = f32::from(window.viewport_size().width);
                         workspace
                             .update(cx, |this, cx| {
-                                this.resize_sidebar(width, cx);
+                                this.resize(edge, x, window_width, cx);
                                 this.finish_resizing(cx);
                             })
                             .ok();
@@ -1238,6 +1396,11 @@ impl Render for Workspace {
                 .child(self.home.clone())
                 .child(title_bar().absolute().top_0().left_0().right_0()),
         };
+        let panel = self
+            .active_open()
+            .filter(|open| open.panel_open)
+            .map(|open| self.render_panel(open, window, cx));
+        let chat_active = self.active_open().is_some();
 
         div()
             .relative()
@@ -1254,7 +1417,8 @@ impl Render for Workspace {
                     .when(!self.sidebar_hidden, |row| {
                         row.child(self.render_sidebar(window, cx))
                     })
-                    .child(main),
+                    .child(main)
+                    .children(panel),
             )
             .children(self.problem.clone().map(problem_banner))
             .when(self.sidebar_hidden, |root| {
@@ -1262,9 +1426,8 @@ impl Render for Workspace {
                     .children(self.render_peek(window, cx))
             })
             .child(self.render_sidebar_toggle(window, cx))
-            .when(self.sidebar_resizing, |root| {
-                root.child(self.render_resizing(cx))
-            })
+            .when(chat_active, |root| root.child(self.render_panel_toggle(cx)))
+            .children(self.resizing.map(|edge| self.render_resizing(edge, cx)))
             .children(self.settings_open.then(|| self.settings.clone()))
             .children(self.render_row_menu(window, cx))
             .children(self.render_delete_prompt(cx))
@@ -1282,6 +1445,19 @@ mod tests {
         assert!((spring_out(0.2) - 0.5).abs() < 0.05, "{}", spring_out(0.2));
         let steps: Vec<f32> = (0..=20).map(|step| spring_out(step as f32 / 20.)).collect();
         assert!(steps.windows(2).all(|pair| pair[0] <= pair[1]));
+    }
+
+    #[test]
+    fn the_panel_keeps_within_its_limits_and_leaves_room_for_the_chat() {
+        assert_eq!(panel_width_within(480., 1400.), 480.);
+        assert_eq!(panel_width_within(100., 1400.), PANEL_MIN_WIDTH);
+        assert_eq!(panel_width_within(1200., 2400.), PANEL_MAX_WIDTH);
+        assert_eq!(panel_width_within(480., 840.), 840. - MAIN_MIN_WIDTH);
+        assert_eq!(
+            panel_width_within(480., 500.),
+            PANEL_MIN_WIDTH,
+            "a narrow window still gets the narrowest panel"
+        );
     }
 
     #[test]

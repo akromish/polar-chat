@@ -13,16 +13,22 @@ macro_rules! svgs {
 
 const FILES: &[(&str, &[u8])] = svgs![
     "brand/mark",
+    "icons/arrow-left",
+    "icons/arrow-right",
     "icons/arrow-up",
     "icons/check",
     "icons/chevron-down",
     "icons/chevron-right",
     "icons/close",
+    "icons/globe",
     "icons/harness-claude",
+    "icons/panel",
     "icons/plus",
+    "icons/reload",
     "icons/settings",
     "icons/sidebar",
     "icons/stop",
+    "icons/terminal",
 ];
 
 pub struct Assets;
