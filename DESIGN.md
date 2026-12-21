@@ -170,6 +170,19 @@ functions in `theme.rs`; never write a hex value in a view.
 | `removed` | `#331d1a` | `#fae4df` | Behind a removed line. |
 | `scrim` | black at 55% | black at 25% | Over the window, under a modal. |
 
+On the sidebar's glass, four roles use a stronger shade, because the desktop
+can be any color. Read them through `theme::sidebar_muted()` and its
+siblings, which give the usual color when there is no glass. A test holds
+them to the contrast floor over the lightest and darkest the glass gets,
+measured over plain white, black, yellow and blue desktops.
+
+| Role on glass | Dark | Light |
+| --- | --- | --- |
+| `muted` | `#b8b0a2` | `#4f483e` |
+| `accent` | `#f2b84b` | `#6b4300` |
+| `success` | `#8ccb86` | `#205524` |
+| `danger` | `#f89a91` | `#8f241b` |
+
 ### Rules
 
 - **Accent means "yours".** It marks the one thing waiting on the user or
@@ -320,8 +333,16 @@ request. A 2 px rule down the left marks an aside: reasoning, a quotation.
 **Depth.** Three layers rest on one another with no shadow: sidebar, page,
 surface. Only what floats over the window casts one: a menu, a modal and
 the hidden sidebar when it slides out, with `shadow_lg`, a border, and for
-a modal the scrim. Nothing is
-translucent or blurred, and no surface in the window carries a gradient.
+a modal the scrim. No surface in the window carries a gradient, and nothing
+is translucent or blurred except the sidebar's glass.
+
+**Glass** (`glass.rs`). On macOS 26 and later the sidebar, while it is
+shown, is a card of the system's Liquid Glass (`NSGlassEffectView`) that the
+desktop shows through: inset 6 in the page's `background`, radius 14, with
+`sidebar` over it at 55%. It follows the app's theme, not the system's. It
+is the only glass in the app. The sidebar is plain `sidebar` with a hairline
+instead when it slides out over the page, because the glass cannot blur the
+page; when "Reduce transparency" is on; and on an older system.
 
 **Dots.** The app's smallest shape is a filled circle, for
 a position on a scale, such as the reasoning level, with the chosen one
@@ -510,7 +531,8 @@ back to 260.
 
 **Search.** Under "New chat", a 32 px field with its icon and text in line
 with that button's, reading "Search chats". At rest it is as quiet as the
-button: no fill, no border, `hover` under the pointer. With the keyboard, or
+button: no fill, no border, `hover` under the pointer; on glass it is filled
+with `hover` at rest too, so its text can be read. With the keyboard, or
 with text in it, it is a `surface` box with radius 6 and a border, which is
 `accent` while it has the keyboard; with text it also has a close button. Cmd+K goes to
 it, and slides a hidden sidebar out for as long as the field has the

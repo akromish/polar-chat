@@ -36,6 +36,15 @@ pub fn scheme() -> Scheme {
     SCHEME.with(Cell::get)
 }
 
+struct GlassInks {
+    muted: u32,
+    accent: u32,
+    success: u32,
+    danger: u32,
+}
+
+const GLASS_TINT: f32 = 0.55;
+
 struct Palette {
     background: u32,
     sidebar: u32,
@@ -57,6 +66,7 @@ struct Palette {
     added: u32,
     removed: u32,
     ansi: [u32; 16],
+    on_glass: GlassInks,
 }
 
 const DARK: Palette = Palette {
@@ -83,6 +93,12 @@ const DARK: Palette = Palette {
         0x2b2825, 0xf58a80, 0x8fcf8a, 0xe5c07b, 0x8fb4f5, 0xd0a6f0, 0x7fd0cc, 0xd0c9be, 0xa89f92,
         0xff9f96, 0xacdfa6, 0xf2d699, 0xb0caff, 0xe0c5fa, 0xa6e3df, 0xf0ece6,
     ],
+    on_glass: GlassInks {
+        muted: 0xb8b0a2,
+        accent: 0xf2b84b,
+        success: 0x8ccb86,
+        danger: 0xf89a91,
+    },
 };
 
 const LIGHT: Palette = Palette {
@@ -109,6 +125,12 @@ const LIGHT: Palette = Palette {
         0x211e1a, 0xae3326, 0x2f6b2c, 0x7a5200, 0x2a5bb0, 0x863f9e, 0x0b6668, 0xd6cfc3, 0x5c554b,
         0xa12f23, 0x2a5f27, 0x704b00, 0x24509c, 0x743688, 0x0a5a5c, 0xece8e0,
     ],
+    on_glass: GlassInks {
+        muted: 0x4f483e,
+        accent: 0x6b4300,
+        success: 0x205524,
+        danger: 0x8f241b,
+    },
 };
 
 fn palette() -> &'static Palette {
@@ -219,6 +241,53 @@ pub fn scrim() -> Rgba {
     }
 }
 
+thread_local! {
+    static SIDEBAR_ON_GLASS: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn set_sidebar_on_glass(on_glass: bool) {
+    SIDEBAR_ON_GLASS.with(|current| current.set(on_glass));
+}
+
+pub fn sidebar_on_glass() -> bool {
+    SIDEBAR_ON_GLASS.with(Cell::get)
+}
+
+pub fn glass_tint() -> Rgba {
+    Rgba {
+        a: GLASS_TINT,
+        ..sidebar()
+    }
+}
+
+pub fn sidebar_muted() -> Rgba {
+    match sidebar_on_glass() {
+        true => rgb(palette().on_glass.muted),
+        false => muted(),
+    }
+}
+
+pub fn sidebar_accent() -> Rgba {
+    match sidebar_on_glass() {
+        true => rgb(palette().on_glass.accent),
+        false => accent(),
+    }
+}
+
+pub fn sidebar_success() -> Rgba {
+    match sidebar_on_glass() {
+        true => rgb(palette().on_glass.success),
+        false => success(),
+    }
+}
+
+pub fn sidebar_danger() -> Rgba {
+    match sidebar_on_glass() {
+        true => rgb(palette().on_glass.danger),
+        false => danger(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,6 +384,44 @@ mod tests {
                     assert!(
                         ratio >= 4.5,
                         "{name} terminal color {index} on #{ground:06x} is {ratio:.2}:1"
+                    );
+                }
+            }
+        }
+    }
+
+    fn tinted(tint: u32, glass: u32) -> u32 {
+        [16, 8, 0].into_iter().fold(0, |color, shift| {
+            let channel = |of: u32| ((of >> shift) & 0xff) as f32;
+            let mixed = channel(tint) * GLASS_TINT + channel(glass) * (1. - GLASS_TINT);
+            color | (mixed.round() as u32) << shift
+        })
+    }
+
+    #[test]
+    fn sidebar_text_meets_the_contrast_floor_on_glass_over_any_desktop() {
+        const DARK_GLASS_OVER_WHITE_AND_YELLOW: [u32; 2] = [0x727272, 0x7c7c18];
+        const LIGHT_GLASS_OVER_BLACK_AND_BLUE: [u32; 2] = [0x858585, 0x7c7cff];
+        for (name, palette, glasses) in [
+            ("dark", &DARK, DARK_GLASS_OVER_WHITE_AND_YELLOW),
+            ("light", &LIGHT, LIGHT_GLASS_OVER_BLACK_AND_BLUE),
+        ] {
+            let GlassInks {
+                muted,
+                accent,
+                success,
+                danger,
+            } = palette.on_glass;
+            let grounds = glasses
+                .map(|glass| tinted(palette.sidebar, glass))
+                .into_iter()
+                .chain([palette.sidebar, palette.hover, palette.selected]);
+            for ground in grounds {
+                for ink in [palette.text, muted, accent, success, danger] {
+                    let ratio = contrast(ink, ground);
+                    assert!(
+                        ratio >= 4.5,
+                        "{name} #{ink:06x} on #{ground:06x} is {ratio:.2}:1"
                     );
                 }
             }

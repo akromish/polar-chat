@@ -21,6 +21,7 @@ use polar_terminal::Command;
 
 use crate::app_tools::AppTools;
 use crate::dictation::Dictation;
+use crate::glass::{self, Glass};
 use crate::home_view::{HomeEvent, HomeView};
 use crate::message_input::MessageInput;
 use crate::panel::{Panel, PanelEvent};
@@ -30,8 +31,9 @@ use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::thread_view::{self, ThreadView, ThreadViewEvent};
 use crate::ui::{
-    self, Choice, Icon, LineInput, LineInputEvent, Placement, button, danger_button, disclosure,
-    icon, icon_button, menu, popup, problem_banner, quiet_icon_button, title_bar,
+    self, Choice, Icon, LineInput, LineInputEvent, Placement, button, danger_button, disclosure_in,
+    icon, icon_button, icon_button_in, menu, popup, problem_banner, quiet_icon_button_in,
+    title_bar,
 };
 use crate::usage_view::{UsageClosed, UsageView};
 
@@ -100,7 +102,7 @@ fn search_note(text: &'static str) -> Div {
         .px_3()
         .py_1()
         .text_xs()
-        .text_color(theme::muted())
+        .text_color(theme::sidebar_muted())
         .child(text)
 }
 
@@ -112,7 +114,7 @@ fn section_heading(label: &'static str, count: usize) -> Div {
         .px_3()
         .py_1()
         .text_sm()
-        .text_color(theme::muted())
+        .text_color(theme::sidebar_muted())
         .child(label)
         .child(SharedString::from(count.to_string()))
 }
@@ -171,6 +173,7 @@ pub struct Workspace {
     models: HashMap<HarnessId, Vec<Model>>,
     sidebar_width: f32,
     sidebar_hidden: bool,
+    glass: Option<Glass>,
     panel_width: f32,
     quran: Option<(Entity<QuranView>, Subscription)>,
     quran_open: bool,
@@ -192,7 +195,7 @@ pub struct Workspace {
     search_focused: bool,
     search: Option<Search>,
     search_scroll: ScrollHandle,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 struct Search {
@@ -315,6 +318,7 @@ impl Workspace {
             window,
             |this, _, event: &LineInputEvent, window, cx| this.handle_search(event, window, cx),
         );
+        let activation = cx.observe_window_activation(window, |_, _, cx| cx.notify());
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             this.apply_theme(window, cx);
         });
@@ -366,6 +370,7 @@ impl Workspace {
                 .filter(|width| width.is_finite())
                 .unwrap_or(SIDEBAR_WIDTH),
             sidebar_hidden,
+            glass: Glass::new(window, cx),
             panel_width: panel_width
                 .filter(|width| width.is_finite())
                 .unwrap_or(PANEL_WIDTH),
@@ -393,6 +398,7 @@ impl Workspace {
                 _home_events,
                 settings_events,
                 usage_events,
+                activation,
                 appearance,
                 search_events,
             ],
@@ -745,6 +751,9 @@ impl Workspace {
         let scheme = theme::Scheme::resolve(self.theme, window.appearance());
         if scheme != theme::scheme() {
             ui::apply_theme(scheme, cx);
+        }
+        if let Some(glass) = &self.glass {
+            glass.follow_scheme();
         }
     }
 
@@ -1425,14 +1434,14 @@ impl Workspace {
             if !transcript.requests().is_empty() {
                 return Some(RowStatus {
                     label: "Needs your answer",
-                    color: theme::accent(),
+                    color: theme::sidebar_accent(),
                     working: false,
                 });
             }
             if transcript.is_turn_active() {
                 return Some(RowStatus {
                     label: thread_view::RESPONDING,
-                    color: theme::muted(),
+                    color: theme::sidebar_muted(),
                     working: true,
                 });
             }
@@ -1440,12 +1449,12 @@ impl Workspace {
         meta.unseen.map(|unseen| match unseen {
             Unseen::Reply => RowStatus {
                 label: "New reply",
-                color: theme::success(),
+                color: theme::sidebar_success(),
                 working: false,
             },
             Unseen::Failure => RowStatus {
                 label: "Failed",
-                color: theme::danger(),
+                color: theme::sidebar_danger(),
                 working: false,
             },
         })
@@ -1457,7 +1466,7 @@ impl Workspace {
             None => div()
                 .flex_none()
                 .text_xs()
-                .text_color(theme::muted())
+                .text_color(theme::sidebar_muted())
                 .child(self.harness_name(id))
                 .into_any_element(),
         }
@@ -1483,7 +1492,9 @@ impl Workspace {
             })
             .when(in_use, |field| field.bg(theme::surface()))
             .when(!in_use, |field| {
-                field.hover(|style| style.bg(theme::hover()))
+                field
+                    .when(theme::sidebar_on_glass(), |field| field.bg(theme::hover()))
+                    .hover(|style| style.bg(theme::hover()))
             })
             .cursor_text()
             .text_sm()
@@ -1492,7 +1503,7 @@ impl Workspace {
                     this.focus_search(window, cx);
                 }
             }))
-            .child(icon(Icon::Search).text_color(theme::muted()))
+            .child(icon(Icon::Search).text_color(theme::sidebar_muted()))
             .child(
                 div()
                     .flex_1()
@@ -1544,17 +1555,23 @@ impl Workspace {
     }
 
     fn sidebar_panel(&self, top_bar: Div, window: &Window, cx: &mut Context<Self>) -> Div {
-        let new_chat = quiet_icon_button("new-chat", Icon::Plus, "New chat")
-            .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)));
-        let settings = quiet_icon_button("settings", Icon::Settings, "Settings")
-            .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)));
+        let new_chat =
+            quiet_icon_button_in(theme::sidebar_muted(), "new-chat", Icon::Plus, "New chat")
+                .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)));
+        let settings = quiet_icon_button_in(
+            theme::sidebar_muted(),
+            "settings",
+            Icon::Settings,
+            "Settings",
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)));
 
         let usage = self.usage.read(cx).has_reports().then(|| {
-            quiet_icon_button("usage", Icon::Gauge, "Usage")
+            quiet_icon_button_in(theme::sidebar_muted(), "usage", Icon::Gauge, "Usage")
                 .on_click(cx.listener(|this, _, window, cx| this.open_usage(window, cx)))
         });
 
-        let quran = quiet_icon_button("quran", Icon::Book, "Quran")
+        let quran = quiet_icon_button_in(theme::sidebar_muted(), "quran", Icon::Book, "Quran")
             .on_click(cx.listener(|this, _, window, cx| this.toggle_quran(window, cx)));
 
         let now = now_millis();
@@ -1590,7 +1607,7 @@ impl Workspace {
         };
         let show_completed = self.search.is_none() && !completed.is_empty();
         let completed_section = show_completed.then(|| {
-            let heading = disclosure("completed", self.completed_open)
+            let heading = disclosure_in(theme::sidebar_muted(), "completed", self.completed_open)
                 .px_3()
                 .text_sm()
                 .child("Completed")
@@ -1689,12 +1706,12 @@ impl Workspace {
                     .px_1p5()
                     .rounded_md()
                     .text_xs()
-                    .text_color(theme::muted())
+                    .text_color(theme::sidebar_muted())
                     .hover(|style| style.bg(theme::button_hover()).text_color(theme::text()))
                     .child(
                         icon(Icon::Check)
                             .size_3()
-                            .text_color(theme::muted())
+                            .text_color(theme::sidebar_muted())
                             .group_hover("complete", |style| style.text_color(theme::text())),
                     )
                     .child("Complete")
@@ -1707,7 +1724,7 @@ impl Workspace {
             false => div()
                 .flex_none()
                 .text_xs()
-                .text_color(theme::muted())
+                .text_color(theme::sidebar_muted())
                 .child(SharedString::from(age_label(meta.in_status_since(), now)))
                 .into_any_element(),
         };
@@ -1774,7 +1791,7 @@ impl Workspace {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_color(theme::muted())
+                            .text_color(theme::sidebar_muted())
                             .children(excerpt.map(excerpt_text)),
                     )
                     .child(self.harness_badge(&meta.harness)),
@@ -1929,16 +1946,34 @@ impl Workspace {
                     .group_hover("sidebar-resize", |line| line.bg(theme::muted())),
             );
 
-        let top_bar = self.sidebar_title(title_bar().pl(ui::after_sidebar_toggle(window)));
-        self.sidebar_panel(top_bar, window, cx)
+        let glass = self.glass_shown();
+        let inset = match glass {
+            Some(_) => px(glass::INSET),
+            None => px(0.),
+        };
+        let top_bar = self.sidebar_title(title_bar().pl(ui::after_sidebar_toggle(window) - inset));
+        let panel = self
+            .sidebar_panel(top_bar, window, cx)
             .relative()
-            .w(px(width))
-            .h_full()
-            .flex_none()
-            .bg(theme::sidebar())
-            .border_r_1()
-            .border_color(theme::border())
-            .child(resize_handle)
+            .size_full();
+        let sidebar = div().relative().w(px(width)).h_full().flex_none();
+        match glass {
+            Some(glass) => sidebar
+                .child(glass.backdrop())
+                .child(panel.occlude().px(inset).pb(inset)),
+            None => sidebar
+                .bg(theme::sidebar())
+                .border_r_1()
+                .border_color(theme::border())
+                .child(panel),
+        }
+        .child(resize_handle)
+    }
+
+    fn glass_shown(&self) -> Option<&Glass> {
+        self.glass
+            .as_ref()
+            .filter(|glass| !self.sidebar_hidden && glass.is_allowed())
     }
 
     fn render_peek(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2093,7 +2128,7 @@ impl Workspace {
             .top(px((ui::TITLE_BAR_HEIGHT - ui::ICON_BUTTON_SIZE) / 2.))
             .left(ui::sidebar_toggle_left(window))
             .child(
-                icon_button("toggle-sidebar", Icon::Sidebar)
+                icon_button_in(theme::sidebar_muted(), "toggle-sidebar", Icon::Sidebar)
                     .occlude()
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
             )
@@ -2147,6 +2182,8 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_search_focus(window, cx);
+        let on_glass = self.glass_shown().is_some();
+        theme::set_sidebar_on_glass(on_glass);
         let main = div().relative().flex_1().min_w_0().h_full();
         let main = match self.active_open() {
             Some(open) => main.child(open.view.clone()),
@@ -2164,7 +2201,7 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme::background())
+            .when(!on_glass, |root| root.bg(theme::background()))
             .text_color(theme::text())
             .child(
                 div()
