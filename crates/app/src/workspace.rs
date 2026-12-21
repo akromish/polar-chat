@@ -16,6 +16,7 @@ use polar_core::{
     ThreadStore, TitleChoice, Unseen, age_label, now_millis, title,
 };
 use polar_mcp::{BrowserTool, Call, ToolOutput};
+use polar_quran::QuranSource;
 use polar_speech::Dictate;
 use polar_terminal::Command;
 
@@ -24,7 +25,7 @@ use crate::dictation::Dictation;
 use crate::home_view::{HomeEvent, HomeView};
 use crate::message_input::MessageInput;
 use crate::panel::{Panel, PanelEvent};
-use crate::quran_view::{PlaceChanged, QuranView};
+use crate::quran_view::{QuranEvent, QuranView};
 use crate::settings_view::{SavedChoices, SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
@@ -137,7 +138,9 @@ pub struct WorkspaceOptions {
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
-    pub quran_page: Option<String>,
+    pub quran: Arc<dyn QuranSource>,
+    pub quran_verse: Option<String>,
+    pub quran_reading: Option<String>,
     pub terminal_command: Option<Command>,
     pub app_tools: Option<(AppTools, async_channel::Receiver<Call>)>,
     pub dictation: Option<Arc<dyn Dictate>>,
@@ -174,7 +177,9 @@ pub struct Workspace {
     panel_width: f32,
     quran: Option<(Entity<QuranView>, Subscription)>,
     quran_open: bool,
-    quran_page: Option<String>,
+    quran_source: Arc<dyn QuranSource>,
+    quran_verse: Option<String>,
+    quran_reading: Option<String>,
     terminal_command: Option<Command>,
     app_tools: Option<AppTools>,
     resizing: Option<Edge>,
@@ -241,7 +246,9 @@ impl Workspace {
             sidebar_width,
             sidebar_hidden,
             panel_width,
-            quran_page,
+            quran: quran_source,
+            quran_verse,
+            quran_reading,
             terminal_command,
             app_tools,
             dictation,
@@ -371,7 +378,9 @@ impl Workspace {
                 .unwrap_or(PANEL_WIDTH),
             quran: None,
             quran_open: false,
-            quran_page,
+            quran_source,
+            quran_verse,
+            quran_reading,
             terminal_command,
             app_tools,
             resizing: None,
@@ -550,24 +559,38 @@ impl Workspace {
         self.make_room_for_toggle(cx);
         match self.quran_open {
             true => self
-                .quran(window, cx)
+                .quran(cx)
                 .update(cx, |quran, cx| quran.focus(window, cx)),
             false => self.focus_current(window, cx),
         }
         cx.notify();
     }
 
-    fn quran(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<QuranView> {
+    fn quran(&mut self, cx: &mut Context<Self>) -> Entity<QuranView> {
         if let Some((quran, _)) = &self.quran {
             return quran.clone();
         }
-        let quran = cx.new(|cx| QuranView::new(self.quran_page.as_deref(), window, cx));
-        let places = cx.subscribe(&quran, |this, _, PlaceChanged(place), cx| {
-            let saved = Settings::write_one(&this.settings_file, "quran_page", place);
+        let quran = cx.new(|cx| {
+            QuranView::new(
+                self.quran_source.clone(),
+                self.quran_verse.as_deref(),
+                self.quran_reading.as_deref(),
+                cx,
+            )
+        });
+        let changes = cx.subscribe(&quran, |this, _, event: &QuranEvent, cx| {
+            let saved = match event {
+                QuranEvent::PlaceChanged(place) => {
+                    Settings::write_one(&this.settings_file, "quran_verse", place.to_string())
+                }
+                QuranEvent::ReadingChanged(reading) => {
+                    Settings::write_one(&this.settings_file, "quran_reading", reading.key())
+                }
+            };
             this.report_save(saved);
             cx.notify();
         });
-        self.quran = Some((quran.clone(), places));
+        self.quran = Some((quran.clone(), changes));
         quran
     }
 

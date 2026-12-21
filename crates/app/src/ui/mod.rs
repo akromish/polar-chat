@@ -4,10 +4,12 @@ mod line_input;
 mod markdown;
 mod menu;
 mod modal;
+mod mushaf_text;
 mod selectable_text;
 mod slider;
 mod text_input;
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
@@ -23,6 +25,7 @@ pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent};
 pub use markdown::markdown;
 pub use menu::{Choice, Placement, menu, popup};
 pub use modal::modal;
+pub use mushaf_text::{MushafLayout, MushafWord, mushaf_text};
 pub use selectable_text::selectable_text;
 #[cfg(test)]
 pub use slider::last_painted_slider;
@@ -333,6 +336,40 @@ pub fn choice_button(
             div().flex_none().size_4().when(picked, |mark| {
                 mark.child(icon(Icon::Check).text_color(theme::accent()))
             })
+        }))
+}
+
+pub fn segments<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    options: &[(T, &'static str)],
+    chosen: T,
+    on_choose: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> Div {
+    let on_choose = Rc::new(on_choose);
+    div()
+        .flex()
+        .flex_none()
+        .p_0p5()
+        .gap_0p5()
+        .rounded_lg()
+        .bg(theme::button())
+        .children(options.iter().enumerate().map(|(index, &(option, label))| {
+            let on_choose = on_choose.clone();
+            div()
+                .id((id, index))
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .text_sm()
+                .map(|segment| match option == chosen {
+                    true => segment.bg(theme::surface()),
+                    false => segment
+                        .text_color(theme::muted())
+                        .hover(|style| style.text_color(theme::text())),
+                })
+                .on_click(move |_, window, cx| on_choose(option, window, cx))
+                .child(label)
         }))
 }
 

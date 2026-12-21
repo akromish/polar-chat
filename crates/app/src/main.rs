@@ -8,6 +8,8 @@ mod home_view;
 mod message_input;
 mod model_menu;
 mod panel;
+mod quran_fonts;
+mod quran_keys;
 mod quran_view;
 mod settings_view;
 #[cfg(all(test, target_os = "macos"))]
@@ -34,6 +36,7 @@ use polar_harness_acp::AcpHarness;
 use polar_harness_claude::ClaudeHarness;
 use polar_harness_codex::CodexHarness;
 use polar_harness_replay::ReplayHarness;
+use polar_quran::Library;
 use polar_speech::Parakeet;
 
 use crate::workspace::{WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, Workspace, WorkspaceOptions};
@@ -136,6 +139,8 @@ fn start(cx: &mut App) -> Result<()> {
 
     let dictation = Arc::new(Parakeet::new(paths::models_dir(&data_dir)));
 
+    let quran = Arc::new(Library::new(paths::quran_dir(&data_dir)));
+
     let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
     let opening = cx.open_window(
         WindowOptions {
@@ -163,7 +168,9 @@ fn start(cx: &mut App) -> Result<()> {
                         sidebar_width: settings.sidebar_width,
                         sidebar_hidden: settings.sidebar_hidden,
                         panel_width: settings.panel_width,
-                        quran_page: settings.quran_page,
+                        quran,
+                        quran_verse: settings.quran_verse,
+                        quran_reading: settings.quran_reading,
                         terminal_command: None,
                         app_tools,
                         dictation: Some(dictation),

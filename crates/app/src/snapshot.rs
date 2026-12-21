@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -16,9 +17,13 @@ use polar_core::{
     now_millis,
 };
 use polar_harness_replay::ReplayHarness;
+use polar_quran::{
+    Font, FontName, Keys, Library, PAGES, Problem, QuranSource, Saved, VerseKey, made_up,
+};
 
 use crate::home_view::{HomeMenu, HomeView};
 use crate::message_input::MessageInput;
+use crate::quran_view::{QuranView, Reading};
 use crate::thread::Thread;
 use crate::thread_view::ThreadView;
 use crate::workspace::{Dialog, Workspace, WorkspaceOptions};
@@ -61,6 +66,7 @@ impl polar_speech::Dictate for StandInMicrophone {
 }
 
 struct Harnessed {
+    quran: Arc<StandInQuran>,
     microphone: Arc<StandInMicrophone>,
     cx: HeadlessAppContext,
     window: WindowHandle<Workspace>,
@@ -113,6 +119,8 @@ fn open_workspace_with_tools(
     let theme = ThemeChoice::Dark;
     let microphone = Arc::new(StandInMicrophone::default());
     let dictation = microphone.clone();
+    let shelf = Arc::new(StandInQuran::default());
+    let quran = shelf.clone();
     std::fs::create_dir_all(working_dir.join("jobradar")).unwrap();
     cx.update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Dark, cx));
     let window = cx
@@ -132,7 +140,9 @@ fn open_workspace_with_tools(
                             sidebar_width: None,
                             sidebar_hidden: false,
                             panel_width: None,
-                            quran_page: None,
+                            quran,
+                            quran_verse: None,
+                            quran_reading: None,
                             terminal_command: Some(test_shell()),
                             app_tools,
                             dictation: Some(dictation),
@@ -149,6 +159,7 @@ fn open_workspace_with_tools(
         .unwrap();
     Harnessed {
         microphone,
+        quran: shelf,
         cx,
         window,
         store,
@@ -157,8 +168,17 @@ fn open_workspace_with_tools(
 }
 
 impl Harnessed {
-    fn wait_until(&mut self, what: &str, mut done: impl FnMut(&mut App) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+    fn wait_until(&mut self, what: &str, done: impl FnMut(&mut App) -> bool) {
+        self.wait_at_most(Duration::from_secs(10), what, done);
+    }
+
+    fn wait_at_most(
+        &mut self,
+        patience: Duration,
+        what: &str,
+        mut done: impl FnMut(&mut App) -> bool,
+    ) {
+        let deadline = Instant::now() + patience;
         loop {
             self.cx.run_until_parked();
             if self.cx.update(&mut done) {
@@ -3171,7 +3191,10 @@ fn dictation_words_are_edited_in_settings_and_used_at_once() {
 #[test]
 fn the_quran_opens_beside_any_chat_and_keeps_its_place() {
     const SIZE: (f32, f32) = (1280., 720.);
-    const PLACE: &str = "https://quran.com/al-araf?readingMode=arabic&startingVerse=24";
+    const PLACE: VerseKey = VerseKey {
+        surah: 7,
+        verse: 24,
+    };
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
     with_app_keys(&mut app);
     let window = app.window;
@@ -3179,6 +3202,7 @@ fn the_quran_opens_beside_any_chat_and_keeps_its_place() {
 
     app.press("cmd-shift-r");
     let reader = quran(&mut app).expect("the Quran opens beside the home screen");
+    app.wait_until("the Quran is open", |cx| reader.read(cx).is_open());
     app.save_snapshot("quran-home.png", SIZE);
     app.press("cmd-shift-r");
     assert!(quran(&mut app).is_none(), "the same keys close it");
@@ -3201,7 +3225,7 @@ fn the_quran_opens_beside_any_chat_and_keeps_its_place() {
     app.save_snapshot("quran.png", SIZE);
 
     app.cx.update(|cx| {
-        reader.update(cx, |reader, cx| reader.turn_to(PLACE, cx));
+        reader.update(cx, |reader, cx| reader.open_place(PLACE, cx));
         assert_eq!(reader.read(cx).place(), PLACE);
     });
     app.cx.run_until_parked();
@@ -3210,7 +3234,7 @@ fn the_quran_opens_beside_any_chat_and_keeps_its_place() {
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(app._data.path().join("settings.json")).unwrap())
             .unwrap();
-    assert_eq!(saved["quran_page"], serde_json::json!(PLACE));
+    assert_eq!(saved["quran_verse"], "7:24");
 
     app.press("cmd-j");
     assert!(quran(&mut app).is_none(), "Cmd+J closes what is beside");
@@ -3219,4 +3243,420 @@ fn the_quran_opens_beside_any_chat_and_keeps_its_place() {
         .update(|cx| window.read(cx).unwrap().active_panel())
         .unwrap();
     assert!(panel_open, "the chat's own panel is still there");
+}
+
+struct Shelf {
+    keys: Option<Keys>,
+    saved_days_ago: Option<u64>,
+    problem: Option<Problem>,
+    missing: HashSet<FontName>,
+    refreshes: usize,
+    library: Option<Arc<Library>>,
+}
+
+struct StandInQuran(Mutex<Shelf>);
+
+impl Default for StandInQuran {
+    fn default() -> Self {
+        Self(Mutex::new(Shelf {
+            keys: Keys::new("reader", "right"),
+            saved_days_ago: Some(0),
+            problem: None,
+            missing: HashSet::new(),
+            refreshes: 0,
+            library: None,
+        }))
+    }
+}
+
+impl StandInQuran {
+    fn shelf(&self) -> std::sync::MutexGuard<'_, Shelf> {
+        self.0.lock().unwrap()
+    }
+
+    fn library(&self) -> Option<Arc<Library>> {
+        self.shelf().library.clone()
+    }
+
+    fn copy_from(days_ago: u64) -> Saved {
+        let day = Duration::from_secs(24 * 60 * 60);
+        let synced_at = std::time::SystemTime::now() - day * days_ago as u32;
+        Saved::new(made_up::quran(), String::new(), synced_at)
+    }
+}
+
+impl QuranSource for StandInQuran {
+    fn saved(&self) -> Option<Saved> {
+        match self.library() {
+            Some(library) => library.saved(),
+            None => self.shelf().saved_days_ago.map(Self::copy_from),
+        }
+    }
+
+    fn refresh(&self) -> Result<Saved, Problem> {
+        if let Some(library) = self.library() {
+            return library.refresh();
+        }
+        let mut shelf = self.shelf();
+        shelf.refreshes += 1;
+        match (&shelf.problem, &shelf.keys) {
+            (Some(problem), _) => Err(problem.clone()),
+            (None, None) => Err(Problem::NoKeys),
+            (None, Some(_)) => {
+                shelf.saved_days_ago = Some(0);
+                Ok(Self::copy_from(0))
+            }
+        }
+    }
+
+    fn save_keys(&self, keys: &Keys) -> Result<(), Problem> {
+        if keys.secret() != "right" {
+            return Err(Problem::KeysRefused);
+        }
+        self.shelf().keys = Some(keys.clone());
+        Ok(())
+    }
+
+    fn missing_fonts(&self) -> HashSet<FontName> {
+        match self.library() {
+            Some(library) => library.missing_fonts(),
+            None => self.shelf().missing.clone(),
+        }
+    }
+
+    fn font(&self, name: FontName) -> Option<Font> {
+        match self.library() {
+            Some(library) => library.font(name),
+            None => Font::read(std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf").ok()?),
+        }
+    }
+
+    fn download_font(&self, name: FontName) -> Result<(), Problem> {
+        if let Some(library) = self.library() {
+            return library.download_font(name);
+        }
+        let mut shelf = self.shelf();
+        match shelf.problem.clone() {
+            Some(problem) => Err(problem),
+            None => {
+                shelf.missing.remove(&name);
+                Ok(())
+            }
+        }
+    }
+}
+
+fn quran_reader(
+    size: (f32, f32),
+    scheme: crate::theme::Scheme,
+    prepare: impl FnOnce(&mut Shelf),
+) -> (Harnessed, Entity<QuranView>) {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), size, |_| {});
+    prepare(&mut app.quran.shelf());
+    with_app_keys(&mut app);
+    app.cx.update(|cx| crate::ui::apply_theme(scheme, cx));
+    app.press("cmd-shift-r");
+    let window = app.window;
+    let reader = app
+        .cx
+        .update(|cx| window.read(cx).unwrap().open_quran())
+        .unwrap();
+    app.settle_quran();
+    (app, reader)
+}
+
+fn open_quran_at(
+    size: (f32, f32),
+    scheme: crate::theme::Scheme,
+    place: VerseKey,
+) -> (Harnessed, Entity<QuranView>) {
+    let (mut app, reader) = quran_reader(size, scheme, |_| {});
+    app.wait_until("the Quran is open", |cx| reader.read(cx).is_open());
+    app.cx
+        .update(|cx| reader.update(cx, |reader, cx| reader.open_place(place, cx)));
+    app.settle_quran();
+    (app, reader)
+}
+
+impl Harnessed {
+    fn settle_quran(&mut self) {
+        for _ in 0..3 {
+            self.cx.run_until_parked();
+            self.cx.capture_screenshot(self.window.into()).unwrap();
+        }
+    }
+
+    fn read_quran(&mut self, reader: &Entity<QuranView>, reading: Reading) {
+        self.cx
+            .update(|cx| reader.update(cx, |reader, cx| reader.choose_reading(reading, cx)));
+        self.settle_quran();
+    }
+}
+
+#[test]
+fn the_quran_keeps_its_verse_from_one_reading_to_the_next() {
+    const SIZE: (f32, f32) = (1280., 900.);
+    let place = VerseKey {
+        surah: 7,
+        verse: 24,
+    };
+    let (mut app, reader) = open_quran_at(SIZE, crate::theme::Scheme::Dark, place);
+    for (reading, name) in [
+        (Reading::Arabic, "quran-arabic.png"),
+        (Reading::English, "quran-english.png"),
+        (Reading::Both, "quran-both.png"),
+    ] {
+        app.read_quran(&reader, reading);
+        app.save_snapshot(name, SIZE);
+        let (kept, top) = app
+            .cx
+            .update(|cx| (reader.read(cx).place(), reader.read(cx).top_verse()));
+        assert_eq!((kept, top), (place, 24), "{reading:?}");
+    }
+    let saved = std::fs::read_to_string(app._data.path().join("settings.json")).unwrap();
+    assert!(saved.contains(r#""quran_reading": "both""#), "{saved}");
+
+    app.read_quran(&reader, Reading::Arabic);
+    app.cx
+        .update(|cx| reader.update(cx, |reader, cx| reader.scroll(700., cx)));
+    app.settle_quran();
+    let further = app.cx.update(|cx| reader.read(cx).place().verse);
+    assert!(further > 24, "scrolling moves the place, not {further}");
+    app.read_quran(&reader, Reading::English);
+    assert_eq!(app.cx.update(|cx| reader.read(cx).top_verse()), further);
+}
+
+#[test]
+fn the_quran_is_found_by_surah_or_verse_and_drawn_in_both_themes() {
+    const SIZE: (f32, f32) = (1500., 900.);
+    let (mut app, reader) = open_quran_at(SIZE, crate::theme::Scheme::Light, VerseKey::START);
+    app.save_snapshot("quran-light.png", SIZE);
+    app.cx.update(|cx| {
+        reader.update(cx, |reader, cx| reader.toggle_tajweed_key(cx));
+    });
+    app.save_snapshot("quran-light-key.png", SIZE);
+    app.cx.update(|cx| {
+        reader.update(cx, |reader, cx| reader.toggle_tajweed_key(cx));
+    });
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            reader.update(cx, |reader, cx| reader.toggle_index(window, cx))
+        })
+        .unwrap();
+    app.save_snapshot("quran-light-index.png", SIZE);
+    app.press("k a h f");
+    app.press("enter");
+    app.settle_quran();
+    assert_eq!(
+        app.cx.update(|cx| reader.read(cx).place()),
+        VerseKey {
+            surah: 18,
+            verse: 1
+        }
+    );
+    app.read_quran(&reader, Reading::Arabic);
+    app.save_snapshot("quran-light-arabic.png", SIZE);
+}
+
+#[test]
+fn the_quran_shows_a_verses_notes_and_ends_with_its_sources() {
+    const SIZE: (f32, f32) = (1000., 900.);
+    let last = VerseKey {
+        surah: 112,
+        verse: 4,
+    };
+    let (mut app, reader) = open_quran_at(SIZE, crate::theme::Scheme::Dark, last);
+    let place = |app: &mut Harnessed| app.cx.update(|cx| reader.read(cx).place());
+    app.cx
+        .update(|cx| reader.update(cx, |reader, cx| reader.toggle_notes(1, 1, cx)));
+    app.press("up up up up up up up up up up up up");
+    app.settle_quran();
+    app.save_snapshot("quran-notes.png", SIZE);
+    assert_eq!(place(&mut app).verse, 1, "the arrow keys move the place");
+    for _ in 0..5 {
+        app.press("space");
+        app.settle_quran();
+    }
+    app.save_snapshot("quran-end.png", SIZE);
+    assert_eq!(place(&mut app).surah, 112, "scrolling stays in the surah");
+}
+
+#[test]
+fn without_keys_the_reader_asks_for_them_and_opens_once_they_are_right() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    let (mut app, reader) = quran_reader(SIZE, crate::theme::Scheme::Dark, |shelf| {
+        shelf.keys = None;
+        shelf.saved_days_ago = None;
+    });
+    app.wait_until("the reader asks for keys", |cx| {
+        reader.read(cx).keys_form().is_some()
+    });
+    app.settle_quran();
+    app.save_snapshot("quran-keys.png", SIZE);
+    let form = app.cx.update(|cx| reader.read(cx).keys_form()).unwrap();
+    let save = |app: &mut Harnessed, secret: &str| {
+        app.window
+            .update(&mut app.cx, |_, window, cx| {
+                form.update(cx, |form, cx| form.fill("reader", secret, window, cx));
+            })
+            .unwrap();
+    };
+    save(&mut app, "");
+    app.cx
+        .update(|cx| assert!(form.read(cx).problem().unwrap().contains("Paste both")));
+    save(&mut app, "wrong");
+    app.wait_until("the keys are refused", |cx| {
+        form.read(cx)
+            .problem()
+            .is_some_and(|problem| problem.contains("refused"))
+    });
+    app.settle_quran();
+    app.save_snapshot("quran-keys-refused.png", SIZE);
+    assert!(app.quran.shelf().keys.is_none(), "wrong keys are not kept");
+    save(&mut app, "right");
+    app.wait_until("the Quran is open", |cx| reader.read(cx).is_open());
+    assert!(app.cx.update(|cx| reader.read(cx).keys_form().is_none()));
+}
+
+#[test]
+fn a_copy_without_keys_can_be_read_for_a_week_and_no_longer() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    let without_keys = |days_ago| {
+        move |shelf: &mut Shelf| {
+            shelf.keys = None;
+            shelf.saved_days_ago = Some(days_ago);
+        }
+    };
+    let (mut app, reader) = quran_reader(SIZE, crate::theme::Scheme::Light, without_keys(2));
+    app.wait_until("the copy is open", |cx| reader.read(cx).is_open());
+    app.settle_quran();
+    assert!(app.cx.update(|cx| reader.read(cx).keys_form().is_none()));
+    app.save_snapshot("quran-reminder.png", SIZE);
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            reader.update(cx, |reader, cx| reader.add_keys(window, cx));
+        })
+        .unwrap();
+    app.settle_quran();
+    app.save_snapshot("quran-add-keys.png", SIZE);
+
+    let (mut app, reader) = quran_reader(SIZE, crate::theme::Scheme::Dark, without_keys(8));
+    app.wait_until("the reader asks for keys", |cx| {
+        reader.read(cx).keys_form().is_some()
+    });
+
+    let (mut app, reader) = quran_reader(SIZE, crate::theme::Scheme::Dark, |shelf| {
+        shelf.saved_days_ago = Some(30);
+        shelf.problem = Some(Problem::Offline);
+    });
+    app.wait_until("an old copy is open offline", |cx| {
+        reader.read(cx).is_open()
+    });
+    app.settle_quran();
+    assert!(app.cx.update(|cx| reader.read(cx).keys_form().is_none()));
+}
+
+#[test]
+fn a_lost_connection_is_said_and_can_be_tried_again() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    let (mut app, reader) = quran_reader(SIZE, crate::theme::Scheme::Dark, |shelf| {
+        shelf.saved_days_ago = None;
+        shelf.problem = Some(Problem::Offline);
+    });
+    let shelf = app.quran.clone();
+    app.wait_until("it was tried", |_| shelf.shelf().refreshes == 1);
+    app.settle_quran();
+    app.save_snapshot("quran-offline.png", SIZE);
+    {
+        let mut shelf = app.quran.shelf();
+        shelf.problem = None;
+        shelf.missing = (1..=PAGES).map(FontName::Page).collect();
+    }
+    app.cx
+        .update(|cx| reader.update(cx, |reader, cx| reader.refresh(cx)));
+    app.wait_until("the text and its fonts are here", |cx| {
+        reader.read(cx).is_open()
+    });
+    assert!(app.quran.shelf().missing.is_empty());
+}
+
+#[test]
+#[ignore = "downloads the Quran with the keys in this Mac's Keychain, or uses POLAR_CHAT_QURAN"]
+fn live_the_quran_is_drawn_as_it_is_printed() {
+    let empty = tempfile::tempdir().unwrap();
+    let folder = std::env::var_os("POLAR_CHAT_QURAN").map_or(empty.path().into(), PathBuf::from);
+    let library = Arc::new(Library::new(folder));
+    let shots = [
+        (
+            "dark-arabic",
+            crate::theme::Scheme::Dark,
+            Reading::Arabic,
+            (1280., 1100.),
+            (7, 24),
+        ),
+        (
+            "dark-both",
+            crate::theme::Scheme::Dark,
+            Reading::Both,
+            (1280., 1100.),
+            (7, 24),
+        ),
+        (
+            "light-opening",
+            crate::theme::Scheme::Light,
+            Reading::Arabic,
+            (1280., 900.),
+            (1, 1),
+        ),
+        (
+            "light-both",
+            crate::theme::Scheme::Light,
+            Reading::Both,
+            (1280., 1100.),
+            (2, 1),
+        ),
+        (
+            "light-end",
+            crate::theme::Scheme::Light,
+            Reading::Arabic,
+            (1500., 1100.),
+            (112, 1),
+        ),
+        (
+            "dark-marks",
+            crate::theme::Scheme::Dark,
+            Reading::Both,
+            (1280., 900.),
+            (13, 1),
+        ),
+        (
+            "light-narrow",
+            crate::theme::Scheme::Light,
+            Reading::Arabic,
+            (900., 900.),
+            (27, 28),
+        ),
+        (
+            "dark-english",
+            crate::theme::Scheme::Dark,
+            Reading::English,
+            (1280., 900.),
+            (4, 11),
+        ),
+    ];
+    for (name, scheme, reading, size, (surah, verse)) in shots {
+        let (mut app, reader) = quran_reader(size, scheme, |shelf| {
+            shelf.library = Some(library.clone());
+        });
+        let minute = Duration::from_secs(60);
+        app.wait_at_most(minute, "the Quran is open", |cx| reader.read(cx).is_open());
+        app.cx.update(|cx| {
+            reader.update(cx, |reader, cx| {
+                reader.choose_reading(reading, cx);
+                reader.open_place(VerseKey { surah, verse }, cx);
+            })
+        });
+        app.settle_quran();
+        app.save_snapshot(&format!("quran-live-{name}.png"), size);
+    }
 }

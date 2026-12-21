@@ -4323,6 +4323,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "709fe137109bd1e8b5a99390f77a7d8b2961dafc1a1c5db8f2e60329ad6d895a"
 dependencies = [
+ "bitflags 2.13.2",
+ "block2 0.6.2",
+ "libc",
+ "objc2 0.6.5",
  "objc2-core-foundation",
 ]
 
@@ -4746,6 +4750,7 @@ dependencies = [
  "polar-harness-codex",
  "polar-harness-replay",
  "polar-mcp",
+ "polar-quran",
  "polar-speech",
  "polar-terminal",
  "serde_json",
@@ -4857,6 +4862,21 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "polar-quran"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "objc2-core-foundation",
+ "objc2-security",
+ "serde",
+ "serde_json",
+ "swash",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]

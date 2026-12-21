@@ -27,6 +27,23 @@ impl LineInput {
         cx: &mut Context<Self>,
     ) -> Self {
         let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        Self::of(state, window, cx)
+    }
+
+    pub fn secret(
+        placeholder: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let state = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(placeholder)
+                .masked(true)
+        });
+        Self::of(state, window, cx)
+    }
+
+    fn of(state: Entity<InputState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let _events = cx.subscribe_in(&state, window, |this, state, event, window, cx| {
             match event {
                 InputEvent::PressEnter { .. } => {
@@ -52,6 +69,10 @@ impl LineInput {
         let text = text.to_owned();
         self.state
             .update(cx, |state, cx| state.set_value(text, window, cx));
+    }
+
+    pub fn text(&self, cx: &App) -> String {
+        self.state.read(cx).value().to_string()
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {

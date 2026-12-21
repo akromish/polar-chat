@@ -23,6 +23,9 @@
   No GPUI and no WebKit.
 - `crates/speech`: dictation. The microphone, the speech model's download, and
   Parakeet, which turns speech into text on this machine. No GPUI.
+- `crates/quran`: the Quran from quran.com: signing in, keeping a copy of the
+  text and fonts, drawing a font's glyphs, and finding a surah or verse. No
+  GPUI.
 - `crates/app`: the GPUI window, and the only crate that depends on GPUI.
 
 Put logic in `core`, where it is tested without a window. In `app`,
@@ -433,22 +436,55 @@ turns and validates what it emits.
 
 ## The Quran
 
-- `quran_view.rs` shows quran.com in a `BrowserView::reader`: the same web
-  view without the toolbar. The workspace owns the one reader and starts it
-  the first time it is opened.
-- Never put the text of a translation in this repository. The Clear Quran
-  may not be reproduced without its publisher's written consent, and Quran
-  Foundation's terms count content in a public repository as redistribution.
-  Their API needs a client secret, which an app people download cannot keep.
-- quran.com writes the verse on screen into its address (`startingVerse`), so
-  the address is the whole place. It is saved as `quran_page` a second after
-  it changes. The script, the translation and the view are quran.com's own
-  settings, kept in WebKit's data store; do not write to them.
+- quran.com is the only source of the text, the tajweed, the translation and
+  the fonts. They come from Quran Foundation's Content Sync API and are
+  shown exactly as sent. Never correct, normalize or fill in any of it.
+- Never put any of it in this repository or into a build, tests included.
+  Quran Foundation's terms count both as redistribution. The tests run on
+  `made_up.rs`, whose words are not from the Quran.
+- Each person needs keys of their own, because an app people download cannot
+  keep a secret. `keychain.rs` stores them in the Keychain through
+  `/usr/bin/security`, and hands the secret over on stdin, never as an
+  argument. If there are several entries, the one changed last is used.
+  Never print or log the keys or the token.
+- `Library` keeps the copy in the data folder's `quran`: `quran.json` and
+  `fonts/`. It asks for changes once a day. When there are any, it fetches
+  everything again and builds it anew; it does not patch single records.
+  The terms ask for a sync at least every seven days, so without keys a copy
+  can be read for a week. Without a connection it can be read for longer.
+- `content.rs` refuses the whole download unless it has all 114 surahs and
+  6,236 verses, and every word of the mushaf is the word that `quran_core`
+  has in that place. A refused download leaves the old copy alone. Do not
+  loosen these checks to get past an error.
+- The Arabic is drawn with quran.com's own tajweed fonts (QCF V4), one for
+  each of the 604 pages, about 160 MB together. The colors are in the font.
+  Every page's font gives the same characters different words, so the wrong
+  file would show the wrong words and look right. A font is only used if its
+  own name says it is that page and it has every character of that page.
+- The page fonts have no letter m, so GPUI does not load them. `font.rs`
+  shapes and draws them with `swash`, and `ui::mushaf_text` breaks the lines
+  and paints the glyphs as images. Never draw this text with a plain `div`:
+  its characters mean nothing in another font.
+- Three words have a tail that runs under the next word. A line must not
+  break after them (`is_joined`).
+- The Arabic and English readings have one list row per page of the printed
+  mushaf. Each row reports where its verses start, which is how the reader
+  keeps its verse when the reading or the width changes.
+- The Clear Quran (131) is not among the translations Content Sync offers.
+  Saheeh International (20) is used. Quran Foundation must stay credited, and
+  is at the end of every surah.
+- The place is saved as `quran_verse` a second after it changes, and the
+  reading as `quran_reading`.
 - The agent's browser tools never see the reader. They only take a browser
   from the chat's own panel.
-- To check the site in a real web view, the window has to be on screen and
-  the Mac unlocked. WebKit holds back the timers and animations of a hidden
-  page, so quran.com's settings neither open nor save there.
+- The live tests need the keys and are run by hand after a change to how the
+  text is fetched or drawn:
+  `cargo test -p polar-quran -- --ignored live_every_word` and
+  `cargo test -p polar-chat -- --ignored live_the_quran`. The second saves
+  `quran-live-*.png`; it downloads all the fonts unless `POLAR_CHAT_QURAN`
+  names a folder that has them.
+- `Cargo.toml` optimizes the font crates in a dev build. Without it a new
+  page takes about 0.2 seconds to draw, and scrolling stutters.
 
 ## The agent's browser tools
 

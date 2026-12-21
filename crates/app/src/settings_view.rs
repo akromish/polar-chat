@@ -11,7 +11,9 @@ use polar_core::{
 use crate::composer;
 use crate::dictation::parse_words;
 use crate::theme;
-use crate::ui::{Choice, Placement, TextInput, TextInputEvent, harness_logo, menu, modal, popup};
+use crate::ui::{
+    Choice, Placement, TextInput, TextInputEvent, harness_logo, menu, modal, popup, segments,
+};
 
 pub enum SettingsEvent {
     ThemeChosen(ThemeChoice),
@@ -316,38 +318,10 @@ impl SettingsView {
             (ThemeChoice::Light, "Light"),
             (ThemeChoice::Dark, "Dark"),
         ];
-        div()
-            .flex()
-            .flex_none()
-            .p_0p5()
-            .gap_0p5()
-            .rounded_lg()
-            .bg(theme::button())
-            .children(
-                options
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (choice, label))| {
-                        let chosen = self.theme == choice;
-                        div()
-                            .id(("theme", index))
-                            .px_3()
-                            .py_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .text_sm()
-                            .when(chosen, |option| option.bg(theme::surface()))
-                            .when(!chosen, |option| {
-                                option
-                                    .text_color(theme::muted())
-                                    .hover(|style| style.text_color(theme::text()))
-                            })
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.choose_theme(choice, cx)),
-                            )
-                            .child(label)
-                    }),
-            )
+        let this = cx.entity();
+        segments("theme", &options, self.theme, move |choice, _, cx| {
+            this.update(cx, |this, cx| this.choose_theme(choice, cx))
+        })
     }
 
     #[cfg(test)]

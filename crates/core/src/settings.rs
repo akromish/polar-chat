@@ -100,7 +100,8 @@ pub struct Settings {
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
     pub dictation_words: Vec<String>,
-    pub quran_page: Option<String>,
+    pub quran_verse: Option<String>,
+    pub quran_reading: Option<String>,
     pub harness_paths: BTreeMap<HarnessId, PathBuf>,
     pub acp_agents: BTreeMap<HarnessId, AgentCommand>,
 }
@@ -282,7 +283,8 @@ mod tests {
             sidebar_hidden: true,
             panel_width: Some(520.),
             dictation_words: vec!["GPUI".into()],
-            quran_page: Some("https://quran.com/7".into()),
+            quran_verse: Some("7:24".into()),
+            quran_reading: Some("arabic".into()),
             harness_paths: [(HarnessId::new("claude"), "/opt/tools/claude".into())].into(),
             acp_agents: BTreeMap::from([(
                 HarnessId::new("gemini"),

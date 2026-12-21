@@ -46,7 +46,7 @@ Requires Rust (stable), Zig 0.17 and CMake (`brew install zig cmake`) and, on
 macOS, the Xcode Command Line Tools. CMake builds the speech engine. Zig
 builds the terminal's engine, Ghostty's libghostty-vt, which is a git
 submodule. To chat with Claude Code, install its CLI and sign in with it once;
-the app uses that login and stores no credentials of its own. The same goes
+the app uses that login and stores no credentials for it. The same goes
 for Codex and OpenCode, which are offered when their CLI is found.
 
 ```sh
@@ -181,12 +181,26 @@ result; Escape brings the list back.
 
 ## Quran
 
-"Quran" at the bottom of the sidebar (Cmd+Shift+R) opens
-[quran.com](https://quran.com) beside whatever chat you are in, to read while
-a harness works. It stays open as you move between chats, and comes back to
-the verse you were on. The page switches between verse by verse, Arabic only
-and translation only. For tajweed colors, choose Tajweed once under the
-page's gear. It needs a connection.
+"Quran" at the bottom of the sidebar (Cmd+Shift+R) opens the Quran beside
+whatever chat you are in, to read while a harness works. It stays open as you
+move between chats and comes back to the verse you were on.
+
+Read both languages verse by verse, or only the Arabic or only the English,
+page by page. Letters are colored by tajweed; "Tajweed" says what each color
+means. Press the surah's name to find another by name or number, or a verse as
+`7:24`. The arrow keys, Space and Page Up and Down scroll.
+
+The text, the tajweed, the translation (Saheeh International) and the fonts
+come from [quran.com](https://quran.com), through Quran Foundation's API. It
+needs keys of your own: [request access](https://api-docs.quran.foundation/request-access/),
+then paste the client ID and client secret into the reader, which asks for
+them when they are missing. They are checked with quran.com and kept in your
+Mac's Keychain.
+
+The first time, the reader downloads about 160 MB, nearly all of it fonts: the
+printed Quran has one for each page. You can read while they arrive. After
+that it opens without a connection, and asks quran.com for corrections once a
+day. If the keys are removed, the copy can be read for another week.
 
 ## Usage
 
@@ -215,7 +229,7 @@ that file as you wrote it.
   as a list. The names of the folders in your working folder are added to it.
 
 Set by the app as you use it: `sidebar_hidden`, `sidebar_width`,
-`panel_width` and `quran_page`. The
+`panel_width`, `quran_verse` and `quran_reading`. The
 sidebar is hidden and shown with the button beside the window buttons or
 Cmd+S; while hidden, moving the pointer to the window's left edge slides it
 out over the chat. Drag its right edge to resize it; double-click the edge
@@ -275,4 +289,6 @@ How the app should look, move and speak, and how its mark is built, is in
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The Quran's text, translation and fonts are not part of this
+repository: the app downloads them from Quran Foundation, under
+[its terms](https://api-docs.quran.foundation/legal/developer-terms/).

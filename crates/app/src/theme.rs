@@ -203,6 +203,36 @@ pub fn danger() -> Rgba {
     rgb(palette().danger)
 }
 
+pub const TAJWEED: [Rule; 8] = [
+    rule("Lengthened 2 counts", 0xffc1e0, 0xce9e00),
+    rule("Lengthened 2, 4 or 6 counts", 0xff8e3b, 0xff7b00),
+    rule("Lengthened 4 or 5 counts", 0xff5e8e, 0xf40000),
+    rule("Lengthened 6 counts", 0xe30000, 0xb50000),
+    rule("Nasal sound (ghunnah)", 0x26b55d, 0x09b000),
+    rule("Echoing sound (qalqalah)", 0x00deff, 0x2fadff),
+    rule("Heavy sound (tafkhim)", 0x3c84d5, 0x3f48e6),
+    rule("Not pronounced", 0x999999, 0xa5a5a5),
+];
+
+pub struct Rule {
+    pub name: &'static str,
+    dark: u32,
+    light: u32,
+}
+
+const fn rule(name: &'static str, dark: u32, light: u32) -> Rule {
+    Rule { name, dark, light }
+}
+
+impl Rule {
+    pub fn color(&self) -> Rgba {
+        rgb(match scheme() {
+            Scheme::Dark => self.dark,
+            Scheme::Light => self.light,
+        })
+    }
+}
+
 pub fn ansi() -> [Rgba; 16] {
     palette().ansi.map(rgb)
 }

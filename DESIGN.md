@@ -237,7 +237,8 @@ in the light one.
 
 Two families. The UI font is the system's (San Francisco on macOS); the app
 names none and lets GPUI choose. The mono font is `theme::MONO_FONT`,
-Menlo.
+Menlo. The Quran's Arabic alone is set in quran.com's fonts, which
+`ui::mushaf_text` draws.
 
 | Size | Weight | Used for |
 | --- | --- | --- |
@@ -254,7 +255,8 @@ Menlo.
   the default.
 - Mono is for what a machine wrote or will read exactly: commands, paths,
   tool input and output, diffs, code. It is never used for style.
-- Text is left-aligned. Centering is for the home screen alone.
+- Text is left-aligned, and Arabic right-aligned. Centering is for the home
+  screen and the basmala alone.
 - Emphasis comes from color (`text` against `muted`) before weight, and
   from weight before size. No underlines except links, no capitals, no
   letter-spacing.
@@ -609,17 +611,62 @@ selected as a quotation. When the agent uses the browser, the panel opens
 on its tab without taking the keyboard, and the working mark takes the place of
 the tab's icon while the agent works.
 
-**Quran** (`quran_view.rs`). quran.com beside the chat, for reading while a
+**Quran** (`quran_view.rs`). The Quran beside the chat, for reading while a
 harness works. "Quran" with `Icon::Book` at the bottom of the sidebar opens
 and closes it, as does Cmd+Shift+R. There is one for the whole window: it
 stands where the panel does, at the panel's width, over the home screen or
 any chat, and stays open from one chat to the next. A chat's own panel is
 under it and comes back when it closes. The button at the window's top right
-closes it, as it would the panel. Its 48 px header has the icon and "Quran"
-in Medium at the left, and back, forward and reload at the right. There is no
-address field: the page has its own way to move between surahs and to choose
-between verse by verse, Arabic and translation. The page is quran.com's, in
-its own colors.
+closes it, as it would the panel.
+
+Its 48 px header has the icon and the surah's number and name in Medium,
+which open the list of surahs in place of the page: a search field, then a
+row for each with its number, its name over where it was revealed and how
+many verses it has, and its Arabic name at the right. Under the header a
+44 px bar has a segmented control, "Both", "Arabic" and "English", and at its
+right "Tajweed", which opens the key to the colors. The key is left out in
+English, which has none.
+
+The text is a column at most 720 wide with 24 of padding, over hairlines.
+"Both" gives each verse a row: its number in 12 px `muted`, the Arabic, then
+the English. "Arabic" and "English" run the verses together, one row per page
+of the printed mushaf with its number in 12 px `muted`. A translator's notes
+are folded under the verse or page they belong to. A surah ends with a button
+to the next one and the sources in 12 px `muted`.
+
+Arabic is 28 px on lines of 2, aligned right. The "Arabic" reading keeps the
+lines of the printed page, each reaching both edges, wherever they fit at 22
+to 34 px; in a narrower column the words flow at 28 px. The basmala is
+centered, as it is in print.
+
+*Without keys* there is nothing to read yet, so the page is the form that
+takes them: what they are for in `muted`, two 32 px fields, the second
+hiding what is typed, and "Save keys" beside "Get keys". Keys that are
+refused are said to be in `danger` under the fields. If there is still a copy
+to read, the page stays and a strip under the bar, in `surface` over a
+hairline, says that the keys are missing and for how many more days the copy
+can be read, with "Add keys" at its right.
+
+*While something is on its way*, one line in `muted` says what: "Getting the
+Quran from quran.com…", or the same for a page whose font is not here yet.
+When it fails, the line says why, over "Try again".
+
+**Tajweed.** The colors are quran.com's and part of its fonts, so the app
+neither chooses nor changes them. Like the terminal's, they carry none of the
+app's own meanings. `theme::TAJWEED` repeats them for the key, as a 10 px dot
+beside each rule's name: the names stay in `text`, because not every one of
+these colors could be read as text.
+
+| | Dark | Light |
+| --- | --- | --- |
+| Lengthened 2 counts | `#ffc1e0` | `#ce9e00` |
+| Lengthened 2, 4 or 6 counts | `#ff8e3b` | `#ff7b00` |
+| Lengthened 4 or 5 counts | `#ff5e8e` | `#f40000` |
+| Lengthened 6 counts | `#e30000` | `#b50000` |
+| Nasal sound (ghunnah) | `#26b55d` | `#09b000` |
+| Echoing sound (qalqalah) | `#00deff` | `#2fadff` |
+| Heavy sound (tafkhim) | `#3c84d5` | `#3f48e6` |
+| Not pronounced | `#999999` | `#a5a5a5` |
 
 **Key hint** (`ui::key_hint`). The key that does a thing, in a 20 px
 bordered chip with radius 6 and 12 px `muted` text, at the right of the

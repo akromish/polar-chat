@@ -23,6 +23,10 @@ pub fn models_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("models")
 }
 
+pub fn quran_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("quran")
+}
+
 pub fn default_working_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("workspace")
 }
