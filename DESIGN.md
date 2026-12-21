@@ -550,8 +550,8 @@ back to 260.
 
 **Search.** Under "New chat", a 32 px field with its icon and text in line
 with that button's, reading "Search chats". At rest it is as quiet as the
-button: no fill, no border, `hover` under the pointer; on glass it is filled
-with `hover` at rest too, so its text can be read. With the keyboard, or
+button: no fill, no border, `hover` under the pointer, on glass too, where
+its placeholder takes the glass's `muted`. With the keyboard, or
 with text in it, it is a `surface` box with radius 6 and a border, which is
 `accent` while it has the keyboard; with text it also has a close button. Cmd+K goes to
 it, and slides a hidden sidebar out for as long as the field has the

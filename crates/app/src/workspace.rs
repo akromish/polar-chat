@@ -355,7 +355,9 @@ impl Workspace {
             cx.subscribe_in(&usage, window, |this, _, _: &UsageClosed, window, cx| {
                 this.close_dialog(window, cx)
             });
-        let search_input = cx.new(|cx| LineInput::new("Search chats", window, cx));
+        let search_input = cx.new(|cx| {
+            LineInput::new("Search chats", window, cx).placeholder_ink(theme::sidebar_muted)
+        });
         let search_events = cx.subscribe_in(
             &search_input,
             window,
@@ -1625,9 +1627,7 @@ impl Workspace {
             })
             .when(in_use, |field| field.bg(theme::surface()))
             .when(!in_use, |field| {
-                field
-                    .when(theme::sidebar_on_glass(), |field| field.bg(theme::hover()))
-                    .hover(|style| style.bg(theme::hover()))
+                field.hover(|style| style.bg(theme::hover()))
             })
             .cursor_text()
             .text_sm()
