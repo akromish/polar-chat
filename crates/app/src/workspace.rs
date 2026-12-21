@@ -16,7 +16,7 @@ use crate::home_view::{HomeEvent, HomeView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::thread_view::ThreadView;
-use crate::ui::{problem_banner, quiet_button};
+use crate::ui::{WINDOW_BUTTONS_WIDTH, problem_banner, quiet_button, title_bar};
 
 const SIDEBAR_WIDTH: f32 = 260.;
 
@@ -252,7 +252,7 @@ impl Workspace {
         (self.harness_name(&meta.harness), theme::muted())
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let new_chat = quiet_button("new-chat", "+  New chat")
             .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)));
 
@@ -291,25 +291,18 @@ impl Workspace {
             .bg(theme::sidebar())
             .border_r_1()
             .border_color(theme::border())
+            // The window's buttons sit at the left of this strip, except in
+            // full screen, where the system hides them.
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .gap_0p5()
-                    .px_2()
-                    .pt_3()
-                    .pb_2()
-                    // Padded like the rows below, so all the text lines up.
-                    .child(
-                        div()
-                            .px_3()
-                            .pb_1()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child("Polar Chat"),
-                    )
-                    .child(new_chat),
+                title_bar()
+                    .pl(match window.is_fullscreen() {
+                        true => px(20.),
+                        false => px(WINDOW_BUTTONS_WIDTH),
+                    })
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Polar Chat"),
             )
+            .child(div().flex_none().px_2().pb_2().child(new_chat))
             .child(div().flex_none().mx_2().h_px().bg(theme::border()))
             .child(
                 div()
@@ -328,7 +321,7 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let main = div().flex_1().min_w_0().h_full();
         let main = match self.active_open() {
             Some(open) => main.child(open.view.clone()),
@@ -346,7 +339,7 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.render_sidebar(cx))
+                    .child(self.render_sidebar(window, cx))
                     .child(main),
             )
             .children(self.problem.clone().map(problem_banner))

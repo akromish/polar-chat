@@ -14,7 +14,7 @@ use polar_core::{
 use crate::composer::{self, CONTENT_WIDTH};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
-use crate::ui::{TextInput, TextInputEvent, button, markdown, problem_banner};
+use crate::ui::{TextInput, TextInputEvent, button, markdown, problem_banner, title_bar};
 
 pub struct ThreadView {
     thread: Entity<Thread>,
@@ -276,27 +276,29 @@ impl Render for ThreadView {
             (runtime.capabilities().permission_modes.len() > 1).then(|| runtime.permission_mode());
         let problem = thread.problem();
 
-        let header = div()
-            .flex()
-            .flex_none()
-            .items_baseline()
-            .gap_3()
+        let header = title_bar()
             .px_6()
-            .py_3()
             .border_b_1()
             .border_color(theme::border())
             .child(
                 div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .truncate()
-                    .child(title),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_sm()
-                    .text_color(theme::muted())
-                    .child(SharedString::from(harness_name.clone())),
+                    .min_w_0()
+                    .flex()
+                    .items_baseline()
+                    .gap_3()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate()
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_sm()
+                            .text_color(theme::muted())
+                            .child(SharedString::from(harness_name.clone())),
+                    ),
             );
 
         let transcript = if is_empty {

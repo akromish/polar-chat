@@ -9,8 +9,8 @@ mod markdown;
 mod text_input;
 
 use gpui::{
-    AnyView, App, AppContext as _, Div, ElementId, Entity, SharedString, Stateful, Window, div,
-    prelude::*,
+    AnyView, App, AppContext as _, Div, ElementId, Entity, MouseButton, Pixels, Point,
+    SharedString, Stateful, Window, div, point, prelude::*, px,
 };
 use gpui_component::theme::{Theme, ThemeMode};
 
@@ -53,6 +53,33 @@ pub fn window_root(
     cx: &mut App,
 ) -> Entity<gpui_component::Root> {
     cx.new(|cx| gpui_component::Root::new(view, window, cx))
+}
+
+/// The height of the strip across the top of each pane. The window has no
+/// title bar of its own: the app draws to the top edge, and the close,
+/// minimize and zoom buttons sit over the top-left corner of what it draws.
+pub const TITLE_BAR_HEIGHT: f32 = 48.;
+
+/// The width to leave clear at the left of the top strip for the window's
+/// buttons.
+pub const WINDOW_BUTTONS_WIDTH: f32 = 84.;
+
+/// Where the window's buttons go, so that they are centered in the strip.
+pub fn window_buttons_position() -> Point<Pixels> {
+    point(px(16.), px(17.))
+}
+
+/// The strip across the top of a pane, standing in for a title bar.
+/// Dragging it moves the window.
+pub fn title_bar() -> Div {
+    div()
+        .flex_none()
+        .h(px(TITLE_BAR_HEIGHT))
+        .flex()
+        .items_center()
+        .on_mouse_down(MouseButton::Left, |_, window, _| {
+            window.start_window_move();
+        })
 }
 
 /// A clickable button. Attach behavior with `.on_click(...)`.

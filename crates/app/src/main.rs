@@ -83,9 +83,13 @@ fn start(cx: &mut App) -> Result<()> {
     let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            // No separate title bar: the app draws to the top of the window,
+            // in its own colors, under the window's buttons. The title is
+            // still what the Window menu and Mission Control show.
             titlebar: Some(TitlebarOptions {
                 title: Some("Polar Chat".into()),
-                ..Default::default()
+                appears_transparent: true,
+                traffic_light_position: Some(ui::window_buttons_position()),
             }),
             ..Default::default()
         },
