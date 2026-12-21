@@ -7,6 +7,7 @@ mod home_view;
 mod message_input;
 mod model_menu;
 mod panel;
+mod quran_view;
 mod settings_view;
 #[cfg(all(test, target_os = "macos"))]
 mod snapshot;
@@ -35,7 +36,14 @@ use crate::workspace::{WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, Workspace, Workspace
 
 actions!(
     polar_chat,
-    [Quit, NewChat, SearchChats, ToggleSidebar, TogglePanel]
+    [
+        Quit,
+        NewChat,
+        SearchChats,
+        ToggleSidebar,
+        TogglePanel,
+        ToggleQuran
+    ]
 );
 
 const REPLAY_DELAY: Duration = Duration::from_millis(45);
@@ -137,6 +145,7 @@ fn start(cx: &mut App) -> Result<()> {
                         sidebar_width: settings.sidebar_width,
                         sidebar_hidden: settings.sidebar_hidden,
                         panel_width: settings.panel_width,
+                        quran_page: settings.quran_page,
                         terminal_command: None,
                         app_tools,
                         settings_file,
@@ -169,6 +178,7 @@ fn start(cx: &mut App) -> Result<()> {
         Menu::new("View").items([
             MenuItem::action("Toggle Sidebar", ToggleSidebar),
             MenuItem::action("Toggle Panel", TogglePanel),
+            MenuItem::action("Toggle Quran", ToggleQuran),
         ]),
     ]);
 
@@ -190,6 +200,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-k", SearchChats, None),
         KeyBinding::new("cmd-s", ToggleSidebar, None),
         KeyBinding::new("cmd-j", TogglePanel, None),
+        KeyBinding::new("cmd-shift-r", ToggleQuran, None),
         KeyBinding::new("cmd-c", terminal_view::Copy, Some(terminal_view::CONTEXT)),
         KeyBinding::new("cmd-v", terminal_view::Paste, Some(terminal_view::CONTEXT)),
         KeyBinding::new("cmd-l", panel::AddToChat, Some(terminal_view::CONTEXT)),
@@ -248,6 +259,21 @@ fn handle_workspace_actions(
                     .update(cx, |_, window, cx| {
                         workspace
                             .update(cx, |workspace, cx| workspace.focus_search(window, cx))
+                            .ok();
+                    })
+                    .ok();
+            });
+        }
+    });
+    cx.on_action({
+        let workspace = workspace.clone();
+        move |_: &ToggleQuran, cx| {
+            let workspace = workspace.clone();
+            cx.defer(move |cx| {
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        workspace
+                            .update(cx, |workspace, cx| workspace.toggle_quran(window, cx))
                             .ok();
                     })
                     .ok();

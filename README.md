@@ -149,6 +149,15 @@ changed last is on top.
 what was said in them, completed ones included. Up, Down and Return open a
 result; Escape brings the list back.
 
+## Quran
+
+"Quran" at the bottom of the sidebar (Cmd+Shift+R) opens
+[quran.com](https://quran.com) beside whatever chat you are in, to read while
+a harness works. It stays open as you move between chats, and comes back to
+the verse you were on. The page switches between verse by verse, Arabic only
+and translation only. For tajweed colors, choose Tajweed once under the
+page's gear. It needs a connection.
+
 ## Usage
 
 "Usage" at the bottom of the sidebar shows how much is left of each limit on
@@ -172,7 +181,8 @@ that file as you wrote it.
   line of the first message. Naming sends that message to the default
   harness's provider and uses a little quota.
 
-Set by the app as you use it: `sidebar_hidden` and `sidebar_width`. The
+Set by the app as you use it: `sidebar_hidden`, `sidebar_width`,
+`panel_width` and `quran_page`. The
 sidebar is hidden and shown with the button beside the window buttons or
 Cmd+S; while hidden, moving the pointer to the window's left edge slides it
 out over the chat. Drag its right edge to resize it; double-click the edge

@@ -391,6 +391,25 @@ turns and validates what it emits.
   off-screen tests run elsewhere, so they see the browser's error message
   instead of a page.
 
+## The Quran
+
+- `quran_view.rs` shows quran.com in a `BrowserView::reader`: the same web
+  view without the toolbar. The workspace owns the one reader and starts it
+  the first time it is opened.
+- Never put the text of a translation in this repository. The Clear Quran
+  may not be reproduced without its publisher's written consent, and Quran
+  Foundation's terms count content in a public repository as redistribution.
+  Their API needs a client secret, which an app people download cannot keep.
+- quran.com writes the verse on screen into its address (`startingVerse`), so
+  the address is the whole place. It is saved as `quran_page` a second after
+  it changes. The script, the translation and the view are quran.com's own
+  settings, kept in WebKit's data store; do not write to them.
+- The agent's browser tools never see the reader. They only take a browser
+  from the chat's own panel.
+- To check the site in a real web view, the window has to be on screen and
+  the Mac unlocked. WebKit holds back the timers and animations of a hidden
+  page, so quran.com's settings neither open nor save there.
+
 ## The agent's browser tools
 
 - The app offers each chat an MCP server named `polar`

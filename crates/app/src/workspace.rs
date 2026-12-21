@@ -21,6 +21,7 @@ use polar_terminal::Command;
 use crate::app_tools::AppTools;
 use crate::home_view::{HomeEvent, HomeView};
 use crate::panel::{Panel, PanelEvent};
+use crate::quran_view::{PlaceChanged, QuranView};
 use crate::settings_view::{SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
@@ -133,6 +134,7 @@ pub struct WorkspaceOptions {
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
+    pub quran_page: Option<String>,
     pub terminal_command: Option<Command>,
     pub app_tools: Option<(AppTools, async_channel::Receiver<Call>)>,
     pub settings_file: PathBuf,
@@ -164,6 +166,9 @@ pub struct Workspace {
     sidebar_width: f32,
     sidebar_hidden: bool,
     panel_width: f32,
+    quran: Option<(Entity<QuranView>, Subscription)>,
+    quran_open: bool,
+    quran_page: Option<String>,
     terminal_command: Option<Command>,
     app_tools: Option<AppTools>,
     resizing: Option<Edge>,
@@ -230,6 +235,7 @@ impl Workspace {
             sidebar_width,
             sidebar_hidden,
             panel_width,
+            quran_page,
             terminal_command,
             app_tools,
             settings_file,
@@ -348,6 +354,9 @@ impl Workspace {
             panel_width: panel_width
                 .filter(|width| width.is_finite())
                 .unwrap_or(PANEL_WIDTH),
+            quran: None,
+            quran_open: false,
+            quran_page,
             terminal_command,
             app_tools,
             resizing: None,
@@ -518,7 +527,48 @@ impl Workspace {
         cx.notify();
     }
 
+    pub fn toggle_quran(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_some() || self.asking.is_some() {
+            return;
+        }
+        self.quran_open = !self.quran_open;
+        self.make_room_for_toggle(cx);
+        match self.quran_open {
+            true => self
+                .quran(window, cx)
+                .update(cx, |quran, cx| quran.focus(window, cx)),
+            false => self.focus_current(window, cx),
+        }
+        cx.notify();
+    }
+
+    fn quran(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<QuranView> {
+        if let Some((quran, _)) = &self.quran {
+            return quran.clone();
+        }
+        let quran = cx.new(|cx| QuranView::new(self.quran_page.as_deref(), window, cx));
+        let places = cx.subscribe(&quran, |this, _, PlaceChanged(place), cx| {
+            let saved = Settings::write_one(&this.settings_file, "quran_page", place);
+            this.report_save(saved);
+            cx.notify();
+        });
+        self.quran = Some((quran.clone(), places));
+        quran
+    }
+
+    fn make_room_for_toggle(&self, cx: &mut Context<Self>) {
+        for open in self.open.values() {
+            let beside = self.quran_open || open.panel_open;
+            open.view
+                .update(cx, |view, cx| view.set_panel_open(beside, cx));
+        }
+    }
+
     pub fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quran_open {
+            self.toggle_quran(window, cx);
+            return;
+        }
         let Some(open) = self
             .active
             .as_ref()
@@ -591,6 +641,12 @@ impl Workspace {
     pub(crate) fn active_panel(&self) -> Option<(Entity<Panel>, bool)> {
         let open = self.active_open()?;
         Some((open.panel.clone(), open.panel_open))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_quran(&self) -> Option<Entity<QuranView>> {
+        let (quran, _) = self.quran.as_ref()?;
+        self.quran_open.then(|| quran.clone())
     }
 
     #[cfg(test)]
@@ -829,10 +885,12 @@ impl Workspace {
         let thread = cx.new(|_| Thread::new(runtime));
         let models = self.models.get(&meta_harness).cloned().unwrap_or_default();
         let sidebar_hidden = self.sidebar_hidden;
+        let quran_open = self.quran_open;
         let view = cx.new(|cx| {
             let mut view = ThreadView::new(thread.clone(), window, cx);
             view.set_models(models, cx);
             view.set_sidebar_hidden(sidebar_hidden, cx);
+            view.set_panel_open(quran_open, cx);
             view
         });
         let thread_events = cx.subscribe(&thread, |this, thread, event: &ThreadEvent, cx| {
@@ -1452,6 +1510,9 @@ impl Workspace {
                 .on_click(cx.listener(|this, _, window, cx| this.open_usage(window, cx)))
         });
 
+        let quran = quiet_icon_button("quran", Icon::Book, "Quran")
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_quran(window, cx)));
+
         let now = now_millis();
         let Sections {
             ready,
@@ -1549,6 +1610,7 @@ impl Workspace {
                     .gap_0p5()
                     .px_2()
                     .py_2()
+                    .child(quran)
                     .children(usage)
                     .child(settings),
             )
@@ -1912,7 +1974,17 @@ impl Workspace {
         .size_full()
     }
 
-    fn render_panel(&self, open: &OpenThread, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn beside_chat(&self) -> Option<AnyElement> {
+        match &self.quran {
+            Some((quran, _)) if self.quran_open => Some(quran.clone().into_any_element()),
+            _ => self
+                .active_open()
+                .filter(|open| open.panel_open)
+                .map(|open| open.panel.clone().into_any_element()),
+        }
+    }
+
+    fn render_panel(&self, content: AnyElement, window: &Window, cx: &mut Context<Self>) -> Div {
         let window_width = f32::from(window.viewport_size().width);
         let beside_sidebar = match self.sidebar_hidden {
             true => window_width,
@@ -1958,7 +2030,7 @@ impl Workspace {
             .h_full()
             .border_l_1()
             .border_color(theme::border())
-            .child(open.panel.clone())
+            .child(content)
             .child(resize_handle)
     }
 
@@ -2039,10 +2111,9 @@ impl Render for Workspace {
                 .child(title_bar().absolute().top_0().left_0().right_0()),
         };
         let panel = self
-            .active_open()
-            .filter(|open| open.panel_open)
-            .map(|open| self.render_panel(open, window, cx));
-        let chat_active = self.active_open().is_some();
+            .beside_chat()
+            .map(|content| self.render_panel(content, window, cx));
+        let has_toggle = self.quran_open || self.active_open().is_some();
 
         div()
             .relative()
@@ -2068,7 +2139,7 @@ impl Render for Workspace {
                     .children(self.render_peek(window, cx))
             })
             .child(self.render_sidebar_toggle(window, cx))
-            .when(chat_active, |root| root.child(self.render_panel_toggle(cx)))
+            .when(has_toggle, |root| root.child(self.render_panel_toggle(cx)))
             .children(self.resizing.map(|edge| self.render_resizing(edge, cx)))
             .children(self.dialog.map(|dialog| match dialog {
                 Dialog::Settings => self.settings.clone().into_any_element(),
