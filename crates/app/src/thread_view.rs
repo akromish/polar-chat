@@ -1,8 +1,10 @@
 use std::collections::HashSet;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FollowMode, FontWeight, ListAlignment, ListOffset,
-    ListState, SharedString, Subscription, Window, div, list, prelude::*, px, relative,
+    AnyElement, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FollowMode, FontWeight,
+    ListAlignment, ListOffset, ListState, SharedString, Subscription, Task, Window, div, list,
+    prelude::*, px, relative,
 };
 use polar_core::{
     Attachment, Decision, FileChange, Group, Headline, Image, Item, ItemKind, Layout, Message,
@@ -17,8 +19,9 @@ use crate::panel;
 use crate::theme;
 use crate::thread::{Taken, Thread, ThreadEvent};
 use crate::ui::{
-    self, Icon, Placement, SliderEvent, attachment_chip, button, disclosure, harness_logo,
-    markdown, popup, problem_banner, round_button, title_bar, working,
+    self, Icon, Placement, SliderEvent, attachment_chip, button, disclosure, harness_logo, icon,
+    icon_button, markdown, popup, problem_banner, round_button, selectable_text, title_bar,
+    working,
 };
 
 pub struct ThreadView {
@@ -36,8 +39,15 @@ pub struct ThreadView {
     open_groups: HashSet<String>,
     open_items: HashSet<String>,
     responding: bool,
+    copied: Option<(String, Task<()>)>,
     _subscriptions: [Subscription; 3],
 }
+
+pub enum ThreadViewEvent {
+    EditRequested(String),
+}
+
+impl EventEmitter<ThreadViewEvent> for ThreadView {}
 
 impl ThreadView {
     pub fn new(thread: Entity<Thread>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -76,6 +86,7 @@ impl ThreadView {
             open_groups: HashSet::new(),
             open_items: HashSet::new(),
             responding: false,
+            copied: None,
             _subscriptions: [transcript_changes, redraw, submitted],
         };
         view.refresh_layout(cx);
@@ -221,15 +232,33 @@ impl ThreadView {
 
     pub fn add_to_composer(&mut self, block: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| {
-            let typed = input.text(cx);
-            let separator = match () {
-                _ if typed.is_empty() || typed.ends_with("\n\n") => "",
-                _ if typed.ends_with('\n') => "\n",
-                _ => "\n\n",
-            };
-            input.append(&format!("{separator}{block}\n"), window, cx);
+            input.append_paragraph(&format!("{block}\n"), window, cx);
             input.focus(window, cx);
         });
+    }
+
+    pub fn edit(&mut self, item_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let message = self
+            .thread
+            .update(cx, |thread, cx| thread.rewind_to(item_id, cx));
+        self.input.update(cx, |input, cx| match message {
+            Some(message) => input.restore(message, window, cx),
+            None => input.focus(window, cx),
+        });
+    }
+
+    fn copy_message(&mut self, id: &str, text: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+        let reset = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_FOR).await;
+            this.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.copied = Some((id.to_owned(), reset));
+        cx.notify();
     }
 
     fn submit(&mut self, message: Message, window: &mut Window, cx: &mut Context<Self>) {
@@ -269,6 +298,11 @@ impl ThreadView {
     fn sync_list(&mut self, updated: &[usize], cx: &mut Context<Self>) {
         let item_count = self.thread.read(cx).runtime().transcript().items().len();
         let known = self.list_state.item_count();
+        if item_count < known {
+            self.list_state.splice(item_count..known, 0);
+            self.list_state
+                .remeasure_items(item_count.saturating_sub(1)..item_count);
+        }
         if item_count > known {
             self.list_state.splice(known..known, item_count - known);
             if known > 0 {
@@ -279,6 +313,10 @@ impl ThreadView {
             self.list_state.remeasure_items(index..index + 1);
         }
         self.refresh_layout(cx);
+        if item_count < known {
+            let layout = &self.layout;
+            self.open_turns.retain(|turn| layout.turn(*turn).is_some());
+        }
         for &index in updated {
             if let Some(group) = self.layout.group_at(index) {
                 let head = group.steps.start;
@@ -519,8 +557,11 @@ impl ThreadView {
         let body = match &item.kind {
             ItemKind::TurnTime { .. } => return None,
 
-            ItemKind::UserMessage { text, attachments } => div()
-                .py_2()
+            ItemKind::UserMessage {
+                text, attachments, ..
+            } => div()
+                .group(USER_MESSAGE)
+                .pt_2()
                 .flex()
                 .flex_col()
                 .items_end()
@@ -536,9 +577,14 @@ impl ThreadView {
                             .py_2()
                             .rounded_lg()
                             .bg(theme::user_bubble())
-                            .child(SharedString::from(text.clone())),
+                            .child(selectable_text(
+                                SharedString::from(format!("said-{}", item.id)),
+                                text.clone(),
+                                theme::bubble_selection(),
+                            )),
                     )
-                }),
+                })
+                .child(self.render_message_actions(&item.id, text, cx)),
 
             ItemKind::AssistantMessage { text } => div()
                 .py_2()
@@ -601,6 +647,48 @@ impl ThreadView {
             }
         };
         Some(body.into_any_element())
+    }
+
+    fn render_message_actions(&self, id: &str, text: &str, cx: &Context<Self>) -> impl IntoElement {
+        let runtime = self.thread.read(cx).runtime();
+        let copied = self.copied.as_ref().is_some_and(|(copied, _)| copied == id);
+        let copy = (!text.trim().is_empty()).then(|| {
+            let glyph = match copied {
+                true => Icon::Check,
+                false => Icon::Copy,
+            };
+            let (id, text) = (id.to_owned(), text.to_owned());
+            icon_button(SharedString::from(format!("copy-{id}")), glyph)
+                .size(px(MESSAGE_ACTION_SIZE))
+                .on_click(cx.listener(move |this, _, _, cx| this.copy_message(&id, &text, cx)))
+        });
+        let edit = runtime.can_rewind_to(id).then(|| {
+            let name = SharedString::from(format!("edit-{id}"));
+            let id = id.to_owned();
+            match runtime.transcript().is_turn_active() {
+                true => div()
+                    .id(name)
+                    .size(px(MESSAGE_ACTION_SIZE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(Icon::Pencil).text_color(theme::border())),
+                false => icon_button(name, Icon::Pencil)
+                    .size(px(MESSAGE_ACTION_SIZE))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(ThreadViewEvent::EditRequested(id.clone()));
+                    })),
+            }
+        });
+        div()
+            .h(px(MESSAGE_ACTION_SIZE))
+            .mt(px(-4.))
+            .flex()
+            .gap_1()
+            .invisible()
+            .group_hover(USER_MESSAGE, |actions| actions.visible())
+            .children(copy)
+            .children(edit)
     }
 
     fn render_requests(&self, requests: &[Request], cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -875,7 +963,7 @@ fn responding_row() -> impl IntoElement {
                 .gap_2()
                 .py_2()
                 .text_color(theme::muted())
-                .child(working().text_color(theme::muted()))
+                .child(working(px(16.), theme::muted()))
                 .child(RESPONDING),
         ),
     )
@@ -895,12 +983,7 @@ fn tool_status(status: ToolStatus, awaiting_approval: bool) -> Option<AnyElement
         _ if awaiting_approval => ("needs approval", theme::accent()),
         ToolStatus::Succeeded => return None,
         ToolStatus::Running => {
-            return Some(
-                working()
-                    .size_3()
-                    .text_color(theme::muted())
-                    .into_any_element(),
-            );
+            return Some(working(px(12.), theme::muted()).into_any_element());
         }
         ToolStatus::Failed => ("failed", theme::danger()),
         ToolStatus::Denied => ("denied", theme::danger()),
@@ -914,6 +997,12 @@ fn tool_status(status: ToolStatus, awaiting_approval: bool) -> Option<AnyElement
             .into_any_element(),
     )
 }
+
+const USER_MESSAGE: &str = "user-message";
+
+const MESSAGE_ACTION_SIZE: f32 = 24.;
+
+const COPIED_FOR: Duration = Duration::from_secs(2);
 
 const TRANSCRIPT_START: f32 = 16.;
 

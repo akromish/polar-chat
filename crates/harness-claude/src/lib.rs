@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use polar_core::{
     Capabilities, Harness, HarnessId, Model, ModelChoice, Prompt, SessionHandle, SessionOptions,
-    ToolKind,
+    ToolKind, UsageLimit,
 };
 
 const BINARY_NAME: &str = "claude";
@@ -48,6 +48,8 @@ impl Harness for ClaudeHarness {
             switch_model: true,
             permission_modes: &translate::PERMISSION_MODES,
             app_tools: true,
+            rewind: true,
+            usage: true,
         }
     }
 
@@ -70,6 +72,13 @@ impl Harness for ClaudeHarness {
         match &self.binary {
             Some(binary) => process::list_models(binary),
             None => Ok(Vec::new()),
+        }
+    }
+
+    fn usage(&self) -> Result<Vec<UsageLimit>> {
+        match &self.binary {
+            Some(binary) => process::read_usage(binary),
+            None => bail!("Claude Code was not found."),
         }
     }
 

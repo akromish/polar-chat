@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::event::{HarnessEvent, PermissionMode, Response, SessionRef, ToolKind};
 use crate::message::Message;
 use crate::model::{Effort, Model, ModelChoice, Prompt, RunSettings};
+use crate::usage::UsageLimit;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -38,6 +39,8 @@ pub struct Capabilities {
     pub switch_model: bool,
     pub permission_modes: &'static [PermissionMode],
     pub app_tools: bool,
+    pub rewind: bool,
+    pub usage: bool,
 }
 
 pub const APP_TOOL_SERVER: &str = "polar";
@@ -56,6 +59,7 @@ pub struct SessionOptions {
     pub effort: Option<Effort>,
     pub toggles: Vec<String>,
     pub resume: Option<SessionRef>,
+    pub rewind: bool,
     pub permission_mode: PermissionMode,
     pub tools: Option<ToolServer>,
 }
@@ -81,6 +85,10 @@ pub trait Harness: Send + Sync {
 
     fn complete(&self, _prompt: &Prompt) -> Result<String> {
         bail!("{} cannot answer a one-off prompt.", self.name())
+    }
+
+    fn usage(&self) -> Result<Vec<UsageLimit>> {
+        bail!("{} does not report usage.", self.name())
     }
 
     fn start(&self, options: SessionOptions) -> Result<SessionHandle>;

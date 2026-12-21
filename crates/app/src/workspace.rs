@@ -24,11 +24,12 @@ use crate::panel::{Panel, PanelEvent};
 use crate::settings_view::{SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
-use crate::thread_view::{self, ThreadView};
+use crate::thread_view::{self, ThreadView, ThreadViewEvent};
 use crate::ui::{
     self, Choice, Icon, LineInput, LineInputEvent, Placement, button, danger_button, disclosure,
     icon, icon_button, menu, popup, problem_banner, quiet_icon_button, title_bar,
 };
+use crate::usage_view::{UsageClosed, UsageView};
 
 const SIDEBAR_WIDTH: f32 = 260.;
 const SIDEBAR_MIN_WIDTH: f32 = 200.;
@@ -81,7 +82,7 @@ const AGE_REFRESH: Duration = Duration::from_secs(20);
 
 const SEARCH_PAUSE: Duration = Duration::from_millis(80);
 
-const DELETE_PROMPT_WIDTH: f32 = 380.;
+const PROMPT_WIDTH: f32 = 380.;
 
 const COMPLETED_MAX_SHARE: f32 = 0.5;
 
@@ -138,6 +139,12 @@ pub struct WorkspaceOptions {
     pub startup_problem: Option<SharedString>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Dialog {
+    Settings,
+    Usage,
+}
+
 pub struct Workspace {
     store: ThreadStore,
     harnesses: HarnessRegistry,
@@ -146,7 +153,8 @@ pub struct Workspace {
     active: Option<ThreadId>,
     home: Entity<HomeView>,
     settings: Entity<SettingsView>,
-    settings_open: bool,
+    usage: Entity<UsageView>,
+    dialog: Option<Dialog>,
     settings_file: PathBuf,
     theme: ThemeChoice,
     default_harness: Option<HarnessId>,
@@ -166,14 +174,14 @@ pub struct Workspace {
     problem: Option<SharedString>,
     hovered_row: Option<ThreadId>,
     row_menu: Option<RowMenu>,
-    deleting: Option<ThreadId>,
-    delete_focus: FocusHandle,
+    asking: Option<Question>,
+    prompt_focus: FocusHandle,
     completed_open: bool,
     search_input: Entity<LineInput>,
     search_focused: bool,
     search: Option<Search>,
     search_scroll: ScrollHandle,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 struct Search {
@@ -190,6 +198,11 @@ struct RowMenu {
     position: Point<Pixels>,
 }
 
+enum Question {
+    Delete(ThreadId),
+    Edit { chat: ThreadId, item_id: String },
+}
+
 struct RowStatus {
     label: &'static str,
     color: Rgba,
@@ -201,7 +214,7 @@ struct OpenThread {
     view: Entity<ThreadView>,
     panel: Entity<Panel>,
     panel_open: bool,
-    _events: [Subscription; 2],
+    _events: [Subscription; 3],
 }
 
 impl Workspace {
@@ -271,6 +284,11 @@ impl Workspace {
             window,
             |this, _, event: &SettingsEvent, window, cx| this.handle_settings(event, window, cx),
         );
+        let usage = cx.new(|cx| UsageView::new(&harnesses, cx));
+        let usage_events =
+            cx.subscribe_in(&usage, window, |this, _, _: &UsageClosed, window, cx| {
+                this.close_dialog(window, cx)
+            });
         let search_input = cx.new(|cx| LineInput::new("Search chats", window, cx));
         let search_events = cx.subscribe_in(
             &search_input,
@@ -315,7 +333,8 @@ impl Workspace {
             active: None,
             home,
             settings,
-            settings_open: false,
+            usage,
+            dialog: None,
             settings_file,
             theme,
             default_harness,
@@ -339,14 +358,20 @@ impl Workspace {
             problem: startup_problem.or(list_problem),
             hovered_row: None,
             row_menu: None,
-            deleting: None,
-            delete_focus: cx.focus_handle(),
+            asking: None,
+            prompt_focus: cx.focus_handle(),
             completed_open: false,
             search_input,
             search_focused: false,
             search: None,
             search_scroll: ScrollHandle::new(),
-            _subscriptions: [_home_events, settings_events, appearance, search_events],
+            _subscriptions: [
+                _home_events,
+                settings_events,
+                usage_events,
+                appearance,
+                search_events,
+            ],
         };
         workspace.apply_theme(window, cx);
         workspace.focus_home(window, cx);
@@ -370,7 +395,7 @@ impl Workspace {
     }
 
     fn pointer_moved(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
-        if !self.sidebar_hidden || self.settings_open {
+        if !self.sidebar_hidden || self.dialog.is_some() {
             return;
         }
         let x = f32::from(event.position.x);
@@ -409,7 +434,7 @@ impl Workspace {
 
     fn holds_peek_open(&self, window: &Window, cx: &App) -> bool {
         self.row_menu.is_some()
-            || self.deleting.is_some()
+            || self.asking.is_some()
             || self.search_input.read(cx).is_focused(window, cx)
     }
 
@@ -654,11 +679,33 @@ impl Workspace {
 
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_title_source(cx);
+        let focus = self.settings.read(cx).focus_handle();
+        self.open_dialog(Dialog::Settings, &focus, window, cx);
+    }
+
+    pub fn open_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.usage.update(cx, |usage, cx| usage.refresh(cx));
+        let focus = self.usage.read(cx).focus_handle();
+        self.open_dialog(Dialog::Usage, &focus, window, cx);
+    }
+
+    fn open_dialog(
+        &mut self,
+        dialog: Dialog,
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.peek = Peek::Closed;
         self.peek_timer = None;
-        self.settings_open = true;
-        let focus = self.settings.read(cx).focus_handle();
-        window.focus(&focus, cx);
+        self.dialog = Some(dialog);
+        window.focus(focus, cx);
+        cx.notify();
+    }
+
+    fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dialog = None;
+        self.focus_current(window, cx);
         cx.notify();
     }
 
@@ -693,14 +740,7 @@ impl Workspace {
                 Settings::write_one(&self.settings_file, "title_model", choice)
             }
             SettingsEvent::Closed => {
-                self.settings_open = false;
-                match self.active_open() {
-                    Some(open) => {
-                        let view = open.view.clone();
-                        view.update(cx, |view, cx| view.focus_input(window, cx));
-                    }
-                    None => self.focus_home(window, cx),
-                }
+                self.close_dialog(window, cx);
                 Ok(())
             }
         };
@@ -805,6 +845,18 @@ impl Workspace {
             }
             cx.notify();
         });
+        let view_events = cx.subscribe_in(
+            &view,
+            window,
+            move |this, _, event: &ThreadViewEvent, window, cx| {
+                let ThreadViewEvent::EditRequested(item_id) = event;
+                let question = Question::Edit {
+                    chat: id.clone(),
+                    item_id: item_id.clone(),
+                };
+                this.ask(question, window, cx);
+            },
+        );
         let working_dir = thread.read(cx).runtime().meta().working_dir.clone();
         let panel = cx.new(|cx| Panel::new(working_dir, self.terminal_command.clone(), cx));
         let panel_events = cx.subscribe_in(&panel, window, {
@@ -820,7 +872,7 @@ impl Workspace {
             view,
             panel,
             panel_open: false,
-            _events: [thread_events, panel_events],
+            _events: [thread_events, view_events, panel_events],
         })
     }
 
@@ -849,7 +901,7 @@ impl Workspace {
     }
 
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings_open || self.deleting.is_some() {
+        if self.dialog.is_some() || self.asking.is_some() {
             return;
         }
         if self.sidebar_hidden && self.peek != Peek::Open {
@@ -1076,21 +1128,36 @@ impl Workspace {
     }
 
     fn ask_to_delete(&mut self, id: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
-        self.deleting = Some(id);
-        window.focus(&self.delete_focus, cx);
+        self.ask(Question::Delete(id), window, cx);
+    }
+
+    fn ask(&mut self, question: Question, window: &mut Window, cx: &mut Context<Self>) {
+        self.asking = Some(question);
+        window.focus(&self.prompt_focus, cx);
         cx.notify();
     }
 
-    fn cancel_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.deleting = None;
+    fn cancel_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.asking = None;
         self.focus_current(window, cx);
         cx.notify();
     }
 
-    fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.deleting.take() else {
-            return;
-        };
+    fn confirm_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.asking.take() {
+            Some(Question::Delete(id)) => self.delete(id, window, cx),
+            Some(Question::Edit { chat, item_id }) => {
+                if let Some(open) = self.open.get(&chat) {
+                    open.view
+                        .update(cx, |view, cx| view.edit(&item_id, window, cx));
+                }
+                cx.notify();
+            }
+            None => {}
+        }
+    }
+
+    fn delete(&mut self, id: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         let title = self
             .threads
             .iter()
@@ -1127,7 +1194,12 @@ impl Workspace {
 
     #[cfg(test)]
     pub(crate) fn asking_to_delete(&self) -> bool {
-        self.deleting.is_some()
+        matches!(self.asking, Some(Question::Delete(_)))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn asking_to_edit(&self) -> bool {
+        matches!(self.asking, Some(Question::Edit { .. }))
     }
 
     fn active_open(&self) -> Option<&OpenThread> {
@@ -1150,8 +1222,13 @@ impl Workspace {
     }
 
     #[cfg(test)]
-    pub(crate) fn is_settings_open(&self) -> bool {
-        self.settings_open
+    pub(crate) fn usage(&self) -> Entity<UsageView> {
+        self.usage.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dialog(&self) -> Option<Dialog> {
+        self.dialog
     }
 
     #[cfg(test)]
@@ -1370,6 +1447,11 @@ impl Workspace {
         let settings = quiet_icon_button("settings", Icon::Settings, "Settings")
             .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)));
 
+        let usage = self.usage.read(cx).has_reports().then(|| {
+            quiet_icon_button("usage", Icon::Gauge, "Usage")
+                .on_click(cx.listener(|this, _, window, cx| this.open_usage(window, cx)))
+        });
+
         let now = now_millis();
         let Sections {
             ready,
@@ -1459,7 +1541,17 @@ impl Workspace {
             .child(div().flex_none().mx_2().h_px().bg(theme::border()))
             .child(list)
             .children(completed_section)
-            .child(div().flex_none().px_2().py_2().child(settings))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .px_2()
+                    .py_2()
+                    .children(usage)
+                    .child(settings),
+            )
     }
 
     fn render_thread_row(
@@ -1567,7 +1659,7 @@ impl Workspace {
                             .gap_1()
                             .text_color(status.color)
                             .when(status.working, |line| {
-                                line.child(ui::working().size_3().text_color(status.color))
+                                line.child(ui::working(px(12.), status.color))
                             })
                             .child(status.label)
                     }))
@@ -1608,11 +1700,26 @@ impl Workspace {
         ))
     }
 
-    fn render_delete_prompt(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let id = self.deleting.as_ref()?;
-        let title = &self.threads.iter().find(|meta| meta.id == *id)?.title;
+    fn render_question(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let (question, consequence, action) = match self.asking.as_ref()? {
+            Question::Delete(id) => {
+                let title = &self.threads.iter().find(|meta| meta.id == *id)?.title;
+                (
+                    format!("Delete \u{201c}{title}\u{201d}?"),
+                    "The chat and everything in it are removed from this Mac. This cannot be \
+                     undone.",
+                    "Delete",
+                )
+            }
+            Question::Edit { .. } => (
+                "Edit this message?".to_owned(),
+                "It goes back to the composer, and the chat forgets it and everything after it. \
+                 Files that were changed stay as they are.",
+                "Edit",
+            ),
+        };
         let panel = div()
-            .w(px(DELETE_PROMPT_WIDTH))
+            .w(px(PROMPT_WIDTH))
             .flex()
             .flex_col()
             .gap_2()
@@ -1626,24 +1733,20 @@ impl Workspace {
             .child(
                 div()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(SharedString::from(format!(
-                        "Delete \u{201c}{title}\u{201d}?"
-                    ))),
+                    .child(SharedString::from(question)),
             )
-            .child(div().text_color(theme::muted()).child(
-                "The chat and everything in it are removed from this Mac. This cannot be undone.",
-            ))
+            .child(div().text_color(theme::muted()).child(consequence))
             .child(
                 div()
                     .flex()
                     .justify_end()
                     .gap_2()
                     .pt_2()
-                    .child(button("cancel-delete", "Cancel").on_click(
-                        cx.listener(|this, _, window, cx| this.cancel_delete(window, cx)),
+                    .child(button("cancel-question", "Cancel").on_click(
+                        cx.listener(|this, _, window, cx| this.cancel_question(window, cx)),
                     ))
-                    .child(danger_button("confirm-delete", "Delete").on_click(
-                        cx.listener(|this, _, window, cx| this.confirm_delete(window, cx)),
+                    .child(danger_button("confirm-question", action).on_click(
+                        cx.listener(|this, _, window, cx| this.confirm_question(window, cx)),
                     )),
             );
         Some(
@@ -1657,17 +1760,17 @@ impl Workspace {
                 .text_size(px(theme::TEXT_SIZE))
                 .text_color(theme::text())
                 .occlude()
-                .track_focus(&self.delete_focus)
+                .track_focus(&self.prompt_focus)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     match event.keystroke.key.as_str() {
-                        "escape" => this.cancel_delete(window, cx),
-                        "enter" => this.confirm_delete(window, cx),
+                        "escape" => this.cancel_question(window, cx),
+                        "enter" => this.confirm_question(window, cx),
                         _ => {}
                     }
                 }))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, window, cx| this.cancel_delete(window, cx)),
+                    cx.listener(|this, _, window, cx| this.cancel_question(window, cx)),
                 )
                 .child(ui::title_bar_over_dialog())
                 .child(panel),
@@ -1967,9 +2070,12 @@ impl Render for Workspace {
             .child(self.render_sidebar_toggle(window, cx))
             .when(chat_active, |root| root.child(self.render_panel_toggle(cx)))
             .children(self.resizing.map(|edge| self.render_resizing(edge, cx)))
-            .children(self.settings_open.then(|| self.settings.clone()))
+            .children(self.dialog.map(|dialog| match dialog {
+                Dialog::Settings => self.settings.clone().into_any_element(),
+                Dialog::Usage => self.usage.clone().into_any_element(),
+            }))
             .children(self.render_row_menu(window, cx))
-            .children(self.render_delete_prompt(cx))
+            .children(self.render_question(cx))
     }
 }
 

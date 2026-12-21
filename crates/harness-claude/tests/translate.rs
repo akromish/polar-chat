@@ -5,6 +5,7 @@ use polar_core::{
 };
 use polar_harness_claude::translate::{
     PERMISSION_MODES, Translator, cli_effort, completion, listed_model_ids, models, settings_flag,
+    usage_limits,
 };
 use polar_harness_testkit::{PIXEL, validate};
 use serde_json::{Value, json};
@@ -15,6 +16,8 @@ const CAPABILITIES: Capabilities = Capabilities {
     switch_model: true,
     permission_modes: &PERMISSION_MODES,
     app_tools: false,
+    rewind: false,
+    usage: false,
 };
 
 fn fixture(name: &str) -> String {
@@ -23,6 +26,10 @@ fn fixture(name: &str) -> String {
 }
 
 fn replay(name: &str) -> Vec<HarnessEvent> {
+    replay_with(name, CAPABILITIES)
+}
+
+fn replay_with(name: &str, capabilities: Capabilities) -> Vec<HarnessEvent> {
     let mut translator = Translator::new("/work", PermissionMode::Ask);
     let mut events = Vec::new();
     for raw in fixture(name).lines() {
@@ -57,7 +64,7 @@ fn replay(name: &str) -> Vec<HarnessEvent> {
             _ => {}
         }
     }
-    if let Err(violation) = validate(&events, CAPABILITIES) {
+    if let Err(violation) = validate(&events, capabilities) {
         panic!("{name} does not translate to a valid stream: {violation}\n{events:#?}");
     }
     assert!(!translator.is_turn_active(), "{name} left a turn running");
@@ -125,6 +132,56 @@ fn two_text_turns() {
     );
     let first = completed(&events)[0];
     assert_eq!(streamed(&events, &first.id), "Hello from Claude.");
+}
+
+#[test]
+fn each_turn_reports_the_message_it_ended_on() {
+    let events = replay_with(
+        "message-ids",
+        Capabilities {
+            rewind: true,
+            ..CAPABILITIES
+        },
+    );
+    let ids: Vec<Value> = fixture("message-ids")
+        .lines()
+        .map(|raw| serde_json::from_str::<Value>(raw).unwrap()["line"]["uuid"].take())
+        .filter(|id| !id.is_null())
+        .collect();
+    assert_eq!(ids.len(), 2);
+
+    let before_the_end: Vec<Option<String>> = events
+        .windows(2)
+        .filter(|pair| matches!(pair[1], HarnessEvent::TurnEnded { .. }))
+        .map(|pair| match &pair[0] {
+            HarnessEvent::SessionUpdated { session } => session.resume_cursor.clone(),
+            other => panic!("expected the session, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        before_the_end,
+        [ids[0].as_str(), ids[1].as_str()].map(|id| id.map(str::to_owned))
+    );
+}
+
+#[test]
+fn a_subagents_messages_do_not_move_where_the_session_is() {
+    let resumed = SessionRef {
+        native_id: "s".into(),
+        resume_cursor: Some("mine".into()),
+    };
+    let mut translator =
+        Translator::new("/work", PermissionMode::Ask).resuming(Some(resumed.clone()));
+    let line = json!({
+        "type": "assistant", "uuid": "theirs", "parent_tool_use_id": "toolu_1",
+        "message": { "id": "msg_1", "content": [] },
+    });
+    translator.handle_line(&line.to_string());
+    let init = json!({ "type": "system", "subtype": "init", "session_id": "s" });
+    assert_eq!(
+        translator.handle_line(&init.to_string()).events,
+        [HarnessEvent::SessionUpdated { session: resumed }]
+    );
 }
 
 #[test]
@@ -243,6 +300,35 @@ fn the_cli_says_which_models_it_has_and_what_each_defaults_to() {
     let defaults: Vec<bool> = listed.iter().map(|model| model.is_default).collect();
     assert_eq!(defaults, [true, false, false, false]);
     assert_eq!(cli_effort(Effort::ExtraHigh), "xhigh");
+}
+
+#[test]
+fn the_cli_reports_how_much_of_each_limit_is_used() {
+    const HOUR: u64 = 3_600_000;
+    let limits = usage_limits(&recorded_answers("usage")[0]);
+    let summary: Vec<(&str, Option<u64>)> = limits
+        .iter()
+        .map(|limit| (limit.name.as_str(), limit.window_millis))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("Session", Some(5 * HOUR)),
+            ("Weekly", Some(7 * 24 * HOUR)),
+            ("Fable", Some(7 * 24 * HOUR)),
+        ]
+    );
+    for limit in &limits {
+        assert!((0. ..=100.).contains(&limit.used_percent), "{limit:?}");
+        assert!(limit.resets_at.is_some(), "{limit:?}");
+    }
+}
+
+#[test]
+fn an_account_without_a_plan_has_no_limits() {
+    let answer = recorded_answers("usage-without-plan");
+    assert_eq!(answer[0]["rate_limits_available"], false);
+    assert_eq!(usage_limits(&answer[0]), []);
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use crate::event::{
-    Attachment, HarnessEvent, Item, ItemKind, Request, RequestKind, ToolStatus, TurnOutcome,
+    Attachment, HarnessEvent, Item, ItemKind, Request, RequestKind, SessionRef, ToolStatus,
+    TurnOutcome,
 };
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -61,17 +62,25 @@ impl Transcript {
         &mut self,
         text: impl Into<String>,
         attachments: Vec<Attachment>,
+        sent_from: Option<SessionRef>,
     ) -> Item {
         let item = Item {
             id: new_item_id(),
             kind: ItemKind::UserMessage {
                 text: text.into(),
                 attachments,
+                sent_from,
             },
         };
         self.items.push(item.clone());
         self.turn_active = true;
         item
+    }
+
+    pub fn cut_before(&mut self, id: &str) {
+        if let Some(index) = self.index_of(id) {
+            self.items.truncate(index);
+        }
     }
 
     pub fn push_turn_time(&mut self, millis: u64) -> Item {
@@ -253,7 +262,7 @@ mod tests {
     fn streams_text_then_completes_the_item() {
         let mut transcript = Transcript::default();
         assert!(!transcript.is_turn_active());
-        transcript.push_user_message("hi", Vec::new());
+        transcript.push_user_message("hi", Vec::new(), None);
         assert!(
             transcript.is_turn_active(),
             "running as soon as the user sends"

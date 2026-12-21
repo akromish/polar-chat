@@ -3,16 +3,17 @@ mod fitted_image;
 mod line_input;
 mod markdown;
 mod menu;
+mod modal;
+mod selectable_text;
 mod slider;
 mod text_input;
 
-use std::f32::consts::TAU;
 use std::time::Duration;
 
 use gpui::{
-    AnyView, App, AppContext as _, Div, ElementId, Entity, ImageSource, Img, MouseButton,
-    MouseDownEvent, ObjectFit, Pixels, Point, SharedString, Stateful, Svg, TextOverflow,
-    TimedTransformation, Transformation, Window, div, img, point, prelude::*, px, radians, svg,
+    AnyView, App, AppContext as _, Div, Easing, ElementId, Entity, ImageSource, Img, MouseButton,
+    MouseDownEvent, ObjectFit, Pixels, Point, Rgba, SharedString, Stateful, Svg, TextOverflow,
+    TimedTransformation, Transformation, Window, div, img, point, prelude::*, px, svg,
 };
 use gpui_component::theme::{Theme, ThemeMode};
 
@@ -21,6 +22,8 @@ pub use fitted_image::fitted_image;
 pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent};
 pub use markdown::markdown;
 pub use menu::{Choice, Placement, menu, popup};
+pub use modal::modal;
+pub use selectable_text::selectable_text;
 #[cfg(test)]
 pub use slider::last_painted_slider;
 pub use slider::{SliderEvent, nearest_stop, slider, stop_position};
@@ -69,10 +72,13 @@ pub enum Icon {
     ChevronDown,
     ChevronRight,
     Close,
+    Copy,
     File,
+    Gauge,
     Globe,
     Panel,
     Paperclip,
+    Pencil,
     Plus,
     Reload,
     Search,
@@ -91,10 +97,13 @@ pub fn icon(icon: Icon) -> Svg {
         Icon::ChevronDown => "chevron-down",
         Icon::ChevronRight => "chevron-right",
         Icon::Close => "close",
+        Icon::Copy => "copy",
         Icon::File => "file",
+        Icon::Gauge => "gauge",
         Icon::Globe => "globe",
         Icon::Panel => "panel",
         Icon::Paperclip => "paperclip",
+        Icon::Pencil => "pencil",
         Icon::Plus => "plus",
         Icon::Reload => "reload",
         Icon::Search => "search",
@@ -113,14 +122,31 @@ pub fn mark() -> Svg {
     svg().path("brand/mark.svg").size_4().flex_none()
 }
 
-const WORKING_TURN: Duration = Duration::from_secs(3);
+const WORKING_PULSE: Duration = Duration::from_millis(1800);
+const WORKING_DIM: f32 = 0.25;
 
-pub fn working() -> Svg {
-    mark().with_timed_transformation(
-        TimedTransformation::new(WORKING_TURN)
-            .from(Transformation::rotate(radians(TAU)))
-            .to(Transformation::rotate(radians(0.))),
-    )
+pub fn working(size: Pixels, color: Rgba) -> Div {
+    let part = |path: &'static str| {
+        svg()
+            .path(path)
+            .absolute()
+            .inset_0()
+            .size_full()
+            .text_color(color)
+    };
+    div()
+        .relative()
+        .flex_none()
+        .size(size)
+        .child(part("brand/mark-tip.svg"))
+        .child(
+            part("brand/mark-lines.svg").with_timed_transformation(
+                TimedTransformation::new(WORKING_PULSE)
+                    .to(Transformation::alpha(WORKING_DIM))
+                    .with_easing(Easing::EaseInOut)
+                    .alternate(),
+            ),
+        )
 }
 
 pub fn harness_logo(harness_id: &str) -> Option<Img> {
@@ -396,15 +422,17 @@ mod tests {
         rust_files(&src, &mut files);
         assert!(files.len() > 3, "expected to find the app's sources");
 
-        let library = ["gpui", "component"].join("_");
-        let offenders: Vec<_> = files
-            .iter()
-            .filter(|path| !path.starts_with(&ui))
-            .filter(|path| fs::read_to_string(path).unwrap().contains(&library))
-            .collect();
-        assert!(
-            offenders.is_empty(),
-            "{library} is used outside src/ui: {offenders:?}"
-        );
+        for part in ["component", "base"] {
+            let library = ["gpui", part].join("_");
+            let offenders: Vec<_> = files
+                .iter()
+                .filter(|path| !path.starts_with(&ui))
+                .filter(|path| fs::read_to_string(path).unwrap().contains(&library))
+                .collect();
+            assert!(
+                offenders.is_empty(),
+                "{library} is used outside src/ui: {offenders:?}"
+            );
+        }
     }
 }

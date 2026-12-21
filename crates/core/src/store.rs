@@ -3,6 +3,7 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::event::Item;
 use crate::thread::{META_VERSION, ThreadId, ThreadMeta};
@@ -10,6 +11,11 @@ use crate::thread::{META_VERSION, ThreadId, ThreadMeta};
 const META_FILE: &str = "meta.json";
 const LOG_FILE: &str = "log.jsonl";
 const IMAGES_DIR: &str = "images";
+
+#[derive(Serialize, Deserialize)]
+struct Rewind {
+    rewound_to: String,
+}
 
 #[derive(Debug, Clone)]
 pub struct ThreadStore {
@@ -49,8 +55,21 @@ impl ThreadStore {
     }
 
     pub fn append_item(&self, id: &ThreadId, item: &Item) -> Result<()> {
+        self.append_line(id, item)
+    }
+
+    pub fn append_rewind(&self, id: &ThreadId, item_id: &str) -> Result<()> {
+        self.append_line(
+            id,
+            &Rewind {
+                rewound_to: item_id.to_owned(),
+            },
+        )
+    }
+
+    fn append_line(&self, id: &ThreadId, line: &impl Serialize) -> Result<()> {
         let path = self.thread_dir(id).join(LOG_FILE);
-        let mut line = serde_json::to_vec(item)?;
+        let mut line = serde_json::to_vec(line)?;
         line.push(b'\n');
         let mut file = OpenOptions::new()
             .create(true)
@@ -74,8 +93,14 @@ impl ThreadStore {
             .lines()
             .filter(|line| !line.trim().is_empty())
             .collect();
-        let mut items = Vec::with_capacity(lines.len());
+        let mut items: Vec<Item> = Vec::with_capacity(lines.len());
         for (index, line) in lines.iter().enumerate() {
+            if let Some(Rewind { rewound_to }) = parsed(line) {
+                if let Some(cut) = items.iter().rposition(|item| item.id == rewound_to) {
+                    items.truncate(cut);
+                }
+                continue;
+            }
             match serde_json::from_str::<Item>(line) {
                 Ok(item) => items.push(item),
                 Err(_) if index == lines.len() - 1 => {}
@@ -148,6 +173,10 @@ impl ThreadStore {
     fn thread_dir(&self, id: &ThreadId) -> PathBuf {
         self.threads_dir.join(id.as_str())
     }
+}
+
+fn parsed<T: DeserializeOwned>(line: &str) -> Option<T> {
+    serde_json::from_str(line).ok()
 }
 
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -322,6 +351,30 @@ mod tests {
             .unwrap();
 
         assert!(store.load_items(&thread.id).is_err());
+    }
+
+    #[test]
+    fn a_rewind_hides_what_came_after_without_rewriting_the_log() {
+        let (_dir, store) = store();
+        let thread = meta("t", 1);
+        store.save_meta(&thread).unwrap();
+        for id in ["a", "b", "c"] {
+            store.append_item(&thread.id, &message(id, id)).unwrap();
+        }
+        let before = store.log_len(&thread.id);
+
+        store.append_rewind(&thread.id, "b").unwrap();
+        assert!(store.log_len(&thread.id) > before);
+        assert_eq!(store.load_items(&thread.id).unwrap(), [message("a", "a")]);
+
+        store.append_item(&thread.id, &message("d", "d")).unwrap();
+        assert_eq!(
+            store.load_items(&thread.id).unwrap(),
+            [message("a", "a"), message("d", "d")]
+        );
+
+        store.append_rewind(&thread.id, "a").unwrap();
+        assert_eq!(store.load_items(&thread.id).unwrap(), []);
     }
 
     #[test]

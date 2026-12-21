@@ -15,6 +15,7 @@ mod theme;
 mod thread;
 mod thread_view;
 mod ui;
+mod usage_view;
 mod workspace;
 
 use std::sync::Arc;

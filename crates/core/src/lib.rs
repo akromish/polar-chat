@@ -12,6 +12,7 @@ pub mod store;
 pub mod thread;
 pub mod title;
 pub mod transcript;
+pub mod usage;
 
 pub use draft::Draft;
 pub use event::{
@@ -25,7 +26,7 @@ pub use harness::{
 };
 pub use message::{ImageUpload, Message, Upload};
 pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Toggle};
-pub use runtime::{Sent, ThreadRuntime, Update};
+pub use runtime::{Rewound, Sent, ThreadRuntime, Update};
 pub use search::{Excerpt, Matches, MessageSearch, Query};
 pub use settings::{PermissionChoice, Settings, ThemeChoice, TitleChoice};
 pub use store::ThreadStore;
@@ -33,3 +34,4 @@ pub use thread::{
     DEFAULT_TITLE, Sections, ThreadId, ThreadMeta, Unseen, age_label, now_millis, split_completed,
 };
 pub use transcript::{Change, Transcript};
+pub use usage::{Outlook, UsageLimit, countdown_label};

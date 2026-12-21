@@ -76,6 +76,14 @@ They go with your next message, which needs no text of its own.
   reads and edits the original. Attaching a file lets the agent read it
   without asking, wherever it is.
 
+## Editing a message
+
+Point at a message you sent to copy it or edit it; you can also drag to
+select part of it. Editing puts the message back in the composer and takes
+the chat back to before it was sent, so the agent forgets it and everything
+after it. Files the agent changed are left as they are. A message cannot be
+edited while the agent is working.
+
 ## Where chats work
 
 There are no projects or folders to pick. Every chat works in one folder, and
@@ -140,6 +148,14 @@ changed last is on top.
 "Search chats" under "New chat" (Cmd+K) finds chats by their title and by
 what was said in them, completed ones included. Up, Down and Return open a
 result; Escape brings the list back.
+
+## Usage
+
+"Usage" at the bottom of the sidebar shows how much is left of each limit on
+your plan, when it resets, and whether it will last at the pace you are
+going. It is read from the harness each time you open it and costs no quota.
+Only Claude Code reports it so far, and only when signed in with a
+subscription.
 
 ## Settings
 

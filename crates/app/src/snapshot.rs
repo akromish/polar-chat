@@ -5,13 +5,14 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, AppContext as _, ClipboardEntry, ClipboardItem, Entity, ExternalPaths, FileDropEvent,
-    HeadlessAppContext, Image, ImageFormat, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, WindowHandle, point, px, size,
+    HeadlessAppContext, Image, ImageFormat, InputEvent as _, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, WindowHandle, point, px, size,
 };
 use polar_core::{
     Attachment, Capabilities, Decision, Effort, Harness, HarnessId, HarnessRegistry, Item,
     ItemKind, Model, PermissionChoice, PermissionMode, Response, SessionHandle, SessionOptions,
     ThemeChoice, ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus, Unseen,
+    UsageLimit, now_millis,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -19,7 +20,7 @@ use crate::home_view::{HomeMenu, HomeView};
 use crate::message_input::MessageInput;
 use crate::thread::Thread;
 use crate::thread_view::ThreadView;
-use crate::workspace::{Workspace, WorkspaceOptions};
+use crate::workspace::{Dialog, Workspace, WorkspaceOptions};
 
 const GALLERY_SCRIPT: &str = include_str!("../../../fixtures/gallery.jsonl");
 
@@ -384,6 +385,7 @@ fn typing_on_the_home_screen_and_pressing_enter_starts_a_chat() {
             ItemKind::UserMessage {
                 text: "hi\nyo".into(),
                 attachments: Vec::new(),
+                sent_from: None,
             }
         );
         assert!(transcript.is_turn_active());
@@ -663,6 +665,7 @@ fn gallery_of_every_transcript_state() {
             ItemKind::UserMessage {
                 text: "An earlier turn, folded once it ended".into(),
                 attachments: Vec::new(),
+                sent_from: None,
             },
             ItemKind::Reasoning {
                 text: "I should look before answering.".into(),
@@ -699,6 +702,7 @@ fn gallery_of_every_transcript_state() {
                         path: "/srv/expedition/route.csv".into(),
                     },
                 ],
+                sent_from: None,
             },
             ItemKind::Error {
                 message: "The harness stopped before finishing the turn.".into(),
@@ -814,6 +818,7 @@ fn a_tool_image_of_any_shape_stays_whole_and_clear_of_the_next_row() {
             ItemKind::UserMessage {
                 text: "Look at both".into(),
                 attachments: Vec::new(),
+                sent_from: None,
             },
             read("tall.png", &solid_png(1100, 2550, TALL)),
             read("wide.png", &solid_png(1200, 300, WIDE)),
@@ -891,11 +896,11 @@ fn a_running_turn_keeps_each_stretch_of_steps_on_one_line() {
     };
     assert_eq!(drawn_steps(&mut app), Vec::<usize>::new());
 
-    app.click(400., 171.);
+    app.click(400., 191.);
     assert_eq!(drawn_steps(&mut app), [2, 3]);
     app.save_snapshot("steps-running-open.png", SIZE);
 
-    app.click(400., 171.);
+    app.click(400., 191.);
     assert_eq!(drawn_steps(&mut app), Vec::<usize>::new());
 }
 
@@ -1142,6 +1147,123 @@ fn settings_apply_at_once_and_are_saved() {
     app.cx
         .update(|cx| settings.update(cx, |settings, cx| settings.open_harness_menu(cx)));
     app.save_snapshot("settings.png", SIZE);
+}
+
+const MINUTE: u64 = 60_000;
+
+fn usage_limit(name: &str, used_percent: f64, resets_in: u64, window_hours: u64) -> UsageLimit {
+    UsageLimit {
+        name: name.into(),
+        used_percent,
+        resets_at: Some(now_millis() + resets_in * MINUTE + MINUTE / 2),
+        window_millis: Some(window_hours * 60 * MINUTE),
+    }
+}
+
+struct WithUsage(fn() -> anyhow::Result<Vec<UsageLimit>>);
+
+impl Harness for WithUsage {
+    fn id(&self) -> HarnessId {
+        Lookalike.id()
+    }
+
+    fn name(&self) -> &str {
+        "Claude Code"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            usage: true,
+            ..Lookalike.capabilities()
+        }
+    }
+
+    fn usage(&self) -> anyhow::Result<Vec<UsageLimit>> {
+        self.0()
+    }
+
+    fn start(&self, options: SessionOptions) -> anyhow::Result<SessionHandle> {
+        Lookalike.start(options)
+    }
+}
+
+#[test]
+fn usage_is_read_when_its_screen_opens_and_lists_only_harnesses_that_report_it() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let harness = WithUsage(|| {
+        Ok(vec![
+            usage_limit("Session", 18., 201, 5),
+            usage_limit("Weekly", 56., 1431, 168),
+            usage_limit("Fable", 98., 1431, 168),
+        ])
+    });
+    let mut app = open_workspace_with(
+        vec![
+            Arc::new(harness),
+            Arc::new(ReplayHarness::demo(Duration::ZERO)),
+        ],
+        SIZE,
+        |_| {},
+    );
+    let window = app.window;
+    let usage = window
+        .update(&mut app.cx, |workspace, _, _| workspace.usage())
+        .unwrap();
+    app.cx.run_until_parked();
+    app.cx.update(|cx| {
+        assert_eq!(
+            usage.read(cx).limits_of("claude"),
+            None,
+            "nothing is asked before the screen opens"
+        );
+    });
+    app.save_snapshot("usage-button.png", SIZE);
+
+    window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.open_usage(window, cx)
+        })
+        .unwrap();
+    app.wait_until("usage is read", |cx| {
+        usage.read(cx).limits_of("claude").is_some()
+    });
+    app.cx.update(|cx| {
+        assert_eq!(usage.read(cx).limits_of("claude").unwrap().len(), 3);
+        assert_eq!(usage.read(cx).limits_of("replay"), None);
+    });
+    app.save_snapshot("usage.png", SIZE);
+    app.cx
+        .update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Light, cx));
+    app.cx.capture_screenshot(window.into()).unwrap();
+    app.save_snapshot("usage-light.png", SIZE);
+
+    app.press("escape");
+    app.cx
+        .update(|cx| assert_eq!(window.read(cx).unwrap().dialog(), None));
+}
+
+#[test]
+fn a_failed_reading_of_usage_says_why() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let harness = WithUsage(|| anyhow::bail!("Claude Code did not answer."));
+    let mut app = open_workspace(harness, SIZE, |_| {});
+    let usage = app
+        .window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.open_usage(window, cx);
+            workspace.usage()
+        })
+        .unwrap();
+    app.wait_until("the reading fails", |cx| {
+        usage.read(cx).problem_of("claude").is_some()
+    });
+    app.cx.update(|cx| {
+        assert_eq!(
+            usage.read(cx).problem_of("claude").unwrap(),
+            "Could not read usage: Claude Code did not answer."
+        );
+    });
+    app.save_snapshot("usage-problem.png", SIZE);
 }
 
 #[test]
@@ -1687,7 +1809,7 @@ fn a_double_click_on_the_title_bar_leaves_settings_open() {
     app.cx.run_until_parked();
     let is_open = |app: &mut Harnessed| {
         app.cx
-            .update(|cx| window.read(cx).unwrap().is_settings_open())
+            .update(|cx| window.read(cx).unwrap().dialog() == Some(Dialog::Settings))
     };
 
     app.mouse(MouseDownEvent {
@@ -2012,6 +2134,7 @@ fn search_store(store: &ThreadStore) {
             0 => ItemKind::UserMessage {
                 text,
                 attachments: Vec::new(),
+                sent_from: None,
             },
             _ => ItemKind::AssistantMessage { text },
         },
@@ -2523,4 +2646,194 @@ fn an_agent_reaches_its_own_chats_browser_through_the_tool_socket() {
             "with a browser tab in it"
         );
     });
+}
+
+#[test]
+fn a_sent_message_is_copied_and_edited_from_the_menu_under_it() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    const RIGHT: f32 = 1034.;
+    const ACTIONS_Y: f32 = 126.;
+    const COPY_X: f32 = RIGHT - 40.;
+    const EDIT_X: f32 = RIGHT - 12.;
+    const FIRST: &str = "run the app so i can test dragging";
+
+    let script = [
+        r#"{"type":"turn_started"}"#,
+        r#"{"type":"item_completed","item":{"id":"m","kind":"assistant_message","text":"Done."}}"#,
+        r#"{"type":"turn_ended","outcome":{"status":"completed"}}"#,
+    ]
+    .join("\n");
+    let harness = ReplayHarness::from_jsonl(&script, Duration::ZERO).unwrap();
+    let mut app = open_workspace(harness, SIZE, |_| {});
+    with_app_keys(&mut app);
+    let (thread, view) = app.start_chat(FIRST);
+    let settled = |app: &mut Harnessed| {
+        app.wait_until("the turn ends", |cx| {
+            !thread.read(cx).runtime().transcript().is_turn_active()
+        });
+    };
+    settled(&mut app);
+    let submit = |app: &mut Harnessed, text: &str| {
+        app.window
+            .update(&mut app.cx, |_, window, cx| {
+                view.update(cx, |view, cx| view.type_and_submit(text, window, cx));
+            })
+            .unwrap();
+    };
+    submit(&mut app, "and then this");
+    settled(&mut app);
+    let said = |app: &mut Harnessed| -> Vec<String> {
+        app.cx.update(|cx| {
+            let runtime = thread.read(cx).runtime();
+            let texts = runtime.transcript().items().iter();
+            texts
+                .filter_map(|item| match &item.kind {
+                    ItemKind::UserMessage { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+    };
+    let clipboard = |app: &mut Harnessed| {
+        app.cx
+            .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    };
+    let point_at = |app: &mut Harnessed, x: f32, y: f32| {
+        app.mouse(MouseMoveEvent {
+            position: point(px(x), px(y)),
+            ..Default::default()
+        });
+    };
+    let window = app.window;
+    let asking = |app: &mut Harnessed| {
+        app.cx
+            .update(|cx| window.read(cx).unwrap().asking_to_edit())
+    };
+
+    app.save_snapshot("message-at-rest.png", SIZE);
+    point_at(&mut app, RIGHT - 60., 91.);
+    app.save_snapshot("message-hover.png", SIZE);
+    app.click(COPY_X, ACTIONS_Y);
+    assert_eq!(clipboard(&mut app).as_deref(), Some(FIRST));
+    app.save_snapshot("message-copied.png", SIZE);
+    app.cx.advance_clock(Duration::from_secs(3));
+
+    app.click(EDIT_X, ACTIONS_Y);
+    assert!(asking(&mut app));
+    app.save_snapshot("edit-prompt.png", SIZE);
+    app.press("escape");
+    assert!(!asking(&mut app));
+    assert_eq!(said(&mut app), [FIRST, "and then this"]);
+
+    let second = app.cx.update(|cx| {
+        let runtime = thread.read(cx).runtime();
+        let items = runtime.transcript().items();
+        items[3].id.clone()
+    });
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.edit(&second, window, cx));
+        })
+        .unwrap();
+    assert_eq!(said(&mut app), [FIRST]);
+    app.cx
+        .update(|cx| assert_eq!(view.read(cx).input_text(cx), "and then this"));
+    app.save_snapshot("message-back-in-composer.png", SIZE);
+
+    point_at(&mut app, RIGHT - 60., 91.);
+    app.click(EDIT_X, ACTIONS_Y);
+    app.press("enter");
+    assert_eq!(said(&mut app), Vec::<String>::new());
+    app.cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).input_text(cx),
+            format!("and then this\n\n{FIRST}"),
+            "what was typed is kept"
+        );
+    });
+    app.press("! enter");
+    settled(&mut app);
+    assert_eq!(said(&mut app), [format!("and then this\n\n{FIRST}!")]);
+    app.save_snapshot("message-edited.png", SIZE);
+}
+
+#[test]
+fn dragging_over_a_sent_message_selects_its_text() {
+    const SIZE: (f32, f32) = (840., 480.);
+    const RIGHT: f32 = 774.;
+    const TEXT_Y: f32 = 73.;
+    const SAID: &str = "run the app so i can test dragging";
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    let (thread, _) = app.start_chat(SAID);
+    let window = app
+        .cx
+        .open_window(size(px(SIZE.0), px(SIZE.1)), |window, cx| {
+            let view = cx.new(|cx| ThreadView::new(thread, window, cx));
+            view.update(cx, |view, cx| view.focus_input(window, cx));
+            crate::ui::window_root(view, window, cx)
+        })
+        .unwrap();
+
+    for (scheme, name) in [
+        (crate::theme::Scheme::Dark, "message-selected.png"),
+        (crate::theme::Scheme::Light, "message-selected-light.png"),
+    ] {
+        app.cx.update(|cx| {
+            crate::ui::apply_theme(scheme, cx);
+            cx.write_to_clipboard(ClipboardItem::new_string("nothing yet".into()));
+        });
+        app.cx.run_until_parked();
+        app.cx.capture_screenshot(window.into()).unwrap();
+        let mut mouse = |event: gpui::PlatformInput| {
+            app.cx
+                .update_window(window.into(), |_, window, cx| {
+                    window.dispatch_event(event, cx);
+                })
+                .unwrap();
+            app.cx.run_until_parked();
+            app.cx.capture_screenshot(window.into()).unwrap()
+        };
+        let at = |left_of_edge: f32| point(px(RIGHT - left_of_edge), px(TEXT_Y));
+        let drag = |left_of_edge: f32| MouseMoveEvent {
+            position: at(left_of_edge),
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        };
+        mouse(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: at(60.),
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+        );
+        mouse(drag(120.).to_platform_input());
+        mouse(drag(190.).to_platform_input());
+        let image = mouse(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: at(190.),
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+        );
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/snapshots");
+        std::fs::create_dir_all(&folder).unwrap();
+        image.save(folder.join(name)).unwrap();
+
+        let copied = app
+            .cx
+            .update_window(window.into(), |_, window, cx| {
+                window.dispatch_keystroke(Keystroke::parse("cmd-c").unwrap(), cx);
+                cx.read_from_clipboard().and_then(|item| item.text())
+            })
+            .unwrap()
+            .unwrap_or_default();
+        assert!(
+            copied.len() > 5 && copied.len() < SAID.len() && SAID.contains(&copied),
+            "copied {copied:?}"
+        );
+    }
 }

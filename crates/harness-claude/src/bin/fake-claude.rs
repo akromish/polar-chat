@@ -241,8 +241,9 @@ fn unique_for_cycle(line: &Value, cycle: usize) -> Value {
 fn suffix_ids(value: &mut Value, key: Option<&str>, suffix: &str) {
     match value {
         Value::String(text) => {
-            let is_id =
-                text.starts_with("msg_") || text.starts_with("toolu_") || key == Some("request_id");
+            let is_id = text.starts_with("msg_")
+                || text.starts_with("toolu_")
+                || matches!(key, Some("request_id" | "uuid"));
             if is_id {
                 text.push_str(suffix);
             }

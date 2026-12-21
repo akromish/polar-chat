@@ -57,6 +57,7 @@ impl Fake {
             resume: None,
             permission_mode: PermissionMode::Ask,
             tools: None,
+            rewind: false,
         }
     }
 
@@ -130,7 +131,7 @@ fn tool_status(events: &[HarnessEvent]) -> Option<ToolStatus> {
 
 #[test]
 fn follows_the_harness_contract() {
-    let fake = fake("text-two-turns", &[("FAKE_CLAUDE_DELAY_MS", "3")]);
+    let fake = fake("message-ids", &[("FAKE_CLAUDE_DELAY_MS", "3")]);
     assert_harness_contract(&fake.harness, fake.options());
 }
 
@@ -165,6 +166,30 @@ fn starts_the_cli_with_the_streaming_and_permission_options() {
         "--resume earlier-session",
     ] {
         assert!(args.contains(expected), "missing `{expected}` in `{args}`");
+    }
+}
+
+#[test]
+fn only_a_rewind_resumes_at_a_message_and_on_a_copy() {
+    let session = SessionRef {
+        native_id: "earlier-session".into(),
+        resume_cursor: Some("message-uuid".into()),
+    };
+    for rewind in [true, false] {
+        let fake = fake("text-two-turns", &[]);
+        let _handle = fake
+            .harness
+            .start(SessionOptions {
+                resume: Some(session.clone()),
+                rewind,
+                ..fake.options()
+            })
+            .unwrap();
+        let args = fake.args().join(" ");
+        assert!(args.contains("--resume earlier-session"), "{args}");
+        let cut = "--resume-session-at message-uuid --fork-session";
+        assert_eq!(args.contains(cut), rewind, "{args}");
+        assert_eq!(args.contains("--fork-session"), rewind, "{args}");
     }
 }
 
@@ -240,6 +265,23 @@ fn asks_the_cli_which_models_it_has_and_what_each_defaults_to() {
 
     let missing = ClaudeHarness::new(None);
     assert_eq!(missing.models().unwrap(), []);
+}
+
+#[test]
+fn usage_is_read_without_the_users_hooks_or_mcp_servers() {
+    let fake = fake("usage", &[]);
+    let limits = fake.harness.usage().unwrap();
+    let names: Vec<&str> = limits.iter().map(|limit| limit.name.as_str()).collect();
+    assert_eq!(names, ["Session", "Weekly", "Fable"]);
+    let args = fake.args().join(" ");
+    for flag in [
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        r#"--settings {"disableAllHooks":true}"#,
+    ] {
+        assert!(args.contains(flag), "{args}");
+    }
+    assert!(ClaudeHarness::new(None).usage().is_err());
 }
 
 #[test]
@@ -420,6 +462,7 @@ fn a_missing_cli_is_explained() {
             resume: None,
             permission_mode: PermissionMode::Ask,
             tools: None,
+            rewind: false,
         })
         .err()
         .unwrap();
@@ -434,6 +477,7 @@ fn a_missing_cli_is_explained() {
             resume: None,
             permission_mode: PermissionMode::Ask,
             tools: None,
+            rewind: false,
         })
         .err()
         .unwrap();
@@ -462,6 +506,7 @@ fn live_claude_follows_the_contract() {
             resume: None,
             permission_mode: PermissionMode::Ask,
             tools: None,
+            rewind: false,
         },
     );
 }
@@ -479,6 +524,14 @@ fn real_cli_lists_its_models() {
             "{} | {} | {} | {:?}",
             model.id, model.name, model.description, model.efforts
         );
+    }
+}
+
+#[test]
+#[ignore = "runs the installed Claude Code CLI; no model is called"]
+fn real_cli_reports_usage() {
+    for limit in ClaudeHarness::discover(None).usage().unwrap() {
+        println!("{limit:?}");
     }
 }
 

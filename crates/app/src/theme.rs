@@ -49,6 +49,7 @@ struct Palette {
     button: u32,
     button_hover: u32,
     user_bubble: u32,
+    bubble_selection: u32,
     accent: u32,
     aurora: u32,
     success: u32,
@@ -59,52 +60,54 @@ struct Palette {
 }
 
 const DARK: Palette = Palette {
-    background: 0x0f151d,
-    sidebar: 0x0a1017,
-    surface: 0x161f2b,
-    border: 0x233041,
-    text: 0xe4edf6,
-    muted: 0x8496aa,
-    hover: 0x131c27,
-    selected: 0x1a2838,
-    selection: 0x1f3a57,
-    button: 0x1f2c3c,
-    button_hover: 0x293a4f,
-    user_bubble: 0x1b3450,
-    accent: 0x7cc7f8,
-    aurora: 0xa9b8ff,
-    success: 0x6fcf97,
-    danger: 0xf2777a,
-    added: 0x12291f,
-    removed: 0x2e1a1f,
+    background: 0x161514,
+    sidebar: 0x100f0e,
+    surface: 0x1f1d1b,
+    border: 0x35322e,
+    text: 0xf0ece6,
+    muted: 0xa09888,
+    hover: 0x1c1a18,
+    selected: 0x2a2724,
+    selection: 0x3f3524,
+    button: 0x2b2825,
+    button_hover: 0x37332f,
+    user_bubble: 0x38322a,
+    bubble_selection: 0x6e5526,
+    accent: 0xf2b84b,
+    aurora: 0xb4b8f0,
+    success: 0x8ccb86,
+    danger: 0xf47f75,
+    added: 0x1c2a1a,
+    removed: 0x331d1a,
     ansi: [
-        0x1f2c3c, 0xf58a87, 0x6fcf97, 0xe5c07b, 0x82aaff, 0xc3a6ff, 0x7cd5e6, 0xc5d1dd, 0x96a7ba,
-        0xff9c9e, 0x93e0b2, 0xf2d699, 0xa8c4ff, 0xd8c5ff, 0xa4e6f0, 0xe4edf6,
+        0x2b2825, 0xf58a80, 0x8fcf8a, 0xe5c07b, 0x8fb4f5, 0xd0a6f0, 0x7fd0cc, 0xd0c9be, 0xa89f92,
+        0xff9f96, 0xacdfa6, 0xf2d699, 0xb0caff, 0xe0c5fa, 0xa6e3df, 0xf0ece6,
     ],
 };
 
 const LIGHT: Palette = Palette {
-    background: 0xf7fafd,
-    sidebar: 0xedf3f8,
+    background: 0xfbfaf7,
+    sidebar: 0xf3f0ea,
     surface: 0xffffff,
-    border: 0xd3dfea,
-    text: 0x15202b,
-    muted: 0x556779,
-    hover: 0xe3ecf4,
-    selected: 0xd6e5f2,
-    selection: 0xcfe2f5,
-    button: 0xe3ecf4,
-    button_hover: 0xd3e0ec,
-    user_bubble: 0xd9ebf9,
-    accent: 0x10659f,
-    aurora: 0x4a5bbf,
-    success: 0x197840,
-    danger: 0xc0392b,
-    added: 0xe2f4e8,
-    removed: 0xfbe5e5,
+    border: 0xddd7cc,
+    text: 0x211e1a,
+    muted: 0x6a6257,
+    hover: 0xece8e0,
+    selected: 0xe5dfd4,
+    selection: 0xf0dfb8,
+    button: 0xece8e0,
+    button_hover: 0xded7ca,
+    user_bubble: 0xf3e6cb,
+    bubble_selection: 0xe2c27c,
+    accent: 0x865400,
+    aurora: 0x5556b0,
+    success: 0x2b6e2f,
+    danger: 0xb83227,
+    added: 0xe6f2df,
+    removed: 0xfae4df,
     ansi: [
-        0x15202b, 0xae3326, 0x176e3c, 0x7f5600, 0x1f5fbf, 0x8a3fb8, 0x0a6873, 0xc9d5e1, 0x4d5e70,
-        0xa12f23, 0x14633a, 0x744e00, 0x184f9f, 0x73339a, 0x095c66, 0xe3ecf4,
+        0x211e1a, 0xae3326, 0x2f6b2c, 0x7a5200, 0x2a5bb0, 0x863f9e, 0x0b6668, 0xd6cfc3, 0x5c554b,
+        0xa12f23, 0x2a5f27, 0x704b00, 0x24509c, 0x743688, 0x0a5a5c, 0xece8e0,
     ],
 };
 
@@ -163,6 +166,10 @@ pub fn button_hover() -> Rgba {
 
 pub fn user_bubble() -> Rgba {
     rgb(palette().user_bubble)
+}
+
+pub fn bubble_selection() -> Rgba {
+    rgb(palette().bubble_selection)
 }
 
 pub fn accent() -> Rgba {
@@ -265,6 +272,7 @@ mod tests {
                         added,
                         removed,
                         palette.selection,
+                        palette.bubble_selection,
                     ],
                 ),
                 ("muted", palette.muted, &resting),

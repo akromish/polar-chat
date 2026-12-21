@@ -7,9 +7,13 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use polar_core::{
     APP_TOOL_SERVER, Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind, Message,
     Model, ModelChoice, PermissionMode, Prompt, Request, RequestKind, Response, RunSettings,
-    SessionRef, Toggle, ToolKind, ToolServer, ToolStatus, TurnOutcome,
+    SessionRef, Toggle, ToolKind, ToolServer, ToolStatus, TurnOutcome, UsageLimit,
 };
 use serde_json::{Value, json};
+
+const SESSION_MILLIS: u64 = 5 * 60 * 60 * 1000;
+
+const WEEK_MILLIS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 const SUMMARY_KEYS: [&str; 10] = [
     "command",
@@ -167,6 +171,53 @@ fn listed(initialize: &Value) -> impl Iterator<Item = &Value> {
         .filter(|model| model["value"].is_string() && model["value"] != DEFAULT_ENTRY)
 }
 
+pub const USAGE_ARGS: [&str; 10] = [
+    "--print",
+    "--output-format",
+    "stream-json",
+    "--input-format",
+    "stream-json",
+    "--verbose",
+    "--strict-mcp-config",
+    "--no-session-persistence",
+    "--settings",
+    r#"{"disableAllHooks":true}"#,
+];
+
+pub fn usage_question() -> Value {
+    json!({ "subtype": "get_usage", "skip_behaviors": true })
+}
+
+pub fn usage_limits(answer: &Value) -> Vec<UsageLimit> {
+    answer["rate_limits"]["limits"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(|limit| {
+            let name = match limit["kind"].as_str()? {
+                "session" => "Session",
+                "weekly_all" => "Weekly",
+                kind => limit["scope"]["model"]["display_name"]
+                    .as_str()
+                    .unwrap_or(kind),
+            };
+            Some(UsageLimit {
+                name: name.to_owned(),
+                used_percent: limit["percent"].as_f64()?,
+                resets_at: limit["resets_at"]
+                    .as_str()
+                    .and_then(|time| time.parse::<jiff::Timestamp>().ok())
+                    .and_then(|time| u64::try_from(time.as_millisecond()).ok()),
+                window_millis: match limit["group"].as_str() {
+                    Some("session") => Some(SESSION_MILLIS),
+                    Some("weekly") => Some(WEEK_MILLIS),
+                    _ => None,
+                },
+            })
+        })
+        .collect()
+}
+
 pub fn models(initialize: &Value, settings: &Value, settings_per_model: &[Value]) -> Vec<Model> {
     let applied = &settings["applied"];
     let ultracode = applied["ultracodeAvailable"] == true;
@@ -316,6 +367,8 @@ pub struct Output {
 #[derive(Debug)]
 pub struct Translator {
     working_dir: PathBuf,
+    session_id: Option<String>,
+    cursor: Option<String>,
     mode: PermissionMode,
     mode_changes_sent: u32,
     model_switches_sent: u32,
@@ -340,6 +393,8 @@ struct PendingApproval {
 impl Translator {
     pub fn new(working_dir: impl Into<PathBuf>, mode: PermissionMode) -> Self {
         Self {
+            session_id: None,
+            cursor: None,
             working_dir: working_dir.into(),
             mode,
             mode_changes_sent: 0,
@@ -376,6 +431,20 @@ impl Translator {
             "message": { "role": "user", "content": message_content(message) },
             "parent_tool_use_id": null,
             "session_id": "",
+        })
+    }
+
+    pub fn resuming(mut self, session: Option<SessionRef>) -> Self {
+        self.cursor = session.and_then(|session| session.resume_cursor);
+        self
+    }
+
+    fn session_updated(&self) -> Option<HarnessEvent> {
+        Some(HarnessEvent::SessionUpdated {
+            session: SessionRef {
+                native_id: self.session_id.clone()?,
+                resume_cursor: self.cursor.clone(),
+            },
         })
     }
 
@@ -505,6 +574,13 @@ impl Translator {
             .get("parent_tool_use_id")
             .is_some_and(|id| !id.is_null());
 
+        if matches!(message["type"].as_str(), Some("assistant" | "user"))
+            && !from_subagent
+            && let Some(uuid) = message["uuid"].as_str()
+        {
+            self.cursor = Some(uuid.to_owned());
+        }
+
         match message["type"].as_str() {
             Some("system") => self.handle_system(&message, &mut output),
             Some("stream_event") if !from_subagent => {
@@ -532,12 +608,8 @@ impl Translator {
         if message["subtype"] == "init"
             && let Some(session_id) = message["session_id"].as_str()
         {
-            output.events.push(HarnessEvent::SessionUpdated {
-                session: SessionRef {
-                    native_id: session_id.to_owned(),
-                    resume_cursor: None,
-                },
-            });
+            self.session_id = Some(session_id.to_owned());
+            output.events.extend(self.session_updated());
             if let Some(mode) = message["permissionMode"].as_str().and_then(mode_from_cli)
                 && mode != self.mode
             {
@@ -838,6 +910,9 @@ impl Translator {
         self.streaming_message = None;
         self.turn_active = false;
         self.interrupt_requested = false;
+        if self.cursor.is_some() {
+            events.extend(self.session_updated());
+        }
         events.push(HarnessEvent::TurnEnded { outcome });
         events
     }

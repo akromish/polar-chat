@@ -154,9 +154,29 @@ impl MessageInput {
         self.problem.clone()
     }
 
-    pub fn append(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.input
-            .update(cx, |input, cx| input.append(text, window, cx));
+    pub fn append_paragraph(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.text(cx);
+        let separator = match () {
+            _ if typed.is_empty() || typed.ends_with("\n\n") => "",
+            _ if typed.ends_with('\n') => "\n",
+            _ => "\n\n",
+        };
+        self.input.update(cx, |input, cx| {
+            input.append(&format!("{separator}{text}"), window, cx)
+        });
+    }
+
+    pub fn restore(&mut self, message: Message, window: &mut Window, cx: &mut Context<Self>) {
+        self.problem = None;
+        if !message.text.is_empty() {
+            self.append_paragraph(&message.text, window, cx);
+        }
+        for upload in message.uploads {
+            let name = upload.name();
+            self.stage(Ok(upload), &name, cx);
+        }
+        self.focus(window, cx);
+        cx.notify();
     }
 
     pub fn clear_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {

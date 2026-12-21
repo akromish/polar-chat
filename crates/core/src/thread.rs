@@ -66,6 +66,8 @@ pub struct ThreadMeta {
     pub working_dir: PathBuf,
     #[serde(default)]
     pub session: Option<SessionRef>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rewound: bool,
     #[serde(default)]
     pub permission_mode: PermissionMode,
     pub created_at: u64,
@@ -100,6 +102,7 @@ impl ThreadMeta {
             toggles: Vec::new(),
             working_dir,
             session: None,
+            rewound: false,
             permission_mode: PermissionMode::default(),
             created_at: now,
             updated_at: now,
@@ -258,6 +261,7 @@ mod tests {
         let meta: ThreadMeta = serde_json::from_str(old).unwrap();
         assert_eq!(meta.version, 1);
         assert_eq!(meta.session, None);
+        assert!(!meta.rewound);
         assert_eq!(meta.permission_mode, PermissionMode::Ask);
         assert_eq!(meta.title, "Show me the demo");
         assert!(!meta.is_completed());

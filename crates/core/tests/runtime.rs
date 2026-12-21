@@ -1,12 +1,13 @@
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use polar_core::runtime::SessionEvents;
 use polar_core::{
-    Attachment, DEFAULT_TITLE, Decision, Effort, Harness, HarnessEvent, HarnessId, Image, ItemKind,
-    Message, PermissionMode, Response, RunSettings, SessionRef, ThreadId, ThreadMeta,
-    ThreadRuntime, ThreadStore, ToolStatus, TurnOutcome, Unseen, Upload,
+    Attachment, Capabilities, DEFAULT_TITLE, Decision, Effort, Harness, HarnessEvent, HarnessId,
+    Image, Item, ItemKind, Message, PermissionMode, Response, RunSettings, SessionHandle,
+    SessionOptions, SessionRef, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, ToolStatus,
+    TurnOutcome, Unseen, Upload,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -88,7 +89,7 @@ fn a_full_turn_is_saved_and_can_be_reopened() {
         runtime.meta().session,
         Some(SessionRef {
             native_id: "replay-session".into(),
-            resume_cursor: None
+            resume_cursor: Some("turn-1".into())
         })
     );
 
@@ -353,7 +354,10 @@ fn an_attached_image_is_copied_into_the_chat_and_a_file_is_kept_by_path() {
     fs::remove_file(&shot).unwrap();
 
     let saved = fixture.store.load_items(&fixture.meta.id).unwrap();
-    let ItemKind::UserMessage { text, attachments } = &saved[0].kind else {
+    let ItemKind::UserMessage {
+        text, attachments, ..
+    } = &saved[0].kind
+    else {
         panic!("expected a user message, got {saved:?}");
     };
     assert_eq!(text, "");
@@ -733,4 +737,230 @@ fn a_deleted_chat_stops_its_session_and_saves_nothing_more() {
     assert!(!thread_dir.exists(), "nothing brought the folder back");
     assert!(fixture.store.list().unwrap().is_empty());
     assert!(runtime.send("still there?").is_err());
+}
+
+const PIXEL: &[u8] = b"\x89PNG\r\n\x1a\n and the rest";
+
+struct Recording {
+    replay: ReplayHarness,
+    rewind: bool,
+    started: Starts,
+}
+
+impl Harness for Recording {
+    fn id(&self) -> HarnessId {
+        self.replay.id()
+    }
+
+    fn name(&self) -> &str {
+        self.replay.name()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            rewind: self.rewind,
+            ..self.replay.capabilities()
+        }
+    }
+
+    fn start(&self, options: SessionOptions) -> anyhow::Result<SessionHandle> {
+        self.started
+            .lock()
+            .unwrap()
+            .push((options.resume.clone(), options.rewind));
+        self.replay.start(options)
+    }
+}
+
+fn recording(rewind: bool) -> (Option<Arc<dyn Harness>>, Starts) {
+    let started = Starts::default();
+    let harness = Recording {
+        replay: ReplayHarness::demo(Duration::ZERO),
+        rewind,
+        started: started.clone(),
+    };
+    (Some(Arc::new(harness)), started)
+}
+
+type Starts = Arc<Mutex<Vec<(Option<SessionRef>, bool)>>>;
+
+fn say(runtime: &mut ThreadRuntime, events: &mut Option<SessionEvents>, message: Message) {
+    let sent = runtime.send(message).unwrap();
+    assert!(sent.update.save_error.is_none());
+    if sent.events.is_some() {
+        *events = sent.events;
+    }
+    pump(runtime, events.as_ref().unwrap(), Decision::Accept);
+}
+
+fn user_messages(runtime: &ThreadRuntime) -> Vec<(String, String)> {
+    let said = |item: &Item| match &item.kind {
+        ItemKind::UserMessage { text, .. } => Some((item.id.clone(), text.clone())),
+        _ => None,
+    };
+    runtime
+        .transcript()
+        .items()
+        .iter()
+        .filter_map(said)
+        .collect()
+}
+
+fn at_turn(turn: u32) -> Option<SessionRef> {
+    Some(SessionRef {
+        native_id: "replay-session".into(),
+        resume_cursor: Some(format!("turn-{turn}")),
+    })
+}
+
+#[test]
+fn rewinding_hands_the_message_back_and_resumes_from_before_it() {
+    let fixture = fixture();
+    let (harness, started) = recording(true);
+    let mut runtime = open(&fixture, harness.clone());
+    let mut events = None;
+    say(&mut runtime, &mut events, "one".into());
+    say(&mut runtime, &mut events, "two".into());
+    say(&mut runtime, &mut events, "three".into());
+    let before = runtime.transcript().items().to_vec();
+
+    let two = user_messages(&runtime)[1].0.clone();
+    let rewound = runtime.rewind_to(&two).unwrap();
+    assert_eq!(rewound.message, "two".into());
+    assert!(rewound.update.save_error.is_none());
+    assert_eq!(runtime.transcript().items(), &before[..5]);
+
+    let saved = fixture.store.list().unwrap().remove(0);
+    assert_eq!(saved.session, at_turn(1));
+    let mut runtime = ThreadRuntime::open(saved, fixture.store.clone(), harness).unwrap();
+    assert_eq!(runtime.transcript().items(), &before[..5]);
+
+    say(&mut runtime, &mut events, "two, edited".into());
+    assert_eq!(
+        *started.lock().unwrap(),
+        [(None, false), (at_turn(1), true)],
+        "the harness is told where to go back to"
+    );
+    assert!(!runtime.meta().rewound, "a later resume is an ordinary one");
+    let texts: Vec<String> = user_messages(&runtime).into_iter().map(|m| m.1).collect();
+    assert_eq!(texts, ["one", "two, edited"]);
+    assert_eq!(
+        fixture.store.load_items(&fixture.meta.id).unwrap(),
+        runtime.transcript().items()
+    );
+}
+
+#[test]
+fn an_edited_message_can_be_edited_again() {
+    let fixture = fixture();
+    let (harness, started) = recording(true);
+    let mut runtime = open(&fixture, harness);
+    let mut events = None;
+    say(&mut runtime, &mut events, "one".into());
+    for text in ["two", "two again", "two once more"] {
+        say(&mut runtime, &mut events, text.into());
+        let (id, _) = user_messages(&runtime)[1].clone();
+        assert_eq!(runtime.rewind_to(&id).unwrap().message, text.into());
+    }
+    say(&mut runtime, &mut events, "done".into());
+    assert_eq!(
+        *started.lock().unwrap(),
+        [
+            (None, false),
+            (at_turn(1), true),
+            (at_turn(1), true),
+            (at_turn(1), true)
+        ]
+    );
+}
+
+#[test]
+fn rewinding_to_the_first_message_starts_over_on_any_harness() {
+    let fixture = fixture();
+    let (harness, started) = recording(false);
+    let mut runtime = open(&fixture, harness);
+    let mut events = None;
+    say(&mut runtime, &mut events, "one".into());
+    say(&mut runtime, &mut events, "two".into());
+
+    let messages = user_messages(&runtime);
+    assert!(!runtime.can_rewind_to(&messages[1].0));
+    assert!(runtime.rewind_to(&messages[1].0).is_err());
+    assert_eq!(
+        user_messages(&runtime),
+        messages,
+        "a refusal changes nothing"
+    );
+
+    assert!(runtime.can_rewind_to(&messages[0].0));
+    runtime.rewind_to(&messages[0].0).unwrap();
+    assert!(runtime.transcript().items().is_empty());
+    runtime.set_completed(true);
+    assert!(
+        fixture.store.list().unwrap()[0].is_completed(),
+        "an emptied chat is still a saved one"
+    );
+    say(&mut runtime, &mut events, "one, edited".into());
+    assert_eq!(*started.lock().unwrap(), [(None, false), (None, false)]);
+}
+
+#[test]
+fn a_running_turn_and_an_unknown_place_cannot_be_rewound() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::from_millis(20)));
+    runtime.send("one").unwrap();
+    let (id, _) = user_messages(&runtime)[0].clone();
+    let error = runtime.rewind_to(&id).unwrap_err();
+    assert!(
+        error.to_string().contains("Stop the current turn"),
+        "{error}"
+    );
+    drop(runtime);
+
+    let old = r#"{"id":"old-2","kind":"user_message","text":"from before this was recorded"}"#;
+    fixture
+        .store
+        .append_item(&fixture.meta.id, &serde_json::from_str(old).unwrap())
+        .unwrap();
+    let runtime = open(&fixture, replay(Duration::ZERO));
+    assert!(!runtime.can_rewind_to("old-2"));
+    assert!(runtime.can_rewind_to(&id));
+}
+
+#[test]
+fn rewinding_brings_the_attachments_back() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let notes = fixture.dir.path().join("notes.txt");
+    fs::write(&notes, "notes").unwrap();
+    let message = Message {
+        text: "look".into(),
+        uploads: vec![
+            Upload::from_image("shot.png", PIXEL.to_vec()).unwrap(),
+            Upload::File { path: notes },
+        ],
+    };
+    say(&mut runtime, &mut None, message.clone());
+
+    let (id, _) = user_messages(&runtime)[0].clone();
+    let image = runtime
+        .transcript()
+        .items()
+        .iter()
+        .find_map(|item| match &item.kind {
+            ItemKind::UserMessage { attachments, .. } => match &attachments[0] {
+                Attachment::Image { file, .. } => runtime.image_path(file),
+                Attachment::File { .. } => None,
+            },
+            _ => None,
+        })
+        .unwrap();
+    let hidden = image.with_extension("gone");
+    fs::rename(&image, &hidden).unwrap();
+    let error = runtime.rewind_to(&id).unwrap_err();
+    assert!(error.to_string().contains("shot.png"), "{error}");
+    assert_eq!(user_messages(&runtime).len(), 1, "nothing was cut");
+
+    fs::rename(&hidden, &image).unwrap();
+    assert_eq!(runtime.rewind_to(&id).unwrap().message, message);
 }

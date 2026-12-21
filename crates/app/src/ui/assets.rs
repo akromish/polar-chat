@@ -13,6 +13,8 @@ macro_rules! svgs {
 
 const FILES: &[(&str, &[u8])] = svgs![
     "brand/mark",
+    "brand/mark-lines",
+    "brand/mark-tip",
     "icons/arrow-left",
     "icons/arrow-right",
     "icons/arrow-up",
@@ -20,11 +22,14 @@ const FILES: &[(&str, &[u8])] = svgs![
     "icons/chevron-down",
     "icons/chevron-right",
     "icons/close",
+    "icons/copy",
     "icons/file",
+    "icons/gauge",
     "icons/globe",
     "icons/harness-claude",
     "icons/panel",
     "icons/paperclip",
+    "icons/pencil",
     "icons/plus",
     "icons/reload",
     "icons/search",
