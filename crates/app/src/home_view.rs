@@ -3,12 +3,13 @@ use std::path::PathBuf;
 use gpui::{
     Context, Div, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px,
 };
-use polar_core::{Draft, HarnessId, PermissionMode, ThreadMeta, paths};
+use polar_core::{Draft, HarnessId, Model, PermissionMode, ThreadMeta, paths};
 
 use crate::composer::{self, HOME_WIDTH};
 use crate::theme;
 use crate::ui::{
-    Choice, Icon, Placement, TextInput, TextInputEvent, harness_logo, menu, popup, round_button,
+    Choice, Icon, Placement, TextInput, TextInputEvent, choice_row, harness_logo, popup,
+    round_button,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +28,7 @@ pub struct HomeView {
     input: Entity<TextInput>,
     problem: Option<SharedString>,
     open_menu: Option<HomeMenu>,
+    browsing: Option<HarnessId>,
     _submitted: Subscription,
 }
 
@@ -50,6 +52,7 @@ impl HomeView {
             input,
             problem: None,
             open_menu: None,
+            browsing: None,
             _submitted,
         }
     }
@@ -94,51 +97,229 @@ impl HomeView {
 
     fn close_menu(&mut self, cx: &mut Context<Self>) {
         self.open_menu = None;
+        self.browsing = None;
+        cx.notify();
+    }
+
+    pub fn set_models(&mut self, harness: &HarnessId, models: Vec<Model>, cx: &mut Context<Self>) {
+        self.draft.set_models(harness, models);
         cx.notify();
     }
 
     fn render_harness_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let current = self.draft.harness()?;
-        let current_id = current.id();
-        let name = SharedString::from(current.name().to_owned());
-        let logo = harness_logo(current_id.as_str());
-        let harnesses: Vec<(HarnessId, SharedString)> = self
-            .draft
-            .harnesses()
-            .map(|harness| (harness.id(), harness.name().to_owned().into()))
-            .collect();
-        let trigger = composer::picker("harness", logo, name, theme::muted())
+        let harness = self.draft.harness()?;
+        let logo = harness_logo(harness.id().as_str());
+        let name = match self.draft.model() {
+            Some(model) => model.name.clone(),
+            None => harness.name().to_owned(),
+        };
+        let label = match self.draft.effort() {
+            Some(effort) => format!("{name} \u{b7} {}", composer::effort_label(effort)),
+            None => name,
+        };
+        let trigger = composer::picker("harness", logo, label, theme::muted())
             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(HomeMenu::Harness, cx)));
         let open = self.open_menu == Some(HomeMenu::Harness);
         Some(div().relative().child(trigger).when(open, |wrapper| {
-            let rows = harnesses
-                .iter()
-                .map(|(id, name)| {
-                    Choice::new(name.clone())
-                        .lead(harness_logo(id.as_str()))
-                        .selected(*id == current_id)
-                })
-                .collect();
-            let pick = cx.listener(move |this, index: &usize, _, cx| {
-                if let Some((id, _)) = harnesses.get(*index) {
-                    this.draft.select_harness(id);
-                }
-                this.close_menu(cx);
-            });
             let dismiss = cx.listener(|this, _, _, cx| this.close_menu(cx));
             wrapper.child(popup(
                 Placement::AboveRight,
-                menu(Some("Harness"), rows, pick),
+                self.render_model_picker(harness.id(), cx),
                 window,
                 dismiss,
             ))
         }))
     }
 
+    fn render_model_picker(&self, current: HarnessId, cx: &mut Context<Self>) -> Div {
+        let browsing = self.browsing.clone().unwrap_or_else(|| current.clone());
+        let on_current = browsing == current;
+
+        let rail = self.draft.harnesses().enumerate().map(|(index, harness)| {
+            let id = harness.id();
+            let mark = match harness_logo(id.as_str()) {
+                Some(logo) => logo.into_any_element(),
+                None => {
+                    let initial: String = harness.name().chars().take(1).collect();
+                    div()
+                        .text_sm()
+                        .text_color(theme::muted())
+                        .child(initial)
+                        .into_any_element()
+                }
+            };
+            div()
+                .id(("rail", index))
+                .size_8()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .cursor_pointer()
+                .when(id == browsing, |item| item.bg(theme::button()))
+                .hover(|style| style.bg(theme::button()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.browsing = Some(id.clone());
+                    cx.notify();
+                }))
+                .child(mark)
+        });
+
+        let models = self.draft.models(&browsing);
+        let selected_model = self.draft.model().map(|model| model.id.clone());
+        let model_rows: Vec<_> = match models.is_empty() {
+            true => {
+                let name = self
+                    .draft
+                    .harnesses()
+                    .find(|harness| harness.id() == browsing)
+                    .map(|harness| harness.name().to_owned())
+                    .unwrap_or_default();
+                let harness = browsing.clone();
+                vec![
+                    choice_row(
+                        "harness-only",
+                        Choice::new(name)
+                            .lead(harness_logo(browsing.as_str()))
+                            .selected(on_current),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.draft.select_model(&harness, None);
+                        cx.notify();
+                    })),
+                ]
+            }
+            false => models
+                .iter()
+                .enumerate()
+                .map(|(index, model)| {
+                    let harness = browsing.clone();
+                    let id = model.id.clone();
+                    let selected = on_current && selected_model.as_ref() == Some(&model.id);
+                    choice_row(
+                        ("model", index),
+                        Choice::new(model.name.clone())
+                            .description(model.description.clone())
+                            .lead(harness_logo(browsing.as_str()))
+                            .selected(selected),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.draft.select_model(&harness, Some(&id));
+                        cx.notify();
+                    }))
+                })
+                .collect(),
+        };
+
+        let effort = self.draft.effort();
+        let efforts = self.draft.effort_choices();
+        let effort_rows: Vec<_> = std::iter::once(None)
+            .chain(efforts.iter().copied().map(Some))
+            .enumerate()
+            .map(|(index, choice)| {
+                let label = choice.map_or("Default", composer::effort_label);
+                choice_row(
+                    ("effort", index),
+                    Choice::new(label).selected(choice == effort),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.draft.select_effort(choice);
+                    cx.notify();
+                }))
+            })
+            .collect();
+        let effort_model = self
+            .draft
+            .model()
+            .map(|model| SharedString::from(model.name.clone()));
+
+        div()
+            .flex()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::surface())
+            .shadow_lg()
+            .text_color(theme::text())
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_1p5()
+                    .border_r_1()
+                    .border_color(theme::border())
+                    .children(rail),
+            )
+            .child(
+                div()
+                    .w(px(300.))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .p_1()
+                    .children(model_rows),
+            )
+            .child(
+                div()
+                    .w(px(190.))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .p_1()
+                    .border_l_1()
+                    .border_color(theme::border())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .px_3()
+                            .pt_1p5()
+                            .pb_1()
+                            .text_sm()
+                            .text_color(theme::muted())
+                            .child("Reasoning")
+                            .children(effort_model.map(|name| div().truncate().child(name))),
+                    )
+                    .when(efforts.is_empty(), |column| {
+                        column.child(
+                            div()
+                                .px_3()
+                                .py_1p5()
+                                .text_sm()
+                                .text_color(theme::muted())
+                                .child("No levels to choose from."),
+                        )
+                    })
+                    .when(!efforts.is_empty(), |column| column.children(effort_rows)),
+            )
+    }
+
     #[cfg(test)]
     pub(crate) fn open(&mut self, menu: Option<HomeMenu>, cx: &mut Context<Self>) {
         self.open_menu = menu;
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn choose(
+        &mut self,
+        harness: &HarnessId,
+        model: Option<&str>,
+        effort: Option<polar_core::Effort>,
+        cx: &mut Context<Self>,
+    ) {
+        self.draft.select_model(harness, model);
+        self.draft.select_effort(effort);
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn model_id(&self) -> Option<String> {
+        Some(self.draft.model()?.id.clone())
     }
 
     #[cfg(test)]

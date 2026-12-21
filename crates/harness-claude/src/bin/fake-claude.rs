@@ -11,6 +11,7 @@ struct Entry {
 }
 
 struct Fake {
+    initialize_response: Value,
     stdin: Receiver<Value>,
     delay: Duration,
     exit_after_lines: Option<usize>,
@@ -45,6 +46,7 @@ fn main() {
     });
 
     let mut fake = Fake {
+        initialize_response: recorded_initialize_response(&transcript),
         stdin: stdin_rx,
         delay: env_number("FAKE_CLAUDE_DELAY_MS").map_or(Duration::ZERO, Duration::from_millis),
         exit_after_lines: env_number("FAKE_CLAUDE_EXIT_AFTER_LINES").map(|lines| lines as usize),
@@ -91,6 +93,17 @@ fn split_into_turns(transcript: &str) -> Vec<Vec<Entry>> {
     turns
 }
 
+fn recorded_initialize_response(transcript: &str) -> Value {
+    transcript
+        .lines()
+        .filter_map(|raw| serde_json::from_str::<Value>(raw).ok())
+        .find(|entry| entry["dir"] == "out" && entry["line"]["response"]["request_id"] == "init-1")
+        .map_or_else(
+            || json!({}),
+            |mut entry| entry["line"]["response"]["response"].take(),
+        )
+}
+
 fn is_interrupt(message: &Value) -> bool {
     message["type"] == "control_request" && message["request"]["subtype"] == "interrupt"
 }
@@ -116,9 +129,12 @@ impl Fake {
     }
 
     fn acknowledge(&mut self, request: &Value) {
-        let response = match is_interrupt(request) {
-            true => json!({ "still_queued": [] }),
-            false => json!({}),
+        let response = if is_interrupt(request) {
+            json!({ "still_queued": [] })
+        } else if request["request"]["subtype"] == "initialize" {
+            self.initialize_response.clone()
+        } else {
+            json!({})
         };
         self.print(&json!({
             "type": "control_response",

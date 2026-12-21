@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use polar_core::{
-    Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode, Request,
-    RequestKind, Response, SessionRef, ToolStatus, TurnOutcome,
+    Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind, Model, PermissionMode,
+    Request, RequestKind, Response, SessionRef, ToolStatus, TurnOutcome,
 };
 use serde_json::{Value, json};
 
@@ -27,6 +27,50 @@ pub const PERMISSION_MODES: [PermissionMode; 4] = [
     PermissionMode::Plan,
     PermissionMode::FullAccess,
 ];
+
+pub fn cli_effort(effort: Effort) -> &'static str {
+    match effort {
+        Effort::Low => "low",
+        Effort::Medium => "medium",
+        Effort::High => "high",
+        Effort::ExtraHigh => "xhigh",
+        Effort::Max => "max",
+    }
+}
+
+fn effort_from_cli(name: &str) -> Option<Effort> {
+    [
+        Effort::Low,
+        Effort::Medium,
+        Effort::High,
+        Effort::ExtraHigh,
+        Effort::Max,
+    ]
+    .into_iter()
+    .find(|effort| cli_effort(*effort) == name)
+}
+
+pub fn models_from_initialize(response: &Value) -> Vec<Model> {
+    let listed = response["models"].as_array().map_or(&[][..], Vec::as_slice);
+    listed
+        .iter()
+        .filter_map(|model| {
+            let id = model["value"].as_str()?;
+            let efforts = model["supportedEffortLevels"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .filter_map(|level| effort_from_cli(level.as_str()?))
+                .collect();
+            Some(Model {
+                id: id.to_owned(),
+                name: model["displayName"].as_str().unwrap_or(id).to_owned(),
+                description: model["description"].as_str().unwrap_or_default().to_owned(),
+                efforts,
+            })
+        })
+        .collect()
+}
 
 pub fn cli_mode(mode: PermissionMode) -> &'static str {
     match mode {
@@ -100,10 +144,12 @@ impl Translator {
         self.turn_active
     }
 
+    pub const INITIALIZE_ID: &str = "polar-init";
+
     pub fn initialize() -> Value {
         json!({
             "type": "control_request",
-            "request_id": "polar-init",
+            "request_id": Self::INITIALIZE_ID,
             "request": { "subtype": "initialize", "hooks": null },
         })
     }

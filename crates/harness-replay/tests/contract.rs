@@ -14,6 +14,7 @@ fn replay_harness_follows_the_contract() {
         SessionOptions {
             working_dir: working_dir.clone(),
             model: None,
+            effort: None,
             resume: None,
             permission_mode: PermissionMode::Ask,
         },

@@ -174,6 +174,7 @@ impl ThreadRuntime {
         let SessionHandle { session, events } = harness.start(SessionOptions {
             working_dir: self.meta.working_dir.clone(),
             model: self.meta.model.clone(),
+            effort: self.meta.effort,
             resume,
             permission_mode: self.permission_mode(),
         })?;

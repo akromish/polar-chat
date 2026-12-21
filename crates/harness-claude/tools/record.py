@@ -147,7 +147,8 @@ def sanitize_line(direction, msg):
     if kind == "control_response":
         response = msg["response"]
         if response.get("request_id") == "init-1":
-            response = {"subtype": response.get("subtype"), "request_id": "init-1", "response": {}}
+            kept = keep(response.get("response", {}), "models")
+            response = {"subtype": response.get("subtype"), "request_id": "init-1", "response": kept}
         return {"type": kind, "response": response}
     if kind == "control_cancel_request":
         return msg

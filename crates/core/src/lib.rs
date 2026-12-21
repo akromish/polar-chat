@@ -1,6 +1,7 @@
 pub mod draft;
 pub mod event;
 pub mod harness;
+pub mod model;
 pub mod paths;
 pub mod runtime;
 pub mod settings;
@@ -16,6 +17,7 @@ pub use event::{
 pub use harness::{
     Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle, SessionOptions,
 };
+pub use model::{Effort, Model};
 pub use runtime::{Sent, ThreadRuntime, Update};
 pub use settings::{Settings, ThemeChoice};
 pub use store::ThreadStore;

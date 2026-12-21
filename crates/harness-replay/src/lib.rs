@@ -315,6 +315,7 @@ mod tests {
         SessionOptions {
             working_dir: "/tmp".into(),
             model: None,
+            effort: None,
             resume: None,
             permission_mode: PermissionMode::Ask,
         }

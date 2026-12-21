@@ -2,14 +2,14 @@ use gpui::{
     App, ClickEvent, Div, ElementId, MouseDownEvent, Rgba, SharedString, Stateful, Window, div,
     prelude::*,
 };
-use polar_core::PermissionMode;
+use polar_core::{Effort, PermissionMode};
 
 use crate::theme;
 use crate::ui::{Choice, Icon, Placement, icon, menu, popup};
 
 pub const CONTENT_WIDTH: f32 = 760.;
 
-pub const HOME_WIDTH: f32 = 500.;
+pub const HOME_WIDTH: f32 = 570.;
 
 pub fn frame<C: IntoElement>(
     input: impl IntoElement,
@@ -57,6 +57,16 @@ pub fn picker(
         .children(lead.map(IntoElement::into_any_element))
         .child(label.into())
         .child(icon(Icon::ChevronDown).size_3().text_color(theme::muted()))
+}
+
+pub fn effort_label(effort: Effort) -> &'static str {
+    match effort {
+        Effort::Low => "Low",
+        Effort::Medium => "Medium",
+        Effort::High => "High",
+        Effort::ExtraHigh => "Extra high",
+        Effort::Max => "Max",
+    }
 }
 
 fn permission_label(mode: PermissionMode) -> &'static str {

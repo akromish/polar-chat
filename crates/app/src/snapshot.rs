@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, Entity, HeadlessAppContext, Keystroke, WindowHandle, px, size};
 use polar_core::{
-    Capabilities, Decision, Harness, HarnessId, HarnessRegistry, Item, ItemKind, PermissionMode,
-    Response, SessionHandle, SessionOptions, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
-    ToolStatus,
+    Capabilities, Decision, Effort, Harness, HarnessId, HarnessRegistry, Item, ItemKind, Model,
+    PermissionMode, Response, SessionHandle, SessionOptions, ThemeChoice, ThreadId, ThreadMeta,
+    ThreadStore, ToolStatus,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -447,6 +447,44 @@ impl Harness for Lookalike {
         }
     }
 
+    fn models(&self) -> anyhow::Result<Vec<Model>> {
+        let efforts = vec![
+            Effort::Low,
+            Effort::Medium,
+            Effort::High,
+            Effort::ExtraHigh,
+            Effort::Max,
+        ];
+        let model = |id: &str, name: &str, description: &str| Model {
+            id: id.into(),
+            name: name.into(),
+            description: description.into(),
+            efforts: efforts.clone(),
+        };
+        Ok(vec![
+            model(
+                "default",
+                "Default (recommended)",
+                "Opus 5.5 \u{b7} For complex work",
+            ),
+            model(
+                "fable",
+                "Fable",
+                "Fable 5.2 \u{b7} For your toughest challenges",
+            ),
+            model(
+                "sonnet",
+                "Sonnet",
+                "Sonnet 5.5 \u{b7} Most efficient for simpler tasks",
+            ),
+            model(
+                "haiku",
+                "Haiku",
+                "Haiku 5.5 \u{b7} Fastest for quick answers",
+            ),
+        ])
+    }
+
     fn start(&self, _: SessionOptions) -> anyhow::Result<SessionHandle> {
         anyhow::bail!("This stand-in starts nothing.")
     }
@@ -471,6 +509,37 @@ fn the_home_screen_offers_its_choices_in_menus() {
         });
     });
     app.save_snapshot("home-menu.png", SIZE);
+}
+
+#[test]
+fn the_home_screen_offers_each_harness_its_models_and_reasoning_levels() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});
+    let home = app.home();
+    app.wait_until("the models are listed", |cx| {
+        home.read(cx).model_id().as_deref() == Some("default")
+    });
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| {
+            home.choose(
+                &HarnessId::new("claude"),
+                Some("fable"),
+                Some(Effort::High),
+                cx,
+            );
+            assert_eq!(home.model_id().as_deref(), Some("fable"));
+            home.open(Some(HomeMenu::Harness), cx);
+        });
+    });
+    app.save_snapshot("home-models.png", SIZE);
+
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| {
+            home.choose(&HarnessId::new(ReplayHarness::ID), None, None, cx);
+            assert_eq!(home.harness_id(), Some(HarnessId::new(ReplayHarness::ID)));
+            assert_eq!(home.model_id(), None, "the replay harness lists no models");
+        });
+    });
 }
 
 #[test]

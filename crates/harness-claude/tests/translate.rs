@@ -1,8 +1,10 @@
 use polar_core::{
-    Capabilities, Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode,
-    RequestKind, Response, SessionRef, ToolStatus, TurnOutcome,
+    Capabilities, Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind, Model,
+    PermissionMode, RequestKind, Response, SessionRef, ToolStatus, TurnOutcome,
 };
-use polar_harness_claude::translate::{PERMISSION_MODES, Translator};
+use polar_harness_claude::translate::{
+    PERMISSION_MODES, Translator, cli_effort, models_from_initialize,
+};
 use polar_harness_testkit::validate;
 use serde_json::{Value, json};
 
@@ -184,6 +186,51 @@ fn a_write_that_is_allowed() {
         ItemKind::ToolCall { status: ToolStatus::Succeeded, output: Some(output), .. }
             if output.starts_with("File created successfully")
     ));
+}
+
+#[test]
+fn the_cli_lists_its_models_when_it_starts() {
+    let response = fixture("text-two-turns")
+        .lines()
+        .map(|raw| serde_json::from_str::<Value>(raw).unwrap())
+        .find(|entry| entry["line"]["response"]["request_id"] == "init-1")
+        .map(|entry| entry["line"]["response"]["response"].clone())
+        .expect("the recording holds the reply to initialize");
+
+    let models = models_from_initialize(&response);
+    let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+    assert_eq!(ids, ["default", "opus", "fable", "sonnet", "haiku"]);
+    assert_eq!(
+        models[2],
+        Model {
+            id: "fable".into(),
+            name: "Fable".into(),
+            description: "Fable 5.2 \u{b7} For your toughest challenges".into(),
+            efforts: vec![
+                Effort::Low,
+                Effort::Medium,
+                Effort::High,
+                Effort::ExtraHigh,
+                Effort::Max
+            ],
+        }
+    );
+    assert_eq!(cli_effort(Effort::ExtraHigh), "xhigh");
+
+    assert_eq!(models_from_initialize(&serde_json::json!({})), []);
+    let odd = serde_json::json!({ "models": [
+        { "displayName": "No value" },
+        { "value": "bare", "supportedEffortLevels": ["high", "turbo"] },
+    ]});
+    assert_eq!(
+        models_from_initialize(&odd),
+        [Model {
+            id: "bare".into(),
+            name: "bare".into(),
+            description: String::new(),
+            efforts: vec![Effort::High],
+        }]
+    );
 }
 
 #[test]

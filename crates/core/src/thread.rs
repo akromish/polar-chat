@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::event::{PermissionMode, SessionRef};
 use crate::harness::HarnessId;
+use crate::model::Effort;
 
 pub const DEFAULT_TITLE: &str = "New chat";
 
@@ -41,6 +42,8 @@ pub struct ThreadMeta {
     pub title: String,
     pub harness: HarnessId,
     pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<Effort>,
     pub working_dir: PathBuf,
     #[serde(default)]
     pub session: Option<SessionRef>,
@@ -68,6 +71,7 @@ impl ThreadMeta {
             title: title.into(),
             harness,
             model: None,
+            effort: None,
             working_dir,
             session: None,
             permission_mode: PermissionMode::default(),

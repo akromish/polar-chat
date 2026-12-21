@@ -1,17 +1,70 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::time::Duration;
+use std::{env, thread};
 
 use anyhow::{Context, Result, bail};
 use async_channel::Sender;
-use polar_core::{HarnessEvent, PermissionMode, Response, Session, SessionHandle, SessionOptions};
+use polar_core::{
+    HarnessEvent, Model, PermissionMode, Response, Session, SessionHandle, SessionOptions,
+};
 use serde_json::Value;
 
-use crate::translate::{Translator, cli_mode};
+use crate::translate::{Translator, cli_effort, cli_mode, models_from_initialize};
 
 const STDERR_TAIL_BYTES: usize = 2000;
+const MODELS_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(crate) fn list_models(binary: &Path) -> Result<Vec<Model>> {
+    let mut child = Command::new(binary)
+        .args([
+            "--print",
+            "--output-format",
+            "stream-json",
+            "--input-format",
+            "stream-json",
+            "--verbose",
+            "--permission-prompt-tool",
+            "stdio",
+        ])
+        .current_dir(env::temp_dir())
+        .env_remove("CLAUDECODE")
+        .env_remove("CLAUDE_CODE_ENTRYPOINT")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(|| format!("starting Claude Code at {}", binary.display()))?;
+    let mut stdin = child.stdin.take().context("Claude Code has no stdin")?;
+    let stdout = child.stdout.take().context("Claude Code has no stdout")?;
+
+    let (answer_tx, answer_rx) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if message["type"] == "control_response"
+                && message["response"]["request_id"] == Translator::INITIALIZE_ID
+            {
+                let _ = answer_tx.send(message);
+                return;
+            }
+        }
+    });
+    let asked = writeln!(stdin, "{}", Translator::initialize()).and_then(|()| stdin.flush());
+    let answer = asked.context("writing to Claude Code").and_then(|()| {
+        answer_rx
+            .recv_timeout(MODELS_TIMEOUT)
+            .context("Claude Code did not say which models it has")
+    });
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    Ok(models_from_initialize(&answer?["response"]["response"]))
+}
 
 struct Shared {
     translator: Mutex<Translator>,
@@ -67,6 +120,9 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
         .stderr(Stdio::piped());
     if let Some(model) = &options.model {
         command.args(["--model", model]);
+    }
+    if let Some(effort) = options.effort {
+        command.args(["--effort", cli_effort(effort)]);
     }
     if let Some(session) = &options.resume {
         command.args(["--resume", &session.native_id]);

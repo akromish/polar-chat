@@ -45,9 +45,12 @@ Threads and settings are stored in `~/Library/Application Support/Polar Chat`.
 Set `POLAR_CHAT_DATA_DIR` to use a different folder.
 
 The app opens on its home screen, and "New chat" in the sidebar returns to
-it. Type there to start a chat. Under the composer are two menus: the
-harness the chat will use, and its permission mode. A chat is created, and
-appears in the sidebar, when its first message is sent.
+it. Type there to start a chat. Under the composer are two menus. The first
+chooses what the chat runs on: the harness, one of the models that harness
+offers, and how hard the model should reason. The second is the permission
+mode. A new chat starts on the model and reasoning level of your last chat
+on that harness. A chat is created, and appears in the sidebar, when its
+first message is sent; its model and reasoning level are fixed from then on.
 
 ## Where chats work
 

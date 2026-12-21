@@ -78,6 +78,16 @@ turns and validates what it emits.
 - A tool call can carry file changes (as a diff) and images. An adapter
   sends images inline; the runtime moves them to files in the thread's
   folder, so the transcript never holds image bytes.
+- A harness lists its models in `Harness::models`, each with the reasoning
+  levels it supports in this app's own terms (`Effort`). Ask the harness;
+  do not hard-code a list. `models` may start a process, so the app calls
+  it off the main thread and the home screen works before it answers.
+  Claude Code lists its models in its reply to `initialize`, with no model
+  call; `record.py` keeps that list in a sanitized recording and the fake
+  CLI replays it. A chat with no model chosen passes none and lets the
+  harness decide.
+- The model and reasoning level are chosen before a chat starts and saved
+  in its `meta.json`. They are not changed on a running chat.
 - Permission modes are this app's own four terms (`PermissionMode`). An
   adapter maps them to its harness's names and declares only the ones the
   harness really enforces. Never imitate a mode the harness lacks by

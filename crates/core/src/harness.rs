@@ -8,6 +8,7 @@ use async_channel::Receiver;
 use serde::{Deserialize, Serialize};
 
 use crate::event::{HarnessEvent, PermissionMode, Response, SessionRef};
+use crate::model::{Effort, Model};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -40,6 +41,7 @@ pub struct Capabilities {
 pub struct SessionOptions {
     pub working_dir: PathBuf,
     pub model: Option<String>,
+    pub effort: Option<Effort>,
     pub resume: Option<SessionRef>,
     pub permission_mode: PermissionMode,
 }
@@ -50,6 +52,10 @@ pub trait Harness: Send + Sync {
     fn name(&self) -> &str;
 
     fn capabilities(&self) -> Capabilities;
+
+    fn models(&self) -> Result<Vec<Model>> {
+        Ok(Vec::new())
+    }
 
     fn start(&self, options: SessionOptions) -> Result<SessionHandle>;
 }

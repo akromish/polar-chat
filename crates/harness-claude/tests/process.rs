@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use polar_core::{
-    Decision, Harness, HarnessEvent, ItemKind, PermissionMode, RequestKind, Response,
+    Decision, Effort, Harness, HarnessEvent, ItemKind, PermissionMode, RequestKind, Response,
     SessionHandle, SessionOptions, SessionRef, ToolStatus, TurnOutcome,
 };
 use polar_harness_claude::ClaudeHarness;
@@ -51,6 +51,7 @@ impl Fake {
         SessionOptions {
             working_dir,
             model: None,
+            effort: None,
             resume: None,
             permission_mode: PermissionMode::Ask,
         }
@@ -137,6 +138,7 @@ fn starts_the_cli_with_the_streaming_and_permission_options() {
         .harness
         .start(SessionOptions {
             model: Some("opus".into()),
+            effort: Some(Effort::ExtraHigh),
             resume: Some(SessionRef {
                 native_id: "earlier-session".into(),
                 resume_cursor: None,
@@ -155,10 +157,33 @@ fn starts_the_cli_with_the_streaming_and_permission_options() {
         "--permission-prompt-tool stdio",
         "--permission-mode acceptEdits",
         "--model opus",
+        "--effort xhigh",
         "--resume earlier-session",
     ] {
         assert!(args.contains(expected), "missing `{expected}` in `{args}`");
     }
+}
+
+#[test]
+fn without_a_model_or_effort_the_cli_is_left_to_choose() {
+    let fake = fake("text-two-turns", &[]);
+    let _handle = fake.start();
+    let args = fake.args().join(" ");
+    assert!(
+        !args.contains("--model") && !args.contains("--effort"),
+        "{args}"
+    );
+}
+
+#[test]
+fn asks_the_cli_which_models_it_has() {
+    let fake = fake("text-two-turns", &[]);
+    let models = fake.harness.models().unwrap();
+    let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+    assert_eq!(ids, ["default", "opus", "fable", "sonnet", "haiku"]);
+
+    let missing = ClaudeHarness::new(None);
+    assert_eq!(missing.models().unwrap(), []);
 }
 
 #[test]
@@ -285,6 +310,7 @@ fn a_missing_cli_is_explained() {
         .start(SessionOptions {
             working_dir: PathBuf::from("/tmp"),
             model: None,
+            effort: None,
             resume: None,
             permission_mode: PermissionMode::Ask,
         })
@@ -296,6 +322,7 @@ fn a_missing_cli_is_explained() {
         .start(SessionOptions {
             working_dir: PathBuf::from("/tmp"),
             model: None,
+            effort: None,
             resume: None,
             permission_mode: PermissionMode::Ask,
         })
@@ -321,8 +348,25 @@ fn live_claude_follows_the_contract() {
         SessionOptions {
             working_dir: dir.path().to_owned(),
             model: Some("haiku".into()),
+            effort: None,
             resume: None,
             permission_mode: PermissionMode::Ask,
         },
     );
+}
+
+#[test]
+#[ignore = "runs the installed Claude Code CLI; no model is called"]
+fn real_cli_lists_its_models() {
+    let harness = ClaudeHarness::discover(None);
+    assert!(harness.binary().is_some(), "Claude Code is not installed");
+    let models = harness.models().unwrap();
+    assert!(!models.is_empty());
+    for model in &models {
+        assert!(!model.id.is_empty() && !model.name.is_empty());
+        println!(
+            "{} | {} | {} | {:?}",
+            model.id, model.name, model.description, model.efforts
+        );
+    }
 }

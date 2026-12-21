@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, App, Div, MouseDownEvent, SharedString, Window, anchored, deferred, div,
-    point, prelude::*, px,
+    Anchor, AnyElement, App, Div, ElementId, MouseDownEvent, SharedString, Stateful, Window,
+    anchored, deferred, div, point, prelude::*, px,
 };
 
 use super::{Icon, icon};
@@ -48,6 +48,48 @@ impl Choice {
     }
 }
 
+pub fn choice_row(id: impl Into<ElementId>, choice: Choice) -> Stateful<Div> {
+    let label_color = match choice.danger {
+        true => theme::danger(),
+        false => theme::text(),
+    };
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .py_1p5()
+        .rounded_md()
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::button()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_color(label_color)
+                        .children(choice.lead)
+                        .child(choice.label),
+                )
+                .children(choice.description.map(|description| {
+                    div()
+                        .text_sm()
+                        .text_color(theme::muted())
+                        .child(description)
+                })),
+        )
+        .child(div().flex_none().size_4().when(choice.selected, |mark| {
+            mark.child(icon(Icon::Check).text_color(theme::accent()))
+        }))
+}
+
 pub fn menu(
     title: Option<&'static str>,
     choices: Vec<Choice>,
@@ -56,46 +98,8 @@ pub fn menu(
     let on_pick = Rc::new(on_pick);
     let rows = choices.into_iter().enumerate().map(|(index, choice)| {
         let on_pick = on_pick.clone();
-        let label_color = match choice.danger {
-            true => theme::danger(),
-            false => theme::text(),
-        };
-        div()
-            .id(("choice", index))
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_3()
-            .py_1p5()
-            .rounded_md()
-            .cursor_pointer()
-            .hover(|style| style.bg(theme::button()))
+        choice_row(("choice", index), choice)
             .on_click(move |_, window, cx| on_pick(&index, window, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_color(label_color)
-                            .children(choice.lead)
-                            .child(choice.label),
-                    )
-                    .children(choice.description.map(|description| {
-                        div()
-                            .text_sm()
-                            .text_color(theme::muted())
-                            .child(description)
-                    })),
-            )
-            .child(div().flex_none().size_4().when(choice.selected, |mark| {
-                mark.child(icon(Icon::Check).text_color(theme::accent()))
-            }))
     });
 
     div()

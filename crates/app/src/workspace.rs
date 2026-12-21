@@ -76,6 +76,21 @@ impl Workspace {
             permission_mode,
         );
         let home = cx.new(|cx| HomeView::new(draft, working_dir, window, cx));
+        for harness in harnesses.iter() {
+            let id = harness.id();
+            let harness = harness.clone();
+            let listing = cx
+                .background_executor()
+                .spawn(async move { harness.models() });
+            let home = home.downgrade();
+            cx.spawn(async move |_, cx| {
+                if let Ok(models) = listing.await {
+                    home.update(cx, |home, cx| home.set_models(&id, models, cx))
+                        .ok();
+                }
+            })
+            .detach();
+        }
         let _home_events =
             cx.subscribe_in(&home, window, |this, _, event: &HomeEvent, window, cx| {
                 let HomeEvent::Started { meta, text } = event;

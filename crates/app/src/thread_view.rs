@@ -264,7 +264,15 @@ impl Render for ThreadView {
         let thread = self.thread.read(cx);
         let runtime = thread.runtime();
         let title = SharedString::from(runtime.meta().title.clone());
-        let harness_name = runtime.harness_name();
+        let mut running_on = vec![runtime.harness_name()];
+        running_on.extend(runtime.meta().model.clone());
+        running_on.extend(
+            runtime
+                .meta()
+                .effort
+                .map(|effort| composer::effort_label(effort).to_owned()),
+        );
+        let running_on = SharedString::from(running_on.join(" \u{b7} "));
         let can_interrupt = runtime.capabilities().interrupt;
         let turn_active = runtime.transcript().is_turn_active();
         let is_empty = runtime.transcript().items().is_empty();
@@ -295,7 +303,7 @@ impl Render for ThreadView {
                             .flex_none()
                             .text_sm()
                             .text_color(theme::muted())
-                            .child(SharedString::from(harness_name.clone())),
+                            .child(running_on),
                     ),
             );
 

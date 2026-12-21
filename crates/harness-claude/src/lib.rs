@@ -5,7 +5,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
-use polar_core::{Capabilities, Harness, HarnessId, SessionHandle, SessionOptions};
+use polar_core::{Capabilities, Harness, HarnessId, Model, SessionHandle, SessionOptions};
 
 const BINARY_NAME: &str = "claude";
 
@@ -43,6 +43,13 @@ impl Harness for ClaudeHarness {
             resume: true,
             interrupt: true,
             permission_modes: &translate::PERMISSION_MODES,
+        }
+    }
+
+    fn models(&self) -> Result<Vec<Model>> {
+        match &self.binary {
+            Some(binary) => process::list_models(binary),
+            None => Ok(Vec::new()),
         }
     }
 
