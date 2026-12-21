@@ -36,6 +36,16 @@ pub struct Capabilities {
     pub interrupt: bool,
     pub switch_model: bool,
     pub permission_modes: &'static [PermissionMode],
+    pub app_tools: bool,
+}
+
+pub const APP_TOOL_SERVER: &str = "polar";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolServer {
+    pub name: String,
+    pub command: PathBuf,
+    pub args: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -46,6 +56,7 @@ pub struct SessionOptions {
     pub toggles: Vec<String>,
     pub resume: Option<SessionRef>,
     pub permission_mode: PermissionMode,
+    pub tools: Option<ToolServer>,
 }
 
 pub trait Harness: Send + Sync {

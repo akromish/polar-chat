@@ -11,7 +11,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use crate::event::{
     HarnessEvent, Image, ItemKind, PermissionMode, Response, ToolKind, TurnOutcome,
 };
-use crate::harness::{Capabilities, Harness, Session, SessionHandle, SessionOptions};
+use crate::harness::{Capabilities, Harness, Session, SessionHandle, SessionOptions, ToolServer};
 use crate::model::RunSettings;
 use crate::store::ThreadStore;
 use crate::thread::{DEFAULT_TITLE, ThreadMeta, title_from};
@@ -26,6 +26,7 @@ pub struct ThreadRuntime {
     generation: u64,
     turn_started: Option<Instant>,
     deleted: bool,
+    tools: Option<ToolServer>,
 }
 
 #[derive(Debug, Default)]
@@ -63,7 +64,12 @@ impl ThreadRuntime {
             generation: 0,
             turn_started: None,
             deleted: false,
+            tools: None,
         })
+    }
+
+    pub fn offer_tools(&mut self, tools: ToolServer) {
+        self.tools = Some(tools);
     }
 
     pub fn meta(&self) -> &ThreadMeta {
@@ -241,8 +247,13 @@ impl ThreadRuntime {
         fs::create_dir_all(&self.meta.working_dir)
             .with_context(|| format!("creating {}", self.meta.working_dir.display()))?;
 
-        let resume = match harness.capabilities().resume {
+        let capabilities = harness.capabilities();
+        let resume = match capabilities.resume {
             true => self.meta.session.clone(),
+            false => None,
+        };
+        let tools = match capabilities.app_tools {
+            true => self.tools.clone(),
             false => None,
         };
         let SessionHandle { session, events } = harness.start(SessionOptions {
@@ -252,6 +263,7 @@ impl ThreadRuntime {
             toggles: self.meta.toggles.clone(),
             resume,
             permission_mode: self.permission_mode(),
+            tools,
         })?;
         self.session = Some(session);
         self.generation += 1;

@@ -1,0 +1,147 @@
+use std::io::Cursor;
+use std::thread;
+
+use polar_mcp::{
+    BrowserTool, Content, Request, Server, ServerInfo, ToolOutput, bridge_args, browser_tools,
+    call, command_args, serve,
+};
+use serde_json::{Value, json};
+
+const INFO: ServerInfo = ServerInfo {
+    name: "polar",
+    version: "0.0.0",
+    instructions: "test",
+};
+
+fn exchange(lines: &[Value]) -> Vec<Value> {
+    let input: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    let mut output = Vec::new();
+    let mut calls = Vec::new();
+    serve(
+        Cursor::new(input),
+        &mut output,
+        INFO,
+        &browser_tools(),
+        |name, arguments| {
+            calls.push((name.to_owned(), arguments));
+            ToolOutput::text(format!("ran {name}"))
+        },
+    )
+    .unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0], ("browser_snapshot".to_owned(), json!({})));
+    String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_client_lists_and_calls_the_browser_tools() {
+    let replies = exchange(&[
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "claude", "version": "1"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "browser_snapshot"}}),
+        json!({"jsonrpc": "2.0", "id": 4, "method": "resources/list"}),
+    ]);
+    assert_eq!(replies.len(), 4, "a notification gets no answer");
+    assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(replies[0]["result"]["serverInfo"]["name"], "polar");
+    assert!(replies[0]["result"]["capabilities"]["tools"].is_object());
+    let names: Vec<&str> = replies[1]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"browser_navigate") && names.contains(&"browser_screenshot"));
+    assert_eq!(
+        replies[2]["result"],
+        json!({"content": [{"type": "text", "text": "ran browser_snapshot"}], "isError": false})
+    );
+    assert_eq!(replies[3]["error"]["code"], -32601);
+}
+
+#[test]
+fn every_listed_tool_can_be_parsed_and_bad_arguments_are_refused() {
+    let good =
+        json!({"url": "localhost:3000", "ref": "e1", "text": "hi", "key": "Enter", "pixels": 200});
+    for tool in browser_tools() {
+        assert!(
+            BrowserTool::parse(tool.name, &good).is_ok(),
+            "{} is listed but not parsed",
+            tool.name
+        );
+        assert_eq!(tool.input_schema["type"], "object");
+    }
+    assert_eq!(
+        BrowserTool::parse(
+            "browser_wait_for",
+            &json!({"text": "Done", "timeout_ms": 90_000})
+        ),
+        Ok(BrowserTool::WaitFor {
+            text: "Done".into(),
+            timeout_ms: 30_000
+        })
+    );
+    assert!(BrowserTool::parse("browser_click", &json!({})).is_err());
+    assert!(BrowserTool::parse("shell", &json!({})).is_err());
+}
+
+#[test]
+fn a_call_goes_through_the_socket_and_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tools.sock");
+    let (server, calls) = Server::listen(&path).unwrap();
+    let answering = thread::spawn(move || {
+        let call = calls.recv_blocking().unwrap();
+        assert_eq!(call.request.chat, "chat-1");
+        assert_eq!(call.request.token, "secret");
+        assert_eq!(call.request.arguments, json!({"ref": "e3"}));
+        call.answer(ToolOutput {
+            content: vec![
+                Content::Text {
+                    text: "Clicked e3.".into(),
+                },
+                Content::png(b"\x89PNG"),
+            ],
+            is_error: false,
+        });
+    });
+    let output = call(
+        &path,
+        &Request {
+            chat: "chat-1".into(),
+            token: "secret".into(),
+            tool: "browser_click".into(),
+            arguments: json!({"ref": "e3"}),
+        },
+    )
+    .unwrap();
+    answering.join().unwrap();
+    assert_eq!(output.content.len(), 2);
+    assert_eq!(
+        output.content[1],
+        Content::Image {
+            data: "iVBORw==".into(),
+            mime_type: "image/png".into()
+        }
+    );
+    drop(server);
+    assert!(!path.exists(), "the socket is removed when the server goes");
+}
+
+#[test]
+fn the_bridge_is_started_with_the_arguments_it_reads_back() {
+    let args = polar_mcp::BridgeArgs {
+        socket: "/tmp/polar.sock".into(),
+        chat: "chat-1".into(),
+        token: "secret".into(),
+    };
+    let mut command = vec!["/Applications/Polar Chat".to_owned()];
+    command.extend(command_args(&args));
+    assert_eq!(bridge_args(&command), Some(args));
+    assert_eq!(bridge_args(&["polar-chat".to_owned()]), None);
+}

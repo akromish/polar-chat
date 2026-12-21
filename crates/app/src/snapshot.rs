@@ -51,6 +51,18 @@ fn open_workspace_with(
     window_size: (f32, f32),
     seed: impl FnOnce(&ThreadStore),
 ) -> Harnessed {
+    open_workspace_with_tools(harnesses, window_size, seed, None)
+}
+
+fn open_workspace_with_tools(
+    harnesses: Vec<Arc<dyn Harness>>,
+    window_size: (f32, f32),
+    seed: impl FnOnce(&ThreadStore),
+    app_tools: Option<(
+        crate::app_tools::AppTools,
+        async_channel::Receiver<polar_mcp::Call>,
+    )>,
+) -> Harnessed {
     let data = tempfile::tempdir().unwrap();
     let store = ThreadStore::open(data.path()).unwrap();
     seed(&store);
@@ -88,6 +100,7 @@ fn open_workspace_with(
                             sidebar_hidden: false,
                             panel_width: None,
                             terminal_command: Some(test_shell()),
+                            app_tools,
                             settings_file,
                             startup_problem: None,
                         },
@@ -1635,6 +1648,79 @@ fn the_panel_holds_a_terminal_and_a_browser_in_tabs() {
         assert!(
             panel.terminal().is_some(),
             "closing the browser leaves the terminal"
+        );
+    });
+}
+
+#[test]
+fn an_agent_reaches_its_own_chats_browser_through_the_tool_socket() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("tools.sock");
+    let tools =
+        crate::app_tools::AppTools::start_at(socket.clone(), "/Applications/Polar Chat".into())
+            .unwrap();
+    let mut app = open_workspace_with_tools(
+        vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],
+        SIZE,
+        |_| {},
+        Some(tools),
+    );
+    let (thread, _) = app.start_chat("Show me the demo");
+    let window = app.window;
+    let chat = app
+        .cx
+        .update(|cx| thread.read(cx).runtime().meta().id.clone());
+    let server = app
+        .window
+        .update(&mut app.cx, |workspace, _, _| {
+            workspace.tool_server_for(&chat)
+        })
+        .unwrap()
+        .expect("an open chat is offered the tools");
+    let token =
+        server.args[server.args.iter().position(|arg| arg == "--token").unwrap() + 1].clone();
+    assert_eq!(server.command, PathBuf::from("/Applications/Polar Chat"));
+
+    let ask = |app: &mut Harnessed, token: &str| {
+        let request = polar_mcp::Request {
+            chat: chat.to_string(),
+            token: token.to_owned(),
+            tool: "browser_snapshot".into(),
+            arguments: serde_json::json!({}),
+        };
+        let socket = socket.clone();
+        let asking = thread::spawn(move || polar_mcp::call(&socket, &request).unwrap());
+        app.wait_until("the tool call is answered", |_| asking.is_finished());
+        asking.join().unwrap()
+    };
+
+    let refused = ask(&mut app, "not-the-token");
+    assert!(refused.is_error);
+    assert_eq!(
+        refused.content,
+        vec![polar_mcp::Content::Text {
+            text: "The request did not carry this chat's token.".into()
+        }]
+    );
+    assert!(
+        app.cx
+            .update(|cx| !window.read(cx).unwrap().active_panel().unwrap().1),
+        "a refused call opens nothing"
+    );
+
+    let answered = ask(&mut app, &token);
+    assert!(answered.is_error, "the off-screen window has no web view");
+    let polar_mcp::Content::Text { text } = &answered.content[0] else {
+        panic!("a text answer");
+    };
+    assert!(text.contains("The browser could not start"), "{text}");
+    app.cx.update(|cx| {
+        let (panel, open) = window.read(cx).unwrap().active_panel().unwrap();
+        assert!(open, "the agent's call shows the panel");
+        assert!(
+            panel.read(cx).browser().is_some(),
+            "with a browser tab in it"
         );
     });
 }

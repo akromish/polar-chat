@@ -18,6 +18,7 @@ fn replay_harness_follows_the_contract() {
             toggles: Vec::new(),
             resume: None,
             permission_mode: PermissionMode::Ask,
+            tools: None,
         },
     );
     let _ = fs::remove_dir_all(working_dir);

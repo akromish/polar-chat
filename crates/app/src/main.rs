@@ -1,3 +1,4 @@
+mod app_tools;
 mod browser_view;
 mod composer;
 mod dock_icon;
@@ -35,6 +36,14 @@ actions!(polar_chat, [Quit, NewChat, ToggleSidebar, TogglePanel]);
 const REPLAY_DELAY: Duration = Duration::from_millis(45);
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(bridge) = polar_mcp::bridge_args(&args) {
+        if let Err(error) = polar_mcp::run_bridge(bridge) {
+            eprintln!("Polar Chat's tool bridge stopped: {error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     application().with_assets(ui::Assets).run(|cx: &mut App| {
         if let Err(error) = start(cx) {
             eprintln!("Polar Chat could not start: {error:#}");
@@ -68,6 +77,15 @@ fn start(cx: &mut App) -> Result<()> {
 
     let mut working_dir = settings.resolve_working_dir(&data_dir);
     let mut startup_problem = startup_problem;
+    let app_tools = match app_tools::AppTools::start() {
+        Ok(tools) => Some(tools),
+        Err(error) => {
+            startup_problem = Some(SharedString::from(format!(
+                "The browser tools are off: {error:#}"
+            )));
+            None
+        }
+    };
     if settings.working_dir.is_some() && !working_dir.is_dir() {
         startup_problem = Some(SharedString::from(format!(
             "The working_dir in settings.json, {}, is not a folder. New chats will use {} instead.",
@@ -114,6 +132,7 @@ fn start(cx: &mut App) -> Result<()> {
                         sidebar_hidden: settings.sidebar_hidden,
                         panel_width: settings.panel_width,
                         terminal_command: None,
+                        app_tools,
                         settings_file,
                         startup_problem,
                     },
@@ -172,6 +191,7 @@ fn bind_keys(cx: &mut App) {
             Some(browser_view::CONTEXT),
         ),
         KeyBinding::new("cmd-r", browser_view::Reload, Some(browser_view::CONTEXT)),
+        KeyBinding::new("cmd-shift-l", panel::AddToChat, Some(browser_view::CONTEXT)),
         KeyBinding::new("cmd-[", browser_view::GoBack, Some(browser_view::CONTEXT)),
         KeyBinding::new(
             "cmd-]",

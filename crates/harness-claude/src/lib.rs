@@ -47,6 +47,7 @@ impl Harness for ClaudeHarness {
             interrupt: true,
             switch_model: true,
             permission_modes: &translate::PERMISSION_MODES,
+            app_tools: true,
         }
     }
 

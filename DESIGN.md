@@ -374,7 +374,8 @@ larger. Use a dot where a quantity has a few fixed steps.
   It turns counter-clockwise, as the northern sky does, one turn in three
   seconds, at a constant rate. It appears beside the word "Responding…"
   while a harness is working: at the end of the transcript and on the
-  chat's row in the sidebar. It is in `muted`, like the word. It is not
+  chat's row in the sidebar. It also takes the place of a browser tab's
+  icon while the agent is using that page. It is in `muted`, like the word. It is not
   shown while a request is open, because then the harness is waiting, not
   working, and the request's accent border says so.
 - With reduced motion the mark stays still and the word beside it carries
@@ -543,7 +544,11 @@ A button that can do nothing has its icon in `border` and no hover. Before
 the first page, the body says what can be typed, in `muted`; a page that
 fails to load gets a problem banner under the toolbar, in WebKit's words.
 While a page is catching up with a resize, the strip it has not drawn yet
-takes the page's own background color.
+takes the page's own background color. With a page open, the header offers
+"Add to chat" (Cmd+Shift+L): the page's link, and under it whatever is
+selected as a quotation. When the agent uses the browser, the panel opens
+on its tab without taking the keyboard, and the tab's icon turns while the
+agent works.
 
 **Key hint** (`ui::key_hint`). The key that does a thing, in a 20 px
 bordered chip with radius 6 and 12 px `muted` text, at the right of the

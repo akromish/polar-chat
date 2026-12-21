@@ -7,10 +7,15 @@ sanitized before it is written: a recording otherwise contains the paths,
 MCP servers, hooks, plugins and account details of whoever made it.
 
     record.py OUT.jsonl [--resume ID] [--deny] [--interrupt-after N]
-              [--model NAME] [--seed DIR] PROMPT [PROMPT...]
+              [--model NAME] [--seed DIR] [--mcp-config JSON] PROMPT [PROMPT...]
 
 `--seed DIR` copies the files in DIR into the session's working folder
 first, for prompts that need something to read or edit.
+
+`--mcp-config JSON` offers the session the MCP servers in JSON and no
+others, the way the adapter offers the app's browser tools. The polar-mcp
+example `canned_tools` answers like them without an app:
+`cargo build -p polar-mcp --example canned_tools`.
     record.py --sanitize RAW.jsonl OUT.jsonl
     record.py --models OUT.jsonl
     record.py --complete OUT.jsonl MODEL EFFORT INSTRUCTIONS PROMPT
@@ -33,10 +38,12 @@ import json, os, shutil, subprocess, sys, tempfile, threading
 FAKE_SESSION = "00000000-0000-4000-8000-000000000001"
 WORK = "/work"
 
-def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model):
+def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mcp_config=None):
     cmd = ["claude", "--print", "--output-format", "stream-json", "--input-format", "stream-json",
            "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio",
            "--model", model]
+    if mcp_config:
+        cmd += ["--strict-mcp-config", "--mcp-config", mcp_config]
     if resume:
         cmd += ["--resume", resume]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "MCP_"))}
@@ -290,7 +297,7 @@ def main():
             sanitize(raw_path, out_path, work_dir)
         return
     out_path = args.pop(0)
-    resume, deny, interrupt_after, model, seed = None, False, None, "haiku", None
+    resume, deny, interrupt_after, model, seed, mcp_config = None, False, None, "haiku", None, None
     while args and args[0].startswith("--"):
         flag = args.pop(0)
         if flag == "--resume":
@@ -303,6 +310,8 @@ def main():
             model = args.pop(0)
         elif flag == "--seed":
             seed = args.pop(0)
+        elif flag == "--mcp-config":
+            mcp_config = args.pop(0)
         else:
             sys.exit(f"unknown option {flag}")
     if not args:
@@ -314,7 +323,7 @@ def main():
         else:
             os.mkdir(work_dir)
         raw_path = os.path.join(scratch, "raw.jsonl")
-        record(raw_path, work_dir, args, resume, deny, interrupt_after, model)
+        record(raw_path, work_dir, args, resume, deny, interrupt_after, model, mcp_config)
         sanitize(raw_path, out_path, work_dir)
 
 if __name__ == "__main__":

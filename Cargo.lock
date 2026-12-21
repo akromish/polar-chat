@@ -4474,10 +4474,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-channel",
+ "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-web-kit",
+ "serde_json",
 ]
 
 [[package]]
@@ -4498,6 +4500,7 @@ dependencies = [
  "polar-core",
  "polar-harness-claude",
  "polar-harness-replay",
+ "polar-mcp",
  "polar-terminal",
  "serde_json",
  "tempfile",
@@ -4553,6 +4556,18 @@ name = "polar-harness-testkit"
 version = "0.1.0"
 dependencies = [
  "polar-core",
+]
+
+[[package]]
+name = "polar-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "base64",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

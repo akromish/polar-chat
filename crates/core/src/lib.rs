@@ -18,7 +18,8 @@ pub use event::{
 };
 pub use fold::{Layout, Place, Turn, duration_label};
 pub use harness::{
-    Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle, SessionOptions,
+    APP_TOOL_SERVER, Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle,
+    SessionOptions, ToolServer,
 };
 pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Toggle};
 pub use runtime::{Sent, ThreadRuntime, Update};

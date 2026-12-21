@@ -23,6 +23,28 @@ impl Page {
     }
 }
 
+impl Page {
+    pub fn for_chat(&self, selection: &str) -> Option<String> {
+        let url = self.url.as_deref()?;
+        let name = self.title.as_deref().or(self.host()).unwrap_or(url);
+        let name = name.replace('[', "\\[").replace(']', "\\]");
+        let link = format!("[{name}]({url})");
+        let selection = selection.trim();
+        if selection.is_empty() {
+            return Some(link);
+        }
+        let quote = selection
+            .lines()
+            .map(|line| match line.trim_end() {
+                "" => ">".to_owned(),
+                line => format!("> {line}"),
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        Some(format!("From {link}:\n\n{quote}"))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BrowserEvent {
     Changed,
@@ -73,6 +95,26 @@ mod tests {
         );
         assert_eq!(parse_css_color("rgba(0, 0, 0, 0)"), None);
         assert_eq!(parse_css_color("transparent"), None);
+    }
+
+    #[test]
+    fn a_page_goes_to_the_chat_as_a_link_and_a_quote() {
+        let page = Page {
+            url: Some("http://localhost:3000/".into()),
+            title: Some("Dashboard [beta]".into()),
+            ..Page::default()
+        };
+        assert_eq!(
+            page.for_chat("  ").as_deref(),
+            Some("[Dashboard \\[beta\\]](http://localhost:3000/)")
+        );
+        assert_eq!(
+            page.for_chat("Total: 3\n\nFailed: 1 ").as_deref(),
+            Some(
+                "From [Dashboard \\[beta\\]](http://localhost:3000/):\n\n> Total: 3\n>\n> Failed: 1"
+            )
+        );
+        assert_eq!(Page::default().for_chat("text"), None);
     }
 
     #[test]

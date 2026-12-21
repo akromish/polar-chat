@@ -1,8 +1,13 @@
+use std::future::Future;
+use std::time::{Duration, Instant};
+
+use anyhow::{Result, anyhow, bail};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, NativeView, SharedString,
-    Subscription, Task, Window, actions, div, prelude::*, px, rgb,
+    AnyElement, App, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable, NativeView,
+    SharedString, Subscription, Task, WeakEntity, Window, actions, div, prelude::*, px, rgb,
 };
-use polar_browser::{BrowserEvent, Color, Page, WebView};
+use polar_browser::{Action, BrowserEvent, Color, Page, WebView};
+use polar_mcp::{BrowserTool, Content, ToolOutput};
 
 use crate::theme;
 use crate::ui::{Icon, LineInput, LineInputEvent, icon};
@@ -12,6 +17,13 @@ actions!(browser, [FocusAddress, Reload, GoBack, GoForward]);
 pub const CONTEXT: &str = "Browser";
 const TOOLBAR_HEIGHT: f32 = 40.;
 const NAV_BUTTON_SIZE: f32 = 28.;
+const SETTLE: Duration = Duration::from_millis(250);
+const POLL: Duration = Duration::from_millis(100);
+const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
+
+pub enum BrowserViewEvent {
+    AddToChat(String),
+}
 
 fn color_of(color: Color) -> gpui::Hsla {
     rgb(u32::from_be_bytes([0, color.r, color.g, color.b])).into()
@@ -28,10 +40,13 @@ pub struct BrowserView {
     address: Entity<LineInput>,
     page: Page,
     failure: Option<SharedString>,
+    agent_calls: usize,
     focus_handle: FocusHandle,
     _events: Option<Task<()>>,
     _address_events: Subscription,
 }
+
+impl EventEmitter<BrowserViewEvent> for BrowserView {}
 
 impl BrowserView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -52,6 +67,7 @@ impl BrowserView {
                     native.reserve_action::<crate::ToggleSidebar>();
                     native.reserve_action::<crate::NewChat>();
                     native.reserve_action::<FocusAddress>();
+                    native.reserve_action::<crate::panel::AddToChat>();
                     native.set_background(theme::background(), cx);
                     (Some(Engine { web, native }), None)
                 }
@@ -77,6 +93,7 @@ impl BrowserView {
             address,
             page: Page::default(),
             failure: None,
+            agent_calls: 0,
             focus_handle: cx.focus_handle(),
             _events,
             _address_events,
@@ -134,23 +151,147 @@ impl BrowserView {
     }
 
     pub fn open(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(target) = polar_browser::resolve(text) else {
-            return;
-        };
-        let Some(engine) = &self.engine else {
-            return;
-        };
-        match engine.web.load(&target) {
+        match self.navigate(text, window, cx) {
             Ok(()) => {
-                self.failure = None;
-                self.page.url = Some(target.clone());
-                self.address
-                    .update(cx, |address, cx| address.set_text(&target, window, cx));
-                window.focus(&engine.native.focus_handle(cx), cx);
+                if let Some(engine) = &self.engine {
+                    window.focus(&engine.native.focus_handle(cx), cx);
+                }
             }
             Err(error) => self.failure = Some(format!("{error:#}").into()),
         }
         cx.notify();
+    }
+
+    fn navigate(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        let Some(target) = polar_browser::resolve(text) else {
+            bail!("there is no address to open");
+        };
+        let Some(engine) = &self.engine else {
+            return Err(self.unavailable_error());
+        };
+        engine.web.load(&target)?;
+        self.failure = None;
+        self.page.url = Some(target.clone());
+        self.address
+            .update(cx, |address, cx| address.set_text(&target, window, cx));
+        cx.notify();
+        Ok(())
+    }
+
+    pub fn agent_working(&self) -> bool {
+        self.agent_calls > 0
+    }
+
+    pub fn run_tool(
+        &mut self,
+        tool: BrowserTool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<ToolOutput> {
+        self.agent_calls += 1;
+        cx.notify();
+        let started = match &tool {
+            BrowserTool::Navigate { address } => self.navigate(address, window, cx),
+            BrowserTool::Back => {
+                self.go(WebView::back, cx);
+                Ok(())
+            }
+            _ if self.engine.is_none() => Err(self.unavailable_error()),
+            _ => Ok(()),
+        };
+        cx.spawn(async move |this, cx| {
+            let output = match started {
+                Ok(()) => agent_work(&this, tool, cx).await,
+                Err(error) => Err(error),
+            };
+            this.update(cx, |this, cx| {
+                this.agent_calls -= 1;
+                cx.notify();
+            })
+            .ok();
+            output.unwrap_or_else(|error| ToolOutput::error(format!("{error:#}")))
+        })
+    }
+
+    fn location(&self) -> String {
+        match (&self.page.title, &self.page.url) {
+            (Some(title), Some(url)) => format!("\"{title}\" at {url}"),
+            (None, Some(url)) => url.clone(),
+            _ => "a blank page".into(),
+        }
+    }
+
+    fn screenshot(&self) -> impl Future<Output = Result<Vec<u8>>> + use<> {
+        let (sender, receiver) = async_channel::bounded(1);
+        match &self.engine {
+            Some(engine) => engine.web.screenshot(move |result| {
+                sender.try_send(result).ok();
+            }),
+            None => {
+                sender.try_send(Err(self.unavailable_error())).ok();
+            }
+        }
+        async move {
+            receiver
+                .recv()
+                .await
+                .unwrap_or_else(|_| Err(anyhow!("the page was closed")))
+        }
+    }
+
+    fn console(&self) -> Vec<String> {
+        self.engine
+            .as_ref()
+            .map(|engine| engine.web.console())
+            .unwrap_or_default()
+    }
+
+    pub fn has_page(&self) -> bool {
+        self.engine.is_some() && self.page.url.is_some()
+    }
+
+    pub fn run(&self, action: Action) -> impl Future<Output = Result<String>> + use<> {
+        let (sender, receiver) = async_channel::bounded(1);
+        match &self.engine {
+            Some(engine) => engine.web.act(&action, move |result| {
+                sender.try_send(result).ok();
+            }),
+            None => {
+                sender.try_send(Err(self.unavailable_error())).ok();
+            }
+        }
+        async move {
+            receiver
+                .recv()
+                .await
+                .unwrap_or_else(|_| Err(anyhow!("the page was closed")))
+        }
+    }
+
+    fn unavailable_error(&self) -> anyhow::Error {
+        anyhow!(
+            "{}",
+            self.unavailable
+                .clone()
+                .unwrap_or_else(|| "The browser is not available.".into())
+        )
+    }
+
+    pub fn add_to_chat(&mut self, cx: &mut Context<Self>) {
+        if !self.has_page() {
+            return;
+        }
+        let selection = self.run(Action::Selection);
+        cx.spawn(async move |this, cx| {
+            let selection = selection.await.unwrap_or_default();
+            this.update(cx, |this, cx| {
+                if let Some(block) = this.page.for_chat(&selection) {
+                    cx.emit(BrowserViewEvent::AddToChat(block));
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn go(&mut self, step: impl FnOnce(&WebView), cx: &mut Context<Self>) {
@@ -286,6 +427,108 @@ impl BrowserView {
             .into_any_element(),
         }
     }
+}
+
+async fn settle(this: &WeakEntity<BrowserView>, cx: &mut AsyncApp) -> Result<()> {
+    cx.background_executor().timer(SETTLE).await;
+    let deadline = Instant::now() + LOAD_TIMEOUT;
+    loop {
+        let (loading, failure) =
+            this.read_with(cx, |this, _| (this.page.loading, this.failure.clone()))?;
+        if let Some(failure) = failure {
+            bail!("The page could not be opened: {failure}");
+        }
+        if !loading {
+            return Ok(());
+        }
+        if Instant::now() > deadline {
+            bail!(
+                "The page is still loading after {} seconds.",
+                LOAD_TIMEOUT.as_secs()
+            );
+        }
+        cx.background_executor().timer(POLL).await;
+    }
+}
+
+async fn act(this: &WeakEntity<BrowserView>, action: Action, cx: &mut AsyncApp) -> Result<String> {
+    this.read_with(cx, |this, _| this.run(action))?.await
+}
+
+async fn agent_work(
+    this: &WeakEntity<BrowserView>,
+    tool: BrowserTool,
+    cx: &mut AsyncApp,
+) -> Result<ToolOutput> {
+    let text = match tool {
+        BrowserTool::Navigate { .. } | BrowserTool::Back => {
+            settle(this, cx).await?;
+            act(this, Action::Snapshot, cx).await?
+        }
+        BrowserTool::Snapshot => act(this, Action::Snapshot, cx).await?,
+        BrowserTool::Click { reference } => {
+            let before = this.read_with(cx, |this, _| this.page.url.clone())?;
+            let done = act(this, Action::Click { reference }, cx).await?;
+            settle(this, cx).await?;
+            moved(this, before, done, cx)?
+        }
+        BrowserTool::Type {
+            reference,
+            text,
+            submit,
+        } => {
+            let before = this.read_with(cx, |this, _| this.page.url.clone())?;
+            let done = act(
+                this,
+                Action::Type {
+                    reference,
+                    text,
+                    submit,
+                },
+                cx,
+            )
+            .await?;
+            settle(this, cx).await?;
+            moved(this, before, done, cx)?
+        }
+        BrowserTool::PressKey { key } => {
+            let before = this.read_with(cx, |this, _| this.page.url.clone())?;
+            let done = act(this, Action::Press { key }, cx).await?;
+            settle(this, cx).await?;
+            moved(this, before, done, cx)?
+        }
+        BrowserTool::Scroll { pixels } => act(this, Action::Scroll { pixels }, cx).await?,
+        BrowserTool::WaitFor { text, timeout_ms } => {
+            act(this, Action::WaitFor { text, timeout_ms }, cx).await?
+        }
+        BrowserTool::Screenshot => {
+            let png = this.read_with(cx, |this, _| this.screenshot())?.await?;
+            return Ok(ToolOutput {
+                content: vec![Content::png(&png)],
+                is_error: false,
+            });
+        }
+        BrowserTool::Console => {
+            let lines = this.read_with(cx, |this, _| this.console())?;
+            match lines.is_empty() {
+                true => "The page has written nothing to its console.".to_owned(),
+                false => lines.join("\n"),
+            }
+        }
+    };
+    Ok(ToolOutput::text(text))
+}
+
+fn moved(
+    this: &WeakEntity<BrowserView>,
+    before: Option<String>,
+    done: String,
+    cx: &mut AsyncApp,
+) -> Result<String> {
+    this.read_with(cx, |this, _| match this.page.url != before {
+        true => format!("{done} The page is now {}.", this.location()),
+        false => done,
+    })
 }
 
 impl Render for BrowserView {

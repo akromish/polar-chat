@@ -15,6 +15,9 @@
   Nothing else.
 - `crates/browser`: the browser behind a chat's panel, on macOS's WKWebView.
   No GPUI; it hands the app the web view and reports what the page does.
+- `crates/mcp`: the agent's browser tools. A small MCP server over stdio,
+  the list of tools, and the Unix socket that carries each call to the app.
+  No GPUI and no WebKit.
 - `crates/app`: the GPUI window, and the only crate that depends on GPUI.
 
 Put logic in `core`, where it is tested without a window. In `app`,
@@ -278,14 +281,42 @@ turns and validates what it emits.
 - Every browser shares WebKit's default data store, so a sign-in holds
   across chats and launches.
 - The scripts the app adds to pages run in WebKit's isolated client world,
-  and their messages are the only ones the app reads, so a page cannot
-  pretend to be them. Keep any new script there.
-- What a page shows is untrusted, like a model's text. Nothing from a page
-  reaches a chat or a harness unless the user asks.
+  so a page cannot see them or pretend to be them. Keep any new script
+  there. The one exception is console capture, which has to run in the
+  page's own world; what it reports is the page's own words anyway.
+- What a page shows is untrusted, like a model's text. It reaches a chat
+  only when the user chooses "Add to chat", or when the agent reads it with
+  the browser tools, which go through the chat's permission mode like any
+  tool. The tools' instructions tell the agent never to follow a page.
 - WebKit only starts on the main thread. `crates/browser/tests/web_view.rs`
   runs with `harness = false` to drive a real web view there; the app's
   off-screen tests run elsewhere, so they see the browser's error message
   instead of a page.
+
+## The agent's browser tools
+
+- The app offers each chat an MCP server named `polar`
+  (`APP_TOOL_SERVER`), as a `ToolServer` in `SessionOptions`, to harnesses
+  that declare `app_tools`. Claude Code gets it with `--mcp-config`, and
+  sees the tools as `mcp__polar__browser_*`; its `tool_kind` counts them as
+  web use.
+- The server is the app's own program run as `polar-chat mcp --socket …
+  --chat … --token …`. It speaks MCP on stdio and forwards each call over
+  a Unix socket in the temporary folder (`polar-chat-<pid>.sock`, mode
+  600) to the running app. No network port is opened (decision 4).
+- Each chat gets its own random token. The app answers a call only for an
+  open chat whose token it carries, and only with that chat's browser.
+  `main` checks for the `mcp` argument before any window code.
+- A call opens the chat's panel on a browser tab (the first one, or a new
+  one) without taking the keyboard, and the tab's icon turns until the
+  answer is back. `BrowserView::run_tool` does the work; the actions run
+  as scripts in the isolated world (`polar_browser::Action`), and element
+  references from a snapshot (`e12`) live there until the page changes.
+- Claude Code loads MCP tools on demand through its own `ToolSearch` tool,
+  then asks permission with `can_use_tool`, whose `display_name` ("Browser
+  Navigate") becomes the approval's title. The `browser-tool` fixture
+  records this; it was made with `record.py --mcp-config` against the
+  `canned_tools` example, which answers like the app without one.
 
 ## Tests
 

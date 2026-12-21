@@ -13,6 +13,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     interrupt: true,
     switch_model: true,
     permission_modes: &PERMISSION_MODES,
+    app_tools: false,
 };
 
 fn fixture(name: &str) -> String {
@@ -725,6 +726,8 @@ fn tools_are_sorted_into_kinds_for_the_work_summary() {
     assert_eq!(tool_kind("Grep"), ToolKind::Search);
     assert_eq!(tool_kind("WebFetch"), ToolKind::Web);
     assert_eq!(tool_kind("mcp__some__tool"), ToolKind::Other);
+    assert_eq!(tool_kind("mcp__polar__browser_click"), ToolKind::Web);
+    assert_eq!(tool_kind("mcp__polarx__browser_click"), ToolKind::Other);
 }
 
 #[test]
@@ -808,4 +811,58 @@ fn switching_model_sets_the_model_then_the_level_and_every_switch() {
         "no level puts the model back on its own default"
     );
     assert_eq!(lines[0]["request_id"], "polar-flags-2");
+}
+
+#[test]
+fn the_apps_browser_tools_are_asked_about_and_their_answers_read() {
+    use polar_core::ToolKind;
+    use polar_harness_claude::translate::tool_kind;
+
+    let events = replay("browser-tool");
+    assert_eq!(outcomes(&events), [&TurnOutcome::Completed]);
+    let navigate = completed(&events)
+        .into_iter()
+        .find(|item| {
+            matches!(&item.kind, ItemKind::ToolCall { name, .. } if name == "mcp__polar__browser_navigate")
+        })
+        .expect("the model opens the page with the app's tool");
+    let ItemKind::ToolCall {
+        name,
+        input,
+        status,
+        output,
+        ..
+    } = &navigate.kind
+    else {
+        unreachable!();
+    };
+    assert_eq!(tool_kind(name), ToolKind::Web);
+    assert!(input.contains("example.com"), "{input}");
+    assert_eq!(*status, ToolStatus::Succeeded);
+    assert!(
+        output
+            .as_deref()
+            .is_some_and(|output| output.starts_with("Page: Example Domain")),
+        "{output:?}"
+    );
+    let request = events
+        .iter()
+        .find_map(|event| match event {
+            HarnessEvent::RequestOpened { request } => Some(request),
+            _ => None,
+        })
+        .expect("the app's tool asks for permission like any other");
+    assert_eq!(request.item_id.as_deref(), Some(navigate.id.as_str()));
+    assert_eq!(
+        request.kind,
+        RequestKind::Approval {
+            title: "Browser Navigate".into(),
+            detail: "https://example.com".into(),
+            options: vec![
+                Decision::Accept,
+                Decision::AcceptForSession,
+                Decision::Decline
+            ],
+        }
+    );
 }

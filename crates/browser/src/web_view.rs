@@ -1,15 +1,19 @@
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use async_channel::Sender;
+use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
 use objc2_foundation::{
     NSDictionary, NSError, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSNumber, NSObject,
-    NSObjectNSKeyValueCoding, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSRect,
-    NSString, NSURL, NSURLErrorDomain, NSURLRequest, ns_string,
+    NSObjectNSKeyValueCoding, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSPoint,
+    NSRect, NSSize, NSString, NSURL, NSURLErrorDomain, NSURLRequest, ns_string,
 };
 use objc2_web_kit::{
     WKContentWorld, WKNavigation, WKNavigationAction, WKNavigationDelegate, WKScriptMessage,
@@ -18,11 +22,49 @@ use objc2_web_kit::{
     WKWindowFeatures,
 };
 
+use crate::agent::{Action, function_body};
 use crate::page::{BrowserEvent, Page, parse_css_color};
 
 const OBSERVED: &[&str] = &["URL", "title", "loading", "canGoBack", "canGoForward"];
 const BACKGROUND_HANDLER: &str = "background";
+const CONSOLE_HANDLER: &str = "console";
+const CONSOLE_LINES: usize = 200;
+const CONSOLE_LINE_LENGTH: usize = 500;
+const EXCEPTION_MESSAGE: &str = "WKJavaScriptExceptionMessage";
+
+const CAPTURE_CONSOLE: &str = r#"(function () {
+  const post = (level, args) => {
+    try {
+      const text = args
+        .map((arg) => {
+          if (typeof arg === "string") return arg;
+          try {
+            return JSON.stringify(arg);
+          } catch {
+            return String(arg);
+          }
+        })
+        .join(" ");
+      window.webkit.messageHandlers.console.postMessage(level + ": " + text);
+    } catch {}
+  };
+  for (const level of ["log", "info", "warn", "error", "debug"]) {
+    const original = console[level];
+    console[level] = function (...args) {
+      post(level, args);
+      return original.apply(this, args);
+    };
+  }
+  addEventListener("error", (event) =>
+    post("error", [event.message + " (" + event.filename + ":" + event.lineno + ")"]),
+  );
+  addEventListener("unhandledrejection", (event) =>
+    post("error", ["Unhandled rejection: " + (event.reason?.stack ?? event.reason)]),
+  );
+})();"#;
 const CANCELLED: isize = -999;
+const DEFAULT_WIDTH: f64 = 1024.;
+const DEFAULT_HEIGHT: f64 = 768.;
 
 const REPORT_BACKGROUND: &str = r#"(function () {
   let reported = null;
@@ -63,6 +105,7 @@ const REPORT_BACKGROUND: &str = r#"(function () {
 
 struct DelegateIvars {
     events: Sender<BrowserEvent>,
+    console: RefCell<VecDeque<String>>,
 }
 
 define_class!(
@@ -89,6 +132,7 @@ define_class!(
     unsafe impl WKNavigationDelegate for Delegate {
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
         fn did_start(&self, _web_view: &WKWebView, _navigation: Option<&WKNavigation>) {
+            self.ivars().console.borrow_mut().clear();
             self.send(BrowserEvent::Started);
         }
 
@@ -130,11 +174,20 @@ define_class!(
     unsafe impl WKScriptMessageHandler for Delegate {
         #[unsafe(method(userContentController:didReceiveScriptMessage:))]
         fn did_receive(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
+            let name = unsafe { message.name() }.to_string();
             let body = unsafe { message.body() };
-            if let Ok(text) = body.downcast::<NSString>()
-                && let Some(color) = parse_css_color(&text.to_string())
-            {
-                self.send(BrowserEvent::Background(color));
+            let Ok(text) = body.downcast::<NSString>() else {
+                return;
+            };
+            let text = text.to_string();
+            match name.as_str() {
+                BACKGROUND_HANDLER => {
+                    if let Some(color) = parse_css_color(&text) {
+                        self.send(BrowserEvent::Background(color));
+                    }
+                }
+                CONSOLE_HANDLER => self.note_console(text),
+                _ => {}
             }
         }
     }
@@ -142,8 +195,23 @@ define_class!(
 
 impl Delegate {
     fn new(mtm: MainThreadMarker, events: Sender<BrowserEvent>) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(DelegateIvars { events });
+        let this = Self::alloc(mtm).set_ivars(DelegateIvars {
+            events,
+            console: RefCell::new(VecDeque::new()),
+        });
         unsafe { msg_send![super(this), init] }
+    }
+
+    fn note_console(&self, mut text: String) {
+        if let Some((cut, _)) = text.char_indices().nth(CONSOLE_LINE_LENGTH) {
+            text.truncate(cut);
+            text.push('…');
+        }
+        let mut console = self.ivars().console.borrow_mut();
+        if console.len() == CONSOLE_LINES {
+            console.pop_front();
+        }
+        console.push_back(text);
     }
 
     fn send(&self, event: BrowserEvent) {
@@ -190,10 +258,28 @@ impl WebView {
                 &world,
                 &NSString::from_str(BACKGROUND_HANDLER),
             );
+            let page_world = WKContentWorld::pageWorld(mtm);
+            let console =
+                WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                    WKUserScript::alloc(mtm),
+                    &NSString::from_str(CAPTURE_CONSOLE),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    true,
+                    &page_world,
+                );
+            controller.addUserScript(&console);
+            controller.addScriptMessageHandler_contentWorld_name(
+                ProtocolObject::from_ref(&*delegate),
+                &page_world,
+                &NSString::from_str(CONSOLE_HANDLER),
+            );
 
             let view = WKWebView::initWithFrame_configuration(
                 WKWebView::alloc(mtm),
-                NSRect::ZERO,
+                NSRect::new(
+                    NSPoint::new(0., 0.),
+                    NSSize::new(DEFAULT_WIDTH, DEFAULT_HEIGHT),
+                ),
                 &configuration,
             );
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -250,6 +336,73 @@ impl WebView {
         Ok(())
     }
 
+    pub fn act(&self, action: &Action, done: impl FnOnce(Result<String>) + 'static) {
+        let (script, input) = action.script();
+        let body = NSString::from_str(&function_body(script));
+        let raw = NSString::from_str(&input.to_string());
+        let arguments = NSDictionary::<NSString, AnyObject>::from_slices(
+            &[ns_string!("raw")],
+            &[&*raw as &AnyObject],
+        );
+        let done = RefCell::new(Some(done));
+        let block = RcBlock::new(move |result: *mut AnyObject, error: *mut NSError| {
+            let Some(done) = done.borrow_mut().take() else {
+                return;
+            };
+            if let Some(error) = unsafe { error.as_ref() } {
+                done(Err(anyhow!(script_error(error))));
+                return;
+            }
+            let text = unsafe { result.as_ref() }
+                .and_then(|result| result.downcast_ref::<NSString>())
+                .map(|text| text.to_string())
+                .unwrap_or_default();
+            done(Ok(text));
+        });
+        let world = unsafe { WKContentWorld::defaultClientWorld(self.view.mtm()) };
+        unsafe {
+            self.view
+                .callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
+                    &body,
+                    Some(&arguments),
+                    None,
+                    &world,
+                    Some(&block),
+                );
+        }
+    }
+
+    pub fn screenshot(&self, done: impl FnOnce(Result<Vec<u8>>) + 'static) {
+        let done = RefCell::new(Some(done));
+        let block =
+            RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+                let Some(done) = done.borrow_mut().take() else {
+                    return;
+                };
+                if let Some(error) = unsafe { error.as_ref() } {
+                    done(Err(anyhow!(error.localizedDescription().to_string())));
+                    return;
+                }
+                done(unsafe { image.as_ref() }.and_then(png).ok_or_else(|| {
+                    anyhow!("the page could not be captured; it may not be on screen")
+                }));
+            });
+        unsafe {
+            self.view
+                .takeSnapshotWithConfiguration_completionHandler(None, &block);
+        }
+    }
+
+    pub fn console(&self) -> Vec<String> {
+        self.delegate
+            .ivars()
+            .console
+            .borrow()
+            .iter()
+            .cloned()
+            .collect()
+    }
+
     pub fn back(&self) {
         unsafe { self.view.goBack() };
     }
@@ -265,6 +418,24 @@ impl WebView {
     pub fn stop(&self) {
         unsafe { self.view.stopLoading() };
     }
+}
+
+fn png(image: &NSImage) -> Option<Vec<u8>> {
+    let tiff = image.TIFFRepresentation()?;
+    let bitmap = NSBitmapImageRep::imageRepWithData(&tiff)?;
+    let png = unsafe {
+        bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+    }?;
+    Some(png.to_vec())
+}
+
+fn script_error(error: &NSError) -> String {
+    let details = error.userInfo();
+    let message = details
+        .objectForKey(&NSString::from_str(EXCEPTION_MESSAGE))
+        .and_then(|message| message.downcast::<NSString>().ok())
+        .map(|message| message.to_string());
+    message.unwrap_or_else(|| error.localizedDescription().to_string())
 }
 
 impl Drop for WebView {

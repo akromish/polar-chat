@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
 use polar_core::{
-    Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind, Model, ModelChoice,
-    PermissionMode, Prompt, Request, RequestKind, Response, RunSettings, SessionRef, Toggle,
-    ToolKind, ToolStatus, TurnOutcome,
+    APP_TOOL_SERVER, Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind, Model,
+    ModelChoice, PermissionMode, Prompt, Request, RequestKind, Response, RunSettings, SessionRef,
+    Toggle, ToolKind, ToolServer, ToolStatus, TurnOutcome,
 };
 use serde_json::{Value, json};
 
@@ -93,7 +93,27 @@ pub fn completion(line: &str) -> Option<Result<String>> {
     Some(Err(anyhow!("Claude Code could not answer: {detail}")))
 }
 
+pub fn mcp_config(tools: &ToolServer) -> String {
+    json!({
+        "mcpServers": {
+            tools.name.as_str(): {
+                "type": "stdio",
+                "command": tools.command,
+                "args": tools.args,
+            }
+        }
+    })
+    .to_string()
+}
+
 pub fn tool_kind(tool_name: &str) -> ToolKind {
+    if tool_name
+        .strip_prefix("mcp__")
+        .and_then(|rest| rest.strip_prefix(APP_TOOL_SERVER))
+        .is_some_and(|rest| rest.starts_with("__browser_"))
+    {
+        return ToolKind::Web;
+    }
     match tool_name {
         "Bash" | "BashOutput" | "KillShell" => ToolKind::Command,
         "Read" | "NotebookRead" => ToolKind::Read,

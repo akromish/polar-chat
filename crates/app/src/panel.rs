@@ -6,7 +6,7 @@ use gpui::{
 };
 use polar_terminal::{Command, Options, Terminal};
 
-use crate::browser_view::BrowserView;
+use crate::browser_view::{BrowserView, BrowserViewEvent};
 use crate::terminal_view::{self, TerminalView, TerminalViewEvent};
 use crate::theme;
 use crate::ui::{self, Icon, icon_button, problem_banner, quiet_icon_button, title_bar};
@@ -54,6 +54,13 @@ impl Surface {
             Surface::Browser(browser) => {
                 browser.update(cx, |browser, cx| browser.focus(window, cx));
             }
+        }
+    }
+
+    fn agent_working(&self, cx: &App) -> bool {
+        match self {
+            Surface::Terminal(_) => false,
+            Surface::Browser(browser) => browser.read(cx).agent_working(),
         }
     }
 
@@ -158,12 +165,16 @@ impl Panel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.push(surface, subscriptions);
+        self.activate(self.tabs.len() - 1, window, cx);
+    }
+
+    fn push(&mut self, surface: Surface, subscriptions: Vec<Subscription>) {
         self.problem = None;
         self.tabs.push(Tab {
             surface,
             _subscriptions: subscriptions,
         });
-        self.activate(self.tabs.len() - 1, window, cx);
     }
 
     pub fn open_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -197,9 +208,50 @@ impl Panel {
     }
 
     pub fn open_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.new(|cx| BrowserView::new(window, cx));
-        let subscriptions = vec![cx.observe(&view, |_, _, cx| cx.notify())];
+        let (view, subscriptions) = self.new_browser(window, cx);
         self.add(Surface::Browser(view), subscriptions, window, cx);
+    }
+
+    pub fn browser_for_agent(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<BrowserView> {
+        let found = self
+            .active
+            .into_iter()
+            .chain(0..self.tabs.len())
+            .find(|index| matches!(self.tabs[*index].surface, Surface::Browser(_)));
+        let index = match found {
+            Some(index) => index,
+            None => {
+                let (view, subscriptions) = self.new_browser(window, cx);
+                self.push(Surface::Browser(view), subscriptions);
+                self.tabs.len() - 1
+            }
+        };
+        self.active = Some(index);
+        cx.notify();
+        match &self.tabs[index].surface {
+            Surface::Browser(browser) => browser.clone(),
+            Surface::Terminal(_) => unreachable!("the index was found or made for a browser"),
+        }
+    }
+
+    fn new_browser(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<BrowserView>, Vec<Subscription>) {
+        let view = cx.new(|cx| BrowserView::new(window, cx));
+        let subscriptions = vec![
+            cx.observe(&view, |_, _, cx| cx.notify()),
+            cx.subscribe(&view, |_, _, event, cx| {
+                let BrowserViewEvent::AddToChat(block) = event;
+                cx.emit(PanelEvent::AddToChat(block.clone()));
+            }),
+        ];
+        (view, subscriptions)
     }
 
     pub fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -243,11 +295,16 @@ impl Panel {
     }
 
     pub fn add_to_chat(&mut self, cx: &mut Context<Self>) {
-        let Some(Surface::Terminal(terminal)) = self.active_surface().cloned() else {
-            return;
+        let terminal = match self.active_surface().cloned() {
+            Some(Surface::Terminal(terminal)) => terminal,
+            Some(Surface::Browser(browser)) => {
+                browser.update(cx, |browser, cx| browser.add_to_chat(cx));
+                return;
+            }
+            None => return,
         };
         if let Some(text) = terminal.update(cx, |terminal, cx| terminal.take_selection(cx)) {
-            cx.emit(PanelEvent::AddToChat(text));
+            cx.emit(PanelEvent::AddToChat(fence(&text)));
         }
     }
 
@@ -275,11 +332,16 @@ impl Panel {
                     .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
             })
             .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
-            .child(
-                ui::icon(surface.icon())
+            .child(match surface.agent_working(cx) {
+                true => ui::working()
                     .size_3p5()
-                    .text_color(theme::muted()),
-            )
+                    .text_color(theme::muted())
+                    .into_any_element(),
+                false => ui::icon(surface.icon())
+                    .size_3p5()
+                    .text_color(theme::muted())
+                    .into_any_element(),
+            })
             .child(div().flex_1().min_w_0().truncate().child(surface.label(cx)))
             .child(
                 div()
@@ -301,10 +363,11 @@ impl Panel {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let terminal_selection = matches!(
-            self.active_surface(),
-            Some(Surface::Terminal(terminal)) if terminal.read(cx).has_selection()
-        );
+        let can_add_to_chat = match self.active_surface() {
+            Some(Surface::Terminal(terminal)) => terminal.read(cx).has_selection(),
+            Some(Surface::Browser(browser)) => browser.read(cx).has_page(),
+            None => false,
+        };
         let mut tabs = Vec::with_capacity(self.tabs.len());
         for index in 0..self.tabs.len() {
             tabs.push(self.render_tab(index, cx));
@@ -323,7 +386,7 @@ impl Panel {
                 )
             })
             .child(div().flex_1())
-            .when(terminal_selection, |header| {
+            .when(can_add_to_chat, |header| {
                 header.child(
                     quiet_icon_button("add-to-chat", Icon::Plus, "Add to chat")
                         .on_click(cx.listener(|this, _, _, cx| this.add_to_chat(cx))),

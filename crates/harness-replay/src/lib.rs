@@ -69,6 +69,7 @@ impl Harness for ReplayHarness {
             interrupt: true,
             switch_model: true,
             permission_modes: &[PermissionMode::Ask, PermissionMode::FullAccess],
+            app_tools: false,
         }
     }
 
@@ -356,6 +357,7 @@ mod tests {
             toggles: Vec::new(),
             resume: None,
             permission_mode: PermissionMode::Ask,
+            tools: None,
         }
     }
 

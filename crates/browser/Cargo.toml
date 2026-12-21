@@ -8,12 +8,14 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 async-channel.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
-objc2-foundation = { workspace = true, features = ["NSString", "NSURL", "NSURLRequest", "NSError", "NSKeyValueObserving", "NSKeyValueCoding", "NSValue", "NSGeometry", "NSDictionary", "NSObject", "NSURLError"] }
-objc2-app-kit = { workspace = true, features = ["NSView", "NSResponder"] }
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKWebViewConfiguration", "WKNavigation", "WKNavigationDelegate", "WKNavigationAction", "WKUIDelegate", "WKWindowFeatures", "WKUserContentController", "WKUserScript", "WKScriptMessage", "WKScriptMessageHandler", "WKContentWorld", "WKWebsiteDataStore", "WKFrameInfo", "block2"] }
+block2 = "0.6"
+objc2-foundation = { workspace = true, features = ["NSString", "NSURL", "NSURLRequest", "NSError", "NSKeyValueObserving", "NSKeyValueCoding", "NSValue", "NSGeometry", "NSDictionary", "NSObject", "NSURLError", "NSData", "NSEnumerator", "block2"] }
+objc2-app-kit = { workspace = true, features = ["NSView", "NSResponder", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKWebViewConfiguration", "WKNavigation", "WKNavigationDelegate", "WKNavigationAction", "WKUIDelegate", "WKWindowFeatures", "WKUserContentController", "WKUserScript", "WKScriptMessage", "WKScriptMessageHandler", "WKContentWorld", "WKWebsiteDataStore", "WKFrameInfo", "WKSnapshotConfiguration", "block2"] }
 
 [[test]]
 name = "web_view"

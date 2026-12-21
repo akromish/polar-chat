@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use polar_core::{
-    Decision, Effort, Harness, HarnessEvent, ItemKind, ModelChoice, PermissionMode, Prompt,
-    RequestKind, Response, RunSettings, SessionHandle, SessionOptions, SessionRef, ToolStatus,
-    TurnOutcome,
+    APP_TOOL_SERVER, Decision, Effort, Harness, HarnessEvent, ItemKind, ModelChoice,
+    PermissionMode, Prompt, RequestKind, Response, RunSettings, SessionHandle, SessionOptions,
+    SessionRef, ToolServer, ToolStatus, TurnOutcome,
 };
 use polar_harness_claude::ClaudeHarness;
 use polar_harness_testkit::assert_harness_contract;
@@ -56,6 +56,7 @@ impl Fake {
             toggles: Vec::new(),
             resume: None,
             permission_mode: PermissionMode::Ask,
+            tools: None,
         }
     }
 
@@ -168,12 +169,46 @@ fn starts_the_cli_with_the_streaming_and_permission_options() {
 }
 
 #[test]
+fn the_apps_tools_are_offered_to_the_cli_as_an_mcp_server() {
+    let fake = fake("text-two-turns", &[]);
+    let _handle = fake
+        .harness
+        .start(SessionOptions {
+            tools: Some(ToolServer {
+                name: APP_TOOL_SERVER.into(),
+                command: "/Applications/Polar Chat".into(),
+                args: vec!["mcp".into(), "--chat".into(), "c1".into()],
+            }),
+            ..fake.options()
+        })
+        .unwrap();
+    let args = fake.args();
+    let config = args
+        .iter()
+        .position(|arg| arg == "--mcp-config")
+        .map(|index| &args[index + 1])
+        .expect("the CLI is given an MCP config");
+    let config: serde_json::Value = serde_json::from_str(config).unwrap();
+    assert_eq!(
+        config,
+        serde_json::json!({"mcpServers": {"polar": {
+            "type": "stdio",
+            "command": "/Applications/Polar Chat",
+            "args": ["mcp", "--chat", "c1"],
+        }}})
+    );
+}
+
+#[test]
 fn without_a_model_or_effort_the_cli_is_left_to_choose() {
     let fake = fake("text-two-turns", &[]);
     let _handle = fake.start();
     let args = fake.args().join(" ");
     assert!(
-        !args.contains("--model") && !args.contains("--effort") && !args.contains("--settings"),
+        !args.contains("--model")
+            && !args.contains("--effort")
+            && !args.contains("--settings")
+            && !args.contains("--mcp-config"),
         "{args}"
     );
 }
@@ -358,6 +393,7 @@ fn a_missing_cli_is_explained() {
             toggles: Vec::new(),
             resume: None,
             permission_mode: PermissionMode::Ask,
+            tools: None,
         })
         .err()
         .unwrap();
@@ -371,6 +407,7 @@ fn a_missing_cli_is_explained() {
             toggles: Vec::new(),
             resume: None,
             permission_mode: PermissionMode::Ask,
+            tools: None,
         })
         .err()
         .unwrap();
@@ -398,6 +435,7 @@ fn live_claude_follows_the_contract() {
             toggles: Vec::new(),
             resume: None,
             permission_mode: PermissionMode::Ask,
+            tools: None,
         },
     );
 }

@@ -13,8 +13,10 @@ use polar_core::{
     ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, age_label, now_millis, split_completed,
     title,
 };
+use polar_mcp::{BrowserTool, Call, ToolOutput};
 use polar_terminal::Command;
 
+use crate::app_tools::AppTools;
 use crate::home_view::{HomeEvent, HomeView};
 use crate::panel::{Panel, PanelEvent};
 use crate::settings_view::{SettingsEvent, SettingsView};
@@ -91,6 +93,7 @@ pub struct WorkspaceOptions {
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
     pub terminal_command: Option<Command>,
+    pub app_tools: Option<(AppTools, async_channel::Receiver<Call>)>,
     pub settings_file: PathBuf,
     pub startup_problem: Option<SharedString>,
 }
@@ -114,6 +117,7 @@ pub struct Workspace {
     sidebar_hidden: bool,
     panel_width: f32,
     terminal_command: Option<Command>,
+    app_tools: Option<AppTools>,
     resizing: Option<Edge>,
     peek: Peek,
     peek_epoch: usize,
@@ -162,6 +166,7 @@ impl Workspace {
             sidebar_hidden,
             panel_width,
             terminal_command,
+            app_tools,
             settings_file,
             startup_problem,
         } = options;
@@ -227,6 +232,23 @@ impl Workspace {
         })
         .detach();
 
+        let (app_tools, tool_calls) = match app_tools {
+            Some((tools, calls)) => (Some(tools), Some(calls)),
+            None => (None, None),
+        };
+        if let Some(calls) = tool_calls {
+            cx.spawn_in(window, async move |this, cx| {
+                while let Ok(call) = calls.recv().await {
+                    let handled = this.update_in(cx, |this, window, cx| {
+                        this.answer_tool_call(call, window, cx)
+                    });
+                    if handled.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         let workspace = Self {
             store,
             harnesses,
@@ -250,6 +272,7 @@ impl Workspace {
                 .filter(|width| width.is_finite())
                 .unwrap_or(PANEL_WIDTH),
             terminal_command,
+            app_tools,
             resizing: None,
             peek: Peek::Closed,
             peek_epoch: 0,
@@ -413,6 +436,56 @@ impl Workspace {
             false => view.update(cx, |view, cx| view.focus_input(window, cx)),
         }
         cx.notify();
+    }
+
+    fn answer_tool_call(&mut self, call: Call, window: &mut Window, cx: &mut Context<Self>) {
+        let request = &call.request;
+        let Some(id) = self
+            .open
+            .keys()
+            .find(|id| id.as_str() == request.chat)
+            .cloned()
+        else {
+            call.answer(ToolOutput::error("This chat is not open in Polar Chat."));
+            return;
+        };
+        let admitted = self
+            .app_tools
+            .as_ref()
+            .is_some_and(|tools| tools.admits(&id, &request.token));
+        if !admitted {
+            call.answer(ToolOutput::error(
+                "The request did not carry this chat's token.",
+            ));
+            return;
+        }
+        let tool = match BrowserTool::parse(&request.tool, &request.arguments) {
+            Ok(tool) => tool,
+            Err(error) => {
+                call.answer(ToolOutput::error(error));
+                return;
+            }
+        };
+        let Some(open) = self.open.get_mut(&id) else {
+            return;
+        };
+        if !open.panel_open {
+            open.panel_open = true;
+            open.view
+                .update(cx, |view, cx| view.set_panel_open(true, cx));
+        }
+        let browser = open
+            .panel
+            .update(cx, |panel, cx| panel.browser_for_agent(window, cx));
+        let answer = browser.update(cx, |browser, cx| browser.run_tool(tool, window, cx));
+        cx.spawn(async move |_, _| call.answer(answer.await))
+            .detach();
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tool_server_for(&mut self, chat: &ThreadId) -> Option<polar_core::ToolServer> {
+        self.app_tools.as_mut()?.for_chat(chat).ok()
     }
 
     #[cfg(test)]
@@ -623,7 +696,17 @@ impl Workspace {
     ) -> anyhow::Result<OpenThread> {
         let harness = self.harnesses.get(&meta.harness);
         let meta_harness = meta.harness.clone();
-        let runtime = ThreadRuntime::open(meta, self.store.clone(), harness)?;
+        let id = meta.id.clone();
+        let mut runtime = ThreadRuntime::open(meta, self.store.clone(), harness)?;
+        if let Some(tools) = &mut self.app_tools {
+            match tools.for_chat(&id) {
+                Ok(server) => runtime.offer_tools(server),
+                Err(error) => {
+                    self.problem =
+                        Some(format!("The browser tools are off for this chat: {error:#}").into())
+                }
+            }
+        }
         let thread = cx.new(|_| Thread::new(runtime));
         let models = self.models.get(&meta_harness).cloned().unwrap_or_default();
         let sidebar_hidden = self.sidebar_hidden;
@@ -645,9 +728,8 @@ impl Workspace {
         let panel_events = cx.subscribe_in(&panel, window, {
             let view = view.downgrade();
             move |_, _, event: &PanelEvent, window, cx| {
-                let PanelEvent::AddToChat(text) = event;
-                let block = crate::panel::fence(text);
-                view.update(cx, |view, cx| view.add_to_composer(&block, window, cx))
+                let PanelEvent::AddToChat(block) = event;
+                view.update(cx, |view, cx| view.add_to_composer(block, window, cx))
                     .ok();
             }
         });
@@ -754,6 +836,9 @@ impl Workspace {
             .find(|meta| meta.id == id)
             .map(|meta| meta.title.clone())
             .unwrap_or_default();
+        if let Some(tools) = &mut self.app_tools {
+            tools.forget(&id);
+        }
         let deleted = match self.open.remove(&id) {
             Some(open) => open.thread.update(cx, |thread, _| thread.delete()),
             None => self.store.delete(&id),

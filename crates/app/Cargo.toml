@@ -10,6 +10,7 @@ polar-core.workspace = true
 polar-harness-claude.workspace = true
 polar-harness-replay.workspace = true
 polar-browser.workspace = true
+polar-mcp.workspace = true
 polar-terminal.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true

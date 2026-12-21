@@ -14,6 +14,7 @@ polar-harness-claude = { path = "crates/harness-claude" }
 polar-harness-replay = { path = "crates/harness-replay" }
 polar-harness-testkit = { path = "crates/harness-testkit" }
 polar-browser = { path = "crates/browser" }
+polar-mcp = { path = "crates/mcp" }
 polar-terminal = { path = "crates/terminal" }
 
 anyhow = "1"
