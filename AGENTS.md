@@ -115,9 +115,14 @@ turns and validates what it emits.
   section lists where the app does not match it yet; remove an entry when
   you fix it. A change to the look that the guide does not cover goes into
   the guide in the same commit.
-- The mark and the app icon are in `crates/app/assets/brand/`. Nothing
-  serves that folder to the window yet: to draw the mark there,
-  `ui/assets.rs` must offer `brand/mark.svg` as it offers the icons.
+- The mark and the app icon are in `crates/app/assets/brand/`. Draw the
+  mark with `ui::mark`, and with `ui::working` where a harness is working:
+  it is the same mark turning, and the only looping animation in the app.
+  `dock_icon.rs` shows the app icon in the Dock while the app runs, through
+  AppKit; it is the one place the app calls the platform directly.
+- A color that carries text must pass the contrast test in `theme.rs` on
+  every ground it is drawn on. When a color is used for text somewhere
+  new, add that pairing to the test.
 - Third-party widgets (`gpui_component`) are used only inside
   `crates/app/src/ui/`, wrapped in types this app owns such as `TextInput`.
   The rest of the app must not name that library; a test enforces this. To

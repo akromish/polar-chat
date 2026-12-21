@@ -9,6 +9,7 @@ use polar_core::{
     ThreadRuntime, ThreadStore,
 };
 
+use crate::composer;
 use crate::home_view::{HomeEvent, HomeView};
 use crate::settings_view::{SettingsEvent, SettingsView};
 use crate::theme;
@@ -42,6 +43,12 @@ pub struct Workspace {
     theme: ThemeChoice,
     problem: Option<SharedString>,
     _subscriptions: [Subscription; 3],
+}
+
+struct RowStatus {
+    label: SharedString,
+    color: Rgba,
+    working: bool,
 }
 
 struct OpenThread {
@@ -312,17 +319,29 @@ impl Workspace {
         }
     }
 
-    fn row_status(&self, meta: &ThreadMeta, cx: &App) -> (SharedString, Rgba) {
+    fn row_status(&self, meta: &ThreadMeta, cx: &App) -> RowStatus {
         if let Some(open) = self.open.get(&meta.id) {
             let transcript = open.thread.read(cx).runtime().transcript();
             if !transcript.requests().is_empty() {
-                return ("Needs your answer".into(), theme::accent());
+                return RowStatus {
+                    label: "Needs your answer".into(),
+                    color: theme::accent(),
+                    working: false,
+                };
             }
             if transcript.is_turn_active() {
-                return ("Responding…".into(), theme::muted());
+                return RowStatus {
+                    label: composer::RESPONDING.into(),
+                    color: theme::muted(),
+                    working: true,
+                };
             }
         }
-        (self.harness_name(&meta.harness), theme::muted())
+        RowStatus {
+            label: self.harness_name(&meta.harness),
+            color: theme::muted(),
+            working: false,
+        }
     }
 
     fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -334,7 +353,7 @@ impl Workspace {
         let rows = self.threads.iter().enumerate().map(|(index, meta)| {
             let id = meta.id.clone();
             let is_active = self.active.as_ref() == Some(&meta.id);
-            let (status, status_color) = self.row_status(meta, cx);
+            let status = self.row_status(meta, cx);
             div()
                 .id(("thread", index))
                 .px_3()
@@ -354,7 +373,18 @@ impl Workspace {
                         .truncate()
                         .child(SharedString::from(meta.title.clone())),
                 )
-                .child(div().text_xs().text_color(status_color).child(status))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(status.color)
+                        .when(status.working, |line| {
+                            line.child(ui::working().size_3().text_color(status.color))
+                        })
+                        .child(status.label),
+                )
         });
 
         div()
@@ -372,7 +402,9 @@ impl Workspace {
                         true => px(20.),
                         false => px(WINDOW_BUTTONS_WIDTH),
                     })
+                    .gap_2()
                     .font_weight(FontWeight::MEDIUM)
+                    .child(ui::mark().text_color(theme::text()))
                     .child("Polar Chat"),
             )
             .child(div().flex_none().px_2().pb_2().child(new_chat))

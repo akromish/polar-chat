@@ -59,7 +59,7 @@ fn open_workspace_with(
     let working_dir = data.path().join("workspace");
     let settings_file = data.path().join("settings.json");
     let theme = ThemeChoice::Dark;
-    crate::theme::set_scheme(crate::theme::Scheme::Dark);
+    cx.update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Dark, cx));
     let window = cx
         .open_window(size(px(window_size.0), px(window_size.1)), {
             let store = store.clone();
@@ -282,7 +282,7 @@ fn typing_on_the_home_screen_and_pressing_enter_starts_a_chat() {
         assert_eq!(home.read(cx).input_text(cx), "", "the field clears");
     });
 
-    app.cx.capture_screenshot(app.window.into()).unwrap();
+    app.save_snapshot("working.png", SIZE);
     app.press("o k");
     app.cx.update(|cx| {
         assert_eq!(view.read(cx).input_text(cx), "ok");
@@ -529,6 +529,7 @@ fn the_home_screen_offers_each_harness_its_models_and_reasoning_levels() {
     app.cx.update(|cx| {
         home.update(cx, |home, cx| {
             home.open(Some(HomeMenu::Harness), cx);
+            home.switch_on("fast", cx);
         });
     });
     app.save_snapshot("home-models.png", SIZE);

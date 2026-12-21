@@ -233,6 +233,15 @@ impl ThreadView {
             )
         });
 
+        let waiting_on_user = !self
+            .thread
+            .read(cx)
+            .runtime()
+            .transcript()
+            .requests()
+            .is_empty();
+        let working = turn_active && !waiting_on_user;
+
         let submit = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
             this.input.update(cx, |input, cx| input.submit(cx));
         });
@@ -254,7 +263,11 @@ impl ThreadView {
             .flex()
             .flex_col()
             .gap_1()
-            .child(composer::frame(self.input.clone(), action))
+            .child(composer::frame(
+                self.input.clone(),
+                working.then(composer::working_status),
+                action,
+            ))
             .child(div().flex().justify_end().children(mode_control))
     }
 }

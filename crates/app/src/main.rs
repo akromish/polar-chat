@@ -1,4 +1,5 @@
 mod composer;
+mod dock_icon;
 mod home_view;
 mod settings_view;
 #[cfg(all(test, target_os = "macos"))]
@@ -39,6 +40,7 @@ fn main() {
 
 fn start(cx: &mut App) -> Result<()> {
     ui::init(cx);
+    dock_icon::show();
 
     let data_dir = paths::data_dir()?;
     let store = ThreadStore::open(&data_dir)?;

@@ -2,24 +2,25 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, SharedString};
 
-macro_rules! icons {
-    ($($name:literal),* $(,)?) => {
+macro_rules! svgs {
+    ($($path:literal),* $(,)?) => {
         &[$((
-            concat!("icons/", $name, ".svg"),
-            include_bytes!(concat!("../../assets/icons/", $name, ".svg")).as_slice(),
+            concat!($path, ".svg"),
+            include_bytes!(concat!("../../assets/", $path, ".svg")).as_slice(),
         )),*]
     };
 }
 
-const FILES: &[(&str, &[u8])] = icons![
-    "arrow-up",
-    "check",
-    "chevron-down",
-    "close",
-    "harness-claude",
-    "plus",
-    "settings",
-    "stop",
+const FILES: &[(&str, &[u8])] = svgs![
+    "brand/mark",
+    "icons/arrow-up",
+    "icons/check",
+    "icons/chevron-down",
+    "icons/close",
+    "icons/harness-claude",
+    "icons/plus",
+    "icons/settings",
+    "icons/stop",
 ];
 
 pub struct Assets;

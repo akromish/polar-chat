@@ -4,9 +4,13 @@ mod menu;
 mod slider;
 mod text_input;
 
+use std::f32::consts::TAU;
+use std::time::Duration;
+
 use gpui::{
     AnyView, App, AppContext as _, Div, ElementId, Entity, Img, MouseButton, Pixels, Point,
-    SharedString, Stateful, Svg, Window, div, img, point, prelude::*, px, svg,
+    SharedString, Stateful, Svg, TimedTransformation, Transformation, Window, div, img, point,
+    prelude::*, px, radians, svg,
 };
 use gpui_component::theme::{Theme, ThemeMode};
 
@@ -75,6 +79,20 @@ pub fn icon(icon: Icon) -> Svg {
         .path(SharedString::from(format!("icons/{name}.svg")))
         .size_4()
         .flex_none()
+}
+
+pub fn mark() -> Svg {
+    svg().path("brand/mark.svg").size_4().flex_none()
+}
+
+const WORKING_TURN: Duration = Duration::from_secs(3);
+
+pub fn working() -> Svg {
+    mark().with_timed_transformation(
+        TimedTransformation::new(WORKING_TURN)
+            .from(Transformation::rotate(radians(TAU)))
+            .to(Transformation::rotate(radians(0.))),
+    )
 }
 
 pub fn harness_logo(harness_id: &str) -> Option<Img> {

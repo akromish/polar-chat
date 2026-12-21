@@ -321,8 +321,7 @@ impl HomeView {
                 .text_xs()
                 .when(on, |chip| {
                     chip.border_color(theme::accent())
-                        .bg(theme::accent())
-                        .text_color(theme::background())
+                        .text_color(theme::accent())
                 })
                 .when(!on, |chip| {
                     chip.border_color(theme::border())
@@ -370,6 +369,12 @@ impl HomeView {
         if let Some(effort) = effort {
             self.draft.select_effort(effort);
         }
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn switch_on(&mut self, toggle: &str, cx: &mut Context<Self>) {
+        self.draft.set_toggle(toggle, true);
         cx.notify();
     }
 
@@ -483,6 +488,7 @@ impl Render for HomeView {
                 div()
                     .max_w_full()
                     .truncate()
+                    .font_family(theme::MONO_FONT)
                     .text_sm()
                     .text_color(theme::muted())
                     .child(SharedString::from(paths::abbreviate_home(
@@ -529,7 +535,7 @@ impl Render for HomeView {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(composer::frame(self.input.clone(), [send]))
+                            .child(composer::frame(self.input.clone(), None::<Div>, [send]))
                             .child(choices),
                     ),
             )

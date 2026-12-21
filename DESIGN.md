@@ -9,7 +9,7 @@ holds the taste those rules serve. `crates/app/src/theme.rs` holds the color
 values the app draws with; the tables here record their roles, and when a
 value differs, `theme.rs` is right and this file needs updating.
 
-The app does not match all of it yet. The last section lists where.
+The app follows it, apart from the few places the last section lists.
 
 <p>
   <img src="crates/app/assets/brand/app-icon.png" width="128" alt="The Polar Chat app icon">
@@ -83,7 +83,7 @@ under its MIT license.
 
 | File | Use |
 | --- | --- |
-| `mark.svg` | One color, on the 24 grid, in the same form as the icons in `assets/icons/`. The form to draw inside the app, tinted by `.text_color`. |
+| `mark.svg` | One color, on the 24 grid, in the same form as the icons in `assets/icons/`. The form drawn inside the app: `ui::mark` at rest and `ui::working` turning, tinted by `.text_color`. |
 | `mark-dark.svg` | Two colors, for a dark background. |
 | `mark-light.svg` | Two colors, for a light background. |
 | `app-icon.svg` | The app icon, 1024 square: the bear under the pole star. The source for the two files below. |
@@ -96,7 +96,7 @@ under its MIT license.
 | Where | Trails | Pole |
 | --- | --- | --- |
 | Dark background | `accent` `#7cc7f8` | `text` `#e4edf6` |
-| Light background | `accent` `#1675b8` | `text` `#15202b` |
+| Light background | `accent` `#10659f` | `text` `#15202b` |
 | One color | the color of the text beside it | the same |
 
 The two-color mark follows the palette. If `accent` or `text` changes in
@@ -148,8 +148,9 @@ rm -r AppIcon.iconset
 - Leave clear space of two strokes, the pole's diameter, on every side.
 - Do not draw the mark smaller than 16 px.
 - The name is "Polar Chat": two words, both capitalized. Beside the mark it
-  is set in the UI font at Medium weight, with a gap of two strokes. There
-  is no drawn wordmark. `polar-chat` is the package and the binary, not the
+  is set in the UI font at Medium weight, 8 from the mark, as a label is
+  from its icon. In the window both are in `text`. There is no drawn
+  wordmark. `polar-chat` is the package and the binary, not the
   name.
 - The app icon is used whole, in its rounded square. Do not lift the bear
   out of it.
@@ -169,15 +170,15 @@ functions in `theme.rs`; never write a hex value in a view.
 | `surface` | `#161f2b` | `#ffffff` | Something placed on the page: the composer, a tool card, a menu. |
 | `border` | `#233041` | `#d3dfea` | Every hairline. |
 | `text` | `#e4edf6` | `#15202b` | What is read. |
-| `muted` | `#8496aa` | `#5c6f82` | What is glanced at: labels, details, resting icons, tool input and output. |
+| `muted` | `#8496aa` | `#556779` | What is glanced at: labels, details, resting icons, tool input and output. |
 | `hover` | `#131c27` | `#e3ecf4` | A row under the pointer. |
 | `selected` | `#1a2838` | `#d6e5f2` | The current row. |
 | `button` | `#1f2c3c` | `#e3ecf4` | A resting button, a track, a control under the pointer. |
 | `button_hover` | `#293a4f` | `#d3e0ec` | A button under the pointer. |
 | `user_bubble` | `#1b3450` | `#d9ebf9` | What the user said. |
-| `accent` | `#7cc7f8` | `#1675b8` | Yours to act on. |
+| `accent` | `#7cc7f8` | `#10659f` | Yours to act on. |
 | `aurora` | `#a9b8ff` | `#4a5bbf` | The harness's own default. |
-| `success` | `#6fcf97` | `#1d8348` | It worked. Added lines. |
+| `success` | `#6fcf97` | `#1a7a42` | It worked. Added lines. |
 | `danger` | `#f2777a` | `#c0392b` | It failed, was denied, or is risky. Removed lines. |
 | `added` | `#12291f` | `#e2f4e8` | Behind an added line. |
 | `removed` | `#2e1a1f` | `#fbe5e5` | Behind a removed line. |
@@ -197,7 +198,8 @@ functions in `theme.rs`; never write a hex value in a view.
   of `text` (the filled part of a slider) use the other palette's aurora,
   `theme::aurora_on_text`, which is the one that shows there.
 - **One accent fill per screen.** Only the primary round button is filled
-  with accent. Everything else that uses accent is a line or a word.
+  with accent. Everything else that uses accent is a line or a word: a
+  switch that is on has an accent border and accent text, not a fill.
 - **Layers are told apart by lightness, then by a border.** In the dark
   palette a higher layer is lighter. Neighbouring layers differ by very
   little, so a surface on the page always carries a 1 px border.
@@ -219,6 +221,10 @@ Text meets 4.5:1 against whatever it sits on, in both palettes, including
 `muted` on `button` and `selected`. Lines and shapes that carry meaning,
 such as an accent border, meet 3:1. `border` is exempt: it separates, and
 nothing depends on seeing it.
+
+A test in `theme.rs` holds the palettes to the 4.5:1 floor. It lists which
+role is drawn on which ground; a color that starts carrying text somewhere
+new gets that pairing added there.
 
 ## Type
 
@@ -312,7 +318,8 @@ larger. Use a dot where a quantity has a few fixed steps.
 - Drawn on a 24 grid with a 2-unit stroke, round caps and round joins, and
   no fill, apart from a dot where the drawing needs one. Keep the drawing
   within the middle 16 units.
-- Shown at 16 px, beside 14 px text, with a gap of 8.
+- Shown at 16 px, beside 14 px text, with a gap of 8. The chevron that
+  marks a picker is 12, and so is the mark on a 12 px status line.
 - One color, taken from `.text_color`: `muted` at rest and `text` under the
   pointer or on a filled button.
 - An icon accompanies a label or stands for an action with no room for
@@ -329,11 +336,13 @@ larger. Use a dot where a quantity has a few fixed steps.
 - **Work is shown by the sky turning.** The one looping animation is
   `mark.svg` rotating about its center: the trails turn, the pole stays.
   It turns counter-clockwise, as the northern sky does, one turn in three
-  seconds, at a constant rate. It appears wherever a harness is working
-  and the window would otherwise look idle, and stops the moment the turn
-  ends.
-- When the system asks for reduced motion, the mark stays still and the
-  word beside it carries the meaning.
+  seconds, at a constant rate. It appears beside the word "Responding…"
+  while a harness is working: at the foot of the composer and on the
+  chat's row in the sidebar. It is in `muted`, like the word. It is not
+  shown while a request is open, because then the harness is waiting, not
+  working, and the request's accent border says so.
+- With reduced motion the mark stays still and the word beside it carries
+  the meaning.
 
 ## Components
 
@@ -354,7 +363,13 @@ navigation in the sidebar.
 
 **Picker** (`composer::picker`). A label, an optional detail in `muted`,
 and a chevron, with no fill until the pointer is over it. It opens a menu.
-The pickers under the composer sit outside its frame, right-aligned.
+The pickers under the composer sit outside its frame, right-aligned. The
+model picker opens a wider panel, 400, built like a menu: models in a
+list, and under a hairline the reasoning slider and the model's switches.
+
+**Switch.** A small bordered chip with 12 px text and no fill, for an
+option a harness declares that is on or off. Off, the border is `border`
+and the text `muted`. On, both are `accent`.
 
 **Menu** (`ui::menu`). `surface`, a border, radius 8, a shadow, 4 of
 padding. A row has radius 6 and takes the `button` fill under the pointer.
@@ -367,8 +382,9 @@ chosen segment is `surface` with `text`; the others are `muted`. For two to
 four exclusive choices that fit on a line.
 
 **Composer** (`composer::frame`). `surface`, a border, radius 12. The input
-grows with its text up to eight rows. The round button is at the bottom
-right.
+grows with its text up to eight rows. Its foot is one row, 32 high whether
+or not anything is in it: the round button at the right, and at the left
+the turning mark and "Responding…" while the harness works.
 
 **User message.** Right-aligned in a `user_bubble` with radius 8.
 
@@ -406,6 +422,8 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 ## Words
 
 - Sentence case everywhere: "New chat", "Ask first", "Needs your answer".
+  The one exception is the macOS menu bar, which follows the system's
+  title case: "New Chat".
 - A label has no full stop. A description is one or two full sentences
   with them.
 - Short, plain and literal. Say what a thing does, in the present tense:
@@ -431,23 +449,11 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 Known differences between this guide and the app as of 2026-12-21. Remove
 an entry when it is fixed.
 
-1. **Neither piece of the identity is in the app.** The sidebar title is
-   the name alone, with no mark. The app is not bundled, so it has no Dock
-   icon; `AppIcon.icns` is ready for when it is.
-2. **Nothing shows work by turning.** A running turn is the word
-   "Responding…" in the sidebar and "running" on a tool card.
-3. **Placeholder text is off the palette.** The composer's placeholder is
-   the widget library's neutral grey (`#737373`), not `muted`. On the dark
-   surface that is 3.5:1.
-4. **Markdown's code and table headings are off the palette.** Code blocks,
-   inline code and table headings sit on a neutral grey (`#292f37` in the
-   dark palette) rather than a blue-slate role.
-5. **The light palette misses the contrast floor in five places.** `muted`
-   on `button` (4.3:1) and on `selected` (4.0:1); `accent` on `sidebar`
-   (4.4:1) and on `selected` (3.8:1), which is "Needs your answer" on the
-   open chat; `success` on `added` (4.2:1). Values that pass everywhere:
-   `muted` `#556779`, `accent` `#10659f`, `success` `#1a7a42`.
-6. **The working folder on the home screen is in the UI font.** It is a
-   path, so it would be mono.
-7. **Focus is not drawn.** The pickers and menus have no keyboard control
+1. **The app is not bundled.** The Dock icon is set by the app when it
+   starts (`dock_icon.rs`), so it appears only while the app runs, and
+   Finder has no icon to show. `AppIcon.icns` is ready for a bundle.
+2. **Reduced motion is not read from the system.** GPUI holds the turning
+   mark still when `App::reduce_motion` is set, but nothing sets it from
+   the macOS setting.
+3. **Focus is not drawn.** The pickers and menus have no keyboard control
    yet, so there is nothing for the focus rule to show.

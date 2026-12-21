@@ -82,15 +82,15 @@ const LIGHT: Palette = Palette {
     surface: 0xffffff,
     border: 0xd3dfea,
     text: 0x15202b,
-    muted: 0x5c6f82,
+    muted: 0x556779,
     hover: 0xe3ecf4,
     selected: 0xd6e5f2,
     button: 0xe3ecf4,
     button_hover: 0xd3e0ec,
     user_bubble: 0xd9ebf9,
-    accent: 0x1675b8,
+    accent: 0x10659f,
     aurora: 0x4a5bbf,
-    success: 0x1d8348,
+    success: 0x1a7a42,
     danger: 0xc0392b,
     added: 0xe2f4e8,
     removed: 0xfbe5e5,
@@ -187,5 +187,82 @@ pub fn scrim() -> Rgba {
             Scheme::Dark => 0.55,
             Scheme::Light => 0.25,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(color: u32) -> f32 {
+        let channel = |shift: u32| {
+            let value = ((color >> shift) & 0xff) as f32 / 255.;
+            match value <= 0.03928 {
+                true => value / 12.92,
+                false => ((value + 0.055) / 1.055).powf(2.4),
+            }
+        };
+        0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+
+    fn contrast(ink: u32, ground: u32) -> f32 {
+        let (ink, ground) = (luminance(ink), luminance(ground));
+        (ink.max(ground) + 0.05) / (ink.min(ground) + 0.05)
+    }
+
+    #[test]
+    fn text_meets_the_contrast_floor_on_everything_it_is_drawn_on() {
+        for (name, palette) in [("dark", &DARK), ("light", &LIGHT)] {
+            let Palette {
+                background,
+                sidebar,
+                surface,
+                hover,
+                selected,
+                button,
+                button_hover,
+                user_bubble,
+                added,
+                removed,
+                ..
+            } = *palette;
+            let resting = [background, sidebar, surface, hover, selected, button];
+            let pairings: [(&str, u32, &[u32]); 6] = [
+                (
+                    "text",
+                    palette.text,
+                    &[
+                        background,
+                        sidebar,
+                        surface,
+                        hover,
+                        selected,
+                        button,
+                        button_hover,
+                        user_bubble,
+                        added,
+                        removed,
+                    ],
+                ),
+                ("muted", palette.muted, &resting),
+                ("accent", palette.accent, &resting),
+                ("aurora", palette.aurora, &[surface, button]),
+                ("success", palette.success, &[surface, added]),
+                (
+                    "danger",
+                    palette.danger,
+                    &[background, surface, button, removed],
+                ),
+            ];
+            for (role, ink, grounds) in pairings {
+                for ground in grounds {
+                    let ratio = contrast(ink, *ground);
+                    assert!(
+                        ratio >= 4.5,
+                        "{name} {role} on #{ground:06x} is {ratio:.2}:1"
+                    );
+                }
+            }
+        }
     }
 }

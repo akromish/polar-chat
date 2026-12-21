@@ -14,6 +14,11 @@ gpui.workspace = true
 gpui_platform.workspace = true
 gpui-component.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+
 [dev-dependencies]
 serde_json.workspace = true
 tempfile.workspace = true
