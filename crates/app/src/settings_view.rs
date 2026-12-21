@@ -2,7 +2,9 @@ use gpui::{
     Context, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, MouseButton, SharedString,
     Window, div, prelude::*, px, relative,
 };
-use polar_core::{HarnessId, HarnessRegistry, ThemeChoice};
+use std::sync::Arc;
+
+use polar_core::{Harness, HarnessId, HarnessRegistry, Model, ThemeChoice, TitleChoice, title};
 
 use crate::composer;
 use crate::theme;
@@ -11,6 +13,7 @@ use crate::ui::{Choice, Icon, Placement, harness_logo, icon, menu, popup};
 pub enum SettingsEvent {
     ThemeChosen(ThemeChoice),
     DefaultHarnessChosen(Option<HarnessId>),
+    TitleModelChosen(TitleChoice),
     Closed,
 }
 
@@ -19,6 +22,10 @@ pub struct SettingsView {
     default_harness: Option<HarnessId>,
     harnesses: Vec<(HarnessId, SharedString)>,
     harness_menu_open: bool,
+    title_choice: TitleChoice,
+    title_harness: Option<Arc<dyn Harness>>,
+    title_models: Vec<Model>,
+    title_menu_open: bool,
     focus: FocusHandle,
 }
 
@@ -28,6 +35,7 @@ impl SettingsView {
     pub fn new(
         theme: ThemeChoice,
         default_harness: Option<HarnessId>,
+        title_choice: TitleChoice,
         harnesses: &HarnessRegistry,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -41,8 +49,23 @@ impl SettingsView {
                 .filter(|wanted| harnesses.iter().any(|(id, _)| id == wanted)),
             harnesses,
             harness_menu_open: false,
+            title_choice,
+            title_harness: None,
+            title_models: Vec::new(),
+            title_menu_open: false,
             focus: cx.focus_handle(),
         }
+    }
+
+    pub fn set_title_source(
+        &mut self,
+        harness: Option<Arc<dyn Harness>>,
+        models: Vec<Model>,
+        cx: &mut Context<Self>,
+    ) {
+        self.title_harness = harness;
+        self.title_models = models;
+        cx.notify();
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
@@ -51,6 +74,7 @@ impl SettingsView {
 
     fn close(&mut self, cx: &mut Context<Self>) {
         self.harness_menu_open = false;
+        self.title_menu_open = false;
         cx.emit(SettingsEvent::Closed);
         cx.notify();
     }
@@ -74,6 +98,133 @@ impl SettingsView {
             cx.emit(SettingsEvent::DefaultHarnessChosen(harness));
         }
         cx.notify();
+    }
+
+    pub(crate) fn choose_title_model(&mut self, choice: TitleChoice, cx: &mut Context<Self>) {
+        self.title_menu_open = false;
+        if self.title_choice != choice {
+            self.title_choice = choice.clone();
+            cx.emit(SettingsEvent::TitleModelChosen(choice));
+        }
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_title_menu(&mut self, cx: &mut Context<Self>) {
+        self.title_menu_open = true;
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn title_label(&self) -> String {
+        let (label, detail) = self.title_trigger_text();
+        match detail {
+            Some(detail) => format!("{label} {detail}"),
+            None => label.to_string(),
+        }
+    }
+
+    fn title_model(&self) -> Option<polar_core::ModelChoice> {
+        let harness = self.title_harness.as_ref()?;
+        title::model_for(&self.title_choice, harness.as_ref(), &self.title_models)
+    }
+
+    fn model_name(&self, id: &str) -> SharedString {
+        match self.title_models.iter().find(|model| model.id == id) {
+            Some(model) => model.name.clone().into(),
+            None => id.to_owned().into(),
+        }
+    }
+
+    fn title_trigger_text(&self) -> (SharedString, Option<SharedString>) {
+        match self.title_model() {
+            Some(choice) => (
+                self.model_name(&choice.model),
+                choice
+                    .effort
+                    .map(|effort| composer::effort_label(effort).into()),
+            ),
+            None => (TITLES_OFF.into(), None),
+        }
+    }
+
+    fn render_title_model(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (label, detail) = self.title_trigger_text();
+        let trigger = composer::picker(
+            "title-model",
+            None::<gpui::Div>,
+            label,
+            detail,
+            theme::text(),
+        )
+        .border_1()
+        .border_color(theme::border())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.title_menu_open = !this.title_menu_open;
+            this.harness_menu_open = false;
+            cx.notify();
+        }));
+
+        div()
+            .relative()
+            .flex_none()
+            .child(trigger)
+            .when(self.title_menu_open, |wrapper| {
+                let chosen = self.title_model().map(|choice| choice.model);
+                let harness_default = self
+                    .title_harness
+                    .as_ref()
+                    .and_then(|harness| harness.title_model())
+                    .map(|choice| choice.model);
+                let mut ids: Vec<String> = self
+                    .title_models
+                    .iter()
+                    .map(|model| model.id.clone())
+                    .collect();
+                if let Some(default) = &harness_default
+                    && !ids.contains(default)
+                {
+                    ids.insert(0, default.clone());
+                }
+                let mut rows: Vec<Choice> = ids
+                    .iter()
+                    .map(|id| {
+                        let model = self.title_models.iter().find(|model| model.id == *id);
+                        let mut row = Choice::new(self.model_name(id))
+                            .badge((harness_default.as_ref() == Some(id)).then_some("Default"))
+                            .selected(chosen.as_ref() == Some(id));
+                        if let Some(model) = model.filter(|model| !model.description.is_empty()) {
+                            row = row.description(model.description.clone());
+                        }
+                        row
+                    })
+                    .collect();
+                rows.push(
+                    Choice::new(TITLES_OFF)
+                        .description("Keep the first line of the first message.")
+                        .selected(chosen.is_none()),
+                );
+                let pick = cx.listener(move |this, index: &usize, _, cx| {
+                    let choice = match ids.get(*index) {
+                        Some(id) if harness_default.as_ref() == Some(id) => {
+                            TitleChoice::HarnessDefault
+                        }
+                        Some(id) => TitleChoice::Model(id.clone()),
+                        None => TitleChoice::Off,
+                    };
+                    this.choose_title_model(choice, cx);
+                });
+                let dismiss = cx.listener(|this, _, _, cx| {
+                    this.title_menu_open = false;
+                    cx.notify();
+                });
+                wrapper.child(popup(
+                    Placement::BelowRight,
+                    menu(None, rows, pick),
+                    window,
+                    dismiss,
+                ))
+            })
     }
 
     #[cfg(test)]
@@ -137,6 +288,7 @@ impl SettingsView {
             .border_color(theme::border())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.harness_menu_open = !this.harness_menu_open;
+                this.title_menu_open = false;
                 cx.notify();
             }));
 
@@ -176,6 +328,8 @@ impl SettingsView {
             })
     }
 }
+
+const TITLES_OFF: &str = "Off";
 
 fn row(
     title: &'static str,
@@ -257,6 +411,11 @@ impl Render for SettingsView {
                 "Default harness",
                 "What a new chat starts on. You can still change it for each chat.",
                 self.render_default_harness(window, cx),
+            ))
+            .child(row(
+                "Title model",
+                "Names each new chat from its first message, using the default harness.",
+                self.render_title_model(window, cx),
             ));
 
         div()

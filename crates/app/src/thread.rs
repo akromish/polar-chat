@@ -61,6 +61,18 @@ impl Thread {
         }
     }
 
+    pub fn retitle(&mut self, provisional: &str, title: &str, cx: &mut Context<Self>) {
+        match self.runtime.retitle(provisional, title) {
+            Ok(false) => return,
+            Ok(true) => {}
+            Err(error) => {
+                self.problem = Some(format!("Could not save this chat: {error:#}").into());
+            }
+        }
+        cx.emit(ThreadEvent::MetaChanged);
+        cx.notify();
+    }
+
     pub fn interrupt(&mut self, cx: &mut Context<Self>) {
         if let Err(error) = self.runtime.interrupt() {
             self.report(error, cx);

@@ -13,10 +13,15 @@ MCP servers, hooks, plugins and account details of whoever made it.
 first, for prompts that need something to read or edit.
     record.py --sanitize RAW.jsonl OUT.jsonl
     record.py --models OUT.jsonl
+    record.py --complete OUT.jsonl MODEL EFFORT INSTRUCTIONS PROMPT
 
 `--models` records what the adapter asks when it lists models: which models
 there are, and which model and effort apply for each when nothing is chosen.
 It calls no model.
+
+`--complete` records a one-off prompt run the way the adapter's `complete`
+runs it, as used to name chats: no tools, no MCP servers, no hooks, no saved
+session, and INSTRUCTIONS as the whole system prompt.
 
 Each line of the transcript is {"dir": "in" | "out" | "exit", "line": {...}}.
 "out" is what the CLI printed; "in" is what was sent to it.
@@ -92,6 +97,38 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model):
     except subprocess.TimeoutExpired:
         proc.kill()
     note("exit", {"code": proc.returncode})
+    log.close()
+
+COMPLETE_FLAGS = ["--tools", "", "--strict-mcp-config", "--no-session-persistence",
+                  "--disable-slash-commands", "--settings", '{"disableAllHooks":true}']
+
+def record_complete(raw_path, work_dir, model, effort, instructions, prompt):
+    cmd = ["claude", "--print", "--output-format", "stream-json", "--input-format", "stream-json",
+           "--verbose", "--model", model, "--effort", effort, "--system-prompt", instructions,
+           *COMPLETE_FLAGS]
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "MCP_"))}
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            cwd=work_dir, env=env, text=True, bufsize=1)
+    log = open(raw_path, "w")
+    message = {"type": "user", "message": {"role": "user", "content": prompt},
+               "parent_tool_use_id": None, "session_id": ""}
+    log.write(json.dumps({"dir": "in", "line": message}) + "\n")
+    proc.stdin.write(json.dumps(message) + "\n")
+    proc.stdin.flush()
+    for raw in proc.stdout:
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            continue
+        log.write(json.dumps({"dir": "out", "line": msg}) + "\n")
+        if msg.get("type") == "result":
+            break
+    proc.stdin.close()
+    try:
+        proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    log.write(json.dumps({"dir": "exit", "line": {"code": proc.returncode}}) + "\n")
     log.close()
 
 def record_models(raw_path, work_dir):
@@ -242,6 +279,15 @@ def main():
             raw_path = os.path.join(scratch, "raw.jsonl")
             record_models(raw_path, work_dir)
             sanitize(raw_path, args[1], work_dir)
+        return
+    if args and args[0] == "--complete":
+        out_path, model, effort, instructions, prompt = args[1:6]
+        with tempfile.TemporaryDirectory() as scratch:
+            work_dir = os.path.join(scratch, "work")
+            os.mkdir(work_dir)
+            raw_path = os.path.join(scratch, "raw.jsonl")
+            record_complete(raw_path, work_dir, model, effort, instructions, prompt)
+            sanitize(raw_path, out_path, work_dir)
         return
     out_path = args.pop(0)
     resume, deny, interrupt_after, model, seed = None, False, None, "haiku", None

@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use polar_core::{
-    Decision, Effort, Harness, HarnessEvent, ItemKind, PermissionMode, RequestKind, Response,
-    SessionHandle, SessionOptions, SessionRef, ToolStatus, TurnOutcome,
+    Decision, Effort, Harness, HarnessEvent, ItemKind, ModelChoice, PermissionMode, Prompt,
+    RequestKind, Response, SessionHandle, SessionOptions, SessionRef, ToolStatus, TurnOutcome,
 };
 use polar_harness_claude::ClaudeHarness;
 use polar_harness_testkit::assert_harness_contract;
@@ -415,4 +415,76 @@ fn real_cli_lists_its_models() {
             model.id, model.name, model.description, model.efforts
         );
     }
+}
+
+#[test]
+fn a_one_off_prompt_runs_with_no_tools_hooks_or_saved_session() {
+    let fake = fake("title", &[]);
+    let model = fake.harness.title_model().unwrap();
+    assert_eq!(
+        model,
+        ModelChoice {
+            model: "haiku".into(),
+            effort: Some(Effort::Medium),
+        }
+    );
+    let answer = fake
+        .harness
+        .complete(&Prompt {
+            model,
+            instructions: "Name this chat.".into(),
+            text: "why is my build slow?".into(),
+        })
+        .unwrap();
+    assert_eq!(answer, "Rust build slowdown after adding gpui");
+
+    let args = fake.args();
+    let after = |flag: &str| {
+        let position = args.iter().position(|arg| arg == flag).unwrap();
+        args[position + 1].as_str()
+    };
+    assert_eq!(after("--model"), "haiku");
+    assert_eq!(after("--effort"), "medium");
+    assert_eq!(after("--system-prompt"), "Name this chat.");
+    assert_eq!(after("--tools"), "");
+    assert_eq!(after("--settings"), r#"{"disableAllHooks":true}"#);
+    for flag in [
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--disable-slash-commands",
+    ] {
+        assert!(args.iter().any(|arg| arg == flag), "missing {flag}");
+    }
+    assert!(
+        !args.iter().any(|arg| arg.contains("permission")),
+        "{args:?}"
+    );
+}
+
+#[test]
+fn a_one_off_prompt_to_a_cli_that_dies_is_an_error() {
+    let fake = fake("title", &[("FAKE_CLAUDE_EXIT_AFTER_LINES", "1")]);
+    let error = fake
+        .harness
+        .complete(&Prompt {
+            model: fake.harness.title_model().unwrap(),
+            instructions: "Name this chat.".into(),
+            text: "hi".into(),
+        })
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("stopped before answering"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_missing_cli_cannot_name_chats() {
+    let harness = ClaudeHarness::new(None);
+    let prompt = Prompt {
+        model: harness.title_model().unwrap(),
+        instructions: String::new(),
+        text: "hi".into(),
+    };
+    assert!(harness.complete(&prompt).is_err());
 }

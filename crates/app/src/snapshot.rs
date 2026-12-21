@@ -10,7 +10,7 @@ use gpui::{
 use polar_core::{
     Capabilities, Decision, Effort, Harness, HarnessId, HarnessRegistry, Item, ItemKind, Model,
     PermissionMode, Response, SessionHandle, SessionOptions, ThemeChoice, ThreadId, ThreadMeta,
-    ThreadStore, Toggle, ToolStatus,
+    ThreadStore, TitleChoice, Toggle, ToolStatus,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -73,6 +73,7 @@ fn open_workspace_with(
                             working_dir,
                             permission_mode: PermissionMode::Ask,
                             theme,
+                            title_model: TitleChoice::HarnessDefault,
                             settings_file,
                             startup_problem: None,
                         },
@@ -496,6 +497,13 @@ impl Harness for Lookalike {
         }
     }
 
+    fn title_model(&self) -> Option<polar_core::ModelChoice> {
+        Some(polar_core::ModelChoice {
+            model: "haiku".into(),
+            effort: Some(Effort::Medium),
+        })
+    }
+
     fn models(&self) -> anyhow::Result<Vec<Model>> {
         let toggle = |id: &str, name: &str| Toggle {
             id: id.into(),
@@ -709,4 +717,109 @@ fn settings_apply_at_once_and_are_saved() {
     app.cx
         .update(|cx| settings.update(cx, |settings, cx| settings.open_harness_menu(cx)));
     app.save_snapshot("settings.png", SIZE);
+}
+
+#[test]
+fn a_new_chat_is_named_from_its_first_message() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let harness = ReplayHarness::demo(Duration::ZERO).with_title("Replay demo");
+    let mut app = open_workspace(harness, SIZE, |_| {});
+    let (thread, _) = app.start_chat("Show me the demo");
+    let window = app.window;
+    app.wait_until("the chat is named", |cx| {
+        window.read(cx).unwrap().threads()[0].title == "Replay demo"
+    });
+    app.cx.update(|cx| {
+        assert_eq!(thread.read(cx).runtime().meta().title, "Replay demo");
+        assert_eq!(thread.read(cx).problem(), None);
+    });
+    assert_eq!(app.store.list().unwrap()[0].title, "Replay demo");
+}
+
+#[test]
+fn naming_can_be_turned_off_in_settings() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let harness = ReplayHarness::demo(Duration::ZERO).with_title("Replay demo");
+    let mut app = open_workspace(harness, SIZE, |_| {});
+    let settings = app
+        .window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.open_settings(window, cx);
+            workspace.settings()
+        })
+        .unwrap();
+    app.cx.update(|cx| {
+        assert_eq!(settings.read(cx).title_label(), "replay");
+        settings.update(cx, |settings, cx| {
+            settings.choose_title_model(TitleChoice::Off, cx);
+        });
+        assert_eq!(settings.read(cx).title_label(), "Off");
+    });
+    app.cx.run_until_parked();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(app._data.path().join("settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved, serde_json::json!({ "title_model": "off" }));
+
+    let (thread, _) = app.start_chat("Show me the demo");
+    app.wait_until("the turn ends", |cx| {
+        let transcript = thread.read(cx).runtime().transcript();
+        !transcript.requests().is_empty() || !transcript.is_turn_active()
+    });
+    app.cx.update(|cx| {
+        assert_eq!(thread.read(cx).runtime().meta().title, "Show me the demo");
+    });
+}
+
+#[test]
+fn the_title_model_is_chosen_from_the_default_harnesss_models() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});
+    let settings = app
+        .window
+        .update(&mut app.cx, |workspace, _, _| workspace.settings())
+        .unwrap();
+    app.wait_until("the models are listed", |cx| {
+        settings.read(cx).title_label() == "Haiku 5.5 Med"
+    });
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.open_settings(window, cx)
+        })
+        .unwrap();
+    let settings_file = app._data.path().join("settings.json");
+    let saved = |path: &std::path::Path| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    };
+
+    app.cx.update(|cx| {
+        settings.update(cx, |settings, cx| {
+            settings.choose_title_model(TitleChoice::Model("opus".into()), cx);
+        });
+        assert_eq!(
+            settings.read(cx).title_label(),
+            "Opus 5.5 High",
+            "a chosen model runs at its own default level"
+        );
+    });
+    app.cx.run_until_parked();
+    assert_eq!(
+        saved(&settings_file),
+        serde_json::json!({ "title_model": "opus" })
+    );
+
+    app.cx.update(|cx| {
+        settings.update(cx, |settings, cx| {
+            settings.choose_title_model(TitleChoice::HarnessDefault, cx);
+        });
+    });
+    app.cx.run_until_parked();
+    assert_eq!(
+        saved(&settings_file),
+        serde_json::json!({ "title_model": null })
+    );
+
+    app.cx
+        .update(|cx| settings.update(cx, |settings, cx| settings.open_title_menu(cx)));
+    app.save_snapshot("settings-title.png", SIZE);
 }

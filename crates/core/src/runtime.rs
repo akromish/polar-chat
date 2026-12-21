@@ -82,6 +82,15 @@ impl ThreadRuntime {
         }
     }
 
+    pub fn retitle(&mut self, provisional: &str, title: &str) -> Result<bool> {
+        if self.meta.title != provisional || title == provisional {
+            return Ok(false);
+        }
+        self.meta.title = title.to_owned();
+        self.save_meta_if_saved()?;
+        Ok(true)
+    }
+
     pub fn tool_kind(&self, tool_name: &str) -> ToolKind {
         match &self.harness {
             Some(harness) => harness.tool_kind(tool_name),

@@ -474,3 +474,32 @@ fn a_mode_change_the_harness_reports_updates_the_thread() {
         PermissionMode::FullAccess
     );
 }
+
+#[test]
+fn a_generated_title_replaces_the_first_line_and_is_saved() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let sent = runtime.send("can you add titles?").unwrap();
+    let events = sent.events.unwrap();
+    pump(&mut runtime, &events, Decision::Accept);
+    assert_eq!(runtime.meta().title, "can you add titles?");
+    let updated_at = runtime.meta().updated_at;
+
+    assert!(
+        !runtime.retitle("something else", "Chat titles").unwrap(),
+        "a title that changed in the meantime is left alone"
+    );
+    assert!(
+        runtime
+            .retitle("can you add titles?", "Chat titles")
+            .unwrap()
+    );
+    assert_eq!(runtime.meta().title, "Chat titles");
+    assert_eq!(
+        runtime.meta().updated_at,
+        updated_at,
+        "naming is not activity"
+    );
+    assert_eq!(fixture.store.list().unwrap()[0].title, "Chat titles");
+    assert!(!runtime.retitle("Chat titles", "Chat titles").unwrap());
+}

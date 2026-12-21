@@ -1,0 +1,5 @@
+{"dir": "in", "line": {"type": "user", "message": {"role": "user", "content": "<message>\ncan you figure out why my rust build got so slow after adding gpui? it takes like 2 minutes now\n</message>"}, "parent_tool_use_id": null, "session_id": ""}}
+{"dir": "out", "line": {"type": "system", "subtype": "init", "session_id": "00000000-0000-4000-8000-000000000001", "model": "claude-haiku-5-5", "permissionMode": "default", "claude_code_version": "2.1.353", "cwd": "/work"}}
+{"dir": "out", "line": {"type": "assistant", "message": {"id": "msg_011CiF7Sj9X7swsw9TBHrRQ5", "type": "message", "role": "assistant", "model": "claude-haiku-5-5", "content": [{"type": "text", "text": "Rust build slowdown after adding gpui"}]}, "parent_tool_use_id": null, "session_id": "00000000-0000-4000-8000-000000000001"}}
+{"dir": "out", "line": {"type": "result", "subtype": "success", "is_error": false, "result": "Rust build slowdown after adding gpui", "stop_reason": "end_turn", "num_turns": 1, "session_id": "00000000-0000-4000-8000-000000000001", "permission_denials": []}}
+{"dir": "exit", "line": {"code": 0}}

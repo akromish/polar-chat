@@ -3,12 +3,12 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use async_channel::Receiver;
 use serde::{Deserialize, Serialize};
 
 use crate::event::{HarnessEvent, PermissionMode, Response, SessionRef, ToolKind};
-use crate::model::{Effort, Model};
+use crate::model::{Effort, Model, ModelChoice, Prompt};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -60,6 +60,14 @@ pub trait Harness: Send + Sync {
 
     fn tool_kind(&self, _tool_name: &str) -> ToolKind {
         ToolKind::Other
+    }
+
+    fn title_model(&self) -> Option<ModelChoice> {
+        None
+    }
+
+    fn complete(&self, _prompt: &Prompt) -> Result<String> {
+        bail!("{} cannot answer a one-off prompt.", self.name())
     }
 
     fn start(&self, options: SessionOptions) -> Result<SessionHandle>;

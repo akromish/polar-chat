@@ -103,6 +103,7 @@ fn start(cx: &mut App) -> Result<()> {
                         working_dir,
                         permission_mode: settings.permission_mode,
                         theme: settings.theme,
+                        title_model: settings.title_model,
                         settings_file,
                         startup_problem,
                     },

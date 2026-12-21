@@ -9,9 +9,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use async_channel::Sender;
 use polar_core::{
-    Capabilities, Decision, Harness, HarnessEvent, HarnessId, Item, ItemKind, PermissionMode,
-    Request, Response, Session, SessionHandle, SessionOptions, SessionRef, ToolKind, ToolStatus,
-    TurnOutcome,
+    Capabilities, Decision, Harness, HarnessEvent, HarnessId, Item, ItemKind, ModelChoice,
+    PermissionMode, Prompt, Request, Response, Session, SessionHandle, SessionOptions, SessionRef,
+    ToolKind, ToolStatus, TurnOutcome,
 };
 
 const DEMO_SCRIPT: &str = include_str!("../../../fixtures/demo.jsonl");
@@ -21,6 +21,7 @@ const RESPONSE_POLL: Duration = Duration::from_millis(5);
 pub struct ReplayHarness {
     script: Arc<[HarnessEvent]>,
     delay: Duration,
+    title: Option<String>,
 }
 
 impl ReplayHarness {
@@ -39,7 +40,13 @@ impl ReplayHarness {
         Ok(Self {
             script: events.into(),
             delay,
+            title: None,
         })
+    }
+
+    pub fn with_title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
     }
 
     pub fn demo(delay: Duration) -> Self {
@@ -61,6 +68,20 @@ impl Harness for ReplayHarness {
             resume: true,
             interrupt: true,
             permission_modes: &[PermissionMode::Ask, PermissionMode::FullAccess],
+        }
+    }
+
+    fn title_model(&self) -> Option<ModelChoice> {
+        self.title.as_ref().map(|_| ModelChoice {
+            model: Self::ID.to_owned(),
+            effort: None,
+        })
+    }
+
+    fn complete(&self, _prompt: &Prompt) -> Result<String> {
+        match &self.title {
+            Some(title) => Ok(title.clone()),
+            None => bail!("The replay harness has no answer to give."),
         }
     }
 

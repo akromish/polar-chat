@@ -1,6 +1,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 use std::{env, thread};
@@ -8,16 +9,61 @@ use std::{env, thread};
 use anyhow::{Context, Result, bail};
 use async_channel::Sender;
 use polar_core::{
-    HarnessEvent, Model, PermissionMode, Response, Session, SessionHandle, SessionOptions,
+    HarnessEvent, Model, PermissionMode, Prompt, Response, Session, SessionHandle, SessionOptions,
 };
 use serde_json::{Value, json};
 
 use crate::translate::{
-    Translator, cli_effort, cli_mode, control_request, listed_model_ids, models, settings_flag,
+    Translator, cli_effort, cli_mode, complete_args, completion, control_request, listed_model_ids,
+    models, settings_flag,
 };
 
 const STDERR_TAIL_BYTES: usize = 2000;
 const MODELS_TIMEOUT: Duration = Duration::from_secs(10);
+const COMPLETE_TIMEOUT: Duration = Duration::from_secs(60);
+
+pub(crate) fn complete(binary: &Path, prompt: &Prompt) -> Result<String> {
+    let mut child = Command::new(binary)
+        .args(complete_args(prompt))
+        .current_dir(env::temp_dir())
+        .env_remove("CLAUDECODE")
+        .env_remove("CLAUDE_CODE_ENTRYPOINT")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(|| format!("starting Claude Code at {}", binary.display()))?;
+    let answer = answer_once(&mut child, &prompt.text);
+    let _ = child.kill();
+    let _ = child.wait();
+    answer
+}
+
+fn answer_once(child: &mut Child, text: &str) -> Result<String> {
+    let mut stdin = child.stdin.take().context("Claude Code has no stdin")?;
+    let stdout = child.stdout.take().context("Claude Code has no stdout")?;
+    writeln!(stdin, "{}", Translator::user_message(text))
+        .and_then(|()| stdin.flush())
+        .context("writing to Claude Code")?;
+
+    let (answer_tx, answer) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some(found) = completion(&line) {
+                let _ = answer_tx.send(found);
+                return;
+            }
+        }
+    });
+    match answer.recv_timeout(COMPLETE_TIMEOUT) {
+        Ok(found) => found,
+        Err(RecvTimeoutError::Timeout) => bail!(
+            "Claude Code did not answer within {} seconds.",
+            COMPLETE_TIMEOUT.as_secs()
+        ),
+        Err(RecvTimeoutError::Disconnected) => bail!("Claude Code stopped before answering."),
+    }
+}
 
 pub(crate) fn list_models(binary: &Path) -> Result<Vec<Model>> {
     let mut child = Command::new(binary)

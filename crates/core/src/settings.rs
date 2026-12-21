@@ -20,6 +20,37 @@ pub enum ThemeChoice {
     Dark,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Option<String>", into = "Option<String>")]
+pub enum TitleChoice {
+    #[default]
+    HarnessDefault,
+    Off,
+    Model(String),
+}
+
+const TITLES_OFF: &str = "off";
+
+impl From<Option<String>> for TitleChoice {
+    fn from(value: Option<String>) -> Self {
+        match value.as_deref() {
+            None => TitleChoice::HarnessDefault,
+            Some(TITLES_OFF) => TitleChoice::Off,
+            Some(model) => TitleChoice::Model(model.to_owned()),
+        }
+    }
+}
+
+impl From<TitleChoice> for Option<String> {
+    fn from(choice: TitleChoice) -> Self {
+        match choice {
+            TitleChoice::HarnessDefault => None,
+            TitleChoice::Off => Some(TITLES_OFF.to_owned()),
+            TitleChoice::Model(model) => Some(model),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -27,6 +58,7 @@ pub struct Settings {
     pub permission_mode: PermissionMode,
     pub default_harness: Option<HarnessId>,
     pub theme: ThemeChoice,
+    pub title_model: TitleChoice,
     pub harness_paths: BTreeMap<HarnessId, PathBuf>,
 }
 
@@ -112,6 +144,25 @@ mod tests {
     }
 
     #[test]
+    fn the_title_model_is_a_model_id_or_off_and_absent_means_the_harnesss_own() {
+        let read = |json: &str| serde_json::from_str::<Settings>(json).unwrap().title_model;
+        assert_eq!(read("{}"), TitleChoice::HarnessDefault);
+        assert_eq!(
+            read(r#"{"title_model": null}"#),
+            TitleChoice::HarnessDefault
+        );
+        assert_eq!(read(r#"{"title_model": "off"}"#), TitleChoice::Off);
+        assert_eq!(
+            read(r#"{"title_model": "haiku"}"#),
+            TitleChoice::Model("haiku".into())
+        );
+        assert_eq!(
+            serde_json::to_value(TitleChoice::Off).unwrap(),
+            serde_json::json!("off")
+        );
+    }
+
+    #[test]
     fn a_missing_file_gives_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let settings = Settings::load(&dir.path().join("settings.json")).unwrap();
@@ -127,6 +178,7 @@ mod tests {
             permission_mode: PermissionMode::AcceptEdits,
             default_harness: Some(HarnessId::new("claude")),
             theme: ThemeChoice::Light,
+            title_model: TitleChoice::Model("haiku".into()),
             harness_paths: [(HarnessId::new("claude"), "/opt/tools/claude".into())].into(),
         };
         settings.save(&path).unwrap();

@@ -393,7 +393,6 @@ impl HomeView {
         Some(self.draft.model()?.id.clone())
     }
 
-    #[cfg(test)]
     pub(crate) fn harness_id(&self) -> Option<HarnessId> {
         Some(self.draft.harness()?.id())
     }

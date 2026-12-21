@@ -11,6 +11,19 @@ pub enum Effort {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelChoice {
+    pub model: String,
+    pub effort: Option<Effort>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prompt {
+    pub model: ModelChoice,
+    pub instructions: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toggle {
     pub id: String,
     pub name: String,

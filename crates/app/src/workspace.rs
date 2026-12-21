@@ -6,8 +6,8 @@ use gpui::{
     App, Context, Entity, FontWeight, Rgba, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use polar_core::{
-    Draft, HarnessId, HarnessRegistry, PermissionMode, Settings, ThemeChoice, ThreadId, ThreadMeta,
-    ThreadRuntime, ThreadStore, age_label, now_millis,
+    Draft, HarnessId, HarnessRegistry, Model, PermissionMode, Settings, ThemeChoice, ThreadId,
+    ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, age_label, now_millis, title,
 };
 
 use crate::composer;
@@ -29,6 +29,7 @@ pub struct WorkspaceOptions {
     pub working_dir: PathBuf,
     pub permission_mode: PermissionMode,
     pub theme: ThemeChoice,
+    pub title_model: TitleChoice,
     pub settings_file: PathBuf,
     pub startup_problem: Option<SharedString>,
 }
@@ -44,6 +45,9 @@ pub struct Workspace {
     settings_open: bool,
     settings_file: PathBuf,
     theme: ThemeChoice,
+    default_harness: Option<HarnessId>,
+    title_choice: TitleChoice,
+    models: HashMap<HarnessId, Vec<Model>>,
     problem: Option<SharedString>,
     _subscriptions: [Subscription; 3],
 }
@@ -69,6 +73,7 @@ impl Workspace {
             working_dir,
             permission_mode,
             theme,
+            title_model,
             settings_file,
             startup_problem,
         } = options;
@@ -92,10 +97,9 @@ impl Workspace {
             let listing = cx
                 .background_executor()
                 .spawn(async move { harness.models() });
-            let home = home.downgrade();
-            cx.spawn(async move |_, cx| {
+            cx.spawn(async move |this, cx| {
                 if let Ok(models) = listing.await {
-                    home.update(cx, |home, cx| home.set_models(&id, models, cx))
+                    this.update(cx, |this, cx| this.models_loaded(id, models, cx))
                         .ok();
                 }
             })
@@ -107,7 +111,15 @@ impl Workspace {
                 this.start_chat(meta.clone(), text, window, cx);
             });
 
-        let settings = cx.new(|cx| SettingsView::new(theme, default_harness, &harnesses, cx));
+        let settings = cx.new(|cx| {
+            SettingsView::new(
+                theme,
+                default_harness.clone(),
+                title_model.clone(),
+                &harnesses,
+                cx,
+            )
+        });
         let settings_events = cx.subscribe_in(
             &settings,
             window,
@@ -137,12 +149,71 @@ impl Workspace {
             settings_open: false,
             settings_file,
             theme,
+            default_harness,
+            title_choice: title_model,
+            models: HashMap::new(),
             problem: startup_problem.or(list_problem),
             _subscriptions: [_home_events, settings_events, appearance],
         };
         workspace.apply_theme(window, cx);
         workspace.focus_home(window, cx);
+        workspace.refresh_title_source(cx);
         workspace
+    }
+
+    fn models_loaded(&mut self, harness: HarnessId, models: Vec<Model>, cx: &mut Context<Self>) {
+        self.home
+            .update(cx, |home, cx| home.set_models(&harness, models.clone(), cx));
+        self.models.insert(harness, models);
+        self.refresh_title_source(cx);
+    }
+
+    fn refresh_title_source(&self, cx: &mut Context<Self>) {
+        let chat_harness = self.home.read(cx).harness_id();
+        let harness = chat_harness.and_then(|chat_harness| {
+            title::harness_for(
+                &self.harnesses,
+                self.default_harness.as_ref(),
+                &chat_harness,
+            )
+        });
+        let models = harness
+            .as_ref()
+            .and_then(|harness| self.models.get(&harness.id()))
+            .cloned()
+            .unwrap_or_default();
+        self.settings.update(cx, |settings, cx| {
+            settings.set_title_source(harness, models, cx)
+        });
+    }
+
+    fn name_chat(&self, thread: &Entity<Thread>, first_message: &str, cx: &mut Context<Self>) {
+        let meta = thread.read(cx).runtime().meta();
+        let Some(harness) = title::harness_for(
+            &self.harnesses,
+            self.default_harness.as_ref(),
+            &meta.harness,
+        ) else {
+            return;
+        };
+        let models = self.models.get(&harness.id()).cloned().unwrap_or_default();
+        let Some(model) = title::model_for(&self.title_choice, harness.as_ref(), &models) else {
+            return;
+        };
+        let provisional = meta.title.clone();
+        let first_message = first_message.to_owned();
+        let naming = cx
+            .background_executor()
+            .spawn(async move { title::generate(harness.as_ref(), model, &first_message) });
+        let thread = thread.downgrade();
+        cx.spawn(async move |_, cx| {
+            if let Ok(title) = naming.await {
+                thread
+                    .update(cx, |thread, cx| thread.retitle(&provisional, &title, cx))
+                    .ok();
+            }
+        })
+        .detach();
     }
 
     fn apply_theme(&self, window: &Window, cx: &mut Context<Self>) {
@@ -153,6 +224,7 @@ impl Workspace {
     }
 
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_title_source(cx);
         self.settings_open = true;
         let focus = self.settings.read(cx).focus_handle();
         window.focus(&focus, cx);
@@ -176,7 +248,13 @@ impl Workspace {
                     self.home
                         .update(cx, |home, cx| home.select_harness(harness, cx));
                 }
+                self.default_harness = harness.clone();
+                self.refresh_title_source(cx);
                 Settings::write_one(&self.settings_file, "default_harness", harness)
+            }
+            SettingsEvent::TitleModelChosen(choice) => {
+                self.title_choice = choice.clone();
+                Settings::write_one(&self.settings_file, "title_model", choice)
             }
             SettingsEvent::Closed => {
                 self.settings_open = false;
@@ -229,6 +307,7 @@ impl Workspace {
             self.home.update(cx, |home, cx| home.failed(problem, cx));
             return;
         }
+        self.name_chat(&open.thread, text, cx);
         self.home.update(cx, |home, cx| home.started(window, cx));
         self.threads
             .insert(0, open.thread.read(cx).runtime().meta().clone());

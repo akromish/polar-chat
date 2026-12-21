@@ -122,6 +122,11 @@ that file as you wrote it.
 - **Appearance** (`theme`): `"system"` (the default), `"light"` or `"dark"`.
 - **Default harness** (`default_harness`): what a new chat starts on. Unset
   means the harness you last started a chat with.
+- **Title model** (`title_model`): the model that names each new chat from
+  its first message, run on the default harness. Unset means the harness's
+  own choice (Haiku at medium for Claude Code); `"off"` keeps the first
+  line of the first message. Naming sends that message to the default
+  harness's provider and uses a little quota.
 
 Set by hand only: `harness_paths` (e.g. `{"claude": "/path/to/claude"}`),
 for a CLI that is not found automatically.

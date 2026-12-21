@@ -8,6 +8,7 @@ pub mod runtime;
 pub mod settings;
 pub mod store;
 pub mod thread;
+pub mod title;
 pub mod transcript;
 
 pub use draft::Draft;
@@ -19,9 +20,9 @@ pub use fold::{Layout, Place, Turn, duration_label};
 pub use harness::{
     Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle, SessionOptions,
 };
-pub use model::{Effort, Model, Toggle};
+pub use model::{Effort, Model, ModelChoice, Prompt, Toggle};
 pub use runtime::{Sent, ThreadRuntime, Update};
-pub use settings::{Settings, ThemeChoice};
+pub use settings::{Settings, ThemeChoice, TitleChoice};
 pub use store::ThreadStore;
 pub use thread::{DEFAULT_TITLE, ThreadId, ThreadMeta, age_label, now_millis};
 pub use transcript::{Change, Transcript};

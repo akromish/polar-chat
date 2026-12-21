@@ -3,7 +3,7 @@ use polar_core::{
     PermissionMode, RequestKind, Response, SessionRef, ToolStatus, TurnOutcome,
 };
 use polar_harness_claude::translate::{
-    PERMISSION_MODES, Translator, cli_effort, listed_model_ids, models, settings_flag,
+    PERMISSION_MODES, Translator, cli_effort, completion, listed_model_ids, models, settings_flag,
 };
 use polar_harness_testkit::validate;
 use serde_json::{Value, json};
@@ -745,4 +745,36 @@ fn a_plan_awaiting_approval_shows_the_plan() {
         [HarnessEvent::RequestOpened { request }]
             if matches!(&request.kind, RequestKind::Approval { detail, .. } if detail.starts_with("1. Read the code"))
     ));
+}
+
+fn recorded_result(name: &str) -> String {
+    fixture(name)
+        .lines()
+        .map(|raw| serde_json::from_str::<Value>(raw).unwrap())
+        .find(|entry| entry["dir"] == "out" && entry["line"]["type"] == "result")
+        .map(|entry| entry["line"].to_string())
+        .unwrap()
+}
+
+#[test]
+fn a_one_off_answer_is_the_result_line() {
+    assert_eq!(
+        completion(&recorded_result("title")).unwrap().unwrap(),
+        "Rust build slowdown after adding gpui"
+    );
+    assert!(completion(r#"{"type":"assistant"}"#).is_none());
+    assert!(completion("not json").is_none());
+}
+
+#[test]
+fn a_failed_one_off_answer_says_why() {
+    let error = completion(&recorded_result("interrupt"))
+        .unwrap()
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("Claude Code could not answer: "),
+        "{error}"
+    );
 }

@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use polar_core::{
-    Capabilities, Harness, HarnessId, Model, SessionHandle, SessionOptions, ToolKind,
+    Capabilities, Harness, HarnessId, Model, ModelChoice, Prompt, SessionHandle, SessionOptions,
+    ToolKind,
 };
 
 const BINARY_NAME: &str = "claude";
@@ -50,6 +51,17 @@ impl Harness for ClaudeHarness {
 
     fn tool_kind(&self, tool_name: &str) -> ToolKind {
         translate::tool_kind(tool_name)
+    }
+
+    fn title_model(&self) -> Option<ModelChoice> {
+        Some(translate::title_model())
+    }
+
+    fn complete(&self, prompt: &Prompt) -> Result<String> {
+        match &self.binary {
+            Some(binary) => process::complete(binary, prompt),
+            None => bail!("Claude Code was not found."),
+        }
     }
 
     fn models(&self) -> Result<Vec<Model>> {

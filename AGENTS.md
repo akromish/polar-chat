@@ -99,6 +99,19 @@ turns and validates what it emits.
   the model it points at. `record.py --models` records the exchange and the
   fake CLI replays recorded answers in order. Ultracode and fast mode are
   switched on with `--settings`.
+- Chats are named by a model. `core`'s `title` module decides everything:
+  which harness (the default harness, or the chat's own when the default
+  is "Last used"), which model (`settings.title_model`, else the harness's
+  `Harness::title_model`), the prompt, and how a reply is cut down to a
+  title. A harness only runs the prompt, through `Harness::complete`.
+  The first line of the first message is the title until the reply comes;
+  a title is only replaced if it is still that first line, and naming does
+  not count as activity in the sidebar's order. A failed naming is silent.
+- `complete` must not look like a chat to the user's own setup. For Claude
+  Code it runs with no tools, no MCP servers, no slash commands, hooks
+  switched off and no saved session (`translate::complete_args`). Not
+  `--bare`: it reads no OAuth login, so it fails for subscription users.
+  `record.py --complete` records with the same flags; change both together.
 - The model, reasoning level and switches are chosen before a chat starts
   and saved in its `meta.json`. They are not changed on a running chat,
   though Claude Code would allow it (`set_model`, `apply_flag_settings`).

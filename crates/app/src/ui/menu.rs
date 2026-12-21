@@ -12,6 +12,7 @@ pub struct Choice {
     label: SharedString,
     description: Option<SharedString>,
     lead: Option<AnyElement>,
+    badge: Option<SharedString>,
     selected: bool,
     danger: bool,
 }
@@ -22,9 +23,15 @@ impl Choice {
             label: label.into(),
             description: None,
             lead: None,
+            badge: None,
             selected: false,
             danger: false,
         }
+    }
+
+    pub fn badge(mut self, badge: Option<impl Into<SharedString>>) -> Self {
+        self.badge = badge.map(Into::into);
+        self
     }
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
@@ -77,7 +84,14 @@ fn choice_row(id: impl Into<ElementId>, choice: Choice) -> Stateful<Div> {
                         .gap_2()
                         .text_color(label_color)
                         .children(choice.lead)
-                        .child(choice.label),
+                        .child(choice.label)
+                        .children(choice.badge.map(|badge| {
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(theme::aurora())
+                                .child(badge)
+                        })),
                 )
                 .children(choice.description.map(|description| {
                     div()

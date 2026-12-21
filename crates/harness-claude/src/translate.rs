@@ -1,10 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use polar_core::{
-    Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind, Model, PermissionMode,
-    Request, RequestKind, Response, SessionRef, Toggle, ToolKind, ToolStatus, TurnOutcome,
+    Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind, Model, ModelChoice,
+    PermissionMode, Prompt, Request, RequestKind, Response, SessionRef, Toggle, ToolKind,
+    ToolStatus, TurnOutcome,
 };
 use serde_json::{Value, json};
 
@@ -27,6 +28,70 @@ pub const PERMISSION_MODES: [PermissionMode; 4] = [
     PermissionMode::Auto,
     PermissionMode::FullAccess,
 ];
+
+pub fn title_model() -> ModelChoice {
+    ModelChoice {
+        model: "haiku".into(),
+        effort: Some(Effort::Medium),
+    }
+}
+
+pub fn complete_args(prompt: &Prompt) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "--print",
+        "--output-format",
+        "stream-json",
+        "--input-format",
+        "stream-json",
+        "--verbose",
+        "--model",
+        &prompt.model.model,
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    if let Some(effort) = prompt.model.effort {
+        args.extend(["--effort".to_owned(), cli_effort(effort).to_owned()]);
+    }
+    args.extend(
+        [
+            "--system-prompt",
+            &prompt.instructions,
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--no-session-persistence",
+            "--disable-slash-commands",
+            "--settings",
+            r#"{"disableAllHooks":true}"#,
+        ]
+        .map(str::to_owned),
+    );
+    args
+}
+
+pub fn completion(line: &str) -> Option<Result<String>> {
+    let message: Value = serde_json::from_str(line).ok()?;
+    if message["type"] != "result" {
+        return None;
+    }
+    if message["subtype"] == "success" && message["is_error"] != true {
+        return Some(
+            message["result"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| anyhow!("Claude Code's answer had no text.")),
+        );
+    }
+    let detail = match &message["errors"] {
+        Value::Array(errors) if !errors.is_empty() => errors
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("; "),
+        _ => message["subtype"].as_str().unwrap_or("unknown").to_owned(),
+    };
+    Some(Err(anyhow!("Claude Code could not answer: {detail}")))
+}
 
 pub fn tool_kind(tool_name: &str) -> ToolKind {
     match tool_name {
