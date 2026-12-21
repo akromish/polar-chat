@@ -12,12 +12,11 @@ use polar_core::{
     ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, age_label, now_millis, title,
 };
 
-use crate::composer;
 use crate::home_view::{HomeEvent, HomeView};
 use crate::settings_view::{SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
-use crate::thread_view::ThreadView;
+use crate::thread_view::{self, ThreadView};
 use crate::ui::{self, Icon, icon_button, problem_banner, quiet_icon_button, title_bar};
 
 const SIDEBAR_WIDTH: f32 = 260.;
@@ -607,7 +606,7 @@ impl Workspace {
             });
         }
         transcript.is_turn_active().then(|| RowStatus {
-            label: composer::RESPONDING,
+            label: thread_view::RESPONDING,
             color: theme::muted(),
             working: true,
         })

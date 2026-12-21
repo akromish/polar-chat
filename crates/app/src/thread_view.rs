@@ -6,7 +6,7 @@ use gpui::{
 };
 use polar_core::{
     Decision, FileChange, Image, ItemKind, Layout, Model, ModelPick, PermissionMode, Place,
-    Request, RequestKind, Response, ThreadRuntime, ToolStatus, Turn,
+    Request, RequestKind, Response, ThreadRuntime, ToolStatus, Transcript, Turn,
 };
 
 use crate::composer;
@@ -30,6 +30,7 @@ pub struct ThreadView {
     layout: Layout,
     open_turns: HashSet<usize>,
     open_items: HashSet<String>,
+    responding: bool,
     _subscriptions: [Subscription; 3],
 }
 
@@ -67,6 +68,7 @@ impl ThreadView {
             layout: Layout::default(),
             open_turns: HashSet::new(),
             open_items: HashSet::new(),
+            responding: false,
             _subscriptions: [transcript_changes, redraw, submitted],
         };
         view.refresh_layout(cx);
@@ -229,12 +231,16 @@ impl ThreadView {
         let layout = Layout::of(transcript.items(), transcript.is_turn_active(), |name| {
             runtime.tool_kind(name)
         });
+        let responding = is_responding(transcript);
         let known = self.list_state.item_count();
         let moved = (0..known).any(|index| layout.place(index) != self.layout.place(index));
         self.layout = layout;
         if moved {
             self.list_state.remeasure();
+        } else if responding != self.responding && known > 0 {
+            self.list_state.remeasure_items(known - 1..known);
         }
+        self.responding = responding;
     }
 
     fn toggle_turn(&mut self, turn: usize, cx: &mut Context<Self>) {
@@ -269,7 +275,11 @@ impl ThreadView {
         let row = self.render_row(index, cx);
         let count = self.thread.read(cx).runtime().transcript().items().len();
         match index + 1 == count {
-            true => div().pb(px(TRANSCRIPT_END)).child(row).into_any_element(),
+            true => div()
+                .pb(px(TRANSCRIPT_END))
+                .child(row)
+                .when(self.responding, |end| end.child(responding_row()))
+                .into_any_element(),
             false => row,
         }
     }
@@ -558,15 +568,6 @@ impl ThreadView {
             )
         });
 
-        let waiting_on_user = !self
-            .thread
-            .read(cx)
-            .runtime()
-            .transcript()
-            .requests()
-            .is_empty();
-        let working = turn_active && !waiting_on_user;
-
         let submit = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
             this.input.update(cx, |input, cx| input.submit(cx));
         });
@@ -588,11 +589,7 @@ impl ThreadView {
             .flex()
             .flex_col()
             .gap_1()
-            .child(composer::frame(
-                self.input.clone(),
-                working.then(composer::working_status),
-                action,
-            ))
+            .child(composer::frame(self.input.clone(), action))
             .child(
                 div()
                     .flex()
@@ -712,6 +709,27 @@ impl Render for ThreadView {
                 ),
             )
     }
+}
+
+pub const RESPONDING: &str = "Responding\u{2026}";
+
+fn is_responding(transcript: &Transcript) -> bool {
+    transcript.is_turn_active() && transcript.requests().is_empty()
+}
+
+fn responding_row() -> impl IntoElement {
+    div().w_full().flex().justify_center().child(
+        composer::column().child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .py_2()
+                .text_color(theme::muted())
+                .child(working().text_color(theme::muted()))
+                .child(RESPONDING),
+        ),
+    )
 }
 
 fn decision_label(decision: Decision) -> &'static str {

@@ -350,7 +350,7 @@ larger. Use a dot where a quantity has a few fixed steps.
   `mark.svg` rotating about its center: the trails turn, the pole stays.
   It turns counter-clockwise, as the northern sky does, one turn in three
   seconds, at a constant rate. It appears beside the word "Responding…"
-  while a harness is working: at the foot of the composer and on the
+  while a harness is working: at the end of the transcript and on the
   chat's row in the sidebar. It is in `muted`, like the word. It is not
   shown while a request is open, because then the harness is waiting, not
   working, and the request's accent border says so.
@@ -401,14 +401,19 @@ chosen segment is `surface` with `text`; the others are `muted`. For two to
 four exclusive choices that fit on a line.
 
 **Composer** (`composer::frame`). `surface`, a border, radius 12. The input
-grows with its text up to eight rows. Its foot is one row, 32 high whether
-or not anything is in it: the round button at the right, and at the left
-the turning mark and "Responding…" while the harness works.
+grows with its text up to eight rows. Its foot is one row, 32 high, with
+the round button at the right. It shows no status: what the harness is
+doing is shown in the transcript.
 
 **User message.** Right-aligned in a `user_bubble` with radius 8.
 
 **Assistant message.** Prose on the page with no box, at the full width of
 the column, drawn by `ui::markdown`.
+
+**Responding.** While a harness works, the transcript ends with the turning
+mark at 16 and "Responding…" in 14 px `muted`, at the left of the column,
+under whatever arrived last. It is there from the moment a message is sent
+until the turn ends, and not while a request is open.
 
 **Work.** Everything a harness does on the way to its answer is a step: one
 `muted` line with a chevron (`ui::disclosure`), closed until clicked.
@@ -476,10 +481,10 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 - Short, plain and literal. Say what a thing does, in the present tense:
   "Looks and plans. Changes nothing." That line is the model for the rest.
 - A button starts with its verb: "Allow", "Deny", "Allow for this session".
-- A status in the transcript is one lower-case word or two: "running",
-  "done", "failed", "denied", "cancelled", "needs approval". A status in
-  the sidebar is a short phrase in sentence case: "Responding…", "Needs
-  your answer".
+- A step's status is one lower-case word or two: "running", "done",
+  "failed", "denied", "cancelled", "needs approval". A chat's status, in
+  the sidebar or at the end of the transcript, is a short phrase in
+  sentence case: "Responding…", "Needs your answer".
 - An error says what happened, then what to do if there is something to
   do: "The harness stopped before finishing the turn." No apology, no
   "oops", no exclamation mark, no error code alone.

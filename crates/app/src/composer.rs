@@ -5,7 +5,7 @@ use gpui::{
 use polar_core::{Effort, PermissionMode};
 
 use crate::theme;
-use crate::ui::{Choice, Icon, Placement, icon, menu, popup, working};
+use crate::ui::{Choice, Icon, Placement, icon, menu, popup};
 
 pub const CONTENT_WIDTH: f32 = 760.;
 
@@ -22,7 +22,6 @@ pub const HOME_WIDTH: f32 = 570.;
 
 pub fn frame<C: IntoElement>(
     input: impl IntoElement,
-    status: Option<impl IntoElement>,
     controls: impl IntoIterator<Item = C>,
 ) -> Div {
     div()
@@ -41,24 +40,10 @@ pub fn frame<C: IntoElement>(
                 .items_center()
                 .gap_1()
                 .min_h_8()
-                .child(div().flex_1().min_w_0().children(status))
+                .child(div().flex_1())
                 .children(controls),
         )
 }
-
-pub fn working_status() -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .pl_2p5()
-        .text_sm()
-        .text_color(theme::muted())
-        .child(working().text_color(theme::muted()))
-        .child(RESPONDING)
-}
-
-pub const RESPONDING: &str = "Responding\u{2026}";
 
 pub fn picker(
     id: impl Into<ElementId>,
