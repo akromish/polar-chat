@@ -5,15 +5,16 @@ use gpui::{
     App, Context, Entity, FontWeight, Rgba, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use polar_core::{
-    Draft, HarnessId, HarnessRegistry, PermissionMode, ThreadId, ThreadMeta, ThreadRuntime,
-    ThreadStore,
+    Draft, HarnessId, HarnessRegistry, PermissionMode, Settings, ThemeChoice, ThreadId, ThreadMeta,
+    ThreadRuntime, ThreadStore,
 };
 
 use crate::home_view::{HomeEvent, HomeView};
+use crate::settings_view::{SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::thread_view::ThreadView;
-use crate::ui::{WINDOW_BUTTONS_WIDTH, problem_banner, quiet_button, title_bar};
+use crate::ui::{self, Icon, WINDOW_BUTTONS_WIDTH, problem_banner, quiet_icon_button, title_bar};
 
 const SIDEBAR_WIDTH: f32 = 260.;
 
@@ -23,6 +24,8 @@ pub struct WorkspaceOptions {
     pub default_harness: Option<HarnessId>,
     pub working_dir: PathBuf,
     pub permission_mode: PermissionMode,
+    pub theme: ThemeChoice,
+    pub settings_file: PathBuf,
     pub startup_problem: Option<SharedString>,
 }
 
@@ -33,8 +36,12 @@ pub struct Workspace {
     open: HashMap<ThreadId, OpenThread>,
     active: Option<ThreadId>,
     home: Entity<HomeView>,
+    settings: Entity<SettingsView>,
+    settings_open: bool,
+    settings_file: PathBuf,
+    theme: ThemeChoice,
     problem: Option<SharedString>,
-    _home_events: Subscription,
+    _subscriptions: [Subscription; 3],
 }
 
 struct OpenThread {
@@ -51,6 +58,8 @@ impl Workspace {
             default_harness,
             working_dir,
             permission_mode,
+            theme,
+            settings_file,
             startup_problem,
         } = options;
         let (threads, list_problem) = match store.list() {
@@ -63,7 +72,7 @@ impl Workspace {
         let draft = Draft::new(
             harnesses.clone(),
             &threads,
-            default_harness,
+            default_harness.clone(),
             permission_mode,
         );
         let home = cx.new(|cx| HomeView::new(draft, working_dir, window, cx));
@@ -73,6 +82,16 @@ impl Workspace {
                 this.start_chat(meta.clone(), text, window, cx);
             });
 
+        let settings = cx.new(|cx| SettingsView::new(theme, default_harness, &harnesses, cx));
+        let settings_events = cx.subscribe_in(
+            &settings,
+            window,
+            |this, _, event: &SettingsEvent, window, cx| this.handle_settings(event, window, cx),
+        );
+        let appearance = cx.observe_window_appearance(window, |this, window, cx| {
+            this.apply_theme(window, cx);
+        });
+
         let workspace = Self {
             store,
             harnesses,
@@ -80,11 +99,67 @@ impl Workspace {
             open: HashMap::new(),
             active: None,
             home,
+            settings,
+            settings_open: false,
+            settings_file,
+            theme,
             problem: startup_problem.or(list_problem),
-            _home_events,
+            _subscriptions: [_home_events, settings_events, appearance],
         };
+        workspace.apply_theme(window, cx);
         workspace.focus_home(window, cx);
         workspace
+    }
+
+    fn apply_theme(&self, window: &Window, cx: &mut Context<Self>) {
+        let scheme = theme::Scheme::resolve(self.theme, window.appearance());
+        if scheme != theme::scheme() {
+            ui::apply_theme(scheme, cx);
+        }
+    }
+
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_open = true;
+        let focus = self.settings.read(cx).focus_handle();
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    fn handle_settings(
+        &mut self,
+        event: &SettingsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let saved = match event {
+            SettingsEvent::ThemeChosen(theme) => {
+                self.theme = *theme;
+                self.apply_theme(window, cx);
+                Settings::write_one(&self.settings_file, "theme", theme)
+            }
+            SettingsEvent::DefaultHarnessChosen(harness) => {
+                if let Some(harness) = harness {
+                    self.home
+                        .update(cx, |home, cx| home.select_harness(harness, cx));
+                }
+                Settings::write_one(&self.settings_file, "default_harness", harness)
+            }
+            SettingsEvent::Closed => {
+                self.settings_open = false;
+                match self.active_open() {
+                    Some(open) => {
+                        let view = open.view.clone();
+                        view.update(cx, |view, cx| view.focus_input(window, cx));
+                    }
+                    None => self.focus_home(window, cx),
+                }
+                Ok(())
+            }
+        };
+        if let Err(error) = saved {
+            self.problem = Some(format!("Could not save that setting: {error:#}").into());
+        }
+        cx.notify();
     }
 
     pub fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -189,6 +264,11 @@ impl Workspace {
     }
 
     #[cfg(test)]
+    pub(crate) fn settings(&self) -> Entity<SettingsView> {
+        self.settings.clone()
+    }
+
+    #[cfg(test)]
     pub(crate) fn home(&self) -> Entity<HomeView> {
         self.home.clone()
     }
@@ -231,8 +311,10 @@ impl Workspace {
     }
 
     fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let new_chat = quiet_button("new-chat", "+  New chat")
+        let new_chat = quiet_icon_button("new-chat", Icon::Plus, "New chat")
             .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)));
+        let settings = quiet_icon_button("settings", Icon::Settings, "Settings")
+            .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)));
 
         let rows = self.threads.iter().enumerate().map(|(index, meta)| {
             let id = meta.id.clone();
@@ -293,6 +375,7 @@ impl Workspace {
                     .py_2()
                     .children(rows),
             )
+            .child(div().flex_none().px_2().py_2().child(settings))
     }
 }
 
@@ -305,6 +388,7 @@ impl Render for Workspace {
         };
 
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -319,5 +403,6 @@ impl Render for Workspace {
                     .child(main),
             )
             .children(self.problem.clone().map(problem_banner))
+            .children(self.settings_open.then(|| self.settings.clone()))
     }
 }

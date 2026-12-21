@@ -92,8 +92,29 @@ turns and validates what it emits.
 - Text from a model is untrusted. Draw it with `ui::markdown`, which renders
   no HTML and loads no remote image. Nothing a model writes may make the app
   send a request by being displayed.
-- Colors come from `crates/app/src/theme.rs`. Wrappers draw their own border
-  and background and turn the library's off.
+- Colors come from the functions in `crates/app/src/theme.rs`, which answer
+  for the palette in use. There are two palettes, dark and light: a new
+  color goes in both. The palette is chosen per thread, so a test that
+  switches it affects no other test. Switch with `ui::apply_theme`, which
+  also recolors the library's widgets; `theme::set_scheme` alone does not.
+- Wrappers draw their own border and background and turn the library's off.
+- Menus are this app's own (`ui/menu.rs`), not the library's. `ui::popup`
+  must be a child of a `.relative()` element wrapping the control it opens
+  from, added only while open. It catches every press outside the menu, so
+  a press on the control that opened it closes it and does not reopen it.
+- Icons are SVG files in `crates/app/assets/icons/`, listed in
+  `ui/assets.rs`. An icon missing from that list does not draw. One-color
+  icons go through `ui::icon` and take their color from `.text_color`. A
+  harness's logo is `harness-<id>.svg`, drawn in its own colors; a harness
+  without one shows its name alone. Only add a logo whose license allows
+  it, and record where it came from in `NOTICE.md` beside it.
+- Full access is never offered in a permission menu unless it is already
+  the mode (`PermissionMode::choices_in`). The settings screen must not
+  offer it either; it is set by hand in `settings.json`.
+- The settings screen saves one key at a time with `Settings::write_one`,
+  which keeps the rest of the file. Do not save the whole `Settings` struct
+  from the app: the file is also edited by hand and may hold keys this
+  version does not know.
 
 - GPUI is pre-1.0 and thinly documented. Read the crate source in
   `~/.cargo/registry/src/*/gpui-0.3.0` (start with `examples/`) instead of

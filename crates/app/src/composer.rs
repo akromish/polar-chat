@@ -1,9 +1,15 @@
-use gpui::{Div, ElementId, Rgba, SharedString, Stateful, div, prelude::*};
+use gpui::{
+    App, ClickEvent, Div, ElementId, MouseDownEvent, Rgba, SharedString, Stateful, Window, div,
+    prelude::*,
+};
 use polar_core::PermissionMode;
 
 use crate::theme;
+use crate::ui::{Choice, Icon, Placement, icon, menu, popup};
 
 pub const CONTENT_WIDTH: f32 = 760.;
+
+pub const HOME_WIDTH: f32 = 500.;
 
 pub fn frame<C: IntoElement>(
     input: impl IntoElement,
@@ -29,14 +35,18 @@ pub fn frame<C: IntoElement>(
         )
 }
 
-pub fn option(
+pub fn picker(
     id: impl Into<ElementId>,
+    lead: Option<impl IntoElement>,
     label: impl Into<SharedString>,
     color: Rgba,
 ) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
+        .flex()
+        .items_center()
+        .gap_1p5()
         .px_2()
         .py_1()
         .rounded_md()
@@ -44,25 +54,65 @@ pub fn option(
         .text_sm()
         .text_color(color)
         .hover(|style| style.bg(theme::button()))
+        .children(lead.map(IntoElement::into_any_element))
         .child(label.into())
+        .child(icon(Icon::ChevronDown).size_3().text_color(theme::muted()))
 }
 
-pub fn fixed_option(label: impl Into<SharedString>) -> Div {
-    div()
-        .flex_none()
-        .px_2()
-        .py_1()
-        .text_sm()
-        .text_color(theme::muted())
-        .child(label.into())
+fn permission_label(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::Ask => "Ask first",
+        PermissionMode::AcceptEdits => "Accept edits",
+        PermissionMode::Plan => "Plan only",
+        PermissionMode::FullAccess => "Full access",
+    }
 }
 
-pub fn permission_mode_option(mode: PermissionMode) -> Stateful<Div> {
-    let (label, color) = match mode {
-        PermissionMode::Ask => ("Ask first", theme::muted()),
-        PermissionMode::AcceptEdits => ("Accept edits", theme::muted()),
-        PermissionMode::Plan => ("Plan only", theme::muted()),
-        PermissionMode::FullAccess => ("Full access", theme::danger()),
+fn permission_description(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::Ask => "Asks before changing files or running commands.",
+        PermissionMode::AcceptEdits => "Changes files on its own. Asks before running commands.",
+        PermissionMode::Plan => "Looks and plans. Changes nothing.",
+        PermissionMode::FullAccess => "Does everything without asking.",
+    }
+}
+
+pub fn permission_picker(
+    current: PermissionMode,
+    choices: Vec<PermissionMode>,
+    open: bool,
+    window: &Window,
+    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_pick: impl Fn(&PermissionMode, &mut Window, &mut App) + 'static,
+    on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let color = match current {
+        PermissionMode::FullAccess => theme::danger(),
+        _ => theme::muted(),
     };
-    option("permission-mode", label, color)
+    let trigger = picker(
+        "permission-mode",
+        None::<Div>,
+        permission_label(current),
+        color,
+    )
+    .on_click(on_toggle);
+
+    div().relative().child(trigger).when(open, |wrapper| {
+        let rows = choices
+            .iter()
+            .map(|mode| {
+                Choice::new(permission_label(*mode))
+                    .description(permission_description(*mode))
+                    .selected(*mode == current)
+                    .danger(*mode == PermissionMode::FullAccess)
+            })
+            .collect();
+        let list = menu(Some("Permission mode"), rows, move |index, window, cx| {
+            if let Some(mode) = choices.get(*index) {
+                on_pick(mode, window, cx);
+            }
+        });
+        wrapper.child(popup(Placement::AboveRight, list, window, on_dismiss))
+    })
 }

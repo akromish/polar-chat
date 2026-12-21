@@ -1,20 +1,32 @@
+mod assets;
 mod markdown;
+mod menu;
 mod text_input;
 
 use gpui::{
-    AnyView, App, AppContext as _, Div, ElementId, Entity, MouseButton, Pixels, Point,
-    SharedString, Stateful, Window, div, point, prelude::*, px,
+    AnyView, App, AppContext as _, Div, ElementId, Entity, Img, MouseButton, Pixels, Point,
+    SharedString, Stateful, Svg, Window, div, img, point, prelude::*, px, svg,
 };
 use gpui_component::theme::{Theme, ThemeMode};
 
+pub use assets::Assets;
 pub use markdown::markdown;
+pub use menu::{Choice, Placement, menu, popup};
 pub use text_input::{TextInput, TextInputEvent};
 
 use crate::theme;
 
 pub fn init(cx: &mut App) {
     gpui_component::init(cx);
-    Theme::change(ThemeMode::Dark, None, cx);
+}
+
+pub fn apply_theme(scheme: theme::Scheme, cx: &mut App) {
+    theme::set_scheme(scheme);
+    let mode = match scheme {
+        theme::Scheme::Dark => ThemeMode::Dark,
+        theme::Scheme::Light => ThemeMode::Light,
+    };
+    Theme::change(mode, None, cx);
 
     Theme::update(cx, |colors| {
         colors.background = theme::background().into();
@@ -31,6 +43,58 @@ pub fn init(cx: &mut App) {
         colors.table_hover = theme::hover().into();
         colors.mono_font_family = theme::MONO_FONT.into();
     });
+    cx.refresh_windows();
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Icon {
+    ArrowUp,
+    Check,
+    ChevronDown,
+    Close,
+    Plus,
+    Settings,
+    Stop,
+}
+
+pub fn icon(icon: Icon) -> Svg {
+    let name = match icon {
+        Icon::ArrowUp => "arrow-up",
+        Icon::Check => "check",
+        Icon::ChevronDown => "chevron-down",
+        Icon::Close => "close",
+        Icon::Plus => "plus",
+        Icon::Settings => "settings",
+        Icon::Stop => "stop",
+    };
+    svg()
+        .path(SharedString::from(format!("icons/{name}.svg")))
+        .size_4()
+        .flex_none()
+}
+
+pub fn harness_logo(harness_id: &str) -> Option<Img> {
+    let path = format!("icons/harness-{harness_id}.svg");
+    Assets::has(&path).then(|| img(SharedString::from(path)).size_4().flex_none())
+}
+
+pub fn round_button(id: impl Into<ElementId>, glyph: Icon, prominent: bool) -> Stateful<Div> {
+    let (fill, hover, ink) = match prominent {
+        true => (theme::accent(), theme::accent(), theme::background()),
+        false => (theme::button(), theme::button_hover(), theme::text()),
+    };
+    div()
+        .id(id)
+        .flex_none()
+        .size_8()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(fill)
+        .hover(move |style| style.bg(hover))
+        .cursor_pointer()
+        .child(icon(glyph).text_color(ink))
 }
 
 pub fn window_root(
@@ -74,9 +138,16 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> State
         .child(label.into())
 }
 
-pub fn quiet_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+pub fn quiet_icon_button(
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
     div()
         .id(id)
+        .flex()
+        .items_center()
+        .gap_2()
         .px_3()
         .py_1p5()
         .rounded_md()
@@ -84,6 +155,7 @@ pub fn quiet_button(id: impl Into<ElementId>, label: impl Into<SharedString>) ->
         .text_sm()
         .text_color(theme::muted())
         .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
+        .child(icon(glyph).text_color(theme::muted()))
         .child(label.into())
 }
 

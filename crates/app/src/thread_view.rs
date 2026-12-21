@@ -10,12 +10,15 @@ use polar_core::{
 use crate::composer::{self, CONTENT_WIDTH};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
-use crate::ui::{TextInput, TextInputEvent, button, markdown, problem_banner, title_bar};
+use crate::ui::{
+    Icon, TextInput, TextInputEvent, button, markdown, problem_banner, round_button, title_bar,
+};
 
 pub struct ThreadView {
     thread: Entity<Thread>,
     list_state: ListState,
     input: Entity<TextInput>,
+    mode_menu_open: bool,
     _subscriptions: [Subscription; 3],
 }
 
@@ -45,6 +48,7 @@ impl ThreadView {
             thread,
             list_state,
             input,
+            mode_menu_open: false,
             _subscriptions: [transcript_changes, redraw, submitted],
         }
     }
@@ -203,25 +207,42 @@ impl ThreadView {
         can_interrupt: bool,
         awaiting_typed_answer: bool,
         permission_mode: Option<PermissionMode>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mode_control = permission_mode.map(|mode| {
-            composer::permission_mode_option(mode).on_click(cx.listener(|this, _, _, cx| {
-                this.thread
-                    .update(cx, |thread, cx| thread.cycle_permission_mode(cx));
-            }))
+            composer::permission_picker(
+                mode,
+                self.thread.read(cx).permission_choices(),
+                self.mode_menu_open,
+                window,
+                cx.listener(|this, _, _, cx| {
+                    this.mode_menu_open = !this.mode_menu_open;
+                    cx.notify();
+                }),
+                cx.listener(|this, mode: &PermissionMode, _, cx| {
+                    this.mode_menu_open = false;
+                    this.thread
+                        .update(cx, |thread, cx| thread.select_permission_mode(*mode, cx));
+                    cx.notify();
+                }),
+                cx.listener(|this, _, _, cx| {
+                    this.mode_menu_open = false;
+                    cx.notify();
+                }),
+            )
         });
 
         let submit = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
             this.input.update(cx, |input, cx| input.submit(cx));
         });
         let action = if awaiting_typed_answer {
-            Some(button("answer", "Answer").on_click(submit))
+            Some(round_button("answer", Icon::ArrowUp, true).on_click(submit))
         } else if !turn_active {
-            Some(button("send", "Send").on_click(submit))
+            Some(round_button("send", Icon::ArrowUp, true).on_click(submit))
         } else if can_interrupt {
             Some(
-                button("stop", "Stop").on_click(cx.listener(|this, _, _, cx| {
+                round_button("stop", Icon::Stop, false).on_click(cx.listener(|this, _, _, cx| {
                     this.thread.update(cx, |thread, cx| thread.interrupt(cx));
                 })),
             )
@@ -239,7 +260,7 @@ impl ThreadView {
 }
 
 impl Render for ThreadView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let thread = self.thread.read(cx);
         let runtime = thread.runtime();
         let title = SharedString::from(runtime.meta().title.clone());
@@ -322,6 +343,7 @@ impl Render for ThreadView {
                             can_interrupt,
                             awaiting_typed_answer,
                             permission_mode,
+                            window,
                             cx,
                         )),
                 ),

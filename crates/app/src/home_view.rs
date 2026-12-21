@@ -1,13 +1,21 @@
 use std::path::PathBuf;
 
 use gpui::{
-    Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px,
+    Context, Div, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px,
 };
-use polar_core::{Draft, ThreadMeta, paths};
+use polar_core::{Draft, HarnessId, PermissionMode, ThreadMeta, paths};
 
-use crate::composer::{self, CONTENT_WIDTH};
+use crate::composer::{self, HOME_WIDTH};
 use crate::theme;
-use crate::ui::{TextInput, TextInputEvent, button};
+use crate::ui::{
+    Choice, Icon, Placement, TextInput, TextInputEvent, harness_logo, menu, popup, round_button,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HomeMenu {
+    Harness,
+    Permission,
+}
 
 pub enum HomeEvent {
     Started { meta: ThreadMeta, text: String },
@@ -18,6 +26,7 @@ pub struct HomeView {
     working_dir: PathBuf,
     input: Entity<TextInput>,
     problem: Option<SharedString>,
+    open_menu: Option<HomeMenu>,
     _submitted: Subscription,
 }
 
@@ -40,6 +49,7 @@ impl HomeView {
             working_dir,
             input,
             problem: None,
+            open_menu: None,
             _submitted,
         }
     }
@@ -69,6 +79,73 @@ impl HomeView {
         cx.notify();
     }
 
+    pub fn select_harness(&mut self, harness: &HarnessId, cx: &mut Context<Self>) {
+        self.draft.select_harness(harness);
+        cx.notify();
+    }
+
+    fn toggle_menu(&mut self, menu: HomeMenu, cx: &mut Context<Self>) {
+        self.open_menu = match self.open_menu {
+            Some(open) if open == menu => None,
+            _ => Some(menu),
+        };
+        cx.notify();
+    }
+
+    fn close_menu(&mut self, cx: &mut Context<Self>) {
+        self.open_menu = None;
+        cx.notify();
+    }
+
+    fn render_harness_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let current = self.draft.harness()?;
+        let current_id = current.id();
+        let name = SharedString::from(current.name().to_owned());
+        let logo = harness_logo(current_id.as_str());
+        let harnesses: Vec<(HarnessId, SharedString)> = self
+            .draft
+            .harnesses()
+            .map(|harness| (harness.id(), harness.name().to_owned().into()))
+            .collect();
+        let trigger = composer::picker("harness", logo, name, theme::muted())
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(HomeMenu::Harness, cx)));
+        let open = self.open_menu == Some(HomeMenu::Harness);
+        Some(div().relative().child(trigger).when(open, |wrapper| {
+            let rows = harnesses
+                .iter()
+                .map(|(id, name)| {
+                    Choice::new(name.clone())
+                        .lead(harness_logo(id.as_str()))
+                        .selected(*id == current_id)
+                })
+                .collect();
+            let pick = cx.listener(move |this, index: &usize, _, cx| {
+                if let Some((id, _)) = harnesses.get(*index) {
+                    this.draft.select_harness(id);
+                }
+                this.close_menu(cx);
+            });
+            let dismiss = cx.listener(|this, _, _, cx| this.close_menu(cx));
+            wrapper.child(popup(
+                Placement::AboveRight,
+                menu(Some("Harness"), rows, pick),
+                window,
+                dismiss,
+            ))
+        }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open(&mut self, menu: Option<HomeMenu>, cx: &mut Context<Self>) {
+        self.open_menu = menu;
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn harness_id(&self) -> Option<HarnessId> {
+        Some(self.draft.harness()?.id())
+    }
+
     #[cfg(test)]
     pub(crate) fn type_and_submit(
         &mut self,
@@ -94,29 +171,25 @@ impl HomeView {
 }
 
 impl Render for HomeView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let harness = self.draft.harness().map(|harness| {
-            let name = SharedString::from(harness.name().to_owned());
-            match self.draft.can_switch_harness() {
-                true => composer::option("harness", name, theme::muted())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.draft.switch_harness();
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                false => composer::fixed_option(name).into_any_element(),
-            }
-        });
-        let send = button("send", "Send").on_click(cx.listener(|this, _, _, cx| {
-            this.input.update(cx, |input, cx| input.submit(cx));
-        }));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let harness = self.render_harness_picker(window, cx);
+        let send =
+            round_button("send", Icon::ArrowUp, true).on_click(cx.listener(|this, _, _, cx| {
+                this.input.update(cx, |input, cx| input.submit(cx));
+            }));
         let permission_mode = self.draft.offers_permission_modes().then(|| {
-            composer::permission_mode_option(self.draft.permission_mode()).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.draft.cycle_permission_mode();
-                    cx.notify();
-                },
-            ))
+            composer::permission_picker(
+                self.draft.permission_mode(),
+                self.draft.permission_choices(),
+                self.open_menu == Some(HomeMenu::Permission),
+                window,
+                cx.listener(|this, _, _, cx| this.toggle_menu(HomeMenu::Permission, cx)),
+                cx.listener(|this, mode: &PermissionMode, _, cx| {
+                    this.draft.select_permission_mode(*mode);
+                    this.close_menu(cx);
+                }),
+                cx.listener(|this, _, _, cx| this.close_menu(cx)),
+            )
         });
 
         let heading = div()
@@ -136,6 +209,23 @@ impl Render for HomeView {
                     ))),
             );
 
+        let choices = div()
+            .flex()
+            .items_start()
+            .gap_1()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .py_1()
+                    .text_sm()
+                    .text_color(theme::danger())
+                    .children(self.problem.clone()),
+            )
+            .children(harness)
+            .children(permission_mode);
+
         div()
             .size_full()
             .flex()
@@ -147,7 +237,7 @@ impl Render for HomeView {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(CONTENT_WIDTH))
+                    .max_w(px(HOME_WIDTH + 48.))
                     .px_6()
                     .flex()
                     .flex_col()
@@ -158,27 +248,8 @@ impl Render for HomeView {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(composer::frame(
-                                self.input.clone(),
-                                harness.into_iter().chain([send.into_any_element()]),
-                            ))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_start()
-                                    .gap_3()
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .px_2()
-                                            .py_1()
-                                            .text_sm()
-                                            .text_color(theme::danger())
-                                            .children(self.problem.clone()),
-                                    )
-                                    .children(permission_mode),
-                            ),
+                            .child(composer::frame(self.input.clone(), [send]))
+                            .child(choices),
                     ),
             )
     }

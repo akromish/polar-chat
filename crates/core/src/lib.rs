@@ -17,7 +17,7 @@ pub use harness::{
     Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle, SessionOptions,
 };
 pub use runtime::{Sent, ThreadRuntime, Update};
-pub use settings::Settings;
+pub use settings::{Settings, ThemeChoice};
 pub use store::ThreadStore;
 pub use thread::{DEFAULT_TITLE, ThreadId, ThreadMeta};
 pub use transcript::{Change, Transcript};

@@ -1,0 +1,168 @@
+use std::rc::Rc;
+
+use gpui::{
+    Anchor, AnyElement, App, Div, MouseDownEvent, SharedString, Window, anchored, deferred, div,
+    point, prelude::*, px,
+};
+
+use super::{Icon, icon};
+use crate::theme;
+
+pub struct Choice {
+    label: SharedString,
+    description: Option<SharedString>,
+    lead: Option<AnyElement>,
+    selected: bool,
+    danger: bool,
+}
+
+impl Choice {
+    pub fn new(label: impl Into<SharedString>) -> Self {
+        Self {
+            label: label.into(),
+            description: None,
+            lead: None,
+            selected: false,
+            danger: false,
+        }
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    pub fn lead(mut self, lead: Option<impl IntoElement>) -> Self {
+        self.lead = lead.map(IntoElement::into_any_element);
+        self
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    pub fn danger(mut self, danger: bool) -> Self {
+        self.danger = danger;
+        self
+    }
+}
+
+pub fn menu(
+    title: Option<&'static str>,
+    choices: Vec<Choice>,
+    on_pick: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let on_pick = Rc::new(on_pick);
+    let rows = choices.into_iter().enumerate().map(|(index, choice)| {
+        let on_pick = on_pick.clone();
+        let label_color = match choice.danger {
+            true => theme::danger(),
+            false => theme::text(),
+        };
+        div()
+            .id(("choice", index))
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .py_1p5()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::button()))
+            .on_click(move |_, window, cx| on_pick(&index, window, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_color(label_color)
+                            .children(choice.lead)
+                            .child(choice.label),
+                    )
+                    .children(choice.description.map(|description| {
+                        div()
+                            .text_sm()
+                            .text_color(theme::muted())
+                            .child(description)
+                    })),
+            )
+            .child(div().flex_none().size_4().when(choice.selected, |mark| {
+                mark.child(icon(Icon::Check).text_color(theme::accent()))
+            }))
+    });
+
+    div()
+        .flex()
+        .flex_col()
+        .min_w(px(220.))
+        .max_w(px(340.))
+        .p_1()
+        .rounded_lg()
+        .border_1()
+        .border_color(theme::border())
+        .bg(theme::surface())
+        .shadow_lg()
+        .text_color(theme::text())
+        .children(title.map(|title| {
+            div()
+                .px_3()
+                .pt_1p5()
+                .pb_1()
+                .text_sm()
+                .text_color(theme::muted())
+                .child(title)
+        }))
+        .children(rows)
+}
+
+#[derive(Clone, Copy)]
+pub enum Placement {
+    AboveRight,
+    BelowRight,
+}
+
+pub fn popup(
+    placement: Placement,
+    content: impl IntoElement,
+    window: &Window,
+    on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    const GAP: f32 = 6.;
+    let viewport = window.viewport_size();
+    let catcher = div()
+        .w(viewport.width)
+        .h(viewport.height)
+        .occlude()
+        .on_any_mouse_down(on_dismiss);
+    let (holder, anchor, content) = match placement {
+        Placement::AboveRight => (
+            div().top_0().right_0(),
+            Anchor::BottomRight,
+            div().pb(px(GAP)).child(content),
+        ),
+        Placement::BelowRight => (
+            div().bottom_0().right_0(),
+            Anchor::TopRight,
+            div().pt(px(GAP)).child(content),
+        ),
+    };
+    holder
+        .absolute()
+        .child(deferred(anchored().position(point(px(0.), px(0.))).child(catcher)).with_priority(1))
+        .child(
+            deferred(
+                anchored()
+                    .anchor(anchor)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(content.occlude()),
+            )
+            .with_priority(2),
+        )
+}

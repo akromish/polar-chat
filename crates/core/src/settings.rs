@@ -11,12 +11,22 @@ use crate::harness::HarnessId;
 use crate::paths;
 use crate::store::write_atomically;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub working_dir: Option<PathBuf>,
     pub permission_mode: PermissionMode,
     pub default_harness: Option<HarnessId>,
+    pub theme: ThemeChoice,
     pub harness_paths: BTreeMap<HarnessId, PathBuf>,
 }
 
@@ -40,11 +50,66 @@ impl Settings {
     pub fn save(&self, path: &Path) -> Result<()> {
         write_atomically(path, &serde_json::to_vec_pretty(self)?)
     }
+
+    pub fn write_one(path: &Path, key: &str, value: impl Serialize) -> Result<()> {
+        let mut file: serde_json::Map<String, serde_json::Value> = match fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .with_context(|| format!("parsing {}", path.display()))?,
+            Err(error) if error.kind() == ErrorKind::NotFound => serde_json::Map::new(),
+            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+        };
+        file.insert(key.to_owned(), serde_json::to_value(value)?);
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        }
+        write_atomically(path, &serde_json::to_vec_pretty(&file)?)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writing_one_setting_keeps_the_rest_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(
+            &path,
+            r#"{"working_dir": "~/git", "from_a_newer_version": [1, 2]}"#,
+        )
+        .unwrap();
+
+        Settings::write_one(&path, "theme", ThemeChoice::Light).unwrap();
+        Settings::write_one(&path, "default_harness", None::<HarnessId>).unwrap();
+
+        let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            file,
+            serde_json::json!({
+                "working_dir": "~/git",
+                "from_a_newer_version": [1, 2],
+                "theme": "light",
+                "default_harness": null,
+            })
+        );
+        let settings = Settings::load(&path).unwrap();
+        assert_eq!(settings.theme, ThemeChoice::Light);
+        assert_eq!(settings.working_dir, Some(PathBuf::from("~/git")));
+    }
+
+    #[test]
+    fn writing_a_setting_creates_a_missing_file_but_spares_a_broken_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new").join("settings.json");
+        Settings::write_one(&path, "theme", ThemeChoice::Dark).unwrap();
+        assert_eq!(Settings::load(&path).unwrap().theme, ThemeChoice::Dark);
+
+        let broken = dir.path().join("broken.json");
+        fs::write(&broken, "{ not json").unwrap();
+        assert!(Settings::write_one(&broken, "theme", ThemeChoice::Dark).is_err());
+        assert_eq!(fs::read_to_string(&broken).unwrap(), "{ not json");
+    }
 
     #[test]
     fn a_missing_file_gives_defaults() {
@@ -61,6 +126,7 @@ mod tests {
             working_dir: Some("~/git".into()),
             permission_mode: PermissionMode::AcceptEdits,
             default_harness: Some(HarnessId::new("claude")),
+            theme: ThemeChoice::Light,
             harness_paths: [(HarnessId::new("claude"), "/opt/tools/claude".into())].into(),
         };
         settings.save(&path).unwrap();

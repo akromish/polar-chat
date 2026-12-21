@@ -99,19 +99,14 @@ impl PermissionMode {
         }
     }
 
-    pub fn next_in(self, supported: &[PermissionMode]) -> PermissionMode {
-        let cycle: Vec<PermissionMode> = supported
+    pub fn choices_in(self, supported: &[PermissionMode]) -> Vec<PermissionMode> {
+        supported
             .iter()
             .copied()
-            .filter(|mode| *mode != PermissionMode::FullAccess)
-            .collect();
-        let Some(first) = cycle.first().copied() else {
-            return self;
-        };
-        match cycle.iter().position(|mode| *mode == self) {
-            Some(position) => cycle[(position + 1) % cycle.len()],
-            None => first,
-        }
+            .filter(|mode| {
+                *mode != PermissionMode::FullAccess || self == PermissionMode::FullAccess
+            })
+            .collect()
     }
 }
 
@@ -197,32 +192,20 @@ mod tests {
     }
 
     #[test]
-    fn a_click_cycles_through_the_supported_modes() {
+    fn a_menu_offers_every_mode_but_full_access() {
         let all = [Ask, AcceptEdits, Plan, FullAccess];
-        assert_eq!(Ask.next_in(&all), AcceptEdits);
-        assert_eq!(AcceptEdits.next_in(&all), Plan);
-        assert_eq!(
-            Plan.next_in(&all),
-            Ask,
-            "wraps without entering full access"
-        );
-    }
-
-    #[test]
-    fn full_access_can_be_left_but_not_entered_by_clicking() {
-        let all = [Ask, AcceptEdits, Plan, FullAccess];
-        assert_eq!(FullAccess.next_in(&all), Ask);
         for mode in [Ask, AcceptEdits, Plan] {
-            assert_ne!(mode.next_in(&all), FullAccess);
+            assert_eq!(mode.choices_in(&all), [Ask, AcceptEdits, Plan]);
         }
-        assert_eq!(Ask.next_in(&[Ask, FullAccess]), Ask);
+        assert_eq!(Ask.choices_in(&[Ask, FullAccess]), [Ask]);
+        assert_eq!(Plan.choices_in(&[]), []);
     }
 
     #[test]
-    fn with_nothing_to_cycle_through_the_mode_stays() {
-        assert_eq!(Plan.next_in(&[]), Plan);
-        assert_eq!(FullAccess.next_in(&[FullAccess]), FullAccess);
-        assert_eq!(Plan.next_in(&[Ask]), Ask);
+    fn full_access_is_offered_only_when_it_is_already_the_mode() {
+        let all = [Ask, AcceptEdits, Plan, FullAccess];
+        assert_eq!(FullAccess.choices_in(&all), all);
+        assert_eq!(FullAccess.choices_in(&[Ask, Plan]), [Ask, Plan]);
     }
 
     #[test]

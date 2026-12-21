@@ -15,15 +15,14 @@ impl Draft {
     pub fn new(
         harnesses: HarnessRegistry,
         threads: &[ThreadMeta],
-        fallback: Option<HarnessId>,
+        preferred: Option<HarnessId>,
         permission_mode: PermissionMode,
     ) -> Self {
         let mut newest_first: Vec<&ThreadMeta> = threads.iter().collect();
         newest_first.sort_by_key(|meta| std::cmp::Reverse(meta.created_at));
-        let harness = newest_first
+        let harness = preferred
             .into_iter()
-            .map(|meta| meta.harness.clone())
-            .chain(fallback)
+            .chain(newest_first.into_iter().map(|meta| meta.harness.clone()))
             .find(|id| harnesses.get(id).is_some())
             .or_else(|| harnesses.iter().next().map(|harness| harness.id()));
         Self {
@@ -37,17 +36,14 @@ impl Draft {
         self.harnesses.get(self.harness.as_ref()?)
     }
 
-    pub fn can_switch_harness(&self) -> bool {
-        self.harnesses.len() > 1
+    pub fn harnesses(&self) -> impl Iterator<Item = &Arc<dyn Harness>> {
+        self.harnesses.iter()
     }
 
-    pub fn switch_harness(&mut self) {
-        let ids: Vec<HarnessId> = self.harnesses.iter().map(|harness| harness.id()).collect();
-        let current = ids.iter().position(|id| Some(id) == self.harness.as_ref());
-        self.harness = match current {
-            Some(position) => ids.get((position + 1) % ids.len()).cloned(),
-            None => ids.first().cloned(),
-        };
+    pub fn select_harness(&mut self, id: &HarnessId) {
+        if self.harnesses.get(id).is_some() {
+            self.harness = Some(id.clone());
+        }
     }
 
     fn supported_modes(&self) -> &'static [PermissionMode] {
@@ -65,8 +61,14 @@ impl Draft {
         self.wanted_mode.resolve_in(self.supported_modes())
     }
 
-    pub fn cycle_permission_mode(&mut self) {
-        self.wanted_mode = self.permission_mode().next_in(self.supported_modes());
+    pub fn permission_choices(&self) -> Vec<PermissionMode> {
+        self.permission_mode().choices_in(self.supported_modes())
+    }
+
+    pub fn select_permission_mode(&mut self, mode: PermissionMode) {
+        if self.permission_choices().contains(&mode) {
+            self.wanted_mode = mode;
+        }
     }
 
     pub fn start(&self, working_dir: PathBuf) -> Option<ThreadMeta> {
@@ -134,56 +136,63 @@ mod tests {
         meta
     }
 
+    fn select(draft: &mut Draft, id: &str) {
+        draft.select_harness(&HarnessId::new(id));
+    }
+
     #[test]
-    fn with_no_chats_it_starts_on_the_fallback_if_it_is_registered() {
+    fn it_starts_on_the_preferred_harness_if_it_is_registered() {
         let preferred = Draft::new(registry(), &[], Some(HarnessId::new("beta")), Ask);
         assert_eq!(harness_id(&preferred), "beta");
         let unknown = Draft::new(registry(), &[], Some(HarnessId::new("missing")), Ask);
         assert_eq!(harness_id(&unknown), "alpha");
         let unset = Draft::new(registry(), &[], None, Ask);
         assert_eq!(harness_id(&unset), "alpha");
-    }
 
-    #[test]
-    fn it_starts_on_the_harness_of_the_newest_chat() {
-        let mut older = chat("gamma", 100);
-        older.updated_at = 900;
-        let threads = [older, chat("beta", 300), chat("alpha", 200)];
-        let draft = Draft::new(registry(), &threads, Some(HarnessId::new("gamma")), Ask);
-        assert_eq!(harness_id(&draft), "beta");
-    }
-
-    #[test]
-    fn a_chat_whose_harness_is_gone_is_passed_over() {
-        let threads = [chat("missing", 300), chat("gamma", 200), chat("beta", 100)];
-        let draft = Draft::new(registry(), &threads, None, Ask);
-        assert_eq!(harness_id(&draft), "gamma");
-
-        let threads = [chat("missing", 300)];
+        let threads = [chat("gamma", 100)];
         let draft = Draft::new(registry(), &threads, Some(HarnessId::new("beta")), Ask);
         assert_eq!(harness_id(&draft), "beta");
     }
 
     #[test]
-    fn switching_goes_round_every_harness() {
+    fn with_no_preference_it_starts_on_the_harness_of_the_newest_chat() {
+        let mut older = chat("gamma", 100);
+        older.updated_at = 900;
+        let threads = [older, chat("beta", 300), chat("alpha", 200)];
+        let draft = Draft::new(registry(), &threads, None, Ask);
+        assert_eq!(harness_id(&draft), "beta");
+    }
+
+    #[test]
+    fn a_harness_that_is_gone_is_passed_over() {
+        let threads = [chat("missing", 300), chat("gamma", 200), chat("beta", 100)];
+        let draft = Draft::new(registry(), &threads, None, Ask);
+        assert_eq!(harness_id(&draft), "gamma");
+
+        let threads = [chat("beta", 300)];
+        let draft = Draft::new(registry(), &threads, Some(HarnessId::new("missing")), Ask);
+        assert_eq!(harness_id(&draft), "beta");
+    }
+
+    #[test]
+    fn any_registered_harness_can_be_selected() {
         let mut draft = Draft::new(registry(), &[], None, Ask);
-        assert!(draft.can_switch_harness());
-        let mut seen = Vec::new();
-        for _ in 0..4 {
-            seen.push(harness_id(&draft));
-            draft.switch_harness();
-        }
-        assert_eq!(seen, ["alpha", "beta", "gamma", "alpha"]);
+        let offered: Vec<String> = draft.harnesses().map(|h| h.id().to_string()).collect();
+        assert_eq!(offered, ["alpha", "beta", "gamma"]);
+        select(&mut draft, "gamma");
+        assert_eq!(harness_id(&draft), "gamma");
+        select(&mut draft, "missing");
+        assert_eq!(harness_id(&draft), "gamma", "an unknown harness is ignored");
     }
 
     #[test]
     fn with_no_harness_there_is_nothing_to_start() {
         let mut draft = Draft::new(HarnessRegistry::default(), &[], None, Ask);
-        draft.switch_harness();
-        draft.cycle_permission_mode();
+        select(&mut draft, "alpha");
+        draft.select_permission_mode(Plan);
         assert!(draft.harness().is_none());
-        assert!(!draft.can_switch_harness());
         assert!(!draft.offers_permission_modes());
+        assert!(draft.permission_choices().is_empty());
         assert!(draft.start("/work".into()).is_none());
     }
 
@@ -191,34 +200,35 @@ mod tests {
     fn the_mode_asked_for_survives_a_harness_that_lacks_it() {
         let mut draft = Draft::new(registry(), &[], None, Plan);
         assert_eq!(draft.permission_mode(), Plan);
-        draft.switch_harness();
+        select(&mut draft, "beta");
         assert_eq!(draft.permission_mode(), Ask, "beta has no plan mode");
-        draft.switch_harness();
+        select(&mut draft, "gamma");
         assert!(!draft.offers_permission_modes(), "gamma has no modes");
-        draft.switch_harness();
+        select(&mut draft, "alpha");
         assert_eq!(draft.permission_mode(), Plan, "back on alpha");
     }
 
     #[test]
-    fn clicking_never_reaches_full_access() {
+    fn full_access_cannot_be_selected() {
         let mut draft = Draft::new(registry(), &[], None, Ask);
-        let mut seen = Vec::new();
-        for _ in 0..4 {
-            draft.cycle_permission_mode();
-            seen.push(draft.permission_mode());
-        }
-        assert_eq!(seen, [AcceptEdits, Plan, Ask, AcceptEdits]);
+        assert_eq!(draft.permission_choices(), [Ask, AcceptEdits, Plan]);
+        draft.select_permission_mode(Plan);
+        assert_eq!(draft.permission_mode(), Plan);
+        draft.select_permission_mode(FullAccess);
+        assert_eq!(draft.permission_mode(), Plan);
 
         let mut draft = Draft::new(registry(), &[], None, FullAccess);
         assert_eq!(draft.permission_mode(), FullAccess);
-        draft.cycle_permission_mode();
+        assert!(draft.permission_choices().contains(&FullAccess));
+        draft.select_permission_mode(Ask);
+        draft.select_permission_mode(FullAccess);
         assert_eq!(draft.permission_mode(), Ask);
     }
 
     #[test]
     fn starting_produces_a_thread_with_the_choices_made() {
         let mut draft = Draft::new(registry(), &[], None, Ask);
-        draft.cycle_permission_mode();
+        draft.select_permission_mode(AcceptEdits);
         let meta = draft.start("/work".into()).unwrap();
         assert_eq!(meta.harness, HarnessId::new("alpha"));
         assert_eq!(meta.permission_mode, AcceptEdits);
@@ -227,7 +237,7 @@ mod tests {
         assert_eq!(meta.session, None);
 
         let mut draft = Draft::new(registry(), &[], None, Plan);
-        draft.switch_harness();
+        select(&mut draft, "beta");
         assert_eq!(draft.start("/work".into()).unwrap().permission_mode, Ask);
     }
 }

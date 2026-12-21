@@ -1,6 +1,6 @@
 use gpui::{Context, EventEmitter, SharedString, Task};
 use polar_core::runtime::SessionEvents;
-use polar_core::{Response, ThreadRuntime, Update};
+use polar_core::{PermissionMode, Response, ThreadRuntime, Update};
 
 pub enum ThreadEvent {
     TranscriptChanged { updated: Vec<usize> },
@@ -67,13 +67,16 @@ impl Thread {
         }
     }
 
-    pub fn cycle_permission_mode(&mut self, cx: &mut Context<Self>) {
+    pub fn permission_choices(&self) -> Vec<PermissionMode> {
         let supported = self.runtime.capabilities().permission_modes;
-        let next = self.runtime.permission_mode().next_in(supported);
-        if next == self.runtime.permission_mode() {
+        self.runtime.permission_mode().choices_in(supported)
+    }
+
+    pub fn select_permission_mode(&mut self, mode: PermissionMode, cx: &mut Context<Self>) {
+        if mode == self.runtime.permission_mode() || !self.permission_choices().contains(&mode) {
             return;
         }
-        match self.runtime.set_permission_mode(next) {
+        match self.runtime.set_permission_mode(mode) {
             Ok(update) => self.publish(update, cx),
             Err(error) => self.report(error, cx),
         }

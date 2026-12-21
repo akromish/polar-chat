@@ -1,5 +1,6 @@
 mod composer;
 mod home_view;
+mod settings_view;
 #[cfg(all(test, target_os = "macos"))]
 mod snapshot;
 mod theme;
@@ -28,7 +29,7 @@ actions!(polar_chat, [Quit, NewChat]);
 const REPLAY_DELAY: Duration = Duration::from_millis(45);
 
 fn main() {
-    application().run(|cx: &mut App| {
+    application().with_assets(ui::Assets).run(|cx: &mut App| {
         if let Err(error) = start(cx) {
             eprintln!("Polar Chat could not start: {error:#}");
             cx.quit();
@@ -42,7 +43,8 @@ fn start(cx: &mut App) -> Result<()> {
     let data_dir = paths::data_dir()?;
     let store = ThreadStore::open(&data_dir)?;
 
-    let (settings, startup_problem) = match Settings::load(&paths::settings_file(&data_dir)) {
+    let settings_file = paths::settings_file(&data_dir);
+    let (settings, startup_problem) = match Settings::load(&settings_file) {
         Ok(settings) => (settings, None),
         Err(error) => (
             Settings::default(),
@@ -51,6 +53,11 @@ fn start(cx: &mut App) -> Result<()> {
             ))),
         ),
     };
+
+    ui::apply_theme(
+        theme::Scheme::resolve(settings.theme, cx.window_appearance()),
+        cx,
+    );
 
     let mut working_dir = settings.resolve_working_dir(&data_dir);
     let mut startup_problem = startup_problem;
@@ -93,6 +100,8 @@ fn start(cx: &mut App) -> Result<()> {
                         default_harness: settings.default_harness,
                         working_dir,
                         permission_mode: settings.permission_mode,
+                        theme: settings.theme,
+                        settings_file,
                         startup_problem,
                     },
                     window,

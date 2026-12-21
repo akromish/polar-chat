@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 use gpui::{App, AppContext as _, Entity, HeadlessAppContext, Keystroke, WindowHandle, px, size};
 use polar_core::{
     Capabilities, Decision, Harness, HarnessId, HarnessRegistry, Item, ItemKind, PermissionMode,
-    Response, SessionHandle, SessionOptions, ThreadId, ThreadMeta, ThreadStore, ToolStatus,
+    Response, SessionHandle, SessionOptions, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
+    ToolStatus,
 };
 use polar_harness_replay::ReplayHarness;
 
-use crate::home_view::HomeView;
+use crate::home_view::{HomeMenu, HomeView};
 use crate::thread::Thread;
 use crate::thread_view::ThreadView;
 use crate::workspace::{Workspace, WorkspaceOptions};
@@ -29,19 +30,33 @@ fn open_workspace(
     window_size: (f32, f32),
     seed: impl FnOnce(&ThreadStore),
 ) -> Harnessed {
+    open_workspace_with(vec![Arc::new(harness)], window_size, seed)
+}
+
+fn open_workspace_with(
+    harnesses: Vec<Arc<dyn Harness>>,
+    window_size: (f32, f32),
+    seed: impl FnOnce(&ThreadStore),
+) -> Harnessed {
     let data = tempfile::tempdir().unwrap();
     let store = ThreadStore::open(data.path()).unwrap();
     seed(&store);
-    let mut harnesses = HarnessRegistry::default();
-    harnesses.register(Arc::new(harness));
+    let mut registry = HarnessRegistry::default();
+    for harness in harnesses {
+        registry.register(harness);
+    }
+    let harnesses = registry;
 
     let mut cx = HeadlessAppContext::with_platform(
         Arc::new(gpui_platform_apple::AppleTextSystem::new()),
-        Arc::new(()),
+        Arc::new(crate::ui::Assets),
         gpui_platform::current_headless_renderer,
     );
     cx.update(crate::ui::init);
     let working_dir = data.path().join("workspace");
+    let settings_file = data.path().join("settings.json");
+    let theme = ThemeChoice::Dark;
+    crate::theme::set_scheme(crate::theme::Scheme::Dark);
     let window = cx
         .open_window(size(px(window_size.0), px(window_size.1)), {
             let store = store.clone();
@@ -54,6 +69,8 @@ fn open_workspace(
                             default_harness: None,
                             working_dir,
                             permission_mode: PermissionMode::Ask,
+                            theme,
+                            settings_file,
                             startup_problem: None,
                         },
                         window,
@@ -405,4 +422,100 @@ fn gallery_of_every_transcript_state() {
     });
 
     app.save_snapshot("gallery.png", SIZE);
+}
+
+struct Lookalike;
+
+impl Harness for Lookalike {
+    fn id(&self) -> HarnessId {
+        HarnessId::new("claude")
+    }
+
+    fn name(&self) -> &str {
+        "Claude Code"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            permission_modes: &[
+                PermissionMode::Ask,
+                PermissionMode::AcceptEdits,
+                PermissionMode::Plan,
+                PermissionMode::FullAccess,
+            ],
+            ..Capabilities::default()
+        }
+    }
+
+    fn start(&self, _: SessionOptions) -> anyhow::Result<SessionHandle> {
+        anyhow::bail!("This stand-in starts nothing.")
+    }
+}
+
+fn two_harnesses() -> Vec<Arc<dyn Harness>> {
+    vec![
+        Arc::new(Lookalike),
+        Arc::new(ReplayHarness::demo(Duration::ZERO)),
+    ]
+}
+
+#[test]
+fn the_home_screen_offers_its_choices_in_menus() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});
+    let home = app.home();
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| {
+            assert_eq!(home.harness_id(), Some(HarnessId::new("claude")));
+            home.open(Some(HomeMenu::Permission), cx);
+        });
+    });
+    app.save_snapshot("home-menu.png", SIZE);
+}
+
+#[test]
+fn settings_apply_at_once_and_are_saved() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});
+    let home = app.home();
+    let settings = app
+        .window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.open_settings(window, cx);
+            workspace.settings()
+        })
+        .unwrap();
+    let settings_file = app._data.path().join("settings.json");
+    std::fs::write(&settings_file, r#"{"working_dir": "~/git"}"#).unwrap();
+
+    app.cx.update(|cx| {
+        settings.update(cx, |settings, cx| {
+            settings.choose_theme(ThemeChoice::Light, cx);
+            settings.choose_default_harness(Some(HarnessId::new(ReplayHarness::ID)), cx);
+        });
+    });
+    app.cx.run_until_parked();
+
+    assert_eq!(crate::theme::scheme(), crate::theme::Scheme::Light);
+    app.cx.update(|cx| {
+        assert_eq!(
+            home.read(cx).harness_id(),
+            Some(HarnessId::new(ReplayHarness::ID)),
+            "the chat about to start follows the new default"
+        );
+    });
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&settings_file).unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        serde_json::json!({
+            "working_dir": "~/git",
+            "theme": "light",
+            "default_harness": "replay",
+        })
+    );
+
+    app.cx
+        .update(|cx| settings.update(cx, |settings, cx| settings.open_harness_menu(cx)));
+    app.save_snapshot("settings.png", SIZE);
 }

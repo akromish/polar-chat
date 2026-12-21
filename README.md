@@ -45,10 +45,9 @@ Threads and settings are stored in `~/Library/Application Support/Polar Chat`.
 Set `POLAR_CHAT_DATA_DIR` to use a different folder.
 
 The app opens on its home screen, and "New chat" in the sidebar returns to
-it. Type there to start a chat; with more than one harness available, click
-the harness name in the composer to switch. It starts on the harness you
-last started a chat with. A chat is created, and appears in the sidebar,
-when its first message is sent.
+it. Type there to start a chat. Under the composer are two menus: the
+harness the chat will use, and its permission mode. A chat is created, and
+appears in the sidebar, when its first message is sent.
 
 ## Where chats work
 
@@ -80,8 +79,8 @@ as a screenshot, is shown under the call and saved in the thread's folder.
 
 ## Permissions
 
-Each chat has a permission mode, shown under the composer. Clicking it
-steps through the modes its harness supports:
+Each chat has a permission mode, shown under the composer. Its menu lists
+the modes the chat's harness supports:
 
 | Mode | What the agent may do without asking |
 | --- | --- |
@@ -104,11 +103,23 @@ default for new chats in `settings.json`:
 
 The values are `ask` (the default), `accept_edits`, `plan` and `full_access`.
 
-## Other settings
+## Settings
 
-`default_harness` (e.g. `"claude"`) is the harness the home screen offers
-before you have started any chat. `harness_paths` (e.g.
-`{"claude": "/path/to/claude"}`) is for a CLI that is not found automatically.
+"Settings" at the bottom of the sidebar opens the settings screen. A change
+there applies at once and is saved to `settings.json`, leaving the rest of
+that file as you wrote it.
+
+- **Appearance** (`theme`): `"system"` (the default), `"light"` or `"dark"`.
+- **Default harness** (`default_harness`): what a new chat starts on. Unset
+  means the harness you last started a chat with.
+
+Set by hand only: `harness_paths` (e.g. `{"claude": "/path/to/claude"}`),
+for a CLI that is not found automatically.
+
+The Claude mark shown beside the Claude Code harness is a trademark of
+Anthropic, used only to label that harness; see
+`crates/app/assets/icons/NOTICE.md`. Polar Chat is not affiliated with
+Anthropic.
 
 ## Development loop
 

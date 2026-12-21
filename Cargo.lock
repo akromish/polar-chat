@@ -4376,6 +4376,7 @@ dependencies = [
  "polar-core",
  "polar-harness-claude",
  "polar-harness-replay",
+ "serde_json",
  "tempfile",
 ]
 
