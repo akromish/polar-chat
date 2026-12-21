@@ -35,6 +35,8 @@ fn test_shell() -> polar_terminal::Command {
     }
 }
 
+const COMPLETED_HEADING_FROM_BOTTOM: f32 = 101.;
+
 const PICTURE: &[u8] = include_bytes!("../assets/brand/app-icon.png");
 
 #[derive(Default)]
@@ -130,6 +132,7 @@ fn open_workspace_with_tools(
                             sidebar_width: None,
                             sidebar_hidden: false,
                             panel_width: None,
+                            quran_page: None,
                             terminal_command: Some(test_shell()),
                             app_tools,
                             dictation: Some(dictation),
@@ -2109,7 +2112,7 @@ fn running_chats_stay_in_view_under_a_long_ready_list() {
     });
     app.start_chat("Working");
     app.save_snapshot("sidebar-sections-long.png", SIZE);
-    app.click(80., SIZE.1 - 64.);
+    app.click(80., SIZE.1 - COMPLETED_HEADING_FROM_BOTTOM);
     app.save_snapshot("sidebar-sections-long-open.png", SIZE);
     for index in 0..8 {
         app.window
@@ -2243,10 +2246,11 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     assert_eq!(app.store.list().unwrap().len(), 2);
     app.save_snapshot("sidebar-completed.png", SIZE);
 
-    let completed_heading = gpui::point(px(80.), px(SIZE.1 - 64.));
+    let heading = SIZE.1 - COMPLETED_HEADING_FROM_BOTTOM;
+    let completed_heading = gpui::point(px(80.), px(heading));
     press(&mut app, MouseButton::Left, completed_heading);
     app.save_snapshot("sidebar-completed-open.png", SIZE);
-    let completed_row = gpui::point(px(100.), px(SIZE.1 - 86.));
+    let completed_row = gpui::point(px(100.), px(heading - 22.));
     press(&mut app, MouseButton::Right, completed_row);
     press(
         &mut app,
@@ -3162,4 +3166,57 @@ fn dictation_words_are_edited_in_settings_and_used_at_once() {
         app.microphone.started.lock().unwrap()[0].1,
         ["GPUI", "serde", "Better Auth", "jobradar"]
     );
+}
+
+#[test]
+fn the_quran_opens_beside_any_chat_and_keeps_its_place() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    const PLACE: &str = "https://quran.com/al-araf?readingMode=arabic&startingVerse=24";
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    with_app_keys(&mut app);
+    let window = app.window;
+    let quran = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).unwrap().open_quran());
+
+    app.press("cmd-shift-r");
+    let reader = quran(&mut app).expect("the Quran opens beside the home screen");
+    app.save_snapshot("quran-home.png", SIZE);
+    app.press("cmd-shift-r");
+    assert!(quran(&mut app).is_none(), "the same keys close it");
+
+    let (thread, view) = app.start_chat("Show me the demo");
+    app.wait_until("the approval request opens", |cx| {
+        !thread.read(cx).runtime().transcript().requests().is_empty()
+    });
+    let terminal = open_terminal(&mut app);
+    app.press("cmd-shift-r");
+    assert!(
+        quran(&mut app) == Some(reader.clone()),
+        "every chat shows the one reader"
+    );
+    app.press("x");
+    app.cx.update(|cx| {
+        assert!(view.read(cx).input_text(cx).is_empty());
+        assert!(!terminal.read(cx).terminal().text().contains('x'));
+    });
+    app.save_snapshot("quran.png", SIZE);
+
+    app.cx.update(|cx| {
+        reader.update(cx, |reader, cx| reader.turn_to(PLACE, cx));
+        assert_eq!(reader.read(cx).place(), PLACE);
+    });
+    app.cx.run_until_parked();
+    app.cx.advance_clock(Duration::from_secs(2));
+    app.cx.run_until_parked();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(app._data.path().join("settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["quran_page"], serde_json::json!(PLACE));
+
+    app.press("cmd-j");
+    assert!(quran(&mut app).is_none(), "Cmd+J closes what is beside");
+    let (_, panel_open) = app
+        .cx
+        .update(|cx| window.read(cx).unwrap().active_panel())
+        .unwrap();
+    assert!(panel_open, "the chat's own panel is still there");
 }

@@ -552,7 +552,7 @@ needs the darker step to stand apart. A right click opens a menu with
 asks for confirmation.
 
 **Completed chats.** They leave "Ready" or "Running" for a section pinned to the
-bottom of the sidebar, above Usage and Settings, under a hairline like the one under
+bottom of the sidebar, above Quran, Usage and Settings, under a hairline like the one under
 "New chat": a disclosure, "Completed" and how many, closed when the app
 starts. Open, it grows upward and lists them with the most recently
 completed first, in the same rows; past half the sidebar's height it
@@ -608,6 +608,18 @@ takes the page's own background color. With a page open, the header offers
 selected as a quotation. When the agent uses the browser, the panel opens
 on its tab without taking the keyboard, and the working mark takes the place of
 the tab's icon while the agent works.
+
+**Quran** (`quran_view.rs`). quran.com beside the chat, for reading while a
+harness works. "Quran" with `Icon::Book` at the bottom of the sidebar opens
+and closes it, as does Cmd+Shift+R. There is one for the whole window: it
+stands where the panel does, at the panel's width, over the home screen or
+any chat, and stays open from one chat to the next. A chat's own panel is
+under it and comes back when it closes. The button at the window's top right
+closes it, as it would the panel. Its 48 px header has the icon and "Quran"
+in Medium at the left, and back, forward and reload at the right. There is no
+address field: the page has its own way to move between surahs and to choose
+between verse by verse, Arabic and translation. The page is quran.com's, in
+its own colors.
 
 **Key hint** (`ui::key_hint`). The key that does a thing, in a 20 px
 bordered chip with radius 6 and 12 px `muted` text, at the right of the

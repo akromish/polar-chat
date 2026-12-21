@@ -37,6 +37,7 @@ struct Engine {
 pub struct BrowserView {
     engine: Option<Engine>,
     unavailable: Option<SharedString>,
+    reader_start: Option<String>,
     address: Entity<LineInput>,
     page: Page,
     failure: Option<SharedString>,
@@ -69,6 +70,7 @@ impl BrowserView {
                     native.reserve_action::<crate::NewChat>();
                     native.reserve_action::<crate::SearchChats>();
                     native.reserve_action::<crate::ToggleDictation>();
+                    native.reserve_action::<crate::ToggleQuran>();
                     native.reserve_action::<FocusAddress>();
                     native.reserve_action::<crate::panel::AddToChat>();
                     native.set_background(theme::background(), cx);
@@ -93,6 +95,7 @@ impl BrowserView {
             engine,
             unavailable: unavailable
                 .map(|error| format!("The browser could not start: {error:#}").into()),
+            reader_start: None,
             address,
             page: Page::default(),
             failure: None,
@@ -101,6 +104,21 @@ impl BrowserView {
             _events,
             _address_events,
         }
+    }
+
+    pub fn reader(start: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(window, cx);
+        if this.engine.is_some()
+            && let Err(error) = this.navigate(&start, window, cx)
+        {
+            this.failure = Some(format!("{error:#}").into());
+        }
+        this.reader_start = Some(start);
+        this
+    }
+
+    pub fn address(&self) -> Option<&str> {
+        self.page.url.as_deref()
     }
 
     fn handle(&mut self, event: BrowserEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -144,11 +162,15 @@ impl BrowserView {
             Some(engine) if self.page.url.is_some() => {
                 window.focus(&engine.native.focus_handle(cx), cx)
             }
+            _ if self.reader_start.is_some() => window.focus(&self.focus_handle, cx),
             _ => self.focus_address(window, cx),
         }
     }
 
     pub fn focus_address(&self, window: &mut Window, cx: &mut App) {
+        if self.reader_start.is_some() {
+            return;
+        }
         self.address
             .update(cx, |address, cx| address.focus(window, cx));
     }
@@ -304,6 +326,13 @@ impl BrowserView {
         cx.notify();
     }
 
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.reader_start.clone() {
+            Some(start) if self.page.url.is_none() => self.open(&start, window, cx),
+            _ => self.go(WebView::reload, cx),
+        }
+    }
+
     fn nav_button(
         &self,
         id: &'static str,
@@ -333,34 +362,24 @@ impl BrowserView {
             .into_any_element()
     }
 
-    fn render_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn nav_buttons(&self, cx: &mut Context<Self>) -> [AnyElement; 3] {
         let ready = self.engine.is_some();
-        let loading = self.page.loading;
-        let address_focused = self.address.read(cx).is_focused(window, cx);
-        div()
-            .flex_none()
-            .h(px(TOOLBAR_HEIGHT))
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .border_b_1()
-            .border_color(theme::border())
-            .child(self.nav_button(
+        [
+            self.nav_button(
                 "back",
                 Icon::ArrowLeft,
                 ready && self.page.can_go_back,
                 |this, _, cx| this.go(WebView::back, cx),
                 cx,
-            ))
-            .child(self.nav_button(
+            ),
+            self.nav_button(
                 "forward",
                 Icon::ArrowRight,
                 ready && self.page.can_go_forward,
                 |this, _, cx| this.go(WebView::forward, cx),
                 cx,
-            ))
-            .child(match loading {
+            ),
+            match self.page.loading {
                 true => self.nav_button(
                     "stop",
                     Icon::Close,
@@ -371,11 +390,26 @@ impl BrowserView {
                 false => self.nav_button(
                     "reload",
                     Icon::Reload,
-                    ready && self.page.url.is_some(),
-                    |this, _, cx| this.go(WebView::reload, cx),
+                    ready && (self.page.url.is_some() || self.reader_start.is_some()),
+                    |this, window, cx| this.reload(window, cx),
                     cx,
                 ),
-            })
+            },
+        ]
+    }
+
+    fn render_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let address_focused = self.address.read(cx).is_focused(window, cx);
+        div()
+            .flex_none()
+            .h(px(TOOLBAR_HEIGHT))
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .border_b_1()
+            .border_color(theme::border())
+            .children(self.nav_buttons(cx))
             .child(
                 div()
                     .flex_1()
@@ -423,6 +457,7 @@ impl BrowserView {
                 .min_h_0()
                 .child(engine.native.clone())
                 .into_any_element(),
+            _ if self.reader_start.is_some() => div().flex_1().into_any_element(),
             _ => notice(
                 "Type an address, a local server such as localhost:3000, or a search.".into(),
                 theme::muted(),
@@ -542,14 +577,16 @@ impl Render for BrowserView {
             .on_action(
                 cx.listener(|this, _: &FocusAddress, window, cx| this.focus_address(window, cx)),
             )
-            .on_action(cx.listener(|this, _: &Reload, _, cx| this.go(WebView::reload, cx)))
+            .on_action(cx.listener(|this, _: &Reload, window, cx| this.reload(window, cx)))
             .on_action(cx.listener(|this, _: &GoBack, _, cx| this.go(WebView::back, cx)))
             .on_action(cx.listener(|this, _: &GoForward, _, cx| this.go(WebView::forward, cx)))
             .flex()
             .flex_col()
             .size_full()
             .bg(theme::background())
-            .child(self.render_toolbar(window, cx))
+            .when(self.reader_start.is_none(), |view| {
+                view.child(self.render_toolbar(window, cx))
+            })
             .children(self.failure.clone().map(crate::ui::problem_banner))
             .child(self.render_body())
     }
