@@ -11,7 +11,8 @@ use crate::composer::{self, CONTENT_WIDTH};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::ui::{
-    Icon, TextInput, TextInputEvent, button, markdown, problem_banner, round_button, title_bar,
+    Icon, TOP_FADE_HEIGHT, TextInput, TextInputEvent, button, harness_logo, markdown,
+    problem_banner, round_button, title_bar, top_fade,
 };
 
 pub struct ThreadView {
@@ -110,6 +111,7 @@ impl ThreadView {
                     .max_w(px(CONTENT_WIDTH))
                     .px_6()
                     .py_2()
+                    .when(index == 0, |first| first.pt(px(TOP_FADE_HEIGHT)))
                     .child(render_item_body(index, item, awaiting_approval, runtime)),
             )
             .into_any_element()
@@ -277,7 +279,11 @@ impl Render for ThreadView {
         let thread = self.thread.read(cx);
         let runtime = thread.runtime();
         let title = SharedString::from(runtime.meta().title.clone());
-        let mut running_on = vec![runtime.harness_name()];
+        let logo = harness_logo(runtime.meta().harness.as_str());
+        let mut running_on = match logo {
+            Some(_) => Vec::new(),
+            None => vec![runtime.harness_name()],
+        };
         running_on.extend(runtime.meta().model.clone());
         running_on.extend(
             runtime
@@ -298,27 +304,24 @@ impl Render for ThreadView {
 
         let header = title_bar()
             .px_6()
-            .border_b_1()
-            .border_color(theme::border())
+            .gap_3()
             .child(
                 div()
                     .min_w_0()
+                    .font_weight(FontWeight::MEDIUM)
+                    .truncate()
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex_none()
                     .flex()
-                    .items_baseline()
-                    .gap_3()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_sm()
-                            .text_color(theme::muted())
-                            .child(running_on),
-                    ),
+                    .items_center()
+                    .gap_1p5()
+                    .text_sm()
+                    .text_color(theme::muted())
+                    .children(logo)
+                    .child(running_on),
             );
 
         let transcript = if is_empty {
@@ -331,12 +334,19 @@ impl Render for ThreadView {
                 .child("No messages yet.")
                 .into_any_element()
         } else {
-            list(
-                self.list_state.clone(),
-                cx.processor(|this, index: usize, _window, cx| this.render_item(index, cx)),
-            )
-            .flex_1()
-            .into_any_element()
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    list(
+                        self.list_state.clone(),
+                        cx.processor(|this, index: usize, _window, cx| this.render_item(index, cx)),
+                    )
+                    .size_full(),
+                )
+                .child(top_fade())
+                .into_any_element()
         };
 
         div()

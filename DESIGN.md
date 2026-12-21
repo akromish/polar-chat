@@ -308,6 +308,9 @@ request. A 2 px rule down the left marks an aside: reasoning, a quotation.
 surface. Only what floats over the window casts one: a menu and a modal,
 with `shadow_lg`, a border, and for a modal the scrim. Nothing is
 translucent or blurred, and no surface in the window carries a gradient.
+The one exception is `ui::top_fade`: the transcript has no line under the
+title bar, and instead fades into `background` over its top 28 px as it
+scrolls beneath.
 
 **Dots.** The pole recurs as the app's smallest shape: a filled circle for
 a position on a scale, such as the reasoning level, with the chosen one
@@ -403,8 +406,15 @@ diff, an image) is a section under a hairline, in 12 px mono.
 the composer. The question is in Medium and ends with a question mark. The
 answers are buttons in the order the harness gave them.
 
-**Sidebar row.** A 14 px title cut short with an ellipsis, over a 12 px
-status line. `hover` under the pointer, `selected` when open.
+**Sidebar row.** A 14 px title cut short with an ellipsis, with the chat's
+age at its right in 12 px `muted`: "now", then minutes, hours and days
+("9m", "3h", "2d"). Below, a 12 px status line that is empty unless the
+chat is working or waiting on an answer, with the harness's logo at its
+right. A harness with no logo shows its name there. `hover` under the
+pointer, `selected` when open. Rows are ordered by latest activity.
+
+**Chat header.** The title in Medium, then the harness's logo and what the
+chat runs on in 14 px `muted`. It has no border.
 
 **Problem banner** (`ui::problem_banner`). One line of `danger` text over a
 hairline. No fill and no icon.

@@ -88,6 +88,18 @@ impl ThreadMeta {
     }
 }
 
+const MINUTE_MILLIS: u64 = 60_000;
+
+pub fn age_label(then_millis: u64, now_millis: u64) -> String {
+    let minutes = now_millis.saturating_sub(then_millis) / MINUTE_MILLIS;
+    match minutes {
+        0 => "now".to_owned(),
+        1..60 => format!("{minutes}m"),
+        60..1440 => format!("{}h", minutes / 60),
+        _ => format!("{}d", minutes / 1440),
+    }
+}
+
 pub fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -127,6 +139,25 @@ mod tests {
     fn exactly_max_length_is_not_cut() {
         let text = "a".repeat(MAX_TITLE_CHARS);
         assert_eq!(title_from(&text), text);
+    }
+
+    #[test]
+    fn age_is_counted_in_minutes_then_hours_then_days() {
+        let minute = 60_000;
+        let age = |elapsed: u64| age_label(1_000_000, 1_000_000 + elapsed);
+        assert_eq!(age(0), "now");
+        assert_eq!(age(minute - 1), "now");
+        assert_eq!(age(minute), "1m");
+        assert_eq!(age(59 * minute), "59m");
+        assert_eq!(age(60 * minute), "1h");
+        assert_eq!(age(23 * 60 * minute + 59 * minute), "23h");
+        assert_eq!(age(24 * 60 * minute), "1d");
+        assert_eq!(age(40 * 24 * 60 * minute), "40d");
+    }
+
+    #[test]
+    fn a_time_ahead_of_the_clock_reads_as_now() {
+        assert_eq!(age_label(2_000_000, 1_000_000), "now");
     }
 
     #[test]

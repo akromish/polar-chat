@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui::{
     App, Context, Entity, FontWeight, Rgba, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use polar_core::{
     Draft, HarnessId, HarnessRegistry, PermissionMode, Settings, ThemeChoice, ThreadId, ThreadMeta,
-    ThreadRuntime, ThreadStore,
+    ThreadRuntime, ThreadStore, age_label, now_millis,
 };
 
 use crate::composer;
@@ -18,6 +19,8 @@ use crate::thread_view::ThreadView;
 use crate::ui::{self, Icon, WINDOW_BUTTONS_WIDTH, problem_banner, quiet_icon_button, title_bar};
 
 const SIDEBAR_WIDTH: f32 = 260.;
+
+const AGE_REFRESH: Duration = Duration::from_secs(20);
 
 pub struct WorkspaceOptions {
     pub store: ThreadStore,
@@ -46,7 +49,7 @@ pub struct Workspace {
 }
 
 struct RowStatus {
-    label: SharedString,
+    label: &'static str,
     color: Rgba,
     working: bool,
 }
@@ -113,6 +116,15 @@ impl Workspace {
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             this.apply_theme(window, cx);
         });
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(AGE_REFRESH).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
 
         let workspace = Self {
             store,
@@ -319,28 +331,37 @@ impl Workspace {
         }
     }
 
-    fn row_status(&self, meta: &ThreadMeta, cx: &App) -> RowStatus {
-        if let Some(open) = self.open.get(&meta.id) {
-            let transcript = open.thread.read(cx).runtime().transcript();
-            if !transcript.requests().is_empty() {
-                return RowStatus {
-                    label: "Needs your answer".into(),
-                    color: theme::accent(),
-                    working: false,
-                };
-            }
-            if transcript.is_turn_active() {
-                return RowStatus {
-                    label: composer::RESPONDING.into(),
-                    color: theme::muted(),
-                    working: true,
-                };
-            }
+    fn row_status(&self, meta: &ThreadMeta, cx: &App) -> Option<RowStatus> {
+        let transcript = self
+            .open
+            .get(&meta.id)?
+            .thread
+            .read(cx)
+            .runtime()
+            .transcript();
+        if !transcript.requests().is_empty() {
+            return Some(RowStatus {
+                label: "Needs your answer",
+                color: theme::accent(),
+                working: false,
+            });
         }
-        RowStatus {
-            label: self.harness_name(&meta.harness),
+        transcript.is_turn_active().then(|| RowStatus {
+            label: composer::RESPONDING,
             color: theme::muted(),
-            working: false,
+            working: true,
+        })
+    }
+
+    fn harness_badge(&self, id: &HarnessId) -> gpui::AnyElement {
+        match ui::harness_logo(id.as_str()) {
+            Some(logo) => logo.size_3p5().into_any_element(),
+            None => div()
+                .flex_none()
+                .text_xs()
+                .text_color(theme::muted())
+                .child(self.harness_name(id))
+                .into_any_element(),
         }
     }
 
@@ -350,6 +371,7 @@ impl Workspace {
         let settings = quiet_icon_button("settings", Icon::Settings, "Settings")
             .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)));
 
+        let now = now_millis();
         let rows = self.threads.iter().enumerate().map(|(index, meta)| {
             let id = meta.id.clone();
             let is_active = self.active.as_ref() == Some(&meta.id);
@@ -369,21 +391,45 @@ impl Workspace {
                 )
                 .child(
                     div()
-                        .text_sm()
-                        .truncate()
-                        .child(SharedString::from(meta.title.clone())),
+                        .flex()
+                        .items_baseline()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .truncate()
+                                .child(SharedString::from(meta.title.clone())),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(theme::muted())
+                                .child(SharedString::from(age_label(meta.updated_at, now))),
+                        ),
                 )
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap_1()
+                        .h_5()
                         .text_xs()
-                        .text_color(status.color)
-                        .when(status.working, |line| {
-                            line.child(ui::working().size_3().text_color(status.color))
-                        })
-                        .child(status.label),
+                        .children(status.map(|status| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_color(status.color)
+                                .when(status.working, |line| {
+                                    line.child(ui::working().size_3().text_color(status.color))
+                                })
+                                .child(status.label)
+                        }))
+                        .child(div().flex_1())
+                        .child(self.harness_badge(&meta.harness)),
                 )
         });
 
