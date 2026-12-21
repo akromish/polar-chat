@@ -7,7 +7,9 @@ publish.workspace = true
 
 [dependencies]
 polar-core.workspace = true
+polar-harness-acp.workspace = true
 polar-harness-claude.workspace = true
+polar-harness-codex.workspace = true
 polar-harness-replay.workspace = true
 polar-browser.workspace = true
 polar-mcp.workspace = true

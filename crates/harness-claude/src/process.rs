@@ -228,6 +228,8 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
             "--include-partial-messages",
             "--permission-prompt-tool",
             "stdio",
+            "--thinking-display",
+            "summarized",
             "--allow-dangerously-skip-permissions",
             "--permission-mode",
             cli_mode(options.permission_mode),
@@ -352,7 +354,9 @@ impl Session for ClaudeSession {
     fn respond(&mut self, request_id: &str, response: Response) -> Result<()> {
         let mut translator = lock(&self.shared.translator);
         let (line, events) = translator.respond(request_id, &response)?;
-        self.shared.write(line)?;
+        if let Some(line) = line {
+            self.shared.write(line)?;
+        }
         self.shared.emit(events);
         Ok(())
     }

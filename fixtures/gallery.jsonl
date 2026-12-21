@@ -17,5 +17,5 @@
 {"type":"item_started","item":{"id":"tool-approval","kind":"tool_call","name":"Bash","input":"rm -rf target","output":null,"status":"running"}}
 {"type":"item_started","item":{"id":"msg-streaming","kind":"assistant_message","text":""}}
 {"type":"text_delta","item_id":"msg-streaming","delta":"This message is still streaming, so it has no final form yet"}
-{"type":"request_opened","request":{"id":"req-question","kind":"question","prompt":"Which crate should the Claude adapter live in?","choices":["harness-claude","core"]}}
+{"type":"request_opened","request":{"id":"req-question","kind":"question","prompt":"Which crate should the Claude adapter live in?","choices":[{"label":"harness-claude","description":"Beside the other adapters."},{"label":"core","description":"With the thread logic."}],"typed":true}}
 {"type":"request_opened","request":{"id":"req-approval","item_id":"tool-approval","kind":"approval","title":"Bash","detail":"rm -rf target","options":["accept","accept_for_session","accept_always","decline"]}}

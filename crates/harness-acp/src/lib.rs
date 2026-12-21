@@ -1,0 +1,136 @@
+mod ask;
+pub mod translate;
+
+use std::env;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Result, bail};
+use polar_core::{
+    AgentCommand, Capabilities, Harness, HarnessId, Message, Model, PermissionMode, Response,
+    RunSettings, Session, SessionHandle, SessionOptions, ToolKind,
+};
+use polar_json_rpc::Connection;
+
+use crate::translate::Acp;
+
+pub struct AcpHarness {
+    id: HarnessId,
+    name: String,
+    command: PathBuf,
+    args: Vec<String>,
+}
+
+impl AcpHarness {
+    pub const OPENCODE: &str = "opencode";
+
+    pub fn new(id: HarnessId, agent: AgentCommand) -> Self {
+        Self {
+            name: agent.name.unwrap_or_else(|| id.as_str().to_owned()),
+            id,
+            command: agent.command,
+            args: agent.args,
+        }
+    }
+
+    pub fn opencode(configured: Option<PathBuf>) -> Option<Self> {
+        let command = configured.or_else(find_opencode)?;
+        let agent = AgentCommand {
+            name: Some("OpenCode".into()),
+            command,
+            args: vec!["acp".into()],
+        };
+        Some(Self::new(HarnessId::new(Self::OPENCODE), agent))
+    }
+
+    fn command(&self, folder: &Path) -> Command {
+        let mut command = Command::new(&self.command);
+        command.args(&self.args).current_dir(folder);
+        command
+    }
+}
+
+impl Harness for AcpHarness {
+    fn id(&self) -> HarnessId {
+        self.id.clone()
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            resume: true,
+            interrupt: true,
+            switch_model: true,
+            permission_modes: &[],
+            app_tools: true,
+            rewind: false,
+            usage: false,
+        }
+    }
+
+    fn models(&self) -> Result<Vec<Model>> {
+        let folder = ask::scratch_folder(&self.id)?;
+        ask::models(&self.name, self.command(&folder), &folder)
+    }
+
+    fn tool_kind(&self, tool_name: &str) -> ToolKind {
+        translate::tool_kind(tool_name)
+    }
+
+    fn start(&self, options: SessionOptions) -> Result<SessionHandle> {
+        let command = self.command(&options.working_dir);
+        let acp = Acp::new(&self.name, options);
+        let (connection, events) = Connection::start(&self.name, command, acp)?;
+        Ok(SessionHandle {
+            session: Box::new(AcpSession { connection }),
+            events,
+        })
+    }
+}
+
+struct AcpSession {
+    connection: Connection<Acp>,
+}
+
+impl Session for AcpSession {
+    fn send(&mut self, message: &Message) -> Result<()> {
+        self.connection.act(|acp| Ok(acp.send(message)))
+    }
+
+    fn respond(&mut self, request_id: &str, response: Response) -> Result<()> {
+        self.connection
+            .act(|acp| acp.respond(request_id, &response))
+    }
+
+    fn interrupt(&mut self) -> Result<()> {
+        self.connection.act(|acp| Ok(acp.interrupt()))
+    }
+
+    fn set_permission_mode(&mut self, _mode: PermissionMode) -> Result<()> {
+        bail!("This agent decides for itself what needs permission.")
+    }
+
+    fn switch_model(&mut self, settings: &RunSettings) -> Result<()> {
+        self.connection.act(|acp| Ok(acp.switch_model(settings)))
+    }
+}
+
+fn find_opencode() -> Option<PathBuf> {
+    let on_path = env::var_os("PATH")
+        .map(|path| env::split_paths(&path).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let home = env::var_os("HOME").map(PathBuf::from);
+    let usual = [
+        home.as_ref().map(|home| home.join(".opencode/bin")),
+        Some(PathBuf::from("/opt/homebrew/bin")),
+        Some(PathBuf::from("/usr/local/bin")),
+    ];
+    on_path
+        .into_iter()
+        .chain(usual.into_iter().flatten())
+        .map(|dir| dir.join("opencode"))
+        .find(|candidate| candidate.is_file())
+}

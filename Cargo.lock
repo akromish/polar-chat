@@ -2077,7 +2077,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_repr",
- "similar",
+ "similar 2.7.0",
  "smallvec",
  "smol",
  "tracing",
@@ -4500,7 +4500,9 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "polar-browser",
  "polar-core",
+ "polar-harness-acp",
  "polar-harness-claude",
+ "polar-harness-codex",
  "polar-harness-replay",
  "polar-mcp",
  "polar-terminal",
@@ -4531,6 +4533,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "polar-harness-acp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "polar-core",
+ "polar-harness-testkit",
+ "polar-json-rpc",
+ "serde_json",
+ "similar 3.3.0",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "polar-harness-claude"
 version = "0.1.0"
 dependencies = [
@@ -4540,6 +4557,19 @@ dependencies = [
  "jiff 1.1.1",
  "polar-core",
  "polar-harness-testkit",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "polar-harness-codex"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "polar-core",
+ "polar-harness-testkit",
+ "polar-json-rpc",
  "serde_json",
  "tempfile",
 ]
@@ -4562,6 +4592,17 @@ dependencies = [
  "anyhow",
  "async-channel",
  "polar-core",
+]
+
+[[package]]
+name = "polar-json-rpc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "polar-core",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -5571,6 +5612,15 @@ checksum = "bbbb5d9659141646ae647b42fe094daf6c6192d1620870b449d9557f748b2daa"
 dependencies = [
  "bstr",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "similar"
+version = "3.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2bfe70f49889649adf3570fc2c89c7c8a858f05539d5b5befe3707c66483f24e"
+dependencies = [
+ "bstr",
 ]
 
 [[package]]

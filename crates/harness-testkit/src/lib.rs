@@ -207,6 +207,23 @@ impl Validator {
         {
             return Err(format!("approval \"{}\" offers no options", request.id));
         }
+        if let RequestKind::Question {
+            choices,
+            several,
+            typed,
+            ..
+        } = &request.kind
+        {
+            if choices.is_empty() && !typed {
+                return Err(format!("question \"{}\" cannot be answered", request.id));
+            }
+            if choices.is_empty() && *several {
+                return Err(format!(
+                    "question \"{}\" takes several choices but offers none",
+                    request.id
+                ));
+            }
+        }
         Ok(())
     }
 }
@@ -360,7 +377,8 @@ fn first_answer(request: &Request) -> Response {
     match &request.kind {
         RequestKind::Approval { options, .. } => Response::Decision(options[0]),
         RequestKind::Question { choices, .. } => {
-            Response::Answer(choices.first().cloned().unwrap_or_else(|| "ok".into()))
+            let answer = choices.first().map(|choice| choice.label.clone());
+            Response::Answer(vec![answer.unwrap_or_else(|| "ok".into())])
         }
     }
 }
@@ -369,7 +387,7 @@ fn first_answer(request: &Request) -> Response {
 mod tests {
     use super::*;
     use polar_core::{
-        Decision, FileChange, HarnessId, PermissionMode, Session, SessionRef, ToolStatus,
+        Choice, Decision, FileChange, HarnessId, PermissionMode, Session, SessionRef, ToolStatus,
     };
 
     fn message(id: &str, text: &str) -> Item {
@@ -764,6 +782,39 @@ mod tests {
             "already used",
         );
         rejects(vec![TurnStarted, resolved("r1")], "is not open");
+    }
+
+    #[test]
+    fn a_question_can_be_answered() {
+        let question = |choices: &[&str], several, typed| {
+            let choices = choices
+                .iter()
+                .map(|label| Choice::new(*label, ""))
+                .collect();
+            vec![
+                TurnStarted,
+                HarnessEvent::RequestOpened {
+                    request: Request {
+                        id: "r1".into(),
+                        item_id: None,
+                        kind: RequestKind::Question {
+                            prompt: "Which one?".into(),
+                            choices,
+                            several,
+                            typed,
+                        },
+                    },
+                },
+            ]
+        };
+        for answerable in [
+            question(&["This", "That"], true, false),
+            question(&[], false, true),
+        ] {
+            assert_eq!(validate(&answerable, Capabilities::default()), Ok(()));
+        }
+        rejects(question(&[], false, false), "cannot be answered");
+        rejects(question(&[], true, true), "offers none");
     }
 
     #[test]

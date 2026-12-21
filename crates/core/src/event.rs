@@ -167,8 +167,29 @@ pub enum RequestKind {
     },
     Question {
         prompt: String,
-        choices: Vec<String>,
+        #[serde(default)]
+        choices: Vec<Choice>,
+        #[serde(default)]
+        several: bool,
+        #[serde(default)]
+        typed: bool,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+}
+
+impl Choice {
+    pub fn new(label: impl Into<String>, description: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            description: description.into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,7 +205,7 @@ pub enum Decision {
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum Response {
     Decision(Decision),
-    Answer(String),
+    Answer(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

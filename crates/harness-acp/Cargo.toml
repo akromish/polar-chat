@@ -1,0 +1,20 @@
+[package]
+name = "polar-harness-acp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+polar-core.workspace = true
+polar-json-rpc.workspace = true
+anyhow.workspace = true
+base64.workspace = true
+serde_json.workspace = true
+similar.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+polar-harness-testkit.workspace = true
+tempfile.workspace = true

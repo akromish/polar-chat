@@ -6,6 +6,9 @@
   `ThreadRuntime`, and storage. No UI code, and nothing specific to one harness.
 - `crates/harness-*`: one crate per harness adapter. An adapter turns one CLI's
   output into `polar_core::HarnessEvent`s and nothing else.
+- `crates/json-rpc`: what the adapters for JSON-RPC agents share: running the
+  process, moving lines, one-off calls, and the fake agent their tests run.
+  It knows no method names; an adapter gives it a `Protocol`.
 - `crates/harness-testkit`: the contract every adapter must pass.
 - `crates/terminal`: the terminal behind a chat's panel. It runs the shell
   on a pseudo-terminal and keeps its screen with Ghostty's libghostty-vt.
@@ -63,7 +66,8 @@ turns and validates what it emits.
 6. Harnesses never emit user messages, error items or turn times. A
    failure is reported through `TurnEnded`.
 7. A request id is used once. A request about an item names one that is
-   still open. An approval offers at least one option.
+   still open. An approval offers at least one option. A question offers
+   choices or takes typing, and only one with choices takes several.
 8. `RequestResolved` names a request that is open.
 9. A turn that ends `Completed` leaves no item or request open.
 10. A harness that declares `resume` reports its session before its first
@@ -193,6 +197,40 @@ turns and validates what it emits.
   error. The CLI does not say how long a window is, so the adapter knows
   that a session is 5 hours and a week 7 days. `record.py --usage` records
   it with the flags in `translate::USAGE_ARGS`; change both together.
+- A question (`RequestKind::Question`) offers choices, takes typing, or
+  both, and may take several choices. It is answered with
+  `Response::Answer`, a list. Claude Code asks with its `AskUserQuestion`
+  tool: a `can_use_tool` request whose answer is an `allow` with `answers`
+  added to the input, keyed by the question's text. One call can hold
+  several questions; the adapter opens one request for each and replies
+  when the last is answered. Allowing the call without `answers` tells the
+  model that nobody answered.
+- Claude Code sends thinking as text only with `--thinking-display
+  summarized`; without it the blocks arrive empty.
+- Codex is driven over `codex app-server`. The four permission modes are
+  pairs of an approval policy and a sandbox (`harness-codex`'s
+  `translate.rs`), sent with each turn, so a changed mode or model applies
+  from the next message, not to the turn that is running. Its approval of an
+  MCP tool arrives as `mcpServer/elicitation/request`. Its questions are
+  still behind a feature flag of its own: the adapter answers them if they
+  come, and does not switch the flag on.
+- `harness-acp` is one adapter for any agent that speaks the Agent Client
+  Protocol. OpenCode is built in; others come from `acp_agents` in the
+  settings. Prefer a harness's own protocol where it has one, because ACP
+  has no permission modes (so none are declared, and no menu is shown), no
+  way to run a prompt outside a chat (so no titles), and reports reasoning
+  levels only for the model in use.
+- An ACP agent lists its models only in answer to a session, and OpenCode
+  cannot delete one. `ask::models` therefore keeps a single session in a
+  folder of its own under the temporary folder and resumes it each time.
+- OpenCode's own diff of an edit is cropped and starts at line 1. The
+  adapter keeps whichever diff of the edit compared the most lines.
+  OpenCode also asks for `fs/write_text_file` after an allowed edit though
+  the adapter does not offer it; it is refused, and OpenCode writes the
+  file itself.
+- The recorders for Codex and ACP run the real CLI against a local server
+  that plays the model, in an empty home. They need no account and use no
+  quota, so record as often as you like.
 - Permission modes are this app's own four terms (`PermissionMode`). An
   adapter maps them to its harness's names and declares only the ones the
   harness really enforces. Never imitate a mode the harness lacks by

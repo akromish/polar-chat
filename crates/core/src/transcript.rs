@@ -53,9 +53,9 @@ impl Transcript {
     }
 
     pub fn text_question(&self) -> Option<&Request> {
-        self.requests.iter().find(|request| {
-            matches!(&request.kind, RequestKind::Question { choices, .. } if choices.is_empty())
-        })
+        self.requests
+            .iter()
+            .find(|request| matches!(&request.kind, RequestKind::Question { typed: true, .. }))
     }
 
     pub fn push_user_message(
@@ -212,7 +212,7 @@ fn new_item_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::event::Decision;
+    use crate::event::{Choice, Decision};
 
     fn assistant(id: &str, text: &str) -> Item {
         Item {
@@ -417,14 +417,16 @@ mod tests {
     }
 
     #[test]
-    fn only_a_question_without_choices_takes_typed_text() {
-        let question = |id: &str, choices: &[&str]| HarnessEvent::RequestOpened {
+    fn only_a_question_that_takes_typing_is_answered_from_the_composer() {
+        let question = |id: &str, typed: bool| HarnessEvent::RequestOpened {
             request: Request {
                 id: id.into(),
                 item_id: None,
                 kind: RequestKind::Question {
                     prompt: "Which?".into(),
-                    choices: choices.iter().map(|choice| choice.to_string()).collect(),
+                    choices: vec![Choice::new("a", ""), Choice::new("b", "")],
+                    several: false,
+                    typed,
                 },
             },
         };
@@ -433,11 +435,11 @@ mod tests {
         transcript.apply(HarnessEvent::RequestOpened {
             request: approval("r1", "t1"),
         });
-        transcript.apply(question("q1", &["a", "b"]));
+        transcript.apply(question("q1", false));
         assert_eq!(transcript.text_question(), None);
 
-        transcript.apply(question("q2", &[]));
-        transcript.apply(question("q3", &[]));
+        transcript.apply(question("q2", true));
+        transcript.apply(question("q3", true));
         assert_eq!(
             transcript
                 .text_question()
