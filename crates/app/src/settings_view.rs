@@ -1,4 +1,6 @@
-use gpui::{Context, EventEmitter, FocusHandle, SharedString, Window, div, prelude::*};
+use gpui::{
+    Context, Entity, EventEmitter, FocusHandle, SharedString, Subscription, Window, div, prelude::*,
+};
 use std::sync::Arc;
 
 use polar_core::{
@@ -7,15 +9,25 @@ use polar_core::{
 };
 
 use crate::composer;
+use crate::dictation::parse_words;
 use crate::theme;
-use crate::ui::{Choice, Placement, harness_logo, menu, modal, popup};
+use crate::ui::{Choice, Placement, TextInput, TextInputEvent, harness_logo, menu, modal, popup};
 
 pub enum SettingsEvent {
     ThemeChosen(ThemeChoice),
     DefaultHarnessChosen(Option<HarnessId>),
     PermissionModeChosen(PermissionChoice),
     TitleModelChosen(TitleChoice),
+    DictationWordsChosen(Vec<String>),
     Closed,
+}
+
+pub struct SavedChoices {
+    pub theme: ThemeChoice,
+    pub default_harness: Option<HarnessId>,
+    pub permission_choice: PermissionChoice,
+    pub title_choice: TitleChoice,
+    pub dictation_words: Vec<String>,
 }
 
 pub struct SettingsView {
@@ -30,20 +42,28 @@ pub struct SettingsView {
     title_harness: Option<Arc<dyn Harness>>,
     title_models: Vec<Model>,
     title_menu_open: bool,
+    words: Entity<TextInput>,
+    chosen_words: Vec<String>,
     focus: FocusHandle,
+    _words_typed: Subscription,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
     pub fn new(
-        theme: ThemeChoice,
-        default_harness: Option<HarnessId>,
-        permission_choice: PermissionChoice,
-        title_choice: TitleChoice,
+        saved: SavedChoices,
         harnesses: &HarnessRegistry,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let SavedChoices {
+            theme,
+            default_harness,
+            permission_choice,
+            title_choice,
+            dictation_words,
+        } = saved;
         let permission_modes = PermissionMode::ALL
             .into_iter()
             .filter(|mode| {
@@ -56,6 +76,20 @@ impl SettingsView {
             .iter()
             .map(|harness| (harness.id(), harness.name().to_owned().into()))
             .collect();
+        let words = cx.new(|cx| {
+            let mut input = TextInput::new("GPUI, serde, Better Auth", 1, window, cx);
+            input.set_text(&dictation_words.join(", "), window, cx);
+            input
+        });
+        let _words_typed = cx.subscribe(&words, |this, words, event: &TextInputEvent, cx| {
+            if let TextInputEvent::Changed = event {
+                let typed = parse_words(&words.read(cx).text(cx));
+                if this.chosen_words != typed {
+                    this.chosen_words = typed.clone();
+                    cx.emit(SettingsEvent::DictationWordsChosen(typed));
+                }
+            }
+        });
         Self {
             theme,
             default_harness: default_harness
@@ -69,7 +103,10 @@ impl SettingsView {
             title_harness: None,
             title_models: Vec::new(),
             title_menu_open: false,
+            words,
+            chosen_words: dictation_words,
             focus: cx.focus_handle(),
+            _words_typed,
         }
     }
 
@@ -141,6 +178,11 @@ impl SettingsView {
             cx.emit(SettingsEvent::TitleModelChosen(choice));
         }
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn words_input(&self) -> Entity<TextInput> {
+        self.words.clone()
     }
 
     #[cfg(test)]
@@ -444,6 +486,21 @@ const TITLES_OFF: &str = "Off";
 
 const LAST_USED: &str = "Last used";
 
+fn setting_name(title: &'static str, description: &'static str) -> gpui::Div {
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .child(title)
+        .child(
+            div()
+                .text_sm()
+                .text_color(theme::muted())
+                .child(description),
+        )
+}
+
 fn row(
     title: &'static str,
     description: &'static str,
@@ -456,21 +513,7 @@ fn row(
         .py_4()
         .border_b_1()
         .border_color(theme::border())
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .child(title)
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(theme::muted())
-                        .child(description),
-                ),
-        )
+        .child(setting_name(title, description).flex_1())
         .child(control)
 }
 
@@ -500,7 +543,28 @@ impl Render for SettingsView {
                 "Title model",
                 "Names each new chat from its first message, using the default harness.",
                 self.render_title_model(window, cx),
-            ));
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .py_4()
+                    .child(setting_name(
+                        "Dictation words",
+                        "Names to expect when you dictate, separated by commas. The names of your projects are added for you.",
+                    ))
+                    .child(
+                        div()
+                            .px_1()
+                            .py_0p5()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(theme::border())
+                            .bg(theme::surface())
+                            .child(self.words.clone()),
+                    ),
+            );
 
         modal(
             "Settings",

@@ -76,6 +76,7 @@ pub enum Icon {
     File,
     Gauge,
     Globe,
+    Microphone,
     Panel,
     Paperclip,
     Pencil,
@@ -101,6 +102,7 @@ pub fn icon(icon: Icon) -> Svg {
         Icon::File => "file",
         Icon::Gauge => "gauge",
         Icon::Globe => "globe",
+        Icon::Microphone => "microphone",
         Icon::Panel => "panel",
         Icon::Paperclip => "paperclip",
         Icon::Pencil => "pencil",
@@ -214,6 +216,30 @@ pub fn icon_button(id: impl Into<ElementId>, glyph: Icon) -> Stateful<Div> {
         .cursor_pointer()
         .hover(|style| style.bg(theme::hover()))
         .child(icon(glyph).text_color(theme::muted()))
+}
+
+pub fn icon_switch(id: impl Into<ElementId>, glyph: Icon, on: bool) -> Stateful<Div> {
+    let (rest, ink) = match on {
+        true => (theme::button(), theme::accent()),
+        false => (theme::surface(), theme::muted()),
+    };
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(ICON_BUTTON_SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .cursor_pointer()
+        .bg(rest)
+        .hover(move |style| {
+            style.bg(match on {
+                true => theme::button_hover(),
+                false => theme::hover(),
+            })
+        })
+        .child(icon(glyph).text_color(ink))
 }
 
 pub fn window_buttons_position() -> Point<Pixels> {

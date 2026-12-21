@@ -16,12 +16,15 @@ use polar_core::{
     ThreadStore, TitleChoice, Unseen, age_label, now_millis, title,
 };
 use polar_mcp::{BrowserTool, Call, ToolOutput};
+use polar_speech::Dictate;
 use polar_terminal::Command;
 
 use crate::app_tools::AppTools;
+use crate::dictation::Dictation;
 use crate::home_view::{HomeEvent, HomeView};
+use crate::message_input::MessageInput;
 use crate::panel::{Panel, PanelEvent};
-use crate::settings_view::{SettingsEvent, SettingsView};
+use crate::settings_view::{SavedChoices, SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::thread_view::{self, ThreadView, ThreadViewEvent};
@@ -135,6 +138,8 @@ pub struct WorkspaceOptions {
     pub panel_width: Option<f32>,
     pub terminal_command: Option<Command>,
     pub app_tools: Option<(AppTools, async_channel::Receiver<Call>)>,
+    pub dictation: Option<Arc<dyn Dictate>>,
+    pub dictation_words: Vec<String>,
     pub settings_file: PathBuf,
     pub startup_problem: Option<SharedString>,
 }
@@ -152,6 +157,7 @@ pub struct Workspace {
     open: HashMap<ThreadId, OpenThread>,
     active: Option<ThreadId>,
     home: Entity<HomeView>,
+    dictation: Entity<Dictation>,
     settings: Entity<SettingsView>,
     usage: Entity<UsageView>,
     dialog: Option<Dialog>,
@@ -232,6 +238,8 @@ impl Workspace {
             panel_width,
             terminal_command,
             app_tools,
+            dictation,
+            dictation_words,
             settings_file,
             startup_problem,
         } = options;
@@ -248,7 +256,9 @@ impl Workspace {
             default_harness.clone(),
             permission_mode.resolve(&threads),
         );
-        let home = cx.new(|cx| HomeView::new(draft, working_dir, window, cx));
+        let dictation =
+            cx.new(|_| Dictation::new(dictation, dictation_words.clone(), &working_dir));
+        let home = cx.new(|cx| HomeView::new(draft, working_dir, dictation.clone(), window, cx));
         for harness in harnesses.iter() {
             let id = harness.id();
             let harness = harness.clone();
@@ -271,11 +281,15 @@ impl Workspace {
 
         let settings = cx.new(|cx| {
             SettingsView::new(
-                theme,
-                default_harness.clone(),
-                permission_mode,
-                title_model.clone(),
+                SavedChoices {
+                    theme,
+                    default_harness: default_harness.clone(),
+                    permission_choice: permission_mode,
+                    title_choice: title_model.clone(),
+                    dictation_words,
+                },
                 &harnesses,
+                window,
                 cx,
             )
         });
@@ -332,6 +346,7 @@ impl Workspace {
             open: HashMap::new(),
             active: None,
             home,
+            dictation,
             settings,
             usage,
             dialog: None,
@@ -739,6 +754,11 @@ impl Workspace {
                 self.title_choice = choice.clone();
                 Settings::write_one(&self.settings_file, "title_model", choice)
             }
+            SettingsEvent::DictationWordsChosen(words) => {
+                self.dictation
+                    .update(cx, |dictation, _| dictation.set_words(words.clone()));
+                Settings::write_one(&self.settings_file, "dictation_words", words)
+            }
             SettingsEvent::Closed => {
                 self.close_dialog(window, cx);
                 Ok(())
@@ -756,7 +776,28 @@ impl Workspace {
             .update(cx, |home, cx| home.reset_permission_mode(mode, cx));
     }
 
+    fn composer(&self, cx: &App) -> Entity<MessageInput> {
+        match self.active_open() {
+            Some(open) => open.view.read(cx).input(),
+            None => self.home.read(cx).input(),
+        }
+    }
+
+    fn leave_dictation(&self, cx: &mut Context<Self>) {
+        self.composer(cx)
+            .update(cx, |input, cx| input.leave_dictation(cx));
+    }
+
+    pub fn toggle_dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_some() || self.asking.is_some() {
+            return;
+        }
+        self.composer(cx)
+            .update(cx, |input, cx| input.toggle_dictation(window, cx));
+    }
+
     pub fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_dictation(cx);
         self.active = None;
         self.reset_home_permission_mode(cx);
         self.home.update(cx, |home, cx| {
@@ -830,7 +871,7 @@ impl Workspace {
         let models = self.models.get(&meta_harness).cloned().unwrap_or_default();
         let sidebar_hidden = self.sidebar_hidden;
         let view = cx.new(|cx| {
-            let mut view = ThreadView::new(thread.clone(), window, cx);
+            let mut view = ThreadView::new(thread.clone(), self.dictation.clone(), window, cx);
             view.set_models(models, cx);
             view.set_sidebar_hidden(sidebar_hidden, cx);
             view
@@ -895,6 +936,9 @@ impl Workspace {
             open.thread.update(cx, |thread, cx| thread.mark_seen(cx));
             open.view
                 .update(cx, |view, cx| view.focus_input(window, cx));
+        }
+        if self.active.as_ref() != Some(&id) {
+            self.leave_dictation(cx);
         }
         self.active = Some(id);
         cx.notify();

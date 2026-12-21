@@ -423,13 +423,22 @@ four exclusive choices that fit on a line.
 
 **Composer** (`composer::frame`). `surface`, a border, radius 12. The input
 grows with its text up to eight rows. Its foot is one row, 32 high, with
-a paperclip (`Icon::Paperclip`) at the left that opens the file picker and
-the round button at the right. It shows no status: what the harness is
-doing is shown in the transcript. What is attached sits above the text, in
+a paperclip (`Icon::Paperclip`) at the left that opens the file picker, and
+at the right the microphone and then the round button. It shows no status
+of the harness: what that is doing is shown in the transcript. What is attached sits above the text, in
 a row that wraps; why something could not be attached is a line of `danger`
 text under it. While files are dragged over the page, anywhere on it, the
 frame's border is `accent` and "Drop to attach" in `accent` stands beside
 the paperclip. Nothing else on the page changes.
+
+**Dictation.** The microphone (`Icon::Microphone`, `ui::icon_switch`) is a 28
+px switch, not a second round button: `muted` with no fill when off, `accent`
+on the `button` fill when on. It keeps its icon and its place, because the
+round button beside it may be showing Stop for the harness. While it is on, one
+line of `muted` text under the message says what is happening: first how to
+end it, then the words as they are heard, the newest 240 characters of them.
+They become `text` when they are in the message. Nothing pulses or shows a
+sound level. What went wrong is a line of `danger` text in the same place.
 
 **Attachment** (`ui::attachment_chip`). A `background` box with a border and
 radius 6: a 38 px square of the image, cropped to fill it, or `Icon::File`

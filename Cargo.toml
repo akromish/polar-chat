@@ -18,6 +18,7 @@ polar-harness-testkit = { path = "crates/harness-testkit" }
 polar-json-rpc = { path = "crates/json-rpc" }
 polar-browser = { path = "crates/browser" }
 polar-mcp = { path = "crates/mcp" }
+polar-speech = { path = "crates/speech" }
 polar-terminal = { path = "crates/terminal" }
 
 anyhow = "1"

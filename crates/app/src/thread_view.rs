@@ -13,6 +13,7 @@ use polar_core::{
 };
 
 use crate::composer;
+use crate::dictation::Dictation;
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
 use crate::panel;
@@ -51,11 +52,16 @@ pub enum ThreadViewEvent {
 impl EventEmitter<ThreadViewEvent> for ThreadView {}
 
 impl ThreadView {
-    pub fn new(thread: Entity<Thread>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        thread: Entity<Thread>,
+        dictation: Entity<Dictation>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let item_count = thread.read(cx).runtime().transcript().items().len();
         let list_state = ListState::new(item_count, ListAlignment::Top, px(1000.));
         list_state.set_follow_mode(FollowMode::Tail);
-        let input = cx.new(|cx| MessageInput::new("Message", 1, window, cx));
+        let input = cx.new(|cx| MessageInput::new("Message", 1, dictation, window, cx));
 
         let transcript_changes = cx.subscribe(&thread, |this, _, event: &ThreadEvent, cx| {
             if let ThreadEvent::TranscriptChanged { updated } = event {
@@ -287,7 +293,6 @@ impl ThreadView {
         });
     }
 
-    #[cfg(test)]
     pub(crate) fn input(&self) -> Entity<MessageInput> {
         self.input.clone()
     }
@@ -907,7 +912,7 @@ impl ThreadView {
             .flex()
             .flex_col()
             .gap_1()
-            .child(composer::frame(&self.input, action))
+            .child(composer::frame(&self.input, action, cx))
             .child(
                 div()
                     .flex()

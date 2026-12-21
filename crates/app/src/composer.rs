@@ -6,7 +6,7 @@ use polar_core::{Effort, PermissionMode};
 
 use crate::message_input::MessageInput;
 use crate::theme;
-use crate::ui::{Choice, Icon, Placement, icon, icon_button, menu, popup};
+use crate::ui::{Choice, Icon, Placement, icon, icon_button, icon_switch, menu, popup};
 
 pub const CONTENT_WIDTH: f32 = 760.;
 
@@ -46,7 +46,26 @@ pub fn drop_zone(area: Div, input: &Entity<MessageInput>) -> Div {
 pub fn frame<C: IntoElement>(
     input: &Entity<MessageInput>,
     controls: impl IntoIterator<Item = C>,
+    cx: &App,
 ) -> Div {
+    let writing = input.read(cx);
+    let dictate = writing.offers_dictation(cx).then(|| {
+        icon_switch("dictate", Icon::Microphone, writing.is_dictating())
+            .on_hover({
+                let input = input.clone();
+                move |hovered, _, cx| {
+                    if *hovered {
+                        input.read(cx).prepare_dictation(cx);
+                    }
+                }
+            })
+            .on_click({
+                let input = input.clone();
+                move |_, window, cx| {
+                    input.update(cx, |input, cx| input.toggle_dictation(window, cx));
+                }
+            })
+    });
     let attach = icon_button("attach", Icon::Paperclip).on_click({
         let input = input.clone();
         move |_, window, cx| input.update(cx, |input, cx| input.choose_files(window, cx))
@@ -80,6 +99,7 @@ pub fn frame<C: IntoElement>(
                         .group_drag_over::<ExternalPaths>(DROP_ZONE, |hint| hint.visible())
                         .child(DROP_HINT),
                 )
+                .children(dictate)
                 .children(controls),
         )
 }
