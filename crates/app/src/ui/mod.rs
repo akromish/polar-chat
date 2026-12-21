@@ -6,13 +6,12 @@ mod menu;
 mod slider;
 mod text_input;
 
-use std::f32::consts::TAU;
 use std::time::Duration;
 
 use gpui::{
-    AnyView, App, AppContext as _, Div, ElementId, Entity, ImageSource, Img, MouseButton,
-    MouseDownEvent, ObjectFit, Pixels, Point, SharedString, Stateful, Svg, TextOverflow,
-    TimedTransformation, Transformation, Window, div, img, point, prelude::*, px, radians, svg,
+    AnyView, App, AppContext as _, Div, Easing, ElementId, Entity, ImageSource, Img, MouseButton,
+    MouseDownEvent, ObjectFit, Pixels, Point, Rgba, SharedString, Stateful, Svg, TextOverflow,
+    TimedTransformation, Transformation, Window, div, img, point, prelude::*, px, svg,
 };
 use gpui_component::theme::{Theme, ThemeMode};
 
@@ -113,14 +112,31 @@ pub fn mark() -> Svg {
     svg().path("brand/mark.svg").size_4().flex_none()
 }
 
-const WORKING_TURN: Duration = Duration::from_secs(3);
+const WORKING_PULSE: Duration = Duration::from_millis(1800);
+const WORKING_DIM: f32 = 0.25;
 
-pub fn working() -> Svg {
-    mark().with_timed_transformation(
-        TimedTransformation::new(WORKING_TURN)
-            .from(Transformation::rotate(radians(TAU)))
-            .to(Transformation::rotate(radians(0.))),
-    )
+pub fn working(size: Pixels, color: Rgba) -> Div {
+    let part = |path: &'static str| {
+        svg()
+            .path(path)
+            .absolute()
+            .inset_0()
+            .size_full()
+            .text_color(color)
+    };
+    div()
+        .relative()
+        .flex_none()
+        .size(size)
+        .child(part("brand/mark-tip.svg"))
+        .child(
+            part("brand/mark-lines.svg").with_timed_transformation(
+                TimedTransformation::new(WORKING_PULSE)
+                    .to(Transformation::alpha(WORKING_DIM))
+                    .with_easing(Easing::EaseInOut)
+                    .alternate(),
+            ),
+        )
 }
 
 pub fn harness_logo(harness_id: &str) -> Option<Img> {

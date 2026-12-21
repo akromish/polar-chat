@@ -334,10 +334,7 @@ impl Panel {
             .on_mouse_down(MouseButton::Left, ui::keep_double_click)
             .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
             .child(match surface.agent_working(cx) {
-                true => ui::working()
-                    .size_3p5()
-                    .text_color(theme::muted())
-                    .into_any_element(),
+                true => ui::working(px(14.), theme::muted()).into_any_element(),
                 false => ui::icon(surface.icon())
                     .size_3p5()
                     .text_color(theme::muted())

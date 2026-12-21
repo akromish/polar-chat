@@ -182,7 +182,9 @@ turns and validates what it emits.
   the guide in the same commit.
 - The mark and the app icon are in `crates/app/assets/brand/`. Draw the
   mark with `ui::mark`, and with `ui::working` where a harness is working:
-  it is the same mark turning, and the only looping animation in the app.
+  it is the same mark with its lines pulsing, and the only looping animation
+  in the app. It stacks `mark-tip.svg` and `mark-lines.svg`, which together
+  must match `mark.svg`.
   `dock_icon.rs` shows the app icon in the Dock while the app runs, through
   AppKit; it is the one place the app calls the platform directly.
 - A color that carries text must pass the contrast test in `theme.rs` on
@@ -291,6 +293,8 @@ turns and validates what it emits.
   move it with `app.cx.advance_clock(..)`, never with `thread::sleep`. A
   screenshot taken right after a running animation shows the frame before;
   refresh and capture once more before the one you save.
+  A `TimedTransformation` on an SVG, such as `ui::working`, only plays in a
+  real window; off-screen it stays at its starting pose.
 - A new kind of transcript row, or a new state of one, goes into
   `fixtures/gallery.jsonl` so that it shows up in `gallery.png`.
 
@@ -365,8 +369,8 @@ turns and validates what it emits.
   open chat whose token it carries, and only with that chat's browser.
   `main` checks for the `mcp` argument before any window code.
 - A call opens the chat's panel on a browser tab (the first one, or a new
-  one) without taking the keyboard, and the tab's icon turns until the
-  answer is back. `BrowserView::run_tool` does the work; the actions run
+  one) without taking the keyboard, and the tab shows the working mark until
+  the answer is back. `BrowserView::run_tool` does the work; the actions run
   as scripts in the isolated world (`polar_browser::Action`), and element
   references from a snapshot (`e12`) live there until the page changes.
 - Claude Code loads MCP tools on demand through its own `ToolSearch` tool,

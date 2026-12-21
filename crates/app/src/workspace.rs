@@ -1485,7 +1485,7 @@ impl Workspace {
                             .gap_1()
                             .text_color(status.color)
                             .when(status.working, |line| {
-                                line.child(ui::working().size_3().text_color(status.color))
+                                line.child(ui::working(px(12.), status.color))
                             })
                             .child(status.label)
                     }))

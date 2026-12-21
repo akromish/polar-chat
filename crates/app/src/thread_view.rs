@@ -875,7 +875,7 @@ fn responding_row() -> impl IntoElement {
                 .gap_2()
                 .py_2()
                 .text_color(theme::muted())
-                .child(working().text_color(theme::muted()))
+                .child(working(px(16.), theme::muted()))
                 .child(RESPONDING),
         ),
     )
@@ -895,12 +895,7 @@ fn tool_status(status: ToolStatus, awaiting_approval: bool) -> Option<AnyElement
         _ if awaiting_approval => ("needs approval", theme::accent()),
         ToolStatus::Succeeded => return None,
         ToolStatus::Running => {
-            return Some(
-                working()
-                    .size_3()
-                    .text_color(theme::muted())
-                    .into_any_element(),
-            );
+            return Some(working(px(12.), theme::muted()).into_any_element());
         }
         ToolStatus::Failed => ("failed", theme::danger()),
         ToolStatus::Denied => ("denied", theme::danger()),
