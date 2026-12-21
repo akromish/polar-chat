@@ -1,6 +1,6 @@
 use gpui::{Context, EventEmitter, SharedString, Task};
-use polar_core::runtime::SessionEvents;
-use polar_core::{Message, PermissionMode, Response, RunSettings, ThreadRuntime, Update};
+use polar_core::runtime::{Sent, SessionEvents};
+use polar_core::{FollowUp, Message, PermissionMode, Response, RunSettings, ThreadRuntime, Update};
 
 pub enum ThreadEvent {
     TranscriptChanged { updated: Vec<usize> },
@@ -39,7 +39,7 @@ impl Thread {
         self.problem.clone()
     }
 
-    pub fn submit(&mut self, message: Message, cx: &mut Context<Self>) -> Taken {
+    pub fn submit(&mut self, message: Message, how: FollowUp, cx: &mut Context<Self>) -> Taken {
         let transcript = self.runtime.transcript();
         if let Some(question) = transcript.text_question() {
             let request_id = question.id.clone();
@@ -50,15 +50,72 @@ impl Thread {
                 false => Taken::Nothing,
             };
         }
-        if transcript.is_turn_active() || !self.send(message, cx) {
-            return Taken::Nothing;
+        let taken = match transcript.is_turn_active() {
+            true => self.follow_up(message, how, cx),
+            false => self.send(message, cx),
+        };
+        match taken {
+            true => Taken::Message,
+            false => Taken::Nothing,
         }
-        Taken::Message
+    }
+
+    fn follow_up(&mut self, message: Message, how: FollowUp, cx: &mut Context<Self>) -> bool {
+        self.problem = None;
+        match self.runtime.follow_up(message, how) {
+            Ok(update) => {
+                self.publish(update, cx);
+                true
+            }
+            Err(error) => {
+                self.report(error, cx);
+                false
+            }
+        }
+    }
+
+    pub fn send_queued(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.problem = None;
+        let sent = self.runtime.send_queued(id);
+        self.sent(sent, cx);
+    }
+
+    pub fn edit_queued(&mut self, id: &str, cx: &mut Context<Self>) -> Option<Message> {
+        self.problem = None;
+        match self.runtime.edit_queued(id) {
+            Ok((update, message)) => {
+                self.publish(update, cx);
+                Some(message)
+            }
+            Err(error) => {
+                self.report(error, cx);
+                None
+            }
+        }
+    }
+
+    pub fn remove_queued(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.problem = None;
+        match self.runtime.remove_queued(id) {
+            Ok(update) => self.publish(update, cx),
+            Err(error) => self.report(error, cx),
+        }
+    }
+
+    fn send_next(&mut self, cx: &mut Context<Self>) {
+        if let Some(sent) = self.runtime.send_next() {
+            self.sent(sent, cx);
+        }
     }
 
     pub fn send(&mut self, message: impl Into<Message>, cx: &mut Context<Self>) -> bool {
         self.problem = None;
-        match self.runtime.send(message) {
+        let sent = self.runtime.send(message);
+        self.sent(sent, cx)
+    }
+
+    fn sent(&mut self, sent: anyhow::Result<Sent>, cx: &mut Context<Self>) -> bool {
+        match sent {
             Ok(sent) => {
                 if let Some(events) = sent.events {
                     self.pump(events, cx);
@@ -170,6 +227,7 @@ impl Thread {
                 let applied = this.update(cx, |this, cx| {
                     let update = this.runtime.handle_event(generation, event);
                     this.publish(update, cx);
+                    this.send_next(cx);
                 });
                 if applied.is_err() {
                     return;
@@ -178,6 +236,7 @@ impl Thread {
             this.update(cx, |this, cx| {
                 let update = this.runtime.session_closed(generation);
                 this.publish(update, cx);
+                this.send_next(cx);
             })
             .ok();
         }));

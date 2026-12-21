@@ -4,8 +4,8 @@ use gpui::{
 use std::sync::Arc;
 
 use polar_core::{
-    Harness, HarnessId, HarnessRegistry, Model, PermissionChoice, PermissionMode, ThemeChoice,
-    TitleChoice, title,
+    FollowUp, Harness, HarnessId, HarnessRegistry, Model, PermissionChoice, PermissionMode,
+    ThemeChoice, TitleChoice, title,
 };
 
 use crate::composer;
@@ -19,6 +19,7 @@ pub enum SettingsEvent {
     ThemeChosen(ThemeChoice),
     DefaultHarnessChosen(Option<HarnessId>),
     PermissionModeChosen(PermissionChoice),
+    FollowUpChosen(FollowUp),
     TitleModelChosen(TitleChoice),
     DictationWordsChosen(Vec<String>),
     Closed,
@@ -28,6 +29,7 @@ pub struct SavedChoices {
     pub theme: ThemeChoice,
     pub default_harness: Option<HarnessId>,
     pub permission_choice: PermissionChoice,
+    pub follow_up: FollowUp,
     pub title_choice: TitleChoice,
     pub dictation_words: Vec<String>,
 }
@@ -40,6 +42,7 @@ pub struct SettingsView {
     permission_choice: PermissionChoice,
     permission_modes: Vec<PermissionMode>,
     permission_menu_open: bool,
+    follow_up: FollowUp,
     title_choice: TitleChoice,
     title_harness: Option<Arc<dyn Harness>>,
     title_models: Vec<Model>,
@@ -63,6 +66,7 @@ impl SettingsView {
             theme,
             default_harness,
             permission_choice,
+            follow_up,
             title_choice,
             dictation_words,
         } = saved;
@@ -101,6 +105,7 @@ impl SettingsView {
             permission_choice,
             permission_modes,
             permission_menu_open: false,
+            follow_up,
             title_choice,
             title_harness: None,
             title_models: Vec::new(),
@@ -169,6 +174,14 @@ impl SettingsView {
         if self.permission_choice != choice {
             self.permission_choice = choice;
             cx.emit(SettingsEvent::PermissionModeChosen(choice));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn choose_follow_up(&mut self, follow_up: FollowUp, cx: &mut Context<Self>) {
+        if self.follow_up != follow_up {
+            self.follow_up = follow_up;
+            cx.emit(SettingsEvent::FollowUpChosen(follow_up));
         }
         cx.notify();
     }
@@ -322,6 +335,17 @@ impl SettingsView {
         segments("theme", &options, self.theme, move |choice, _, cx| {
             this.update(cx, |this, cx| this.choose_theme(choice, cx))
         })
+    }
+
+    fn render_follow_up(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let options = [(FollowUp::Steer, "Steer"), (FollowUp::Queue, "Queue")];
+        let this = cx.entity();
+        segments(
+            "follow-up",
+            &options,
+            self.follow_up,
+            move |choice, _, cx| this.update(cx, |this, cx| this.choose_follow_up(choice, cx)),
+        )
     }
 
     #[cfg(test)]
@@ -495,6 +519,9 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
         let rows = div()
+            .id("settings-rows")
+            .size_full()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap_2()
@@ -512,6 +539,11 @@ impl Render for SettingsView {
                 "Default permissions",
                 "How much a new chat may do without asking. You can still change it for each chat.",
                 self.render_permission_mode(window, cx),
+            ))
+            .child(row(
+                "Messages while working",
+                "Steer adds a message to the turn that is running. Queue sends it after. \u{2318}Return does the other.",
+                self.render_follow_up(cx),
             ))
             .child(row(
                 "Title model",
@@ -546,7 +578,7 @@ impl Render for SettingsView {
             move |_, cx| {
                 view.update(cx, |this, cx| this.close(cx)).ok();
             },
-            rows,
+            div().child(rows),
         )
     }
 }

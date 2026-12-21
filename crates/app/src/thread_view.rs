@@ -7,9 +7,9 @@ use gpui::{
     prelude::*, px, relative,
 };
 use polar_core::{
-    Attachment, Choice, Decision, FileChange, Group, Headline, Image, Item, ItemKind, Layout,
-    Message, Model, ModelPick, PermissionMode, Place, Request, RequestKind, Response,
-    ThreadRuntime, ToolStatus, Transcript, Turn, paths,
+    Attachment, Choice, Decision, FileChange, FollowUp, Group, Headline, Image, Item, ItemKind,
+    Layout, Message, Model, ModelPick, PermissionMode, Place, Queued, Request, RequestKind,
+    Response, ThreadRuntime, ToolStatus, Transcript, Turn, paths,
 };
 
 use crate::composer;
@@ -20,8 +20,8 @@ use crate::panel;
 use crate::theme;
 use crate::thread::{Taken, Thread, ThreadEvent};
 use crate::ui::{
-    self, Icon, Placement, SliderEvent, attachment_chip, button, disclosure, harness_logo, icon,
-    icon_button, markdown, popup, problem_banner, round_button, selectable_text, title_bar,
+    self, Icon, Placement, SliderEvent, Submit, attachment_chip, button, disclosure, harness_logo,
+    icon, icon_button, markdown, popup, problem_banner, round_button, selectable_text, title_bar,
     working,
 };
 
@@ -33,6 +33,7 @@ pub struct ThreadView {
     model_menu_open: bool,
     sidebar_hidden: bool,
     panel_open: bool,
+    follow_up: FollowUp,
     effort_drag: Option<f32>,
     models: Vec<Model>,
     layout: Layout,
@@ -73,8 +74,8 @@ impl ThreadView {
             &input,
             window,
             |this, _, event: &MessageInputEvent, window, cx| {
-                let MessageInputEvent::Submitted(message) = event;
-                this.submit(message.clone(), window, cx);
+                let MessageInputEvent::Submitted(message, how) = event;
+                this.submit(message.clone(), *how, window, cx);
             },
         );
 
@@ -86,6 +87,7 @@ impl ThreadView {
             model_menu_open: false,
             sidebar_hidden: false,
             panel_open: false,
+            follow_up: FollowUp::default(),
             effort_drag: None,
             models: Vec::new(),
             layout: Layout::default(),
@@ -109,6 +111,10 @@ impl ThreadView {
     pub fn set_panel_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.panel_open = open;
         cx.notify();
+    }
+
+    pub fn set_follow_up(&mut self, follow_up: FollowUp) {
+        self.follow_up = follow_up;
     }
 
     pub fn set_models(&mut self, models: Vec<Model>, cx: &mut Context<Self>) {
@@ -255,6 +261,16 @@ impl ThreadView {
         });
     }
 
+    fn edit_queued(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let message = self
+            .thread
+            .update(cx, |thread, cx| thread.edit_queued(id, cx));
+        if let Some(message) = message {
+            self.input
+                .update(cx, |input, cx| input.restore(message, window, cx));
+        }
+    }
+
     fn copy_message(&mut self, id: &str, text: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
         let reset = cx.spawn(async move |this, cx| {
@@ -269,10 +285,20 @@ impl ThreadView {
         cx.notify();
     }
 
-    fn submit(&mut self, message: Message, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit(
+        &mut self,
+        message: Message,
+        how: Submit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let follow_up = match how {
+            Submit::Usual => self.follow_up,
+            Submit::Alternate => self.follow_up.opposite(),
+        };
         let taken = self
             .thread
-            .update(cx, |thread, cx| thread.submit(message, cx));
+            .update(cx, |thread, cx| thread.submit(message, follow_up, cx));
         self.input.update(cx, |input, cx| match taken {
             Taken::Nothing => {}
             Taken::Answer => input.clear_text(window, cx),
@@ -858,6 +884,114 @@ impl ThreadView {
         )
     }
 
+    fn render_queued(
+        &self,
+        index: usize,
+        entry: &Queued,
+        send_label: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let row = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .min_h(px(QUEUE_ROW_HEIGHT))
+            .pl_3()
+            .pr_1p5()
+            .when(!entry.attachments.is_empty(), |row| {
+                row.child(icon(Icon::Paperclip).size_3().text_color(theme::muted()))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(SharedString::from(first_line(&entry.headline()))),
+            );
+        if entry.steering {
+            return row
+                .child(
+                    div()
+                        .flex_none()
+                        .pr_1p5()
+                        .text_color(theme::muted())
+                        .child(STEERING),
+                )
+                .into_any_element();
+        }
+        let send = send_label.map(|label| {
+            let id = entry.id.clone();
+            button(("send-queued", index), label)
+                .px_2()
+                .py_0p5()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.thread
+                        .update(cx, |thread, cx| thread.send_queued(&id, cx));
+                }))
+        });
+        let (edited, removed) = (entry.id.clone(), entry.id.clone());
+        row.children(send)
+            .child(
+                icon_button(("edit-queued", index), Icon::Pencil)
+                    .size(px(MESSAGE_ACTION_SIZE))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.edit_queued(&edited, window, cx);
+                    })),
+            )
+            .child(
+                icon_button(("remove-queued", index), Icon::Close)
+                    .size(px(MESSAGE_ACTION_SIZE))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.thread
+                            .update(cx, |thread, cx| thread.remove_queued(&removed, cx));
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn render_queue(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let runtime = self.thread.read(cx).runtime();
+        let queue = runtime.queue().to_vec();
+        if queue.is_empty() {
+            return None;
+        }
+        let paused = runtime.is_queue_paused();
+        let send_label = match runtime.transcript().is_turn_active() {
+            false => Some("Send"),
+            true => runtime.can_steer().then_some("Steer"),
+        };
+        let rows: Vec<AnyElement> = queue
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| self.render_queued(index, entry, send_label, cx))
+            .collect();
+        Some(
+            div()
+                .id("queue")
+                .max_h(px(QUEUE_MAX_HEIGHT))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .py_1()
+                .rounded_md()
+                .border_1()
+                .border_color(theme::border())
+                .bg(theme::surface())
+                .text_sm()
+                .when(paused, |queue| {
+                    queue.child(
+                        div()
+                            .px_3()
+                            .py_1()
+                            .text_color(theme::muted())
+                            .child(QUEUE_PAUSED),
+                    )
+                })
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
     fn render_composer(
         &self,
         turn_active: bool,
@@ -894,25 +1028,21 @@ impl ThreadView {
         let submit = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
             this.input.update(cx, |input, cx| input.submit(cx));
         });
-        let action = if awaiting_typed_answer {
-            Some(round_button("answer", Icon::ArrowUp, true).on_click(submit))
-        } else if !turn_active {
-            Some(round_button("send", Icon::ArrowUp, true).on_click(submit))
-        } else if can_interrupt {
-            Some(
-                round_button("stop", Icon::Stop, false).on_click(cx.listener(|this, _, _, cx| {
-                    this.thread.update(cx, |thread, cx| thread.interrupt(cx));
-                })),
-            )
-        } else {
-            None
-        };
+        let sends = awaiting_typed_answer || !turn_active || self.input.read(cx).has_draft(cx);
+        let send = sends.then(|| round_button("send", Icon::ArrowUp, true).on_click(submit));
+        let stops = turn_active && can_interrupt && !awaiting_typed_answer;
+        let stop = stops.then(|| {
+            round_button("stop", Icon::Stop, false).on_click(cx.listener(|this, _, _, cx| {
+                this.thread.update(cx, |thread, cx| thread.interrupt(cx));
+            }))
+        });
+        let actions = send.into_iter().chain(stop);
 
         div()
             .flex()
             .flex_col()
             .gap_1()
-            .child(composer::frame(&self.input, action, cx))
+            .child(composer::frame(&self.input, actions, cx))
             .child(
                 div()
                     .flex()
@@ -929,6 +1059,7 @@ impl Render for ThreadView {
         let thread = self.thread.read(cx);
         let runtime = thread.runtime();
         let title = SharedString::from(runtime.meta().title.clone());
+        let repo = runtime.meta().repo.clone().map(SharedString::from);
         let logo = harness_logo(runtime.meta().harness.as_str());
         let mut running_on = match logo {
             Some(_) => Vec::new(),
@@ -967,6 +1098,15 @@ impl Render for ThreadView {
             .border_b_1()
             .border_color(theme::border())
             .child(ui::title_text(title).font_weight(FontWeight::MEDIUM))
+            .children(repo.map(|repo| {
+                div()
+                    .flex_none()
+                    .max_w(px(REPO_MAX_WIDTH))
+                    .truncate()
+                    .text_sm()
+                    .text_color(theme::muted())
+                    .child(repo)
+            }))
             .child(
                 div()
                     .flex_none()
@@ -1016,6 +1156,7 @@ impl Render for ThreadView {
                         .pt_2()
                         .pb_3()
                         .children(self.render_requests(&requests, cx))
+                        .children(self.render_queue(cx))
                         .child(self.render_composer(
                             turn_active,
                             can_interrupt,
@@ -1028,6 +1169,14 @@ impl Render for ThreadView {
             )
     }
 }
+
+const QUEUE_ROW_HEIGHT: f32 = 32.;
+
+const QUEUE_MAX_HEIGHT: f32 = 178.;
+
+const STEERING: &str = "steering";
+
+const QUEUE_PAUSED: &str = "Paused. Send one, or write a new message, to go on.";
 
 pub const DIVING: &str = "Diving\u{2026}";
 
@@ -1090,6 +1239,8 @@ fn tool_status(status: ToolStatus, awaiting: Option<&Request>) -> Option<AnyElem
 }
 
 const USER_MESSAGE: &str = "user-message";
+
+const REPO_MAX_WIDTH: f32 = 200.;
 
 const MESSAGE_ACTION_SIZE: f32 = 24.;
 

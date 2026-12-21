@@ -18,6 +18,8 @@ pub enum ItemKind {
         attachments: Vec<Attachment>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sent_from: Option<SessionRef>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        steered: bool,
     },
     AssistantMessage {
         text: String,
@@ -227,6 +229,7 @@ pub enum HarnessEvent {
     RequestOpened { request: Request },
     RequestResolved { request_id: String },
     PermissionModeChanged { mode: PermissionMode },
+    SteerTaken { id: String },
     TurnEnded { outcome: TurnOutcome },
 }
 

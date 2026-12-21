@@ -20,6 +20,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     app_tools: true,
     rewind: false,
     usage: false,
+    steer: true,
 };
 
 fn fixture(name: &str) -> Vec<(bool, Value)> {
@@ -132,6 +133,10 @@ fn replay(name: &str) -> Vec<HarnessEvent> {
         let output = match (from_codex, line["method"].as_str()) {
             (true, _) => codex.receive(Incoming::parse(&line.to_string()).unwrap()),
             (false, Some("turn/start")) => codex.send(&recorded_message(&line["params"])),
+            (false, Some("turn/steer")) => {
+                let id = line["params"]["clientUserMessageId"].as_str().unwrap();
+                codex.steer(id, &recorded_message(&line["params"])).unwrap()
+            }
             (false, Some("turn/interrupt")) => codex.interrupt(),
             (false, None) => answer(&mut codex, &std::mem::take(&mut open), &line["result"]),
             (false, _) => Output::default(),
@@ -158,6 +163,90 @@ fn replay(name: &str) -> Vec<HarnessEvent> {
     }
     assert!(!codex.is_turn_active(), "{name} left a turn running");
     events
+}
+
+fn told(events: &[HarnessEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            HarnessEvent::ItemCompleted { item } => Some(match &item.kind {
+                ItemKind::AssistantMessage { text } => format!("said {text}"),
+                ItemKind::ToolCall { status, .. } => format!("tool {status:?}"),
+                other => panic!("unexpected {other:?}"),
+            }),
+            HarnessEvent::SteerTaken { id } => Some(format!("took {id}")),
+            HarnessEvent::TurnEnded { outcome } => Some(format!("{outcome:?}")),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_steer_is_taken_when_codex_records_it() {
+    assert_eq!(
+        told(&replay("steer-tool")),
+        [
+            "tool Succeeded",
+            "took steer-1",
+            "said Waited. Done.",
+            "Completed"
+        ]
+    );
+}
+
+#[test]
+fn a_steer_cuts_the_reply_short_and_keeps_what_was_said() {
+    assert_eq!(
+        told(&replay("steer-text")),
+        [
+            "said one ",
+            "took steer-1",
+            "said three two one",
+            "Completed"
+        ]
+    );
+}
+
+#[test]
+fn a_steer_codex_never_read_is_not_reported() {
+    assert_eq!(
+        told(&replay("steer-interrupt")),
+        ["Interrupted", "said Carried on.", "Completed"]
+    );
+}
+
+#[test]
+fn a_steer_after_the_turn_is_refused_here_and_by_codex() {
+    let mut codex = Codex::new(options());
+    assert!(codex.steer("steer-1", &"late".into()).is_err());
+    let lines = fixture("steer-late");
+    let (_, refusal) = lines.last().unwrap();
+    assert_eq!(refusal["error"]["message"], "no active turn to steer");
+}
+
+#[test]
+fn a_steer_waits_for_the_turn_to_have_an_id() {
+    let lines = fixture("steer-tool");
+    let mut codex = Codex::new(recorded_options(&lines));
+    codex.open();
+    codex.send(&"Wait.".into());
+    let early = codex.steer("steer-1", &"Also say done.".into()).unwrap();
+    assert_eq!(early, Output::default());
+    let steers: Vec<Value> = lines
+        .iter()
+        .filter(|(from_codex, _)| *from_codex)
+        .flat_map(|(_, line)| {
+            codex
+                .receive(Incoming::parse(&line.to_string()).unwrap())
+                .messages
+        })
+        .filter(|message| message["method"] == "turn/steer")
+        .collect();
+    let (_, recorded) = lines
+        .iter()
+        .find(|(_, line)| line["method"] == "turn/steer")
+        .unwrap();
+    assert_eq!(steers, std::slice::from_ref(recorded));
 }
 
 fn outcomes(events: &[HarnessEvent]) -> Vec<&TurnOutcome> {

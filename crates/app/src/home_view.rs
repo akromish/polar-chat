@@ -11,10 +11,13 @@ use crate::greeting;
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
 use crate::theme;
-use crate::ui::{Icon, Placement, SliderEvent, popup, round_button};
+use crate::ui::{Choice, Icon, Placement, SliderEvent, menu, popup, round_button};
+
+const NO_REPO: &str = "No repo";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HomeMenu {
+    Repo,
     Harness,
     Permission,
 }
@@ -25,7 +28,8 @@ pub enum HomeEvent {
 
 pub struct HomeView {
     draft: Draft,
-    working_dir: PathBuf,
+    base: PathBuf,
+    repos: Vec<String>,
     input: Entity<MessageInput>,
     problem: Option<SharedString>,
     open_menu: Option<HomeMenu>,
@@ -41,19 +45,20 @@ impl EventEmitter<HomeEvent> for HomeView {}
 impl HomeView {
     pub fn new(
         draft: Draft,
-        working_dir: PathBuf,
+        base: PathBuf,
         dictation: Entity<Dictation>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| MessageInput::new("Ask anything", 2, dictation, window, cx));
         let _submitted = cx.subscribe(&input, |this, _, event: &MessageInputEvent, cx| {
-            let MessageInputEvent::Submitted(message) = event;
+            let MessageInputEvent::Submitted(message, _) = event;
             this.start(message.clone(), cx);
         });
         Self {
             draft,
-            working_dir,
+            base,
+            repos: Vec::new(),
             input,
             problem: None,
             open_menu: None,
@@ -63,15 +68,16 @@ impl HomeView {
             greeting_turn: greeting::first_turn(),
             _submitted,
         }
-        .with_next_greeting()
+        .refreshed()
     }
 
-    fn with_next_greeting(mut self) -> Self {
-        self.next_greeting();
+    fn refreshed(mut self) -> Self {
+        self.refresh();
         self
     }
 
-    pub fn next_greeting(&mut self) {
+    pub fn refresh(&mut self) {
+        self.repos = paths::visible_folders(&self.base);
         self.greeting = greeting::quip(greeting::local_hour(), self.greeting_turn);
         self.greeting_turn = self.greeting_turn.wrapping_add(1);
     }
@@ -81,7 +87,7 @@ impl HomeView {
     }
 
     fn start(&mut self, message: Message, cx: &mut Context<Self>) {
-        match self.draft.start(self.working_dir.clone()) {
+        match self.draft.start(&self.base) {
             Some(meta) => cx.emit(HomeEvent::Started { meta, message }),
             None => self.failed("No harness is available to chat with.".into(), cx),
         }
@@ -89,6 +95,7 @@ impl HomeView {
 
     pub fn started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.problem = None;
+        self.draft.select_repo(None);
         self.input.update(cx, |input, cx| input.clear(window, cx));
         cx.notify();
     }
@@ -104,6 +111,9 @@ impl HomeView {
     }
 
     fn toggle_menu(&mut self, menu: HomeMenu, cx: &mut Context<Self>) {
+        if menu == HomeMenu::Repo {
+            self.repos = paths::visible_folders(&self.base);
+        }
         self.open_menu = match self.open_menu {
             Some(open) if open == menu => None,
             _ => Some(menu),
@@ -121,6 +131,51 @@ impl HomeView {
     pub fn set_models(&mut self, harness: &HarnessId, models: Vec<Model>, cx: &mut Context<Self>) {
         self.draft.set_models(harness, models);
         cx.notify();
+    }
+
+    fn select_repo(&mut self, repo: Option<String>, cx: &mut Context<Self>) {
+        self.draft.select_repo(repo);
+        self.problem = None;
+        self.close_menu(cx);
+    }
+
+    fn render_repo_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let current = self.draft.repo();
+        if self.repos.is_empty() && current.is_none() {
+            return None;
+        }
+        let (label, color) = match current {
+            Some(repo) => (repo.to_owned(), theme::text()),
+            None => (NO_REPO.to_owned(), theme::muted()),
+        };
+        let trigger = composer::picker("repo", None::<Div>, label, None, color)
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(HomeMenu::Repo, cx)));
+        let open = self.open_menu == Some(HomeMenu::Repo);
+        Some(div().relative().child(trigger).when(open, |wrapper| {
+            let none = Choice::new(NO_REPO)
+                .description("Starts in the folder that holds them all.")
+                .selected(current.is_none());
+            let rows =
+                std::iter::once(none)
+                    .chain(self.repos.iter().map(|repo| {
+                        Choice::new(repo.clone()).selected(current == Some(repo.as_str()))
+                    }))
+                    .collect();
+            let offered: Vec<Option<String>> = std::iter::once(None)
+                .chain(self.repos.iter().cloned().map(Some))
+                .collect();
+            let list = menu(
+                Some("Repo"),
+                rows,
+                cx.listener(move |this, index: &usize, _, cx| {
+                    if let Some(repo) = offered.get(*index) {
+                        this.select_repo(repo.clone(), cx);
+                    }
+                }),
+            );
+            let dismiss = cx.listener(|this, _, _, cx| this.close_menu(cx));
+            wrapper.child(popup(Placement::AboveRight, list, window, dismiss))
+        }))
     }
 
     fn render_harness_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
@@ -196,6 +251,21 @@ impl HomeView {
             Some(harness) => self.draft.models(&harness.id()).to_vec(),
             None => Vec::new(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn repo(&self) -> Option<&str> {
+        self.draft.repo()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn repos(&self) -> &[String] {
+        &self.repos
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pick_repo(&mut self, repo: Option<&str>, cx: &mut Context<Self>) {
+        self.select_repo(repo.map(str::to_owned), cx);
     }
 
     #[cfg(test)]
@@ -284,6 +354,7 @@ impl HomeView {
 
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let repo = self.render_repo_picker(window, cx);
         let harness = self.render_harness_picker(window, cx);
         let send =
             round_button("send", Icon::ArrowUp, true).on_click(cx.listener(|this, _, _, cx| {
@@ -318,7 +389,7 @@ impl Render for HomeView {
                     .text_sm()
                     .text_color(theme::muted())
                     .child(SharedString::from(paths::abbreviate_home(
-                        &self.working_dir,
+                        &self.draft.working_dir(&self.base),
                     ))),
             );
 
@@ -336,6 +407,7 @@ impl Render for HomeView {
                     .text_color(theme::danger())
                     .children(self.problem.clone()),
             )
+            .children(repo)
             .children(harness)
             .children(permission_mode);
 

@@ -1,6 +1,7 @@
 pub mod draft;
 pub mod event;
 pub mod fold;
+pub mod follow_up;
 pub mod harness;
 pub mod message;
 pub mod model;
@@ -20,6 +21,7 @@ pub use event::{
     Request, RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,
 };
 pub use fold::{Group, Headline, Layout, Place, Turn, duration_label};
+pub use follow_up::{FollowUp, Queued};
 pub use harness::{
     APP_TOOL_SERVER, Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle,
     SessionOptions, ToolServer,

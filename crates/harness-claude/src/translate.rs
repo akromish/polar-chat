@@ -358,6 +358,8 @@ fn text_with_paths(message: &Message) -> String {
 
 const QUESTION_TOOL: &str = "AskUserQuestion";
 
+const STEER_CHECK_ID: &str = "polar-steer-check";
+
 const DECLINED_MESSAGE: &str = "The user declined this action.";
 
 #[derive(Debug, Default, PartialEq)]
@@ -384,6 +386,14 @@ pub struct Translator {
     requests: HashMap<String, PendingApproval>,
     questions: HashMap<String, PendingQuestions>,
     declined: HashSet<String>,
+    steers: Vec<Steer>,
+    held: Option<TurnOutcome>,
+}
+
+#[derive(Debug)]
+struct Steer {
+    id: String,
+    acknowledged: bool,
 }
 
 #[derive(Debug)]
@@ -445,6 +455,8 @@ impl Translator {
             requests: HashMap::new(),
             questions: HashMap::new(),
             declined: HashSet::new(),
+            steers: Vec::new(),
+            held: None,
         }
     }
 
@@ -498,17 +510,79 @@ impl Translator {
         vec![HarnessEvent::TurnStarted]
     }
 
-    pub fn interrupt(&mut self) -> Option<Value> {
+    pub fn steer(&mut self, id: &str, message: &Message) -> Result<Value> {
+        if !self.turn_active || self.interrupt_requested {
+            bail!("Claude Code has no turn that can take a message.");
+        }
+        self.steers.push(Steer {
+            id: id.to_owned(),
+            acknowledged: false,
+        });
+        let mut line = Self::user_message(message);
+        line["uuid"] = id.into();
+        line["priority"] = "next".into();
+        Ok(line)
+    }
+
+    fn handle_lifecycle(&mut self, message: &Value, output: &mut Output) {
+        let id = message["command_uuid"].as_str().unwrap_or_default();
+        let Some(position) = self.steers.iter().position(|steer| steer.id == id) else {
+            return;
+        };
+        match message["state"].as_str() {
+            Some("queued") => self.steers[position].acknowledged = true,
+            Some("started" | "completed") => self.take_steer(position, output),
+            _ => {
+                self.steers.remove(position);
+                if self.steers.is_empty()
+                    && let Some(outcome) = self.held.take()
+                {
+                    output.events.extend(self.end_turn(outcome));
+                }
+            }
+        }
+    }
+
+    fn take_steer(&mut self, position: usize, output: &mut Output) {
+        let Steer { id, .. } = self.steers.remove(position);
+        self.held = None;
+        output.events.push(HarnessEvent::SteerTaken { id });
+    }
+
+    fn handle_control_response(&mut self, message: &Value, output: &mut Output) {
+        if message["response"]["request_id"] != STEER_CHECK_ID {
+            return;
+        }
+        let Some(outcome) = self.held.clone() else {
+            return;
+        };
+        while let Some(position) = self.steers.iter().position(|steer| !steer.acknowledged) {
+            self.take_steer(position, output);
+        }
+        match self.steers.is_empty() {
+            true => output.events.extend(self.end_turn(outcome)),
+            false => self.held = Some(outcome),
+        }
+    }
+
+    pub fn interrupt(&mut self) -> Vec<Value> {
         if !self.turn_active {
-            return None;
+            return Vec::new();
         }
         self.interrupt_requested = true;
         self.interrupts_sent += 1;
-        Some(json!({
-            "type": "control_request",
-            "request_id": format!("polar-interrupt-{}", self.interrupts_sent),
-            "request": { "subtype": "interrupt" },
-        }))
+        let interrupt = self.interrupts_sent;
+        let take_back = self.steers.iter().map(|steer| {
+            control_request(
+                &format!("polar-take-back-{interrupt}-{}", steer.id),
+                json!({ "subtype": "cancel_async_message", "message_uuid": steer.id }),
+            )
+        });
+        let stop = control_request(
+            &format!("polar-interrupt-{interrupt}"),
+            json!({ "subtype": "interrupt" }),
+        );
+        take_back.chain([stop]).collect()
     }
 
     pub fn switch_model(&mut self, settings: &RunSettings) -> Vec<Value> {
@@ -658,6 +732,8 @@ impl Translator {
                     output.events.extend(pending.unanswered().map(resolved));
                 }
             }
+            Some("command_lifecycle") => self.handle_lifecycle(&message, &mut output),
+            Some("control_response") => self.handle_control_response(&message, &mut output),
             Some("result") => self.handle_result(&message, &mut output),
             _ => {}
         }
@@ -1016,25 +1092,44 @@ impl Translator {
         } else {
             TurnOutcome::Completed
         };
-        output.events.extend(self.end_turn(outcome));
+        if self.steers.is_empty() {
+            output.events.extend(self.end_turn(outcome));
+            return;
+        }
+        output.events.extend(self.settle());
+        self.held = Some(outcome);
+        if self.steers.iter().any(|steer| !steer.acknowledged) {
+            output.replies.push(control_request(
+                STEER_CHECK_ID,
+                json!({ "subtype": "get_settings" }),
+            ));
+        }
+    }
+
+    fn settle(&mut self) -> Vec<HarnessEvent> {
+        let mut events = Vec::new();
+        for (request_id, _) in self.requests.drain() {
+            events.push(HarnessEvent::RequestResolved { request_id });
+        }
+        for (_, pending) in self.questions.drain() {
+            events.extend(pending.unanswered().map(resolved));
+        }
+        for mut item in self.open.drain(..) {
+            if let ItemKind::ToolCall { status, .. } = &mut item.kind {
+                *status = ToolStatus::Cancelled;
+            }
+            events.push(HarnessEvent::ItemCompleted { item });
+        }
+        events
     }
 
     fn end_turn(&mut self, outcome: TurnOutcome) -> Vec<HarnessEvent> {
-        let mut events = Vec::new();
-        if outcome == TurnOutcome::Completed {
-            for (request_id, _) in self.requests.drain() {
-                events.push(HarnessEvent::RequestResolved { request_id });
-            }
-            for (_, pending) in self.questions.drain() {
-                events.extend(pending.unanswered().map(resolved));
-            }
-            for mut item in self.open.drain(..) {
-                if let ItemKind::ToolCall { status, .. } = &mut item.kind {
-                    *status = ToolStatus::Cancelled;
-                }
-                events.push(HarnessEvent::ItemCompleted { item });
-            }
-        }
+        let mut events = match outcome {
+            TurnOutcome::Completed => self.settle(),
+            _ => Vec::new(),
+        };
+        self.steers.clear();
+        self.held = None;
         self.requests.clear();
         self.questions.clear();
         self.open.clear();

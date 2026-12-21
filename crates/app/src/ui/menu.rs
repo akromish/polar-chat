@@ -105,6 +105,8 @@ fn choice_row(id: impl Into<ElementId>, choice: Choice) -> Stateful<Div> {
         }))
 }
 
+const MENU_MAX_HEIGHT: f32 = 320.;
+
 pub fn menu(
     title: Option<&'static str>,
     choices: Vec<Choice>,
@@ -138,7 +140,16 @@ pub fn menu(
                 .text_color(theme::muted())
                 .child(title)
         }))
-        .children(rows)
+        .child(
+            div()
+                .id("choices")
+                .min_h_0()
+                .max_h(px(MENU_MAX_HEIGHT))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .children(rows.map(Styled::flex_none)),
+        )
 }
 
 #[derive(Clone, Copy)]

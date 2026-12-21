@@ -44,6 +44,13 @@ SCENARIOS = {
     "interrupt": {"turns": ["Count.", "Carry on."], "interrupt_after": 3,
                   "model": [{"text": "one two three four five six", "hang": True}, {"text": "Carried on."}]},
     "failure": {"turns": ["Hello."], "model": [{"status": 400}]},
+    "steer-tool": {"turns": ["Wait."], "steer": "Also say done.",
+                   "model": [{"call": ["bash", {"command": "sleep 1", "description": "Wait"}]}, {"text": "Waited. Done."}]},
+    "steer-text": {"turns": ["Count."], "steer": "Now backwards.",
+                   "model": [{"text": "one two three", "slow": True}, {"text": "three two one"}]},
+    "steer-interrupt": {"turns": ["Wait.", "Carry on."], "steer": "Also say done.", "interrupt_steer": True,
+                        "model": [{"call": ["bash", {"command": "sleep 5", "description": "Wait"}]},
+                                  {"text": "Carried on."}]},
     "attachments": {"turns": [[{"type": "image", "mimeType": "image/png", "data": PNG},
                                {"type": "resource_link", "uri": "file:///work/note.txt", "name": "note.txt"},
                                {"type": "text", "text": "What is this?"}]],
@@ -87,6 +94,8 @@ class Model(BaseHTTPRequestHandler):
             self.chunk({"reasoning_content": step["reason"]})
         for word in re.findall(r"\S+\s*", step.get("text", "")):
             self.chunk({"content": word})
+            if step.get("slow"):
+                server.stopped.wait(0.3)
         if step.get("hang"):
             server.stopped.wait(20)
             return
@@ -105,7 +114,7 @@ class Model(BaseHTTPRequestHandler):
 
 class Session:
     def __init__(self, opencode, scenario, env, work, log):
-        self.scenario, self.log, self.work, self.calls = scenario, log, work, 0
+        self.scenario, self.log, self.work, self.calls, self.steer_call = scenario, log, work, 0, None
         self.proc = subprocess.Popen([opencode, "acp"], cwd=work, env=env, text=True,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.timer = threading.Timer(40, self.proc.kill)
@@ -149,6 +158,18 @@ class Session:
             self.call("session/set_config_option", {"sessionId": session, "configId": config, "value": value})
         return session
 
+    def steer(self, session):
+        text = self.scenario.get("steer")
+        if text is None or self.steer_call:
+            return
+        self.calls += 1
+        self.steer_call = self.calls
+        self.send({"id": self.calls, "method": "session/prompt",
+                   "params": {"sessionId": session, "prompt": [{"type": "text", "text": text}]}})
+        if self.scenario.get("interrupt_steer"):
+            cancel = {"method": "session/cancel", "params": {"sessionId": session}}
+            threading.Timer(0.5, self.send, [cancel]).start()
+
     def turn(self, session, prompt):
         chunks = 0
 
@@ -160,7 +181,10 @@ class Session:
                 self.send({"id": message["id"], "result": {"outcome": {"outcome": "selected", "optionId": option}}})
             elif "id" in message and "method" in message:
                 self.send({"id": message["id"], "error": {"code": -32601, "message": "Polar Chat does not support this request."}})
-            if message.get("params", {}).get("update", {}).get("sessionUpdate") == "agent_message_chunk":
+            update = message.get("params", {}).get("update", {})
+            if update.get("sessionUpdate") == "agent_message_chunk" or update.get("status") == "in_progress":
+                self.steer(session)
+            if update.get("sessionUpdate") == "agent_message_chunk":
                 chunks += 1
                 if chunks == self.scenario.get("interrupt_after"):
                     self.send({"method": "session/cancel", "params": {"sessionId": session}})
@@ -168,6 +192,14 @@ class Session:
         blocks = [{"type": "text", "text": prompt}] if isinstance(prompt, str) else json.loads(
             json.dumps(prompt).replace("/work/", self.work + "/"))
         self.call("session/prompt", {"sessionId": session, "prompt": blocks}, on_message)
+        while self.steer_call and not self.answered(self.steer_call):
+            message = json.loads(self.proc.stdout.readline())
+            self.log.append(("out", message))
+            on_message(message)
+
+    def answered(self, call):
+        return any(direction == "out" and message.get("id") == call and "method" not in message
+                   for direction, message in list(self.log))
 
     def close(self):
         self.timer.cancel()

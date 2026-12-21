@@ -23,6 +23,7 @@ pub struct Validator {
     items: HashMap<String, ItemState>,
     open_requests: HashSet<String>,
     used_request_ids: HashSet<String>,
+    steers_taken: HashSet<String>,
 }
 
 #[derive(Debug)]
@@ -140,6 +141,15 @@ impl Validator {
                 needs_turn()?;
                 if !self.open_requests.remove(request_id) {
                     return Err(format!("request \"{request_id}\" is not open"));
+                }
+            }
+            HarnessEvent::SteerTaken { id } => {
+                needs_turn()?;
+                if !self.capabilities.steer {
+                    return Err("the harness took a steer but does not declare steer".into());
+                }
+                if !self.steers_taken.insert(id.clone()) {
+                    return Err(format!("steer \"{id}\" was already taken"));
                 }
             }
             HarnessEvent::TurnEnded { outcome } => {
@@ -272,6 +282,7 @@ fn name(event: &HarnessEvent) -> &'static str {
         HarnessEvent::RequestOpened { .. } => "RequestOpened",
         HarnessEvent::RequestResolved { .. } => "RequestResolved",
         HarnessEvent::PermissionModeChanged { .. } => "PermissionModeChanged",
+        HarnessEvent::SteerTaken { .. } => "SteerTaken",
         HarnessEvent::TurnEnded { .. } => "TurnEnded",
     }
 }
@@ -300,7 +311,7 @@ pub fn check_harness(harness: &dyn Harness, options: SessionOptions) -> Result<(
                 .collect(),
         };
         send(&mut handle, turn, uploads)?;
-        let outcome = run_turn(&mut handle, &mut validator)
+        let outcome = run_turn(&mut handle, &mut validator, None)
             .map_err(|problem| format!("turn {turn}: {problem}"))?;
         if outcome != TurnOutcome::Completed {
             return Err(format!("turn {turn} ended {outcome:?}, expected Completed"));
@@ -313,8 +324,29 @@ pub fn check_harness(harness: &dyn Harness, options: SessionOptions) -> Result<(
             .session
             .interrupt()
             .map_err(|error| format!("interrupt failed: {error:#}"))?;
-        run_turn(&mut handle, &mut validator)
+        run_turn(&mut handle, &mut validator, None)
             .map_err(|problem| format!("interrupted turn: {problem}"))?;
+    }
+
+    if capabilities.steer {
+        for (turn, stopped) in [(4, false), (5, true)] {
+            let steer = format!("01900000-0000-7000-8000-00000000000{turn}");
+            send(&mut handle, turn, Vec::new())?;
+            let _ = handle
+                .session
+                .steer(&steer, &"Contract check: and this.".into());
+            if stopped && capabilities.interrupt {
+                handle
+                    .session
+                    .interrupt()
+                    .map_err(|error| format!("interrupt failed: {error:#}"))?;
+            }
+            run_turn(&mut handle, &mut validator, Some(&steer))
+                .map_err(|problem| format!("steered turn: {problem}"))?;
+        }
+        send(&mut handle, 6, Vec::new())?;
+        run_turn(&mut handle, &mut validator, None)
+            .map_err(|problem| format!("the turn after a steered one: {problem}"))?;
     }
     Ok(())
 }
@@ -343,7 +375,11 @@ fn send(handle: &mut SessionHandle, turn: usize, uploads: Vec<Upload>) -> Result
         .map_err(|error| format!("turn {turn}: a message{with} was refused: {error:#}"))
 }
 
-fn run_turn(handle: &mut SessionHandle, validator: &mut Validator) -> Result<TurnOutcome, String> {
+fn run_turn(
+    handle: &mut SessionHandle,
+    validator: &mut Validator,
+    steer: Option<&str>,
+) -> Result<TurnOutcome, String> {
     let deadline = Instant::now() + TURN_TIMEOUT;
     loop {
         let event = match handle.events.try_recv() {
@@ -366,6 +402,9 @@ fn run_turn(handle: &mut SessionHandle, validator: &mut Validator) -> Result<Tur
                     .session
                     .respond(&request.id, first_answer(&request))
                     .map_err(|error| format!("respond failed: {error:#}"))?;
+            }
+            HarnessEvent::SteerTaken { id } if Some(&*id) != steer => {
+                return Err(format!("it took \"{id}\", which was not steered into it"));
             }
             HarnessEvent::TurnEnded { outcome } => return Ok(outcome),
             _ => {}
@@ -691,6 +730,7 @@ mod tests {
                 text: "hi".into(),
                 attachments: Vec::new(),
                 sent_from: None,
+                steered: false,
             },
         };
         let error = Item {
@@ -845,6 +885,27 @@ mod tests {
             validate(&[TurnStarted, ended(Completed)], Capabilities::default()),
             Ok(())
         );
+    }
+
+    #[test]
+    fn a_steer_is_taken_once_inside_a_turn_by_a_harness_that_declares_it() {
+        let taken = || HarnessEvent::SteerTaken { id: "s1".into() };
+        let steers = Capabilities {
+            steer: true,
+            ..Capabilities::default()
+        };
+        assert_eq!(
+            validate(&[TurnStarted, taken(), ended(Completed)], steers),
+            Ok(())
+        );
+        for (events, reason) in [
+            (vec![taken()], "outside a turn"),
+            (vec![TurnStarted, taken(), taken()], "already taken"),
+        ] {
+            let error = validate(&events, steers).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        }
+        rejects(vec![TurnStarted, taken()], "does not declare steer");
     }
 
     #[test]

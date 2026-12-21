@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use polar_core::runtime::SessionEvents;
 use polar_core::{
-    Attachment, Capabilities, DEFAULT_TITLE, Decision, Effort, Harness, HarnessEvent, HarnessId,
-    Image, Item, ItemKind, Message, PermissionMode, Response, RunSettings, SessionHandle,
-    SessionOptions, SessionRef, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, ToolStatus,
-    TurnOutcome, Unseen, Upload,
+    Attachment, Capabilities, DEFAULT_TITLE, Decision, Effort, FollowUp, Harness, HarnessEvent,
+    HarnessId, Image, Item, ItemKind, Message, PermissionMode, Response, RunSettings,
+    SessionHandle, SessionOptions, SessionRef, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore,
+    ToolStatus, TurnOutcome, Unseen, Upload,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -98,6 +98,28 @@ fn a_full_turn_is_saved_and_can_be_reopened() {
     let reopened = ThreadRuntime::open(saved[0].clone(), fixture.store.clone(), None).unwrap();
     assert_eq!(reopened.transcript().items(), runtime.transcript().items());
     assert!(!reopened.transcript().is_turn_active());
+}
+
+#[test]
+fn a_repo_that_is_gone_is_reported_and_not_created() {
+    let mut fixture = fixture();
+    let repo = fixture.dir.path().join("jobradar");
+    fixture.meta.working_dir = repo.clone();
+    fixture.meta.repo = Some("jobradar".into());
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+
+    let error = runtime.send("hi").unwrap_err().to_string();
+    assert!(error.contains("jobradar"), "{error}");
+    assert!(!repo.exists());
+    assert!(runtime.transcript().items().is_empty());
+    assert!(fixture.store.list().unwrap().is_empty());
+
+    std::fs::create_dir(&repo).unwrap();
+    runtime.send("hi").unwrap();
+    assert_eq!(
+        fixture.store.list().unwrap()[0].repo.as_deref(),
+        Some("jobradar")
+    );
 }
 
 #[test]
@@ -744,6 +766,7 @@ const PIXEL: &[u8] = b"\x89PNG\r\n\x1a\n and the rest";
 struct Recording {
     replay: ReplayHarness,
     rewind: bool,
+    steer: bool,
     started: Starts,
 }
 
@@ -759,6 +782,7 @@ impl Harness for Recording {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             rewind: self.rewind,
+            steer: self.steer,
             ..self.replay.capabilities()
         }
     }
@@ -777,6 +801,7 @@ fn recording(rewind: bool) -> (Option<Arc<dyn Harness>>, Starts) {
     let harness = Recording {
         replay: ReplayHarness::demo(Duration::ZERO),
         rewind,
+        steer: false,
         started: started.clone(),
     };
     (Some(Arc::new(harness)), started)
@@ -963,4 +988,246 @@ fn rewinding_brings_the_attachments_back() {
 
     fs::rename(&hidden, &image).unwrap();
     assert_eq!(runtime.rewind_to(&id).unwrap().message, message);
+}
+
+fn send(runtime: &mut ThreadRuntime, text: &str) -> SessionEvents {
+    let sent = runtime.send(text).unwrap();
+    sent.events.expect("the first message starts a session")
+}
+
+fn play_until_asked(runtime: &mut ThreadRuntime, events: &SessionEvents) -> String {
+    loop {
+        let event = events.receiver.recv_blocking().unwrap();
+        let asked = match &event {
+            HarnessEvent::RequestOpened { request } => Some(request.id.clone()),
+            _ => None,
+        };
+        runtime.handle_event(events.generation, event);
+        if let Some(id) = asked {
+            return id;
+        }
+    }
+}
+
+fn finish(runtime: &mut ThreadRuntime, events: &SessionEvents, request: &str) -> TurnOutcome {
+    runtime
+        .respond(request, Response::Decision(Decision::Accept))
+        .unwrap();
+    pump(runtime, events, Decision::Accept)
+}
+
+fn waiting(runtime: &ThreadRuntime) -> Vec<(&str, bool)> {
+    let queue = runtime.queue().iter();
+    queue
+        .map(|entry| (entry.text.as_str(), entry.steering))
+        .collect()
+}
+
+fn user_texts(runtime: &ThreadRuntime) -> Vec<String> {
+    let messages = user_messages(runtime).into_iter();
+    messages.map(|(_, text)| text).collect()
+}
+
+#[test]
+fn a_steered_message_joins_the_transcript_when_the_agent_takes_it() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let events = send(&mut runtime, "first");
+    let request = play_until_asked(&mut runtime, &events);
+
+    let update = runtime.follow_up("and this", FollowUp::Steer).unwrap();
+    assert!(update.meta_changed && update.save_error.is_none());
+    assert_eq!(waiting(&runtime), [("and this", true)]);
+    assert_eq!(user_texts(&runtime), ["first"]);
+    let id = runtime.queue()[0].id.clone();
+    assert!(
+        runtime.edit_queued(&id).is_err(),
+        "the agent has it already"
+    );
+    assert!(runtime.remove_queued(&id).is_err());
+
+    assert_eq!(
+        finish(&mut runtime, &events, &request),
+        TurnOutcome::Completed
+    );
+    assert!(runtime.queue().is_empty());
+    assert!(runtime.send_next().is_none());
+    assert_eq!(user_texts(&runtime), ["first", "and this"]);
+    let items = runtime.transcript().items();
+    let steered = items
+        .iter()
+        .position(|item| matches!(item.kind, ItemKind::UserMessage { steered: true, .. }))
+        .unwrap();
+    assert!(matches!(
+        items[steered + 1].kind,
+        ItemKind::AssistantMessage { .. }
+    ));
+    assert!(!runtime.can_rewind_to(&items[steered].id));
+
+    let saved = fixture.store.load_items(&fixture.meta.id).unwrap();
+    assert_eq!(saved, items);
+}
+
+#[test]
+fn queued_messages_are_sent_one_per_turn_in_order() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let events = send(&mut runtime, "first");
+    let request = play_until_asked(&mut runtime, &events);
+    for text in ["second", "third"] {
+        runtime.follow_up(text, FollowUp::Queue).unwrap();
+    }
+    assert!(runtime.send_next().is_none(), "the turn is still running");
+
+    finish(&mut runtime, &events, &request);
+    for (sent, left) in [("second", 1), ("third", 0)] {
+        runtime.send_next().unwrap().unwrap();
+        assert_eq!(user_texts(&runtime).last().unwrap(), sent);
+        assert_eq!(runtime.queue().len(), left);
+        assert_eq!(
+            pump(&mut runtime, &events, Decision::Accept),
+            TurnOutcome::Completed
+        );
+    }
+    assert!(runtime.send_next().is_none());
+}
+
+#[test]
+fn stopping_pauses_the_queue_until_the_user_sends_again() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let events = send(&mut runtime, "first");
+    play_until_asked(&mut runtime, &events);
+    runtime.follow_up("steered", FollowUp::Steer).unwrap();
+    runtime.interrupt().unwrap();
+    assert!(!runtime.can_steer(), "the turn is on its way out");
+    assert_eq!(
+        pump(&mut runtime, &events, Decision::Accept),
+        TurnOutcome::Interrupted
+    );
+
+    assert_eq!(waiting(&runtime), [("steered", false)], "nothing is lost");
+    assert!(runtime.is_queue_paused());
+    assert!(runtime.send_next().is_none());
+
+    runtime.send("carry on").unwrap();
+    pump(&mut runtime, &events, Decision::Accept);
+    runtime.send_next().unwrap().unwrap();
+    assert_eq!(user_texts(&runtime), ["first", "carry on", "steered"]);
+}
+
+#[test]
+fn a_message_written_while_stopping_goes_next() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let events = send(&mut runtime, "first");
+    play_until_asked(&mut runtime, &events);
+    runtime.interrupt().unwrap();
+    runtime.follow_up("do this", FollowUp::Steer).unwrap();
+    assert_eq!(waiting(&runtime), [("do this", false)]);
+    pump(&mut runtime, &events, Decision::Accept);
+    runtime.send_next().unwrap().unwrap();
+    assert_eq!(user_texts(&runtime), ["first", "do this"]);
+}
+
+#[test]
+fn a_queued_message_can_be_sent_now_edited_or_removed() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let events = send(&mut runtime, "first");
+    let request = play_until_asked(&mut runtime, &events);
+    let picture = Upload::from_image("shot.png", PNG.to_vec()).unwrap();
+    let message = Message {
+        text: "look".into(),
+        uploads: vec![picture],
+    };
+    runtime.follow_up(message.clone(), FollowUp::Queue).unwrap();
+    runtime.follow_up("drop me", FollowUp::Queue).unwrap();
+    runtime.follow_up("now", FollowUp::Queue).unwrap();
+    let ids: Vec<String> = runtime
+        .queue()
+        .iter()
+        .map(|entry| entry.id.clone())
+        .collect();
+    let images = fixture
+        .dir
+        .path()
+        .join("threads")
+        .join(fixture.meta.id.as_str())
+        .join("images");
+    assert_eq!(fs::read_dir(&images).unwrap().count(), 1);
+
+    let (_, edited) = runtime.edit_queued(&ids[0]).unwrap();
+    assert_eq!(edited, message);
+    assert!(!images.exists());
+    runtime.remove_queued(&ids[1]).unwrap();
+    assert!(runtime.remove_queued(&ids[1]).is_err());
+    runtime.send_queued(&ids[2]).unwrap();
+    assert_eq!(waiting(&runtime), [("now", true)]);
+
+    finish(&mut runtime, &events, &request);
+    assert_eq!(user_texts(&runtime), ["first", "now"]);
+}
+
+#[test]
+fn a_reopened_chat_keeps_its_queue_but_waits_for_the_user() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let events = send(&mut runtime, "first");
+    play_until_asked(&mut runtime, &events);
+    runtime.follow_up("steered", FollowUp::Steer).unwrap();
+    runtime.follow_up("queued", FollowUp::Queue).unwrap();
+    drop(runtime);
+
+    let meta = fixture.store.list().unwrap().remove(0);
+    let mut reopened =
+        ThreadRuntime::open(meta, fixture.store.clone(), replay(Duration::ZERO)).unwrap();
+    assert_eq!(waiting(&reopened), [("steered", false), ("queued", false)]);
+    assert!(reopened.is_queue_paused());
+    assert!(reopened.send_next().is_none());
+
+    let id = reopened.queue()[1].id.clone();
+    let events = reopened.send_queued(&id).unwrap().events.unwrap();
+    pump(&mut reopened, &events, Decision::Accept);
+    reopened.send_next().unwrap().unwrap();
+    assert_eq!(user_texts(&reopened), ["first", "queued", "steered"]);
+}
+
+#[test]
+fn a_harness_that_cannot_steer_queues_instead() {
+    let fixture = fixture();
+    let (harness, _) = recording(true);
+    let mut runtime = open(&fixture, harness);
+    runtime.send("first").unwrap();
+    assert!(!runtime.can_steer());
+    runtime.follow_up("second", FollowUp::Steer).unwrap();
+    assert_eq!(waiting(&runtime), [("second", false)]);
+}
+
+#[test]
+fn a_queued_message_that_cannot_be_sent_stays_and_pauses_the_queue() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let events = send(&mut runtime, "first");
+    let request = play_until_asked(&mut runtime, &events);
+    let file = fixture.dir.path().join("note.txt");
+    fs::write(&file, "x").unwrap();
+    runtime
+        .follow_up(
+            with_uploads("read it", vec![Upload::File { path: file }]),
+            FollowUp::Queue,
+        )
+        .unwrap();
+    finish(&mut runtime, &events, &request);
+    runtime.session_closed(events.generation);
+    fs::remove_dir_all(&runtime.meta().working_dir).unwrap();
+    fs::write(&runtime.meta().working_dir, "in the way").unwrap();
+
+    assert!(runtime.send_next().unwrap().is_err());
+    assert_eq!(waiting(&runtime), [("read it", false)]);
+    assert!(runtime.is_queue_paused());
+    assert!(
+        runtime.send_next().is_none(),
+        "it is not tried again and again"
+    );
 }

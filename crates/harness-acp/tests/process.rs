@@ -87,6 +87,15 @@ fn follows_the_harness_contract() {
 }
 
 #[test]
+fn only_opencode_is_known_to_take_a_steer() {
+    let fake = fake("text-two-turns", &[("FAKE_AGENT_DELAY_MS", "3")]);
+    assert!(!fake.harness.capabilities().steer);
+    let opencode = AcpHarness::opencode(Some(fake.dir.path().join("agent"))).unwrap();
+    assert!(opencode.capabilities().steer);
+    assert_harness_contract(&opencode, options(&fake.dir));
+}
+
+#[test]
 fn follows_the_contract_when_it_has_to_ask() {
     let fake = fake("edit-allowed", &[("FAKE_AGENT_DELAY_MS", "3")]);
     assert_harness_contract(&fake.harness, options(&fake.dir));

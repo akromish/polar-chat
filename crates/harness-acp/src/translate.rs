@@ -139,6 +139,12 @@ enum Wish {
 }
 
 #[derive(Debug)]
+struct Steer {
+    id: String,
+    call: u64,
+}
+
+#[derive(Debug)]
 struct Speaking {
     item: Item,
     message_id: Value,
@@ -188,6 +194,10 @@ pub struct Acp {
     finished: HashSet<String>,
     declined: HashSet<String>,
     requests: HashMap<String, Pending>,
+    steers: Vec<Steer>,
+    unsent_steers: Vec<(String, Message)>,
+    message_id: Option<Value>,
+    tool_finished: bool,
 }
 
 impl Acp {
@@ -215,6 +225,10 @@ impl Acp {
             finished: HashSet::new(),
             declined: HashSet::new(),
             requests: HashMap::new(),
+            steers: Vec::new(),
+            unsent_steers: Vec::new(),
+            message_id: None,
+            tool_finished: false,
         };
         acp.wish(&RunSettings {
             model: options.model,
@@ -245,6 +259,40 @@ impl Acp {
             }
         }
         output
+    }
+
+    pub fn steer(&mut self, id: &str, message: &Message) -> Result<Output> {
+        if !self.turn_active || self.interrupt_requested {
+            bail!("{} has no turn that can take a message.", self.agent);
+        }
+        match self.is_prompting() {
+            true => self.send_steer(id, message),
+            false => {
+                self.unsent_steers.push((id.to_owned(), message.clone()));
+                Ok(Output::default())
+            }
+        }
+    }
+
+    fn send_steer(&mut self, id: &str, message: &Message) -> Result<Output> {
+        let params = json!({ "sessionId": self.session_id, "prompt": self.prompt(message)? });
+        let prompt = self.call(Call::Prompt, "session/prompt", params);
+        self.steers.push(Steer {
+            id: id.to_owned(),
+            call: self.calls,
+        });
+        Ok(Output::message(prompt))
+    }
+
+    fn take_steers(&mut self) -> Vec<HarnessEvent> {
+        self.steers
+            .drain(..)
+            .map(|steer| HarnessEvent::SteerTaken { id: steer.id })
+            .collect()
+    }
+
+    fn is_prompting(&self) -> bool {
+        self.waiting.values().any(|call| *call == Call::Prompt)
     }
 
     fn wish(&mut self, settings: &RunSettings) {
@@ -281,7 +329,13 @@ impl Acp {
         match self.prompt(&message) {
             Ok(prompt) => {
                 let params = json!({ "sessionId": self.session_id, "prompt": prompt });
-                Output::message(self.call(Call::Prompt, "session/prompt", params))
+                let mut output = Output::message(self.call(Call::Prompt, "session/prompt", params));
+                for (id, message) in std::mem::take(&mut self.unsent_steers) {
+                    if let Ok(steer) = self.send_steer(&id, &message) {
+                        output.extend(steer);
+                    }
+                }
+                output
             }
             Err(error) => Output::events(self.fail_turn(format!("{error:#}"))),
         }
@@ -403,6 +457,10 @@ impl Acp {
             }
         }
         self.speaking = None;
+        self.steers.clear();
+        self.unsent_steers.clear();
+        self.message_id = None;
+        self.tool_finished = false;
         self.finished
             .extend(self.tool_calls.drain().map(|(id, _)| id));
         self.requests.clear();
@@ -415,7 +473,8 @@ impl Acp {
     }
 
     fn answered(&mut self, id: &Value, result: Result<Value, Value>) -> Output {
-        let Some(call) = id.as_u64().and_then(|id| self.waiting.remove(&id)) else {
+        let id = id.as_u64().unwrap_or_default();
+        let Some(call) = self.waiting.remove(&id) else {
             return Output::default();
         };
         match (call, result) {
@@ -448,12 +507,22 @@ impl Acp {
                     error_text(&error)
                 )))
             }
+            (Call::Prompt, result) if self.is_prompting() => {
+                if result.is_err() {
+                    self.steers.retain(|steer| steer.call != id);
+                }
+                Output::default()
+            }
             (Call::Prompt, result) => {
+                if result.is_err() {
+                    self.steers.retain(|steer| steer.call != id);
+                }
                 let outcome = self.outcome(result);
-                let mut output = Output::events(match self.turn_active {
-                    true => self.end_turn(outcome),
-                    false => Vec::new(),
-                });
+                let mut output = Output::default();
+                if self.turn_active {
+                    output.events.extend(self.take_steers());
+                    output.events.extend(self.end_turn(outcome));
+                }
                 output.extend(self.advance());
                 output
             }
@@ -571,6 +640,15 @@ impl Acp {
                 && speaking.message_id == *message_id
         });
         let mut events = Vec::new();
+        let is_next_step = self
+            .message_id
+            .replace(message_id.clone())
+            .map_or(self.tool_finished, |last| last != *message_id);
+        if is_next_step {
+            self.tool_finished = false;
+            events.extend(self.stop_speaking());
+            events.extend(self.take_steers());
+        }
         if !carries_on {
             events.extend(self.stop_speaking());
             self.texts += 1;
@@ -612,8 +690,13 @@ impl Acp {
         if self.finished.contains(&id) {
             return Vec::new();
         }
+        let mut events = Vec::new();
+        if self.tool_finished && self.tool_calls.is_empty() {
+            self.tool_finished = false;
+            events.extend(self.take_steers());
+        }
         self.note_tool(&id, update);
-        match update["status"].as_str() {
+        events.extend(match update["status"].as_str() {
             Some("in_progress") => self.start_tool(&id),
             Some("completed") => self.finish_tool(&id, ToolStatus::Succeeded),
             Some("failed") => {
@@ -624,7 +707,8 @@ impl Acp {
                 self.finish_tool(&id, status)
             }
             _ => Vec::new(),
-        }
+        });
+        events
     }
 
     fn note_tool(&mut self, id: &str, update: &Value) {
@@ -716,6 +800,7 @@ impl Acp {
         let mut events = self.start_tool(id);
         if let Some(call) = self.tool_calls.remove(id) {
             self.finished.insert(id.to_owned());
+            self.tool_finished = true;
             events.push(HarnessEvent::ItemCompleted {
                 item: Item {
                     id: format!("{}/{id}", self.run),

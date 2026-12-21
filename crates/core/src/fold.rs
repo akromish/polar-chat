@@ -50,17 +50,25 @@ impl Layout {
             groups: Vec::new(),
         };
 
+        let running_from = turn_active.then(|| {
+            items
+                .iter()
+                .rposition(|item| matches!(item.kind, ItemKind::UserMessage { steered: false, .. }))
+                .map_or(0, |index| index + 1)
+        });
         let mut start = 0;
         for (index, item) in items.iter().enumerate() {
             if matches!(item.kind, ItemKind::UserMessage { .. }) {
-                layout.fold(items, start..index, &tool_kind);
+                if running_from.is_none_or(|from| index < from) {
+                    layout.fold(items, start..index, &tool_kind);
+                }
                 start = index + 1;
             }
         }
         if !turn_active {
             layout.fold(items, start..items.len(), &tool_kind);
         }
-        layout.group(items, turn_active.then_some(start), &tool_kind);
+        layout.group(items, running_from, &tool_kind);
         layout
     }
 
@@ -324,6 +332,16 @@ mod tests {
             text: "hi".into(),
             attachments: Vec::new(),
             sent_from: None,
+            steered: false,
+        }
+    }
+
+    fn steer() -> ItemKind {
+        ItemKind::UserMessage {
+            text: "and this".into(),
+            attachments: Vec::new(),
+            sent_from: None,
+            steered: true,
         }
     }
 
@@ -434,6 +452,45 @@ mod tests {
             places(&layout, 7),
             [Shown, Work(0), Shown, Shown, Shown, Shown, Shown]
         );
+    }
+
+    #[test]
+    fn a_message_steered_into_the_running_turn_does_not_fold_it() {
+        let kinds = vec![
+            user(),
+            ran("Read", "a"),
+            tool("Bash", "sleep", ToolStatus::Running),
+            says(),
+            steer(),
+            ran("Bash", "ls"),
+            ran("Bash", "pwd"),
+        ];
+        let running = layout(kinds.clone(), true);
+        assert_eq!(places(&running, 7), [Shown; 7]);
+        assert_eq!(
+            groups(&running),
+            [
+                (1..3, true, "Read 1 file, ran 1 command"),
+                (5..7, true, "Ran 2 commands")
+            ]
+        );
+
+        let ended = layout([kinds, vec![says(), time(36_000)]].concat(), false);
+        assert_eq!(
+            places(&ended, 9),
+            [
+                Shown,
+                Work(0),
+                Work(0),
+                Shown,
+                Shown,
+                Work(1),
+                Work(1),
+                Shown,
+                Hidden
+            ]
+        );
+        assert_eq!(ended.turn(1).unwrap().heading, "Worked for 36s");
     }
 
     #[test]

@@ -19,6 +19,7 @@ pub struct AcpHarness {
     name: String,
     command: PathBuf,
     args: Vec<String>,
+    takes_steers: bool,
 }
 
 impl AcpHarness {
@@ -30,6 +31,7 @@ impl AcpHarness {
             id,
             command: agent.command,
             args: agent.args,
+            takes_steers: false,
         }
     }
 
@@ -40,7 +42,10 @@ impl AcpHarness {
             command,
             args: vec!["acp".into()],
         };
-        Some(Self::new(HarnessId::new(Self::OPENCODE), agent))
+        Some(Self {
+            takes_steers: true,
+            ..Self::new(HarnessId::new(Self::OPENCODE), agent)
+        })
     }
 
     fn command(&self, folder: &Path) -> Command {
@@ -68,6 +73,7 @@ impl Harness for AcpHarness {
             app_tools: true,
             rewind: false,
             usage: false,
+            steer: self.takes_steers,
         }
     }
 
@@ -98,6 +104,10 @@ struct AcpSession {
 impl Session for AcpSession {
     fn send(&mut self, message: &Message) -> Result<()> {
         self.connection.act(|acp| Ok(acp.send(message)))
+    }
+
+    fn steer(&mut self, id: &str, message: &Message) -> Result<()> {
+        self.connection.act(|acp| acp.steer(id, message))
     }
 
     fn respond(&mut self, request_id: &str, response: Response) -> Result<()> {

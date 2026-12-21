@@ -74,6 +74,7 @@ impl Harness for ReplayHarness {
             app_tools: false,
             rewind: true,
             usage: false,
+            steer: true,
         }
     }
 
@@ -127,6 +128,8 @@ impl Harness for ReplayHarness {
     }
 }
 
+type Steers = Arc<Mutex<Option<Vec<String>>>>;
+
 struct ReplaySession {
     script: Arc<[HarnessEvent]>,
     delay: Duration,
@@ -140,6 +143,7 @@ struct ReplaySession {
 struct TurnControl {
     interrupted: Arc<AtomicBool>,
     responses: mpsc::Sender<(String, Response)>,
+    steers: Steers,
 }
 
 impl Session for ReplaySession {
@@ -147,8 +151,10 @@ impl Session for ReplaySession {
         self.turn += 1;
         let interrupted = Arc::new(AtomicBool::new(false));
         let (responses_tx, responses_rx) = mpsc::channel();
+        let steers: Steers = Arc::new(Mutex::new(Some(Vec::new())));
         self.control = Some(TurnControl {
             interrupted: interrupted.clone(),
+            steers: steers.clone(),
             responses: responses_tx,
         });
 
@@ -160,9 +166,25 @@ impl Session for ReplaySession {
             events_tx: self.events_tx.clone(),
             interrupted,
             responses: responses_rx,
+            steers,
             mode: self.mode.clone(),
         };
         thread::spawn(move || playback.run());
+        Ok(())
+    }
+
+    fn steer(&mut self, id: &str, _message: &Message) -> Result<()> {
+        let Some(control) = &self.control else {
+            bail!("no turn is running");
+        };
+        let mut steers = control
+            .steers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match steers.as_mut() {
+            Some(waiting) => waiting.push(id.to_owned()),
+            None => bail!("the turn is over"),
+        }
         Ok(())
     }
 
@@ -199,6 +221,7 @@ struct Playback {
     events_tx: Sender<HarnessEvent>,
     interrupted: Arc<AtomicBool>,
     responses: mpsc::Receiver<(String, Response)>,
+    steers: Steers,
     mode: Arc<Mutex<PermissionMode>>,
 }
 
@@ -234,6 +257,7 @@ impl Playback {
             match &event {
                 HarnessEvent::TurnStarted => turn_started = true,
                 HarnessEvent::ItemStarted { item } => {
+                    self.take_steers();
                     started.insert(item.id.clone(), item.clone());
                 }
                 HarnessEvent::RequestOpened { request } => {
@@ -283,8 +307,21 @@ impl Playback {
         });
     }
 
+    fn take_steers(&self) {
+        let mut steers = self.steers.lock().unwrap_or_else(PoisonError::into_inner);
+        for id in steers.iter_mut().flat_map(|waiting| waiting.drain(..)) {
+            let _ = self
+                .events_tx
+                .send_blocking(HarnessEvent::SteerTaken { id });
+        }
+    }
+
     fn emit(&self, event: HarnessEvent) -> bool {
         if let HarnessEvent::TurnEnded { .. } = event {
+            self.steers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
             let session = SessionRef {
                 native_id: self.native_id.clone(),
                 resume_cursor: Some(format!("{TURN_CURSOR}{}", self.turn)),
@@ -366,6 +403,7 @@ fn for_turn(event: &HarnessEvent, turn: u32) -> HarnessEvent {
         HarnessEvent::SessionUpdated { .. }
         | HarnessEvent::PermissionModeChanged { .. }
         | HarnessEvent::TurnStarted
+        | HarnessEvent::SteerTaken { .. }
         | HarnessEvent::TurnEnded { .. } => {}
     }
     event

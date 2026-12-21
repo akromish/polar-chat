@@ -30,7 +30,7 @@ pub use selectable_text::selectable_text;
 #[cfg(test)]
 pub use slider::last_painted_slider;
 pub use slider::{SliderEvent, nearest_stop, slider, stop_position};
-pub use text_input::{TextInput, TextInputEvent};
+pub use text_input::{Submit, TextInput, TextInputEvent};
 
 use crate::theme;
 

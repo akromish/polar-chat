@@ -70,10 +70,25 @@ impl Transcript {
                 text: text.into(),
                 attachments,
                 sent_from,
+                steered: false,
             },
         };
         self.items.push(item.clone());
         self.turn_active = true;
+        item
+    }
+
+    pub fn push_steered_message(&mut self, text: String, attachments: Vec<Attachment>) -> Item {
+        let item = Item {
+            id: new_item_id(),
+            kind: ItemKind::UserMessage {
+                text,
+                attachments,
+                sent_from: None,
+                steered: true,
+            },
+        };
+        self.items.push(item.clone());
         item
     }
 
@@ -98,7 +113,9 @@ impl Transcript {
             ..Change::default()
         };
         match event {
-            HarnessEvent::SessionUpdated { .. } | HarnessEvent::PermissionModeChanged { .. } => {}
+            HarnessEvent::SessionUpdated { .. }
+            | HarnessEvent::PermissionModeChanged { .. }
+            | HarnessEvent::SteerTaken { .. } => {}
             HarnessEvent::TurnStarted => self.turn_active = true,
             HarnessEvent::ItemStarted { item } => {
                 if !self.open.contains(&item.id) {
@@ -205,7 +222,7 @@ impl Transcript {
     }
 }
 
-fn new_item_id() -> String {
+pub(crate) fn new_item_id() -> String {
     uuid::Uuid::now_v7().to_string()
 }
 

@@ -351,6 +351,11 @@ impl Session for ClaudeSession {
         Ok(())
     }
 
+    fn steer(&mut self, id: &str, message: &Message) -> Result<()> {
+        let line = lock(&self.shared.translator).steer(id, message)?;
+        self.shared.write(line)
+    }
+
     fn respond(&mut self, request_id: &str, response: Response) -> Result<()> {
         let mut translator = lock(&self.shared.translator);
         let (line, events) = translator.respond(request_id, &response)?;
@@ -363,10 +368,10 @@ impl Session for ClaudeSession {
 
     fn interrupt(&mut self) -> Result<()> {
         let mut translator = lock(&self.shared.translator);
-        match translator.interrupt() {
-            Some(line) => self.shared.write(line),
-            None => Ok(()),
+        for line in translator.interrupt() {
+            self.shared.write(line)?;
         }
+        Ok(())
     }
 
     fn set_permission_mode(&mut self, mode: PermissionMode) -> Result<()> {
