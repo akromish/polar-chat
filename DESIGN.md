@@ -276,7 +276,7 @@ Fixed measures:
 | --- | --- |
 | Sidebar | 260 wide by default; dragged from 200 to 480 |
 | Title bar | 48 high |
-| Transcript column | 760 at most, centered |
+| Transcript column | 760 at most and 90% of the page, centered; the composer shares it |
 | Home column | 570 |
 | The user's bubble | 80% of the column at most |
 | Menu | 200 to 300 wide |

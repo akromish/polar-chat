@@ -9,7 +9,7 @@ use polar_core::{
     Request, RequestKind, Response, ThreadRuntime, ToolStatus, Turn,
 };
 
-use crate::composer::{self, CONTENT_WIDTH};
+use crate::composer;
 use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
@@ -309,10 +309,7 @@ impl ThreadView {
             .flex()
             .justify_center()
             .child(
-                div()
-                    .w_full()
-                    .max_w(px(CONTENT_WIDTH))
-                    .px_6()
+                composer::column()
                     .when(index == 0, |first| first.pt(px(TRANSCRIPT_START)))
                     .children(fold)
                     .children(body),
@@ -697,13 +694,10 @@ impl Render for ThreadView {
             .children(problem.map(problem_banner))
             .child(
                 div().flex_none().flex().justify_center().child(
-                    div()
-                        .w_full()
-                        .max_w(px(CONTENT_WIDTH))
+                    composer::column()
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .px_6()
                         .pt_2()
                         .pb_3()
                         .children(self.render_requests(&requests, cx))

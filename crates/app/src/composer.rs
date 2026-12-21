@@ -1,6 +1,6 @@
 use gpui::{
     App, ClickEvent, Div, ElementId, MouseDownEvent, Rgba, SharedString, Stateful, Window, div,
-    prelude::*,
+    prelude::*, px, relative,
 };
 use polar_core::{Effort, PermissionMode};
 
@@ -8,6 +8,15 @@ use crate::theme;
 use crate::ui::{Choice, Icon, Placement, icon, menu, popup, working};
 
 pub const CONTENT_WIDTH: f32 = 760.;
+
+const COLUMN_SHARE: f32 = 0.9;
+
+pub fn column() -> Div {
+    div()
+        .w(relative(COLUMN_SHARE))
+        .max_w(px(CONTENT_WIDTH))
+        .px_6()
+}
 
 pub const HOME_WIDTH: f32 = 570.;
 
