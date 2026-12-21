@@ -206,6 +206,9 @@ impl ThreadView {
         let known = self.list_state.item_count();
         if item_count > known {
             self.list_state.splice(known..known, item_count - known);
+            if known > 0 {
+                self.list_state.remeasure_items(known - 1..known);
+            }
         }
         for &index in updated {
             self.list_state.remeasure_items(index..index + 1);
@@ -256,6 +259,15 @@ impl ThreadView {
     }
 
     fn render_item(&self, index: usize, cx: &Context<Self>) -> AnyElement {
+        let row = self.render_row(index, cx);
+        let count = self.thread.read(cx).runtime().transcript().items().len();
+        match index + 1 == count {
+            true => div().pb(px(TRANSCRIPT_END)).child(row).into_any_element(),
+            false => row,
+        }
+    }
+
+    fn render_row(&self, index: usize, cx: &Context<Self>) -> AnyElement {
         let (fold, shown, in_fold) = match self.layout.place(index) {
             Place::Hidden => return div().into_any_element(),
             Place::Shown => (None, true, false),
@@ -733,6 +745,8 @@ fn tool_status(status: ToolStatus, awaiting_approval: bool) -> Option<AnyElement
 }
 
 const TRANSCRIPT_START: f32 = 16.;
+
+const TRANSCRIPT_END: f32 = 16.;
 
 const DETAIL_INDENT: f32 = 18.;
 
