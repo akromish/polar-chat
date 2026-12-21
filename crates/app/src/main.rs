@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gpui::{
-    App, Bounds, KeyBinding, Menu, MenuItem, SharedString, TitlebarOptions, WindowBounds,
-    WindowOptions, actions, prelude::*, px, size,
+    AnyWindowHandle, App, Bounds, KeyBinding, Menu, MenuItem, SharedString, TitlebarOptions,
+    WeakEntity, WindowBounds, WindowOptions, actions, prelude::*, px, size,
 };
 use gpui_platform::application;
 use polar_core::{HarnessId, HarnessRegistry, Settings, ThreadStore, paths};
@@ -115,25 +115,7 @@ fn start(cx: &mut App) -> Result<()> {
                     cx,
                 )
             });
-            let weak_workspace = workspace.downgrade();
-            let window_handle = window.window_handle();
-            cx.on_action({
-                let weak_workspace = weak_workspace.clone();
-                move |_: &ToggleSidebar, cx| {
-                    weak_workspace
-                        .update(cx, |workspace, cx| workspace.toggle_sidebar(cx))
-                        .ok();
-                }
-            });
-            cx.on_action(move |_: &NewChat, cx| {
-                window_handle
-                    .update(cx, |_, window, cx| {
-                        weak_workspace
-                            .update(cx, |workspace, cx| workspace.new_chat(window, cx))
-                            .ok();
-                    })
-                    .ok();
-            });
+            handle_workspace_actions(workspace.downgrade(), window.window_handle(), cx);
             ui::window_root(workspace, window, cx)
         },
     );
@@ -146,11 +128,7 @@ fn start(cx: &mut App) -> Result<()> {
     .detach();
 
     cx.on_action(|_: &Quit, cx| cx.quit());
-    cx.bind_keys([
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-n", NewChat, None),
-        KeyBinding::new("cmd-s", ToggleSidebar, None),
-    ]);
+    bind_keys(cx);
     cx.set_menus([
         Menu::new("Polar Chat").items([MenuItem::action("Quit Polar Chat", Quit)]),
         Menu::new("File").items([MenuItem::action("New Chat", NewChat)]),
@@ -166,4 +144,39 @@ fn start(cx: &mut App) -> Result<()> {
 
     cx.activate(true);
     Ok(())
+}
+
+fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-n", NewChat, None),
+        KeyBinding::new("cmd-s", ToggleSidebar, None),
+    ]);
+}
+
+fn handle_workspace_actions(
+    workspace: WeakEntity<Workspace>,
+    window_handle: AnyWindowHandle,
+    cx: &mut App,
+) {
+    cx.on_action({
+        let workspace = workspace.clone();
+        move |_: &ToggleSidebar, cx| {
+            workspace
+                .update(cx, |workspace, cx| workspace.toggle_sidebar(cx))
+                .ok();
+        }
+    });
+    cx.on_action(move |_: &NewChat, cx| {
+        let workspace = workspace.clone();
+        cx.defer(move |cx| {
+            window_handle
+                .update(cx, |_, window, cx| {
+                    workspace
+                        .update(cx, |workspace, cx| workspace.new_chat(window, cx))
+                        .ok();
+                })
+                .ok();
+        });
+    });
 }

@@ -258,6 +258,37 @@ fn workspace_with_a_replayed_chat() {
 }
 
 #[test]
+fn command_n_leaves_a_chat_for_the_home_screen() {
+    let mut app = open_workspace(
+        ReplayHarness::demo(Duration::from_millis(50)),
+        (900., 600.),
+        |_| {},
+    );
+    let workspace = app
+        .window
+        .update(&mut app.cx, |_, _, cx| cx.weak_entity())
+        .unwrap();
+    let window = app.window.into();
+    app.cx.update(|cx| {
+        crate::bind_keys(cx);
+        crate::handle_workspace_actions(workspace, window, cx);
+    });
+    app.start_chat("hi");
+
+    app.press("cmd-n");
+    assert!(app.active().is_none(), "the home screen is back");
+    app.press("o k");
+    let home = app.home();
+    app.cx.update(|cx| {
+        assert_eq!(
+            home.read(cx).input_text(cx),
+            "ok",
+            "and its field has focus"
+        )
+    });
+}
+
+#[test]
 fn typing_on_the_home_screen_and_pressing_enter_starts_a_chat() {
     const SIZE: (f32, f32) = (900., 600.);
     let mut app = open_workspace(ReplayHarness::demo(Duration::from_millis(50)), SIZE, |_| {});
