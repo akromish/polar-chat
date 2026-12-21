@@ -3,6 +3,7 @@ mod browser_view;
 mod composer;
 mod dictation;
 mod dock_icon;
+mod glass;
 mod greeting;
 mod home_view;
 mod message_input;
@@ -152,6 +153,7 @@ fn start(cx: &mut App) -> Result<()> {
                 traffic_light_position: Some(ui::window_buttons_position()),
             }),
             app_owns_titlebar_drag: true,
+            window_background: glass::Glass::window_background(),
             ..Default::default()
         },
         move |window, cx| {

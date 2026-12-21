@@ -185,7 +185,7 @@ pub fn window_root(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<gpui_component::Root> {
-    cx.new(|cx| gpui_component::Root::new(view, window, cx))
+    cx.new(|cx| gpui_component::Root::new(view, window, cx).bg(gpui::transparent_black()))
 }
 
 pub const TITLE_BAR_HEIGHT: f32 = 48.;
@@ -210,6 +210,10 @@ pub fn after_sidebar_toggle(window: &Window) -> Pixels {
 }
 
 pub fn icon_button(id: impl Into<ElementId>, glyph: Icon) -> Stateful<Div> {
+    icon_button_in(theme::muted(), id, glyph)
+}
+
+pub fn icon_button_in(ink: Rgba, id: impl Into<ElementId>, glyph: Icon) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -220,7 +224,7 @@ pub fn icon_button(id: impl Into<ElementId>, glyph: Icon) -> Stateful<Div> {
         .rounded_md()
         .cursor_pointer()
         .hover(|style| style.bg(theme::hover()))
-        .child(icon(glyph).text_color(theme::muted()))
+        .child(icon(glyph).text_color(ink))
 }
 
 pub fn icon_switch(id: impl Into<ElementId>, glyph: Icon, on: bool) -> Stateful<Div> {
@@ -282,6 +286,10 @@ pub fn keep_double_click(event: &MouseDownEvent, _: &mut Window, cx: &mut App) {
 }
 
 pub fn disclosure(id: impl Into<ElementId>, open: bool) -> Stateful<Div> {
+    disclosure_in(theme::muted(), id, open)
+}
+
+pub fn disclosure_in(ink: Rgba, id: impl Into<ElementId>, open: bool) -> Stateful<Div> {
     let glyph = match open {
         true => Icon::ChevronDown,
         false => Icon::ChevronRight,
@@ -293,9 +301,9 @@ pub fn disclosure(id: impl Into<ElementId>, open: bool) -> Stateful<Div> {
         .gap_1p5()
         .py_1()
         .cursor_pointer()
-        .text_color(theme::muted())
+        .text_color(ink)
         .hover(|style| style.text_color(theme::text()))
-        .child(icon(glyph).size_3().text_color(theme::muted()))
+        .child(icon(glyph).size_3().text_color(ink))
 }
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
@@ -397,6 +405,15 @@ pub fn quiet_icon_button(
     glyph: Icon,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
+    quiet_icon_button_in(theme::muted(), id, glyph, label)
+}
+
+pub fn quiet_icon_button_in(
+    ink: Rgba,
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -407,9 +424,9 @@ pub fn quiet_icon_button(
         .rounded_md()
         .cursor_pointer()
         .text_sm()
-        .text_color(theme::muted())
+        .text_color(ink)
         .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
-        .child(icon(glyph).text_color(theme::muted()))
+        .child(icon(glyph).text_color(ink))
         .child(label.into())
 }
 
@@ -491,6 +508,7 @@ pub fn attachment_chip(
 
 pub fn problem_banner(message: SharedString) -> Div {
     div()
+        .bg(theme::background())
         .px_4()
         .py_2()
         .border_t_1()
