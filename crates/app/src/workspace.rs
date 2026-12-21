@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    App, Context, Entity, FontWeight, Rgba, SharedString, Subscription, Window, div, prelude::*, px,
+    Animation, AnimationExt, AnyElement, App, Context, DispatchPhase, Div, Entity, FontWeight,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Rgba, SharedString,
+    Subscription, Task, Window, canvas, div, ease_in_out, prelude::*, px,
 };
 use polar_core::{
     Draft, HarnessId, HarnessRegistry, Model, PermissionMode, Settings, ThemeChoice, ThreadId,
@@ -16,9 +18,38 @@ use crate::settings_view::{SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::thread_view::ThreadView;
-use crate::ui::{self, Icon, WINDOW_BUTTONS_WIDTH, problem_banner, quiet_icon_button, title_bar};
+use crate::ui::{self, Icon, icon_button, problem_banner, quiet_icon_button, title_bar};
 
 const SIDEBAR_WIDTH: f32 = 260.;
+const SIDEBAR_MIN_WIDTH: f32 = 200.;
+const SIDEBAR_MAX_WIDTH: f32 = 480.;
+const MAIN_MIN_WIDTH: f32 = 420.;
+const RESIZE_HANDLE_WIDTH: f32 = 6.;
+
+const PEEK_EDGE: f32 = 8.;
+const PEEK_INSET: f32 = 6.;
+const PEEK_SHADOW: f32 = 16.;
+const PEEK_SHOW: Duration = Duration::from_millis(250);
+const PEEK_HIDE: Duration = Duration::from_millis(150);
+const PEEK_LINGER: Duration = Duration::from_millis(150);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Peek {
+    Closed,
+    Open,
+    Leaving,
+}
+
+fn spring_out(t: f32) -> f32 {
+    const STIFFNESS: f32 = 8.4;
+    let settle = |t: f32| 1. - (1. + STIFFNESS * t) * (-STIFFNESS * t).exp();
+    settle(t.clamp(0., 1.)) / settle(1.)
+}
+
+fn sidebar_width_within(wanted: f32, window_width: f32) -> f32 {
+    let room = (window_width - MAIN_MIN_WIDTH).min(SIDEBAR_MAX_WIDTH);
+    wanted.clamp(SIDEBAR_MIN_WIDTH, room.max(SIDEBAR_MIN_WIDTH))
+}
 
 const AGE_REFRESH: Duration = Duration::from_secs(20);
 
@@ -30,6 +61,8 @@ pub struct WorkspaceOptions {
     pub permission_mode: PermissionMode,
     pub theme: ThemeChoice,
     pub title_model: TitleChoice,
+    pub sidebar_width: Option<f32>,
+    pub sidebar_hidden: bool,
     pub settings_file: PathBuf,
     pub startup_problem: Option<SharedString>,
 }
@@ -48,6 +81,13 @@ pub struct Workspace {
     default_harness: Option<HarnessId>,
     title_choice: TitleChoice,
     models: HashMap<HarnessId, Vec<Model>>,
+    sidebar_width: f32,
+    sidebar_hidden: bool,
+    sidebar_resizing: bool,
+    peek: Peek,
+    peek_epoch: usize,
+    peek_armed: bool,
+    peek_timer: Option<Task<()>>,
     problem: Option<SharedString>,
     _subscriptions: [Subscription; 3],
 }
@@ -74,6 +114,8 @@ impl Workspace {
             permission_mode,
             theme,
             title_model,
+            sidebar_width,
+            sidebar_hidden,
             settings_file,
             startup_problem,
         } = options;
@@ -152,6 +194,15 @@ impl Workspace {
             default_harness,
             title_choice: title_model,
             models: HashMap::new(),
+            sidebar_width: sidebar_width
+                .filter(|width| width.is_finite())
+                .unwrap_or(SIDEBAR_WIDTH),
+            sidebar_hidden,
+            sidebar_resizing: false,
+            peek: Peek::Closed,
+            peek_epoch: 0,
+            peek_armed: true,
+            peek_timer: None,
             problem: startup_problem.or(list_problem),
             _subscriptions: [_home_events, settings_events, appearance],
         };
@@ -159,6 +210,116 @@ impl Workspace {
         workspace.focus_home(window, cx);
         workspace.refresh_title_source(cx);
         workspace
+    }
+
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_hidden = !self.sidebar_hidden;
+        self.peek = Peek::Closed;
+        self.peek_timer = None;
+        self.peek_armed = false;
+        for open in self.open.values() {
+            let hidden = self.sidebar_hidden;
+            open.view
+                .update(cx, |view, cx| view.set_sidebar_hidden(hidden, cx));
+        }
+        let saved = Settings::write_one(&self.settings_file, "sidebar_hidden", self.sidebar_hidden);
+        self.report_save(saved);
+        cx.notify();
+    }
+
+    fn pointer_moved(&mut self, event: &MouseMoveEvent, window_width: f32, cx: &mut Context<Self>) {
+        if !self.sidebar_hidden || self.settings_open {
+            return;
+        }
+        let x = f32::from(event.position.x);
+        let reach = PEEK_INSET + sidebar_width_within(self.sidebar_width, window_width);
+        if x > PEEK_EDGE {
+            self.peek_armed = true;
+        }
+        match self.peek {
+            Peek::Closed if self.peek_armed && x <= PEEK_EDGE && event.pressed_button.is_none() => {
+                self.open_peek(cx)
+            }
+            Peek::Closed => {}
+            Peek::Open if x <= reach => self.peek_timer = None,
+            Peek::Open => self.linger_then_close(cx),
+            Peek::Leaving if x <= reach => self.open_peek(cx),
+            Peek::Leaving => {}
+        }
+    }
+
+    fn pointer_left_window(&mut self, event: &MouseExitEvent, cx: &mut Context<Self>) {
+        let through_left_edge = f32::from(event.position.x) <= PEEK_EDGE;
+        if self.peek == Peek::Open && !through_left_edge {
+            self.linger_then_close(cx);
+        }
+    }
+
+    fn open_peek(&mut self, cx: &mut Context<Self>) {
+        self.peek = Peek::Open;
+        self.peek_epoch += 1;
+        self.peek_timer = None;
+        cx.notify();
+    }
+
+    fn linger_then_close(&mut self, cx: &mut Context<Self>) {
+        if self.peek_timer.is_some() {
+            return;
+        }
+        self.peek_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PEEK_LINGER).await;
+            this.update(cx, |this, cx| this.close_peek(cx)).ok();
+        }));
+    }
+
+    fn close_peek(&mut self, cx: &mut Context<Self>) {
+        self.peek = Peek::Leaving;
+        self.peek_epoch += 1;
+        self.peek_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PEEK_HIDE).await;
+            this.update(cx, |this, cx| {
+                this.peek = Peek::Closed;
+                this.peek_timer = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn peek(&self) -> Peek {
+        self.peek
+    }
+
+    fn resize_sidebar(&mut self, width: f32, cx: &mut Context<Self>) {
+        self.sidebar_width = width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
+        cx.notify();
+    }
+
+    fn finish_resizing(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_resizing = false;
+        let saved = Settings::write_one(&self.settings_file, "sidebar_width", self.sidebar_width);
+        self.report_save(saved);
+        cx.notify();
+    }
+
+    fn reset_sidebar_width(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_width = SIDEBAR_WIDTH;
+        let saved = Settings::write_one(&self.settings_file, "sidebar_width", None::<f32>);
+        self.report_save(saved);
+        cx.notify();
+    }
+
+    fn report_save(&mut self, saved: anyhow::Result<()>) {
+        if let Err(error) = saved {
+            self.problem = Some(format!("Could not save that setting: {error:#}").into());
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sidebar(&self) -> (f32, bool) {
+        (self.sidebar_width, self.sidebar_hidden)
     }
 
     fn models_loaded(&mut self, harness: HarnessId, models: Vec<Model>, cx: &mut Context<Self>) {
@@ -231,6 +392,8 @@ impl Workspace {
 
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_title_source(cx);
+        self.peek = Peek::Closed;
+        self.peek_timer = None;
         self.settings_open = true;
         let focus = self.settings.read(cx).focus_handle();
         window.focus(&focus, cx);
@@ -332,9 +495,11 @@ impl Workspace {
         let runtime = ThreadRuntime::open(meta, self.store.clone(), harness)?;
         let thread = cx.new(|_| Thread::new(runtime));
         let models = self.models.get(&meta_harness).cloned().unwrap_or_default();
+        let sidebar_hidden = self.sidebar_hidden;
         let view = cx.new(|cx| {
             let mut view = ThreadView::new(thread.clone(), window, cx);
             view.set_models(models, cx);
+            view.set_sidebar_hidden(sidebar_hidden, cx);
             view
         });
         let _events = cx.subscribe(&thread, |this, thread, event: &ThreadEvent, cx| {
@@ -456,7 +621,7 @@ impl Workspace {
         }
     }
 
-    fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn sidebar_panel(&self, top_bar: Div, cx: &mut Context<Self>) -> Div {
         let new_chat = quiet_icon_button("new-chat", Icon::Plus, "New chat")
             .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)));
         let settings = quiet_icon_button("settings", Icon::Settings, "Settings")
@@ -525,25 +690,10 @@ impl Workspace {
         });
 
         div()
-            .w(px(SIDEBAR_WIDTH))
-            .h_full()
             .flex()
             .flex_col()
-            .flex_none()
-            .bg(theme::sidebar())
-            .border_r_1()
-            .border_color(theme::border())
-            .child(
-                title_bar()
-                    .pl(match window.is_fullscreen() {
-                        true => px(20.),
-                        false => px(WINDOW_BUTTONS_WIDTH),
-                    })
-                    .gap_2()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(ui::mark().text_color(theme::text()))
-                    .child("Polar Chat"),
-            )
+            .overflow_hidden()
+            .child(top_bar)
             .child(div().flex_none().px_2().pb_2().child(new_chat))
             .child(div().flex_none().mx_2().h_px().bg(theme::border()))
             .child(
@@ -561,14 +711,204 @@ impl Workspace {
             )
             .child(div().flex_none().px_2().py_2().child(settings))
     }
+
+    fn sidebar_title(&self, top_bar: Div) -> Div {
+        top_bar
+            .gap_2()
+            .font_weight(FontWeight::MEDIUM)
+            .child(ui::mark().text_color(theme::text()))
+            .child("Polar Chat")
+    }
+
+    fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width =
+            sidebar_width_within(self.sidebar_width, f32::from(window.viewport_size().width));
+        let resize_handle = div()
+            .id("sidebar-resize")
+            .group("sidebar-resize")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(RESIZE_HANDLE_WIDTH))
+            .cursor_col_resize()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    match event.click_count {
+                        2 => this.reset_sidebar_width(cx),
+                        _ => {
+                            this.sidebar_resizing = true;
+                            cx.notify();
+                        }
+                    }
+                }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .w(px(2.))
+                    .when(self.sidebar_resizing, |line| line.bg(theme::muted()))
+                    .group_hover("sidebar-resize", |line| line.bg(theme::muted())),
+            );
+
+        let top_bar = self.sidebar_title(title_bar().pl(ui::after_sidebar_toggle(window)));
+        self.sidebar_panel(top_bar, cx)
+            .relative()
+            .w(px(width))
+            .h_full()
+            .flex_none()
+            .bg(theme::sidebar())
+            .border_r_1()
+            .border_color(theme::border())
+            .child(resize_handle)
+    }
+
+    fn render_peek(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let leaving = match self.peek {
+            Peek::Closed => return None,
+            Peek::Open => false,
+            Peek::Leaving => true,
+        };
+        let width =
+            sidebar_width_within(self.sidebar_width, f32::from(window.viewport_size().width));
+        let travel = width + PEEK_INSET + PEEK_SHADOW;
+        let top_bar = self.sidebar_title(
+            title_bar()
+                .h(px(ui::TITLE_BAR_HEIGHT - 2. * PEEK_INSET))
+                .pl(ui::after_sidebar_toggle(window) - px(PEEK_INSET)),
+        );
+        let card = self
+            .sidebar_panel(top_bar, cx)
+            .id("sidebar-peek")
+            .absolute()
+            .top(px(PEEK_INSET))
+            .bottom(px(PEEK_INSET))
+            .left(px(PEEK_INSET))
+            .w(px(width))
+            .rounded_lg()
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::sidebar())
+            .shadow_lg()
+            .occlude();
+        let card = match leaving {
+            false => card
+                .with_animation(
+                    ("peek-open", self.peek_epoch),
+                    Animation::new(PEEK_SHOW).with_easing(spring_out),
+                    move |card, shown| card.left(px(PEEK_INSET - (1. - shown) * travel)),
+                )
+                .into_any_element(),
+            true => card
+                .with_animation(
+                    ("peek-close", self.peek_epoch),
+                    Animation::new(PEEK_HIDE).with_easing(ease_in_out),
+                    move |card, gone| card.left(px(PEEK_INSET - gone * travel)),
+                )
+                .into_any_element(),
+        };
+        Some(card)
+    }
+
+    fn render_pointer_watch(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let workspace = cx.entity().downgrade();
+        canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                window.on_mouse_event({
+                    let workspace = workspace.clone();
+                    move |event: &MouseMoveEvent, phase, window, cx| {
+                        if phase != DispatchPhase::Capture {
+                            return;
+                        }
+                        let window_width = f32::from(window.viewport_size().width);
+                        workspace
+                            .update(cx, |this, cx| this.pointer_moved(event, window_width, cx))
+                            .ok();
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseExitEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    workspace
+                        .update(cx, |this, cx| this.pointer_left_window(event, cx))
+                        .ok();
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+
+    fn render_sidebar_toggle(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .absolute()
+            .top(px((ui::TITLE_BAR_HEIGHT - ui::ICON_BUTTON_SIZE) / 2.))
+            .left(ui::sidebar_toggle_left(window))
+            .child(
+                icon_button("toggle-sidebar", Icon::Sidebar)
+                    .occlude()
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+            )
+    }
+
+    fn render_resizing(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let workspace = cx.entity().downgrade();
+        let follow = canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                window.on_mouse_event({
+                    let workspace = workspace.clone();
+                    move |event: &MouseMoveEvent, phase, _, cx| {
+                        if phase != DispatchPhase::Capture {
+                            return;
+                        }
+                        let width = f32::from(event.position.x);
+                        workspace
+                            .update(cx, |this, cx| match event.pressed_button {
+                                Some(MouseButton::Left) => this.resize_sidebar(width, cx),
+                                _ => this.finish_resizing(cx),
+                            })
+                            .ok();
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        let width = f32::from(event.position.x);
+                        workspace
+                            .update(cx, |this, cx| {
+                                this.resize_sidebar(width, cx);
+                                this.finish_resizing(cx);
+                            })
+                            .ok();
+                    }
+                });
+            },
+        )
+        .size_full();
+        div()
+            .absolute()
+            .inset_0()
+            .cursor_col_resize()
+            .occlude()
+            .child(follow)
+    }
 }
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let main = div().flex_1().min_w_0().h_full();
+        let main = div().relative().flex_1().min_w_0().h_full();
         let main = match self.active_open() {
             Some(open) => main.child(open.view.clone()),
-            None => main.child(self.home.clone()),
+            None => main
+                .child(self.home.clone())
+                .child(title_bar().absolute().top_0().left_0().right_0()),
         };
 
         div()
@@ -583,10 +923,47 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.render_sidebar(window, cx))
+                    .when(!self.sidebar_hidden, |row| {
+                        row.child(self.render_sidebar(window, cx))
+                    })
                     .child(main),
             )
             .children(self.problem.clone().map(problem_banner))
+            .when(self.sidebar_hidden, |root| {
+                root.child(self.render_pointer_watch(cx))
+                    .children(self.render_peek(window, cx))
+            })
+            .child(self.render_sidebar_toggle(window, cx))
+            .when(self.sidebar_resizing, |root| {
+                root.child(self.render_resizing(cx))
+            })
             .children(self.settings_open.then(|| self.settings.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_peek_springs_out_and_settles_exactly() {
+        assert_eq!(spring_out(0.), 0.);
+        assert!((spring_out(1.) - 1.).abs() < 1e-6);
+        assert!((spring_out(0.2) - 0.5).abs() < 0.05, "{}", spring_out(0.2));
+        let steps: Vec<f32> = (0..=20).map(|step| spring_out(step as f32 / 20.)).collect();
+        assert!(steps.windows(2).all(|pair| pair[0] <= pair[1]));
+    }
+
+    #[test]
+    fn the_sidebar_keeps_within_its_limits_and_leaves_room_for_the_chat() {
+        assert_eq!(sidebar_width_within(260., 1100.), 260.);
+        assert_eq!(sidebar_width_within(50., 1100.), SIDEBAR_MIN_WIDTH);
+        assert_eq!(sidebar_width_within(900., 1600.), SIDEBAR_MAX_WIDTH);
+        assert_eq!(sidebar_width_within(400., 700.), 700. - MAIN_MIN_WIDTH);
+        assert_eq!(
+            sidebar_width_within(400., 300.),
+            SIDEBAR_MIN_WIDTH,
+            "a tiny window still gets the narrowest sidebar"
+        );
     }
 }

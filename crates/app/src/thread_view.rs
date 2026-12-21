@@ -14,8 +14,8 @@ use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effo
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::ui::{
-    Icon, Placement, SliderEvent, TextInput, TextInputEvent, button, disclosure, harness_logo,
-    markdown, popup, problem_banner, round_button, title_bar, working,
+    self, Icon, Placement, SliderEvent, TextInput, TextInputEvent, button, disclosure,
+    harness_logo, markdown, popup, problem_banner, round_button, title_bar, working,
 };
 
 pub struct ThreadView {
@@ -24,6 +24,7 @@ pub struct ThreadView {
     input: Entity<TextInput>,
     mode_menu_open: bool,
     model_menu_open: bool,
+    sidebar_hidden: bool,
     effort_drag: Option<f32>,
     models: Vec<Model>,
     layout: Layout,
@@ -60,6 +61,7 @@ impl ThreadView {
             input,
             mode_menu_open: false,
             model_menu_open: false,
+            sidebar_hidden: false,
             effort_drag: None,
             models: Vec::new(),
             layout: Layout::default(),
@@ -69,6 +71,11 @@ impl ThreadView {
         };
         view.refresh_layout(cx);
         view
+    }
+
+    pub fn set_sidebar_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        self.sidebar_hidden = hidden;
+        cx.notify();
     }
 
     pub fn set_models(&mut self, models: Vec<Model>, cx: &mut Context<Self>) {
@@ -635,6 +642,9 @@ impl Render for ThreadView {
 
         let header = title_bar()
             .px_6()
+            .when(self.sidebar_hidden, |header| {
+                header.pl(ui::after_sidebar_toggle(window))
+            })
             .gap_3()
             .border_b_1()
             .border_color(theme::border())

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, AppContext as _, Entity, HeadlessAppContext, Keystroke, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, WindowHandle, px, size,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, WindowHandle, px, size,
 };
 use polar_core::{
     Capabilities, Decision, Effort, Harness, HarnessId, HarnessRegistry, Item, ItemKind, Model,
@@ -74,6 +74,8 @@ fn open_workspace_with(
                             permission_mode: PermissionMode::Ask,
                             theme,
                             title_model: TitleChoice::HarnessDefault,
+                            sidebar_width: None,
+                            sidebar_hidden: false,
                             settings_file,
                             startup_problem: None,
                         },
@@ -908,4 +910,192 @@ fn a_chat_can_switch_model_and_level_on_its_own_harness() {
     app.cx
         .update(|cx| view.update(cx, |view, cx| view.open_model_menu(cx)));
     app.save_snapshot("chat-models.png", SIZE);
+}
+
+#[test]
+fn the_sidebar_hides_and_its_edge_can_be_dragged() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    let (thread, _) = app.start_chat("Show me the demo");
+    app.wait_until("the approval request opens", |cx| {
+        !thread.read(cx).runtime().transcript().requests().is_empty()
+    });
+    let window = app.window;
+    let sidebar = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).unwrap().sidebar());
+    let settings_file = app._data.path().join("settings.json");
+    let saved = |path: &std::path::Path| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    };
+
+    app.window
+        .update(&mut app.cx, |workspace, _, cx| workspace.toggle_sidebar(cx))
+        .unwrap();
+    assert_eq!(sidebar(&mut app), (260., true));
+    assert_eq!(
+        saved(&settings_file),
+        serde_json::json!({ "sidebar_hidden": true })
+    );
+    app.save_snapshot("sidebar-hidden.png", SIZE);
+
+    app.window
+        .update(&mut app.cx, |workspace, _, cx| workspace.toggle_sidebar(cx))
+        .unwrap();
+    let at = |x: f32| gpui::point(px(x), px(400.));
+    let down = |x: f32, click_count: usize| MouseDownEvent {
+        button: MouseButton::Left,
+        position: at(x),
+        modifiers: Modifiers::default(),
+        click_count,
+        first_mouse: false,
+    };
+    let drag = |x: f32| MouseMoveEvent {
+        position: at(x),
+        pressed_button: Some(MouseButton::Left),
+        modifiers: Modifiers::default(),
+    };
+    let up = |x: f32| MouseUpEvent {
+        button: MouseButton::Left,
+        position: at(x),
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    };
+
+    app.save_snapshot("sidebar-before-drag.png", SIZE);
+    app.mouse(down(257., 1));
+    app.mouse(drag(300.));
+    app.mouse(drag(340.));
+    assert_eq!(sidebar(&mut app), (340., false));
+    app.save_snapshot("sidebar-dragged.png", SIZE);
+    app.mouse(up(340.));
+    assert_eq!(
+        saved(&settings_file),
+        serde_json::json!({ "sidebar_hidden": false, "sidebar_width": 340.0 })
+    );
+
+    app.mouse(down(337., 1));
+    app.mouse(drag(20.));
+    app.mouse(up(20.));
+    assert_eq!(
+        sidebar(&mut app),
+        (200., false),
+        "no narrower than its minimum"
+    );
+
+    app.mouse(down(197., 2));
+    app.mouse(up(197.));
+    assert_eq!(
+        sidebar(&mut app),
+        (260., false),
+        "a double click puts it back"
+    );
+    assert_eq!(
+        saved(&settings_file),
+        serde_json::json!({ "sidebar_hidden": false, "sidebar_width": null })
+    );
+}
+
+#[test]
+fn a_hidden_sidebar_slides_out_from_the_left_edge() {
+    use crate::workspace::Peek;
+
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    let (thread, _) = app.start_chat("Show me the demo");
+    app.wait_until("the approval request opens", |cx| {
+        !thread.read(cx).runtime().transcript().requests().is_empty()
+    });
+    let window = app.window;
+    let peek = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).unwrap().peek());
+    let point = |x: f32| MouseMoveEvent {
+        position: gpui::point(px(x), px(300.)),
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    };
+
+    app.mouse(point(4.));
+    assert_eq!(
+        peek(&mut app),
+        Peek::Closed,
+        "a shown sidebar does not peek"
+    );
+
+    app.window
+        .update(&mut app.cx, |workspace, _, cx| workspace.toggle_sidebar(cx))
+        .unwrap();
+    app.mouse(point(3.));
+    assert_eq!(
+        peek(&mut app),
+        Peek::Closed,
+        "hiding with the pointer at the edge does not bring it straight back"
+    );
+    app.mouse(point(400.));
+    app.mouse(point(3.));
+    assert_eq!(peek(&mut app), Peek::Open);
+    app.cx.advance_clock(Duration::from_millis(300));
+    app.cx.update(|cx| cx.refresh_windows());
+    app.cx.capture_screenshot(app.window.into()).unwrap();
+    app.cx.update(|cx| cx.refresh_windows());
+    app.save_snapshot("sidebar-peek.png", SIZE);
+
+    app.mouse(point(200.));
+    app.cx.advance_clock(Duration::from_millis(250));
+    app.cx.run_until_parked();
+    assert_eq!(peek(&mut app), Peek::Open, "over the sidebar it stays");
+
+    app.mouse(point(500.));
+    app.mouse(point(200.));
+    app.cx.advance_clock(Duration::from_millis(250));
+    app.cx.run_until_parked();
+    assert_eq!(
+        peek(&mut app),
+        Peek::Open,
+        "coming back within a moment keeps it open"
+    );
+
+    app.mouse(point(500.));
+    app.cx.advance_clock(Duration::from_millis(160));
+    app.cx.run_until_parked();
+    assert_eq!(
+        peek(&mut app),
+        Peek::Leaving,
+        "it lingers a moment, then slides"
+    );
+    app.cx.advance_clock(Duration::from_millis(160));
+    app.cx.run_until_parked();
+    assert_eq!(peek(&mut app), Peek::Closed);
+
+    app.mouse(point(2.));
+    assert_eq!(peek(&mut app), Peek::Open);
+    app.mouse(MouseExitEvent {
+        position: gpui::point(px(0.), px(300.)),
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    });
+    app.cx.advance_clock(Duration::from_millis(400));
+    app.cx.run_until_parked();
+    assert_eq!(
+        peek(&mut app),
+        Peek::Open,
+        "leaving the window past the left edge keeps it open"
+    );
+    app.mouse(MouseExitEvent {
+        position: gpui::point(px(150.), px(0.)),
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    });
+    app.cx.advance_clock(Duration::from_millis(320));
+    app.cx.run_until_parked();
+    assert_eq!(
+        peek(&mut app),
+        Peek::Closed,
+        "leaving through the top closes it"
+    );
+
+    app.mouse(point(2.));
+    app.window
+        .update(&mut app.cx, |workspace, _, cx| workspace.toggle_sidebar(cx))
+        .unwrap();
+    assert_eq!(peek(&mut app), Peek::Closed, "pinning replaces the peek");
+    app.cx
+        .update(|cx| assert!(!window.read(cx).unwrap().sidebar().1));
 }

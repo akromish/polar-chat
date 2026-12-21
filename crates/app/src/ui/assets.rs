@@ -21,6 +21,7 @@ const FILES: &[(&str, &[u8])] = svgs![
     "icons/harness-claude",
     "icons/plus",
     "icons/settings",
+    "icons/sidebar",
     "icons/stop",
 ];
 

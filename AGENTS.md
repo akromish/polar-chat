@@ -208,6 +208,10 @@ turns and validates what it emits.
   images in `target/snapshots/`. Those tests can also press keys in the
   off-screen window (`press("h i enter")`), which is how to check keyboard
   behaviour.
+- The off-screen window runs timers and animations on a simulated clock:
+  move it with `app.cx.advance_clock(..)`, never with `thread::sleep`. A
+  screenshot taken right after a running animation shows the frame before;
+  refresh and capture once more before the one you save.
 - A new kind of transcript row, or a new state of one, goes into
   `fixtures/gallery.jsonl` so that it shows up in `gallery.png`.
 

@@ -26,7 +26,7 @@ use polar_harness_replay::ReplayHarness;
 
 use crate::workspace::{Workspace, WorkspaceOptions};
 
-actions!(polar_chat, [Quit, NewChat]);
+actions!(polar_chat, [Quit, NewChat, ToggleSidebar]);
 
 const REPLAY_DELAY: Duration = Duration::from_millis(45);
 
@@ -105,6 +105,8 @@ fn start(cx: &mut App) -> Result<()> {
                         permission_mode: settings.permission_mode,
                         theme: settings.theme,
                         title_model: settings.title_model,
+                        sidebar_width: settings.sidebar_width,
+                        sidebar_hidden: settings.sidebar_hidden,
                         settings_file,
                         startup_problem,
                     },
@@ -114,6 +116,14 @@ fn start(cx: &mut App) -> Result<()> {
             });
             let weak_workspace = workspace.downgrade();
             let window_handle = window.window_handle();
+            cx.on_action({
+                let weak_workspace = weak_workspace.clone();
+                move |_: &ToggleSidebar, cx| {
+                    weak_workspace
+                        .update(cx, |workspace, cx| workspace.toggle_sidebar(cx))
+                        .ok();
+                }
+            });
             cx.on_action(move |_: &NewChat, cx| {
                 window_handle
                     .update(cx, |_, window, cx| {
@@ -138,10 +148,12 @@ fn start(cx: &mut App) -> Result<()> {
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-n", NewChat, None),
+        KeyBinding::new("cmd-b", ToggleSidebar, None),
     ]);
     cx.set_menus([
         Menu::new("Polar Chat").items([MenuItem::action("Quit Polar Chat", Quit)]),
         Menu::new("File").items([MenuItem::action("New Chat", NewChat)]),
+        Menu::new("View").items([MenuItem::action("Toggle Sidebar", ToggleSidebar)]),
     ]);
 
     cx.on_window_closed(|cx, _| {

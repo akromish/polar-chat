@@ -128,6 +128,12 @@ that file as you wrote it.
   line of the first message. Naming sends that message to the default
   harness's provider and uses a little quota.
 
+Set by the app as you use it: `sidebar_hidden` and `sidebar_width`. The
+sidebar is hidden and shown with the button beside the window buttons or
+Cmd+B; while hidden, moving the pointer to the window's left edge slides it
+out over the chat. Drag its right edge to resize it; double-click the edge
+to reset.
+
 Set by hand only: `harness_paths` (e.g. `{"claude": "/path/to/claude"}`),
 for a CLI that is not found automatically.
 

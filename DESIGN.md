@@ -274,7 +274,7 @@ Fixed measures:
 
 | Thing | Size |
 | --- | --- |
-| Sidebar | 260 wide |
+| Sidebar | 260 wide by default; dragged from 200 to 480 |
 | Title bar | 48 high |
 | Transcript column | 760 at most, centered |
 | Home column | 570 |
@@ -307,8 +307,9 @@ A thing never has a larger radius than the thing that holds it.
 request. A 2 px rule down the left marks an aside: reasoning, a quotation.
 
 **Depth.** Three layers rest on one another with no shadow: sidebar, page,
-surface. Only what floats over the window casts one: a menu and a modal,
-with `shadow_lg`, a border, and for a modal the scrim. Nothing is
+surface. Only what floats over the window casts one: a menu, a modal and
+the hidden sidebar when it slides out, with `shadow_lg`, a border, and for
+a modal the scrim. Nothing is
 translucent or blurred, and no surface in the window carries a gradient.
 
 **Dots.** The pole recurs as the app's smallest shape: a filled circle for
@@ -332,7 +333,17 @@ larger. Use a dot where a quantity has a few fixed steps.
 ## Motion
 
 - Nothing moves unless something is happening. No entrance animations, no
-  springs, no hover transitions: a color under the pointer changes at once.
+  hover transitions: a color under the pointer changes at once.
+- **The one spring is the hidden sidebar.** When the sidebar is hidden,
+  the pointer at the window's left edge (the first 8 px) slides it out
+  over the page as a card, inset 6 with radius 8 and a shadow, on a
+  critically damped spring over 250 ms. It slides back in 150 ms on an
+  ease, after the pointer has been off it for 150 ms. Leaving the window
+  past the left edge keeps it out, because that is the pointer overshooting
+  the edge, not leaving. Hiding it with the pointer already at the edge
+  does not bring it straight back: the pointer must move away first. The
+  timings are Zen browser's (compact mode), which is open source and
+  tuned for this.
 - Text from a model appears as it arrives. It is not typed out or faded in.
 - A menu opens and closes at once.
 - **Work is shown by the sky turning.** The one looping animation is
@@ -420,6 +431,13 @@ the column, drawn by `ui::markdown`.
 **Request.** A `surface` card with an accent border, placed directly above
 the composer. The question is in Medium and ends with a question mark. The
 answers are buttons in the order the harness gave them.
+
+**Sidebar.** The button that hides and shows it (`Icon::Sidebar`, also
+Cmd+B) sits just right of the window buttons and never moves, whether the
+sidebar is shown, hidden or sliding out; titles to its right start after
+it. The sidebar's right edge can be dragged; a 2 px `muted` line shows
+under the pointer and while dragging, and a double click puts the width
+back to 260.
 
 **Sidebar row.** A 14 px title cut short with an ellipsis, with the chat's
 age at its right in 12 px `muted`: "now", then minutes, hours and days

@@ -64,6 +64,7 @@ pub enum Icon {
     Close,
     Plus,
     Settings,
+    Sidebar,
     Stop,
 }
 
@@ -76,6 +77,7 @@ pub fn icon(icon: Icon) -> Svg {
         Icon::Close => "close",
         Icon::Plus => "plus",
         Icon::Settings => "settings",
+        Icon::Sidebar => "sidebar",
         Icon::Stop => "stop",
     };
     svg()
@@ -132,7 +134,36 @@ pub fn window_root(
 
 pub const TITLE_BAR_HEIGHT: f32 = 48.;
 
-pub const WINDOW_BUTTONS_WIDTH: f32 = 98.;
+const WINDOW_BUTTONS_END: f32 = 76.;
+
+const FULLSCREEN_START: f32 = 12.;
+
+pub const ICON_BUTTON_SIZE: f32 = 28.;
+
+pub fn sidebar_toggle_left(window: &Window) -> Pixels {
+    match window.is_fullscreen() {
+        true => px(FULLSCREEN_START),
+        false => px(WINDOW_BUTTONS_END),
+    }
+}
+
+pub fn after_sidebar_toggle(window: &Window) -> Pixels {
+    sidebar_toggle_left(window) + px(ICON_BUTTON_SIZE + 8.)
+}
+
+pub fn icon_button(id: impl Into<ElementId>, glyph: Icon) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(ICON_BUTTON_SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::hover()))
+        .child(icon(glyph).text_color(theme::muted()))
+}
 
 pub fn window_buttons_position() -> Point<Pixels> {
     point(px(16.), px(17.))
