@@ -16,6 +16,8 @@ pub enum ItemKind {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<Attachment>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sent_from: Option<SessionRef>,
     },
     AssistantMessage {
         text: String,

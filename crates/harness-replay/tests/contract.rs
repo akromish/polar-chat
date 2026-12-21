@@ -19,6 +19,7 @@ fn replay_harness_follows_the_contract() {
             resume: None,
             permission_mode: PermissionMode::Ask,
             tools: None,
+            rewind: false,
         },
     );
     let _ = fs::remove_dir_all(working_dir);

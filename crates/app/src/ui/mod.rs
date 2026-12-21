@@ -3,6 +3,8 @@ mod fitted_image;
 mod line_input;
 mod markdown;
 mod menu;
+mod modal;
+mod selectable_text;
 mod slider;
 mod text_input;
 
@@ -20,6 +22,8 @@ pub use fitted_image::fitted_image;
 pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent};
 pub use markdown::markdown;
 pub use menu::{Choice, Placement, menu, popup};
+pub use modal::modal;
+pub use selectable_text::selectable_text;
 #[cfg(test)]
 pub use slider::last_painted_slider;
 pub use slider::{SliderEvent, nearest_stop, slider, stop_position};
@@ -68,10 +72,13 @@ pub enum Icon {
     ChevronDown,
     ChevronRight,
     Close,
+    Copy,
     File,
+    Gauge,
     Globe,
     Panel,
     Paperclip,
+    Pencil,
     Plus,
     Reload,
     Search,
@@ -90,10 +97,13 @@ pub fn icon(icon: Icon) -> Svg {
         Icon::ChevronDown => "chevron-down",
         Icon::ChevronRight => "chevron-right",
         Icon::Close => "close",
+        Icon::Copy => "copy",
         Icon::File => "file",
+        Icon::Gauge => "gauge",
         Icon::Globe => "globe",
         Icon::Panel => "panel",
         Icon::Paperclip => "paperclip",
+        Icon::Pencil => "pencil",
         Icon::Plus => "plus",
         Icon::Reload => "reload",
         Icon::Search => "search",
@@ -412,15 +422,17 @@ mod tests {
         rust_files(&src, &mut files);
         assert!(files.len() > 3, "expected to find the app's sources");
 
-        let library = ["gpui", "component"].join("_");
-        let offenders: Vec<_> = files
-            .iter()
-            .filter(|path| !path.starts_with(&ui))
-            .filter(|path| fs::read_to_string(path).unwrap().contains(&library))
-            .collect();
-        assert!(
-            offenders.is_empty(),
-            "{library} is used outside src/ui: {offenders:?}"
-        );
+        for part in ["component", "base"] {
+            let library = ["gpui", part].join("_");
+            let offenders: Vec<_> = files
+                .iter()
+                .filter(|path| !path.starts_with(&ui))
+                .filter(|path| fs::read_to_string(path).unwrap().contains(&library))
+                .collect();
+            assert!(
+                offenders.is_empty(),
+                "{library} is used outside src/ui: {offenders:?}"
+            );
+        }
     }
 }

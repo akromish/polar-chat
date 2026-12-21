@@ -1,0 +1,2 @@
+{"dir": "in", "line": {"type": "control_request", "request_id": "usage-1", "request": {"subtype": "get_usage", "skip_behaviors": true}}}
+{"dir": "out", "line": {"type": "control_response", "response": {"subtype": "success", "request_id": "usage-1", "response": {"rate_limits_available": false, "rate_limits": null}}}}

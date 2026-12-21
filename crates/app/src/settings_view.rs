@@ -1,7 +1,4 @@
-use gpui::{
-    Context, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, MouseButton, SharedString,
-    Window, div, prelude::*, px, relative,
-};
+use gpui::{Context, EventEmitter, FocusHandle, SharedString, Window, div, prelude::*};
 use std::sync::Arc;
 
 use polar_core::{
@@ -11,7 +8,7 @@ use polar_core::{
 
 use crate::composer;
 use crate::theme;
-use crate::ui::{Choice, Icon, Placement, harness_logo, icon, menu, popup, title_bar_over_dialog};
+use crate::ui::{Choice, Placement, harness_logo, menu, modal, popup};
 
 pub enum SettingsEvent {
     ThemeChosen(ThemeChoice),
@@ -479,45 +476,11 @@ fn row(
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let header = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child("Settings"),
-            )
-            .child(
-                div()
-                    .id("close-settings")
-                    .p_1p5()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme::button()))
-                    .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
-                    .child(icon(Icon::Close).text_color(theme::muted())),
-            );
-
-        let panel = div()
-            .w(relative(0.8))
-            .h(relative(0.8))
-            .max_w(px(860.))
-            .max_h(px(640.))
+        let view = cx.entity().downgrade();
+        let rows = div()
             .flex()
             .flex_col()
             .gap_2()
-            .px_8()
-            .py_6()
-            .rounded_xl()
-            .border_1()
-            .border_color(theme::border())
-            .bg(theme::background())
-            .shadow_lg()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(header)
             .child(row(
                 "Appearance",
                 "Light or dark, or whichever the system is using.",
@@ -539,26 +502,13 @@ impl Render for SettingsView {
                 self.render_title_model(window, cx),
             ));
 
-        div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme::scrim())
-            .text_color(theme::text())
-            .occlude()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    this.close(cx);
-                }
-            }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.close(cx)),
-            )
-            .child(title_bar_over_dialog())
-            .child(panel)
+        modal(
+            "Settings",
+            &self.focus,
+            move |_, cx| {
+                view.update(cx, |this, cx| this.close(cx)).ok();
+            },
+            rows,
+        )
     }
 }

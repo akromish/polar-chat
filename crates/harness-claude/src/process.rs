@@ -10,17 +10,27 @@ use anyhow::{Context, Result, bail};
 use async_channel::Sender;
 use polar_core::{
     HarnessEvent, Message, Model, PermissionMode, Prompt, Response, RunSettings, Session,
-    SessionHandle, SessionOptions,
+    SessionHandle, SessionOptions, UsageLimit,
 };
 use serde_json::{Value, json};
 
 use crate::translate::{
-    Translator, cli_effort, cli_mode, complete_args, completion, control_request, listed_model_ids,
-    mcp_config, models, settings_flag,
+    Translator, USAGE_ARGS, cli_effort, cli_mode, complete_args, completion, control_request,
+    listed_model_ids, mcp_config, models, settings_flag, usage_limits, usage_question,
 };
 
 const STDERR_TAIL_BYTES: usize = 2000;
-const MODELS_TIMEOUT: Duration = Duration::from_secs(10);
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
+const MODELS_ARGS: [&str; 8] = [
+    "--print",
+    "--output-format",
+    "stream-json",
+    "--input-format",
+    "stream-json",
+    "--verbose",
+    "--permission-prompt-tool",
+    "stdio",
+];
 const COMPLETE_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(crate) fn complete(binary: &Path, prompt: &Prompt) -> Result<String> {
@@ -67,17 +77,22 @@ fn answer_once(child: &mut Child, text: &str) -> Result<String> {
 }
 
 pub(crate) fn list_models(binary: &Path) -> Result<Vec<Model>> {
+    ask_cli(binary, &MODELS_ARGS, Questions::list_models)
+}
+
+pub(crate) fn read_usage(binary: &Path) -> Result<Vec<UsageLimit>> {
+    ask_cli(binary, &USAGE_ARGS, |questions| {
+        Ok(usage_limits(&questions.ask(usage_question())?))
+    })
+}
+
+fn ask_cli<T>(
+    binary: &Path,
+    args: &[&str],
+    ask: impl FnOnce(&mut Questions) -> Result<T>,
+) -> Result<T> {
     let mut child = Command::new(binary)
-        .args([
-            "--print",
-            "--output-format",
-            "stream-json",
-            "--input-format",
-            "stream-json",
-            "--verbose",
-            "--permission-prompt-tool",
-            "stdio",
-        ])
+        .args(args)
         .current_dir(env::temp_dir())
         .env_remove("CLAUDECODE")
         .env_remove("CLAUDE_CODE_ENTRYPOINT")
@@ -105,11 +120,11 @@ pub(crate) fn list_models(binary: &Path) -> Result<Vec<Model>> {
         answers,
         asked: 0,
     };
-    let listing = questions.list_models();
+    let answer = ask(&mut questions);
     drop(questions);
     let _ = child.kill();
     let _ = child.wait();
-    listing
+    answer
 }
 
 struct Questions {
@@ -121,19 +136,19 @@ struct Questions {
 impl Questions {
     fn ask(&mut self, request: Value) -> Result<Value> {
         self.asked += 1;
-        let id = format!("polar-models-{}", self.asked);
+        let id = format!("polar-ask-{}", self.asked);
         writeln!(self.stdin, "{}", control_request(&id, request))
             .and_then(|()| self.stdin.flush())
             .context("writing to Claude Code")?;
         loop {
             let mut answer = self
                 .answers
-                .recv_timeout(MODELS_TIMEOUT)
-                .context("Claude Code did not answer when asked about its models")?;
+                .recv_timeout(ANSWER_TIMEOUT)
+                .context("Claude Code did not answer")?;
             if answer["response"]["request_id"] == id.as_str() {
                 if answer["response"]["subtype"] != "success" {
                     bail!(
-                        "Claude Code refused a question about its models: {}",
+                        "Claude Code refused a question: {}",
                         answer["response"]["error"]
                     );
                 }
@@ -234,6 +249,9 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
     }
     if let Some(session) = &options.resume {
         command.args(["--resume", &session.native_id]);
+        if let Some(cursor) = session.resume_cursor.as_ref().filter(|_| options.rewind) {
+            command.args(["--resume-session-at", cursor, "--fork-session"]);
+        }
     }
     if let Some(tools) = &options.tools {
         command.args(["--mcp-config", &mcp_config(tools)]);
@@ -248,10 +266,9 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
 
     let (events_tx, events_rx) = async_channel::unbounded();
     let shared = Arc::new(Shared {
-        translator: Mutex::new(Translator::new(
-            &options.working_dir,
-            options.permission_mode,
-        )),
+        translator: Mutex::new(
+            Translator::new(&options.working_dir, options.permission_mode).resuming(options.resume),
+        ),
         lines: Mutex::new(Some(write_in_background(stdin))),
         events: events_tx,
         child: Mutex::new(child),

@@ -16,6 +16,8 @@ use polar_core::{
 
 const DEMO_SCRIPT: &str = include_str!("../../../fixtures/demo.jsonl");
 
+const TURN_CURSOR: &str = "turn-";
+
 const RESPONSE_POLL: Duration = Duration::from_millis(5);
 
 pub struct ReplayHarness {
@@ -70,6 +72,8 @@ impl Harness for ReplayHarness {
             switch_model: true,
             permission_modes: &[PermissionMode::Ask, PermissionMode::FullAccess],
             app_tools: false,
+            rewind: true,
+            usage: false,
         }
     }
 
@@ -103,14 +107,18 @@ impl Harness for ReplayHarness {
             native_id: "replay-session".to_owned(),
             resume_cursor: None,
         });
-        let _ = events_tx.send_blocking(HarnessEvent::SessionUpdated { session });
+        let turn = turns_played(&session);
+        let _ = events_tx.send_blocking(HarnessEvent::SessionUpdated {
+            session: session.clone(),
+        });
 
         Ok(SessionHandle {
             session: Box::new(ReplaySession {
                 script: self.script.clone(),
                 delay: self.delay,
                 events_tx,
-                turn: 0,
+                native_id: session.native_id,
+                turn,
                 control: None,
                 mode: Arc::new(Mutex::new(options.permission_mode)),
             }),
@@ -123,6 +131,7 @@ struct ReplaySession {
     script: Arc<[HarnessEvent]>,
     delay: Duration,
     events_tx: Sender<HarnessEvent>,
+    native_id: String,
     turn: u32,
     control: Option<TurnControl>,
     mode: Arc<Mutex<PermissionMode>>,
@@ -145,6 +154,7 @@ impl Session for ReplaySession {
 
         let playback = Playback {
             script: self.script.clone(),
+            native_id: self.native_id.clone(),
             turn: self.turn,
             delay: self.delay,
             events_tx: self.events_tx.clone(),
@@ -183,6 +193,7 @@ impl Session for ReplaySession {
 
 struct Playback {
     script: Arc<[HarnessEvent]>,
+    native_id: String,
     turn: u32,
     delay: Duration,
     events_tx: Sender<HarnessEvent>,
@@ -273,6 +284,15 @@ impl Playback {
     }
 
     fn emit(&self, event: HarnessEvent) -> bool {
+        if let HarnessEvent::TurnEnded { .. } = event {
+            let session = SessionRef {
+                native_id: self.native_id.clone(),
+                resume_cursor: Some(format!("{TURN_CURSOR}{}", self.turn)),
+            };
+            let _ = self
+                .events_tx
+                .send_blocking(HarnessEvent::SessionUpdated { session });
+        }
         self.events_tx.send_blocking(event).is_ok()
     }
 
@@ -321,6 +341,13 @@ fn item_id_of(event: &HarnessEvent) -> Option<&str> {
     }
 }
 
+fn turns_played(session: &SessionRef) -> u32 {
+    let cursor = session.resume_cursor.as_deref();
+    cursor
+        .and_then(|cursor| cursor.strip_prefix(TURN_CURSOR)?.parse().ok())
+        .unwrap_or(0)
+}
+
 fn for_turn(event: &HarnessEvent, turn: u32) -> HarnessEvent {
     let suffix = |id: &mut String| *id = format!("{id}-turn{turn}");
     let mut event = event.clone();
@@ -358,6 +385,7 @@ mod tests {
             resume: None,
             permission_mode: PermissionMode::Ask,
             tools: None,
+            rewind: false,
         }
     }
 
@@ -368,6 +396,15 @@ mod tests {
             HarnessEvent::SessionUpdated { .. }
         ));
         handle
+    }
+
+    fn next_in_turn(handle: &SessionHandle) -> HarnessEvent {
+        loop {
+            let event = handle.events.recv_blocking().unwrap();
+            if !matches!(event, HarnessEvent::SessionUpdated { .. }) {
+                return event;
+            }
+        }
     }
 
     fn play_turn(
@@ -434,7 +471,7 @@ mod tests {
         let mut handle = start(&harness);
 
         let mut transcript = Transcript::default();
-        transcript.push_user_message("hello", Vec::new());
+        transcript.push_user_message("hello", Vec::new(), None);
         handle.session.send(&"hello".into()).unwrap();
         let outcome = play_turn(&mut handle, &mut transcript, Decision::Accept);
 
@@ -599,12 +636,9 @@ mod tests {
         handle.session.send(&"hello".into()).unwrap();
         handle.session.interrupt().unwrap();
 
+        assert_eq!(next_in_turn(&handle), HarnessEvent::TurnStarted);
         assert_eq!(
-            handle.events.recv_blocking().unwrap(),
-            HarnessEvent::TurnStarted
-        );
-        assert_eq!(
-            handle.events.recv_blocking().unwrap(),
+            next_in_turn(&handle),
             HarnessEvent::TurnEnded {
                 outcome: TurnOutcome::Interrupted
             }
@@ -624,7 +658,7 @@ mod tests {
         }
         handle.session.interrupt().unwrap();
         assert_eq!(
-            handle.events.recv_blocking().unwrap(),
+            next_in_turn(&handle),
             HarnessEvent::TurnEnded {
                 outcome: TurnOutcome::Interrupted
             }

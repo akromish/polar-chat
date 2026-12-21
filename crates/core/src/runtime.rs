@@ -9,7 +9,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::event::{
-    Attachment, HarnessEvent, Image, ItemKind, PermissionMode, Response, ToolKind, TurnOutcome,
+    Attachment, HarnessEvent, Image, ItemKind, PermissionMode, Response, SessionRef, ToolKind,
+    TurnOutcome,
 };
 use crate::harness::{Capabilities, Harness, Session, SessionHandle, SessionOptions, ToolServer};
 use crate::message::{Message, Upload};
@@ -30,6 +31,12 @@ pub struct ThreadRuntime {
     tools: Option<ToolServer>,
 }
 
+struct RewindTarget {
+    text: String,
+    attachments: Vec<Attachment>,
+    session: Option<SessionRef>,
+}
+
 #[derive(Debug, Default)]
 pub struct Update {
     pub change: Change,
@@ -41,6 +48,12 @@ pub struct Update {
 pub struct Sent {
     pub update: Update,
     pub events: Option<SessionEvents>,
+}
+
+#[derive(Debug)]
+pub struct Rewound {
+    pub update: Update,
+    pub message: Message,
 }
 
 #[derive(Debug)]
@@ -196,7 +209,7 @@ impl ThreadRuntime {
     }
 
     fn save_meta_if_saved(&self) -> Result<()> {
-        if self.deleted || self.transcript.items().is_empty() {
+        if self.deleted || self.store.log_len(&self.meta.id) == 0 {
             return Ok(());
         }
         self.store.save_meta(&self.meta)
@@ -210,6 +223,7 @@ impl ThreadRuntime {
         if self.transcript.is_turn_active() {
             bail!("A turn is already in progress.");
         }
+        let sent_from = self.meta.session.clone();
         let attachments = self.keep_uploads(&message.uploads)?;
         let events = match self.deliver(&message) {
             Ok(events) => events,
@@ -221,7 +235,9 @@ impl ThreadRuntime {
 
         let len_before = self.transcript.items().len();
         let title = title_from(&message.headline());
-        let item = self.transcript.push_user_message(message.text, attachments);
+        let item = self
+            .transcript
+            .push_user_message(message.text, attachments, sent_from);
         self.turn_started = Some(Instant::now());
         if self.meta.title == DEFAULT_TITLE {
             self.meta.title = title;
@@ -246,6 +262,76 @@ impl ThreadRuntime {
                 save_error,
             },
             events,
+        })
+    }
+
+    pub fn can_rewind_to(&self, item_id: &str) -> bool {
+        self.rewind_target(item_id).is_some()
+    }
+
+    fn rewind_target(&self, item_id: &str) -> Option<RewindTarget> {
+        self.harness.as_ref()?;
+        let items = self.transcript.items();
+        let index = items.iter().position(|item| item.id == item_id)?;
+        let ItemKind::UserMessage {
+            text,
+            attachments,
+            sent_from,
+        } = &items[index].kind
+        else {
+            return None;
+        };
+        let session =
+            match index {
+                0 => None,
+                _ => Some(sent_from.clone().filter(|session| {
+                    self.capabilities().rewind && session.resume_cursor.is_some()
+                })?),
+            };
+        Some(RewindTarget {
+            text: text.clone(),
+            attachments: attachments.clone(),
+            session,
+        })
+    }
+
+    pub fn rewind_to(&mut self, item_id: &str) -> Result<Rewound> {
+        if self.deleted {
+            bail!("This chat has been deleted.");
+        }
+        if self.transcript.is_turn_active() {
+            bail!("Stop the current turn before editing an earlier message.");
+        }
+        let Some(target) = self.rewind_target(item_id) else {
+            bail!("This chat cannot go back to that message.");
+        };
+        let mut uploads = Vec::with_capacity(target.attachments.len());
+        for attachment in &target.attachments {
+            let upload = Upload::from_attachment(attachment, |file| self.image_path(file))
+                .with_context(|| format!("could not read {} again", attachment.name()))?;
+            uploads.push(upload);
+        }
+
+        self.store.append_rewind(&self.meta.id, item_id)?;
+        let len_before = self.transcript.items().len();
+        self.transcript.cut_before(item_id);
+        self.session = None;
+        self.meta.rewound = target.session.is_some();
+        self.meta.session = target.session;
+        self.meta.unseen = None;
+        Ok(Rewound {
+            update: Update {
+                change: Change {
+                    len_before,
+                    ..Change::default()
+                },
+                meta_changed: true,
+                save_error: self.store.save_meta(&self.meta).err(),
+            },
+            message: Message {
+                text: target.text,
+                uploads,
+            },
         })
     }
 
@@ -329,6 +415,7 @@ impl ThreadRuntime {
             model: self.meta.model.clone(),
             effort: self.meta.effort,
             toggles: self.meta.toggles.clone(),
+            rewind: self.meta.rewound && resume.is_some(),
             resume,
             permission_mode: self.permission_mode(),
             tools,
@@ -368,8 +455,9 @@ impl ThreadRuntime {
         let mut meta_changed = false;
         match &event {
             HarnessEvent::SessionUpdated { session } => {
-                if self.meta.session.as_ref() != Some(session) {
+                if self.meta.session.as_ref() != Some(session) || self.meta.rewound {
                     self.meta.session = Some(session.clone());
+                    self.meta.rewound = false;
                     meta_changed = true;
                 }
             }

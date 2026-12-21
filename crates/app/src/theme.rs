@@ -49,6 +49,7 @@ struct Palette {
     button: u32,
     button_hover: u32,
     user_bubble: u32,
+    bubble_selection: u32,
     accent: u32,
     aurora: u32,
     success: u32,
@@ -71,6 +72,7 @@ const DARK: Palette = Palette {
     button: 0x2b2825,
     button_hover: 0x37332f,
     user_bubble: 0x38322a,
+    bubble_selection: 0x6e5526,
     accent: 0xf2b84b,
     aurora: 0xb4b8f0,
     success: 0x8ccb86,
@@ -96,6 +98,7 @@ const LIGHT: Palette = Palette {
     button: 0xece8e0,
     button_hover: 0xded7ca,
     user_bubble: 0xf3e6cb,
+    bubble_selection: 0xe2c27c,
     accent: 0x865400,
     aurora: 0x5556b0,
     success: 0x2b6e2f,
@@ -163,6 +166,10 @@ pub fn button_hover() -> Rgba {
 
 pub fn user_bubble() -> Rgba {
     rgb(palette().user_bubble)
+}
+
+pub fn bubble_selection() -> Rgba {
+    rgb(palette().bubble_selection)
 }
 
 pub fn accent() -> Rgba {
@@ -265,6 +272,7 @@ mod tests {
                         added,
                         removed,
                         palette.selection,
+                        palette.bubble_selection,
                     ],
                 ),
                 ("muted", palette.muted, &resting),

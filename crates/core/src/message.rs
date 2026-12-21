@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 
 use crate::event::Attachment;
 use crate::paths::file_name;
@@ -112,6 +112,19 @@ impl Upload {
             bytes: bytes.into(),
             original: None,
         }))
+    }
+
+    pub fn from_attachment(
+        attachment: &Attachment,
+        image_path: impl FnOnce(&str) -> Option<PathBuf>,
+    ) -> Result<Self> {
+        match attachment {
+            Attachment::File { path } => Ok(Self::File { path: path.clone() }),
+            Attachment::Image { name, file, .. } => {
+                let path = image_path(file).context("its name is not a file name")?;
+                Self::from_image(name, fs::read(path)?).context("it is not an image any more")
+            }
+        }
     }
 
     pub fn name(&self) -> String {

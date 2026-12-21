@@ -8,6 +8,7 @@ MCP servers, hooks, plugins and account details of whoever made it.
 
     record.py OUT.jsonl [--resume ID] [--deny] [--interrupt-after N]
               [--model NAME] [--seed DIR] [--attach NAME]... [--mcp-config JSON]
+              [--local-api]
               PROMPT [PROMPT...]
 
 `--seed DIR` copies the files in DIR into the session's working folder
@@ -21,13 +22,24 @@ end of the text. Repeat it for more files.
 others, the way the adapter offers the app's browser tools. The polar-mcp
 example `canned_tools` answers like them without an app:
 `cargo build -p polar-mcp --example canned_tools`.
+
+`--local-api` answers the CLI from this script in place of the real API, with
+"Reply 1.", "Reply 2." and so on, for a recording of what the CLI itself does.
+It calls no model and leaves nothing in the recorder's Claude Code settings.
+
     record.py --sanitize RAW.jsonl OUT.jsonl
     record.py --models OUT.jsonl
+    record.py --usage OUT.jsonl [--signed-out]
     record.py --complete OUT.jsonl MODEL EFFORT INSTRUCTIONS PROMPT
 
 `--models` records what the adapter asks when it lists models: which models
 there are, and which model and effort apply for each when nothing is chosen.
 It calls no model.
+
+`--usage` records the question the adapter asks for how much of the plan's
+limits is used, with the flags it asks it with. It calls no model. Only the
+limits are kept: the full answer also describes the account and its
+sessions. `--signed-out` asks as an account with no plan.
 
 `--complete` records a one-off prompt run the way the adapter's `complete`
 runs it, as used to name chats: no tools, no MCP servers, no hooks, no saved
@@ -36,9 +48,10 @@ session, and INSTRUCTIONS as the whole system prompt.
 Each line of the transcript is {"dir": "in" | "out" | "exit", "line": {...}}.
 "out" is what the CLI printed; "in" is what was sent to it.
 
-This calls a real model and uses real quota. Keep prompts tiny.
+Except where noted, this calls a real model and uses real quota. Keep
+prompts tiny.
 """
-import base64, json, os, shutil, subprocess, sys, tempfile, threading
+import base64, http.server, json, os, shutil, subprocess, sys, tempfile, threading
 
 FAKE_SESSION = "00000000-0000-4000-8000-000000000001"
 WORK = "/work"
@@ -58,7 +71,51 @@ def with_attachments(prompt, work_dir, names):
     text = prompt + "\n\n" + "\n".join(originals + mentions)
     return blocks + [{"type": "text", "text": text}] if blocks else text
 
-def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mcp_config=None, attach=()):
+class LocalApi(http.server.BaseHTTPRequestHandler):
+    replies = 0
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self, body, kind):
+        self.send_response(200)
+        self.send_header("content-type", kind)
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.answer(b"{}", "application/json")
+
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))) or b"{}")
+        if not request.get("stream"):
+            self.answer(b'{"input_tokens": 1}', "application/json")
+            return
+        LocalApi.replies += 1
+        message = {"id": f"msg_local{LocalApi.replies}", "type": "message", "role": "assistant",
+                   "model": request["model"], "content": [], "stop_reason": None, "stop_sequence": None,
+                   "usage": {"input_tokens": 1, "output_tokens": 1}}
+        events = [
+            {"type": "message_start", "message": message},
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 0,
+             "delta": {"type": "text_delta", "text": f"Reply {LocalApi.replies}."}},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+             "usage": {"output_tokens": 1}},
+            {"type": "message_stop"},
+        ]
+        stream = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
+        self.answer(stream.encode(), "text/event-stream")
+
+def local_api(config_dir):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LocalApi)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{server.server_port}", "ANTHROPIC_API_KEY": "made-up",
+            "CLAUDE_CONFIG_DIR": config_dir, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+
+def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mcp_config=None, attach=(), extra_env=None):
     cmd = ["claude", "--print", "--output-format", "stream-json", "--input-format", "stream-json",
            "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio",
            "--model", model]
@@ -67,6 +124,7 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
     if resume:
         cmd += ["--resume", resume]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "MCP_"))}
+    env.update(extra_env or {})
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             cwd=work_dir, env=env, text=True, bufsize=1)
     log = open(raw_path, "w")
@@ -199,6 +257,38 @@ def record_models(raw_path, work_dir):
     log.close()
 
 
+USAGE_FLAGS = ["--strict-mcp-config", "--no-session-persistence", "--settings", '{"disableAllHooks":true}']
+
+def record_usage(raw_path, work_dir, config_dir=None):
+    cmd = ["claude", "--print", "--output-format", "stream-json", "--input-format", "stream-json",
+           "--verbose", *USAGE_FLAGS]
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "MCP_"))}
+    if config_dir:
+        env["CLAUDE_CONFIG_DIR"] = config_dir
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            cwd=work_dir, env=env, text=True, bufsize=1)
+    question = {"type": "control_request", "request_id": "usage-1",
+                "request": {"subtype": "get_usage", "skip_behaviors": True}}
+    proc.stdin.write(json.dumps(question) + "\n")
+    proc.stdin.flush()
+    answer = None
+    for raw in proc.stdout:
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            continue
+        if msg.get("type") == "control_response" and msg["response"].get("request_id") == "usage-1":
+            answer = msg
+            break
+    proc.kill()
+    proc.wait()
+    if answer is None:
+        sys.exit("the CLI stopped before answering")
+    with open(raw_path, "w") as log:
+        log.write(json.dumps({"dir": "in", "line": question}) + "\n")
+        log.write(json.dumps({"dir": "out", "line": answer}) + "\n")
+
+
 def keep(obj, *keys):
     return {key: obj[key] for key in keys if key in obj}
 
@@ -241,10 +331,11 @@ def sanitize_line(direction, msg):
         message = keep(msg["message"], "id", "type", "role", "model", "content")
         message["content"] = scrub_blocks(message.get("content"))
         return {"type": kind, "message": message, "parent_tool_use_id": msg.get("parent_tool_use_id"),
-                "session_id": msg.get("session_id")}
+                "session_id": msg.get("session_id"), **keep(msg, "uuid")}
     if kind == "user":
         out = {"type": kind, "message": keep(msg["message"], "role", "content"),
-               "parent_tool_use_id": msg.get("parent_tool_use_id"), "session_id": msg.get("session_id")}
+               "parent_tool_use_id": msg.get("parent_tool_use_id"), "session_id": msg.get("session_id"),
+               **keep(msg, "uuid")}
         if "tool_use_result" in msg:
             out["tool_use_result"] = msg["tool_use_result"]
         return out
@@ -263,6 +354,13 @@ def sanitize_line(direction, msg):
             applied = keep(response["response"]["applied"], "model", "effort", "ultracode",
                            "ultracodeRequested", "ultracodeAvailable")
             response = dict(response, response={"applied": applied})
+        elif isinstance(response.get("response"), dict) and "rate_limits" in response["response"]:
+            usage = response["response"]
+            limits = usage["rate_limits"] and {"limits": [
+                keep(limit, "kind", "group", "percent", "resets_at", "scope")
+                for limit in usage["rate_limits"].get("limits", [])]}
+            response = dict(response, response={
+                "rate_limits_available": usage.get("rate_limits_available"), "rate_limits": limits})
         return {"type": kind, "response": response}
     if kind == "control_cancel_request":
         return msg
@@ -307,6 +405,15 @@ def main():
             record_models(raw_path, work_dir)
             sanitize(raw_path, args[1], work_dir)
         return
+    if args and args[0] == "--usage":
+        with tempfile.TemporaryDirectory() as scratch:
+            work_dir = os.path.join(scratch, "work")
+            os.mkdir(work_dir)
+            config_dir = os.path.join(scratch, "config") if "--signed-out" in args else None
+            raw_path = os.path.join(scratch, "raw.jsonl")
+            record_usage(raw_path, work_dir, config_dir)
+            sanitize(raw_path, args[1], work_dir)
+        return
     if args and args[0] == "--complete":
         out_path, model, effort, instructions, prompt = args[1:6]
         with tempfile.TemporaryDirectory() as scratch:
@@ -318,7 +425,7 @@ def main():
         return
     out_path = args.pop(0)
     resume, deny, interrupt_after, model, seed, mcp_config = None, False, None, "haiku", None, None
-    attach = []
+    attach, local = [], False
     while args and args[0].startswith("--"):
         flag = args.pop(0)
         if flag == "--resume":
@@ -333,6 +440,8 @@ def main():
             seed = args.pop(0)
         elif flag == "--attach":
             attach.append(args.pop(0))
+        elif flag == "--local-api":
+            local = True
         elif flag == "--mcp-config":
             mcp_config = args.pop(0)
         else:
@@ -346,7 +455,8 @@ def main():
         else:
             os.mkdir(work_dir)
         raw_path = os.path.join(scratch, "raw.jsonl")
-        record(raw_path, work_dir, args, resume, deny, interrupt_after, model, mcp_config, attach)
+        extra_env = local_api(os.path.join(scratch, "config")) if local else None
+        record(raw_path, work_dir, args, resume, deny, interrupt_after, model, mcp_config, attach, extra_env)
         sanitize(raw_path, out_path, work_dir)
 
 if __name__ == "__main__":

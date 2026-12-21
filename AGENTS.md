@@ -72,6 +72,8 @@ turns and validates what it emits.
 12. A tool call's file changes are well-formed diffs, and its images are
     sent inline with an image media type. Only a thread saves images.
 13. A harness takes a message that carries images, files and folders.
+14. A harness that declares `rewind` reports its session with a new, non-empty
+    `resume_cursor` before each turn that completes ends.
 
 - Every adapter crate runs `assert_harness_contract` in its tests.
 - To change a rule, change the validator, its test and this list in the
@@ -116,7 +118,24 @@ turns and validates what it emits.
 - What the CLI makes of a message can be seen without a model: point it at
   a local server that answers like the API (`ANTHROPIC_BASE_URL`, a made-up
   key and an empty `CLAUDE_CONFIG_DIR`) and read the request it sends.
-  `record.py --attach` records a message with attachments.
+  `record.py --attach` records a message with attachments, and
+  `record.py --local-api` answers the CLI from the script itself, for a
+  recording that needs no model.
+- Editing a sent message rewinds the chat to before it. Each user message
+  keeps where the session stood when it was sent (`sent_from`, a
+  `SessionRef`). `ThreadRuntime::rewind_to` stops the session, cuts the
+  transcript there, puts that `SessionRef` back as the chat's own and hands
+  the message back for the composer. The next session starts with
+  `SessionOptions::rewind`. The first message needs no `rewind` from the
+  harness, because the chat then starts a new session. Later ones can be
+  edited only where a cursor was recorded, so not in turns older than this
+  feature. Files the agent changed are never put back.
+- Claude Code rewinds with `--resume <session> --resume-session-at <uuid>
+  --fork-session`: it carries on in a copy and leaves the old session whole.
+  The place is the `uuid` of the last `assistant` or `user` line that is not
+  a subagent's. The copy keeps the old uuids, so a cursor from before one
+  rewind still works after it. Pass the two extra flags only for a rewind,
+  or every reopened chat would make a new session.
 - A harness lists its models in `Harness::models`: for each, the reasoning
   levels it supports in this app's own terms (`Effort`), which level it
   uses by default, whether it is the default model, and its on/off
@@ -163,6 +182,17 @@ turns and validates what it emits.
   `core`'s `ModelPick`, shared by the home screen's `Draft` and by a chat.
   The menu that shows them is `model_menu.rs`, shared by both screens; a
   chat gives it one harness, so it draws no rail.
+- A harness that can say how much of its plan is used declares `usage` and
+  answers `Harness::usage` with its limits (`UsageLimit`). The usage screen
+  asks each time it opens, off the main thread. Pace is worked out in
+  `core`'s `usage` module; an adapter only reports the numbers.
+- Claude Code answers `get_usage` on its control channel, with no model call
+  and no `initialize` first. `skip_behaviors` leaves out a scan of the
+  user's sessions. The adapter reads only `rate_limits.limits`; an account
+  without a plan has `rate_limits` null, which is no limits and not an
+  error. The CLI does not say how long a window is, so the adapter knows
+  that a session is 5 hours and a week 7 days. `record.py --usage` records
+  it with the flags in `translate::USAGE_ARGS`; change both together.
 - Permission modes are this app's own four terms (`PermissionMode`). An
   adapter maps them to its harness's names and declares only the ones the
   harness really enforces. Never imitate a mode the harness lacks by
@@ -203,6 +233,13 @@ turns and validates what it emits.
   switches it affects no other test. Switch with `ui::apply_theme`, which
   also recolors the library's widgets; `theme::set_scheme` alone does not.
 - Wrappers draw their own border and background and turn the library's off.
+- Text a person may want to copy, and that is not markdown, is drawn with
+  `ui::selectable_text`. Dragging over it and Command-C work only inside
+  `ui::window_root`, which the off-screen `Workspace` window leaves out; a
+  test of selection opens its own window with it.
+- A question before something that cannot be undone is a `Question` in
+  `workspace.rs`, drawn by `render_question`. Add a kind there rather than
+  another dialog.
 - Both screens write in a `MessageInput` (`message_input.rs`): the text
   field, what is attached, and why something could not be. It turns drops,
   pasted files and pasted images into uploads. Pasted text wins over a
@@ -390,7 +427,11 @@ turns and validates what it emits.
 
 - `meta.json` carries a `version`. Files written by older versions must keep
   loading; when the layout changes, add a test that parses the old shape.
-- `log.jsonl` is append-only. Never rewrite it in place.
+- `log.jsonl` is append-only. Never rewrite it in place. A rewind appends
+  `{"rewound_to": "<item id>"}`, and reading the log drops that item and
+  everything logged between it and that line.
+- `rewound` in `meta.json` says the next session has to go back to the
+  chat's `resume_cursor`. It is cleared when that session reports itself.
 - An attached image is copied into the chat's `images` folder before the
   message is sent, and removed again if it is not sent. An attached file or
   folder is only a path: the agent works on the original.

@@ -73,6 +73,20 @@ impl Thread {
         }
     }
 
+    pub fn rewind_to(&mut self, item_id: &str, cx: &mut Context<Self>) -> Option<Message> {
+        self.problem = None;
+        match self.runtime.rewind_to(item_id) {
+            Ok(rewound) => {
+                self.publish(rewound.update, cx);
+                Some(rewound.message)
+            }
+            Err(error) => {
+                self.report(error, cx);
+                None
+            }
+        }
+    }
+
     pub fn retitle(&mut self, provisional: &str, title: &str, cx: &mut Context<Self>) {
         match self.runtime.retitle(provisional, title) {
             Ok(false) => return,

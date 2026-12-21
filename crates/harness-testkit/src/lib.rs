@@ -18,6 +18,8 @@ pub struct Validator {
     seen: usize,
     turn_active: bool,
     session_reported: bool,
+    cursor: Option<String>,
+    cursor_before_turn: Option<String>,
     items: HashMap<String, ItemState>,
     open_requests: HashSet<String>,
     used_request_ids: HashSet<String>,
@@ -51,7 +53,10 @@ impl Validator {
             false => Err("it arrived outside a turn".to_owned()),
         };
         match event {
-            HarnessEvent::SessionUpdated { .. } => self.session_reported = true,
+            HarnessEvent::SessionUpdated { session } => {
+                self.session_reported = true;
+                self.cursor = session.resume_cursor.clone();
+            }
             HarnessEvent::PermissionModeChanged { mode } => {
                 if !self.capabilities.permission_modes.contains(mode) {
                     return Err(format!(
@@ -64,6 +69,7 @@ impl Validator {
                     return Err("a turn is already running".into());
                 }
                 self.turn_active = true;
+                self.cursor_before_turn = self.cursor.clone();
             }
             HarnessEvent::ItemStarted { item } => {
                 needs_turn()?;
@@ -151,6 +157,15 @@ impl Validator {
                     .map(|(id, _)| id.as_str())
                     .collect();
                 if *outcome == TurnOutcome::Completed {
+                    if self.capabilities.rewind
+                        && (self.cursor.is_none() || self.cursor == self.cursor_before_turn)
+                    {
+                        return Err(
+                            "the harness declares rewind but did not report where the turn left \
+                             the session"
+                                .into(),
+                        );
+                    }
                     if !open_items.is_empty() {
                         return Err(format!(
                             "the turn completed with items still open: {open_items:?}"
@@ -615,9 +630,39 @@ mod tests {
             resume: None,
             permission_mode: PermissionMode::Ask,
             tools: None,
+            rewind: false,
         };
         let refusal = check_harness(&TextOnly, options).unwrap_err();
         assert!(refusal.contains("an image and a folder"), "{refusal}");
+    }
+
+    #[test]
+    fn a_harness_that_rewinds_says_where_each_completed_turn_ended() {
+        let at = |cursor: Option<&str>| HarnessEvent::SessionUpdated {
+            session: SessionRef {
+                native_id: "s".into(),
+                resume_cursor: cursor.map(Into::into),
+            },
+        };
+        let rewinds = Capabilities {
+            rewind: true,
+            ..Capabilities::default()
+        };
+        let check = |events: &[HarnessEvent]| validate(events, rewinds);
+
+        let turn = |cursor| [TurnStarted, at(cursor), ended(Completed)];
+        let good = [turn(Some("1")), turn(Some("2"))].concat();
+        assert_eq!(check(&good), Ok(()));
+        let stopped = [TurnStarted, at(None), ended(Interrupted)];
+        assert_eq!(check(&stopped), Ok(()));
+
+        for bad in [
+            turn(None).to_vec(),
+            [turn(Some("1")), turn(Some("1"))].concat(),
+        ] {
+            let error = check(&bad).unwrap_err();
+            assert!(error.contains("declares rewind"), "{error}");
+        }
     }
 
     #[test]
@@ -627,6 +672,7 @@ mod tests {
             kind: ItemKind::UserMessage {
                 text: "hi".into(),
                 attachments: Vec::new(),
+                sent_from: None,
             },
         };
         let error = Item {

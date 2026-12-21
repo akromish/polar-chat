@@ -286,6 +286,7 @@ mod tests {
             ItemKind::UserMessage {
                 text: text.into(),
                 attachments: Vec::new(),
+                sent_from: None,
             },
         )
     }

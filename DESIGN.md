@@ -161,6 +161,7 @@ functions in `theme.rs`; never write a hex value in a view.
 | `button` | `#2b2825` | `#ece8e0` | A resting button, a track, a control under the pointer. |
 | `button_hover` | `#37332f` | `#ded7ca` | A button under the pointer. |
 | `user_bubble` | `#38322a` | `#f3e6cb` | What the user said. |
+| `bubble_selection` | `#6e5526` | `#e2c27c` | Text you selected in your own message, where `selection` would not show. |
 | `accent` | `#f2b84b` | `#865400` | Yours to act on. |
 | `aurora` | `#b4b8f0` | `#5556b0` | The harness's own default. |
 | `success` | `#8ccb86` | `#2b6e2f` | It worked. A reply not opened yet. Added lines. |
@@ -194,7 +195,7 @@ functions in `theme.rs`; never write a hex value in a view.
   alone: the word is always there.
 - **Danger is for consequences.** Red text marks a failure, a choice that
   removes a safeguard, such as full access in the permission menu, or one
-  that cannot be undone, such as Delete. A
+  that cannot be undone, such as Delete or editing a sent message. A
   control showing a choice already made stays `muted`, full access
   included. It is not for emphasis.
 - **Theirs keeps its color.** A harness's logo is drawn in its own colors
@@ -241,7 +242,7 @@ Menlo.
 | Size | Weight | Used for |
 | --- | --- | --- |
 | 30 | Regular | The greeting on the home screen. Nothing else. |
-| 20 | Medium | The title of a screen or panel, such as Settings. |
+| 20 | Medium | The title of a screen or panel, such as Settings. How much of a limit is left, on the usage screen. |
 | 16 | Regular | The name of a setting. |
 | 14 | Regular | Transcript prose, the user's messages, the composer, controls, menus, sidebar rows, steps of work, descriptions. `theme::TEXT_SIZE`. |
 | 12 | Regular | The status line under a title, menu headings and descriptions, tool output, diffs, the terminal (on 16 px lines). |
@@ -410,8 +411,8 @@ click has its top-left corner at the pointer.
 **Confirmation.** Asked before a choice that cannot be undone. A modal: the
 scrim, then a 380 wide panel in `background` with a border, radius 12, a
 shadow and 24 of padding. The question in Medium names the thing and ends
-with a question mark ("Delete “Second”?"); under it, one or two sentences in
-`muted` say what will happen. The buttons sit at the bottom right: "Cancel",
+with a question mark ("Delete “Second”?", "Edit this message?"); under it,
+one or two sentences in `muted` say what will happen. The buttons sit at the bottom right: "Cancel",
 then the action, which is `danger` text on the `button` fill and takes the
 `removed` fill under the pointer. Escape or a press on the scrim cancels;
 Return does the action.
@@ -439,6 +440,13 @@ composer a 12 px close button takes it out again.
 **User message.** Right-aligned in a `user_bubble` with radius 8. What was
 attached stands above the bubble, right-aligned: images first, shown whole
 with radius 8, then files as attachments. With no text there is no bubble.
+The text can be selected by dragging. Under the message, at its right edge,
+is a row of 24 px icon buttons that shows only while the pointer is over the
+message: copy, which turns into a check for two seconds, and edit
+(`Icon::Pencil`). The row always takes its space, so nothing moves when it
+appears. Edit is in `border` and does nothing while a turn runs, and is left
+out where the chat cannot go back. It asks for confirmation, then the message
+returns to the composer, under anything already typed there.
 
 **Assistant message.** Prose on the page with no box, at the full width of
 the column, drawn by `ui::markdown`.
@@ -517,7 +525,7 @@ needs the darker step to stand apart. A right click opens a menu with
 asks for confirmation.
 
 **Completed chats.** They leave the list for a section pinned to the
-bottom of the sidebar, above Settings, under a hairline like the one under
+bottom of the sidebar, above Usage and Settings, under a hairline like the one under
 "New chat": a disclosure, "Completed" and how many, closed when the app
 starts. Open, it grows upward and lists them with the most recently
 completed first, in the same rows; past half the sidebar's height it
@@ -581,7 +589,21 @@ row it opens.
 **Problem banner** (`ui::problem_banner`). One line of `danger` text over a
 hairline. No fill and no icon.
 
-**Modal.** A `background` panel with a border, radius 12 and a shadow, over
+**Usage** (`usage_view.rs`). A modal opened from the sidebar, above
+Settings; the button is there only if a harness reports usage. Each such
+harness has its logo and name in Medium, then a `surface` card with radius 6
+for each limit: its name, and how much is left as a 20 px figure. Beside
+them is a 24 px bar with radius 6: what is left in `muted`, what is used as
+a slanted hatch of `button_hover` on `button`, the app's only pattern. A
+2 px `text` line, with 3 of `surface` either side to cut it out of the bar,
+stands at how much time is left. A fill that ends before the line is being
+used faster than time passes. The 12 px line under the bar says so in
+words, never by a color or an arrow alone: "Lasts until it resets" in
+`muted`, "Runs out in 2h 56m at this pace" in `text`, or "Used up" in
+`danger`. At its right is when the limit resets. The bar is never
+`accent`: it is a quantity, not a warning or a choice.
+
+**Modal** (`ui::modal`). A `background` panel with a border, radius 12 and a shadow, over
 the scrim. It has a 20 px Medium title and a close button, and closes on
 Escape or on a press outside it.
 

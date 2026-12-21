@@ -323,6 +323,7 @@ mod tests {
         ItemKind::UserMessage {
             text: "hi".into(),
             attachments: Vec::new(),
+            sent_from: None,
         }
     }
 
