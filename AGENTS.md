@@ -18,6 +18,8 @@
 - `crates/mcp`: the agent's browser tools. A small MCP server over stdio,
   the list of tools, and the Unix socket that carries each call to the app.
   No GPUI and no WebKit.
+- `crates/speech`: dictation. The microphone, the speech model's download, and
+  Parakeet, which turns speech into text on this machine. No GPUI.
 - `crates/app`: the GPUI window, and the only crate that depends on GPUI.
 
 Put logic in `core`, where it is tested without a window. In `app`,
@@ -26,7 +28,7 @@ draws; the choices on the home screen are `core`'s `Draft`, and
 `home_view.rs` only draws them. The UI decides what to offer from `Capabilities`, never from a
 harness's name.
 
-Building needs Zig 0.17 (`brew install zig`) and the submodule
+Building needs Zig 0.17 and CMake (`brew install zig cmake`) and the submodule
 (`git submodule update --init --depth 1`). The first build of
 libghostty-vt takes about two minutes; after that it is cached.
 
@@ -374,6 +376,36 @@ turns and validates what it emits.
   Navigate") becomes the approval's title. The `browser-tool` fixture
   records this; it was made with `record.py --mcp-config` against the
   `canned_tools` example, which answers like the app without one.
+
+## Dictation
+
+- The app knows only the `Dictate` trait and the `Event`s of a `Recording`.
+  Another speech engine is another `Dictate`. The off-screen tests use a
+  stand-in, so they never open a microphone or load a model.
+- One thread in `crates/speech` (`worker.rs`) does everything in order:
+  download, permission, microphone, live text, final text. A `Recording`
+  that is dropped is cancelled, which closes the microphone.
+- Speech is read twice. While it is spoken, Parakeet's streaming mode gives
+  the live line; the word list has no effect there. When it ends, the whole
+  recording is read once more with the word list, and only that text goes
+  into the draft.
+- Sound is held in memory for one recording, never written to disk, never
+  sent anywhere and never logged. Keep it so.
+- The microphone runs only while the composer it belongs to is on screen.
+  Leaving the chat finishes the recording into that chat's draft.
+- The model is pinned by revision, size and hash in `model.rs`, and is kept
+  in the data folder's `models`. To move to another, change all of them and
+  run the live test.
+- `cargo test -p polar-speech -- --ignored --nocapture live` runs the real
+  model on a sentence spoken by macOS's `say`. It uses no quota, but
+  downloads 731 MB unless `POLAR_CHAT_SPEECH_MODELS` names a folder that
+  already has the model.
+- macOS ends a program that asks for the microphone without saying why, so
+  `crates/app/build.rs` puts `Info.plist` into the program. It names no
+  bundle identifier: that would move WebKit's data store and lose the
+  browser's sign-ins. Its transport setting keeps plain `http` pages, such
+  as a local server, loading in the browser. Started from a terminal, the
+  permission belongs to the terminal.
 
 ## Tests
 

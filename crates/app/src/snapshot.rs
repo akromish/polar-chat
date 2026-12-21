@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -35,7 +35,29 @@ fn test_shell() -> polar_terminal::Command {
 
 const PICTURE: &[u8] = include_bytes!("../assets/brand/app-icon.png");
 
+#[derive(Default)]
+struct StandInMicrophone {
+    started: Mutex<Vec<(polar_speech::Session, Vec<String>)>>,
+}
+
+impl StandInMicrophone {
+    fn session(&self) -> polar_speech::Session {
+        self.started.lock().unwrap().last().unwrap().0.clone()
+    }
+}
+
+impl polar_speech::Dictate for StandInMicrophone {
+    fn prepare(&self) {}
+
+    fn start(&self, words: Vec<String>) -> polar_speech::Recording {
+        let (recording, session) = polar_speech::recording();
+        self.started.lock().unwrap().push((session, words));
+        recording
+    }
+}
+
 struct Harnessed {
+    microphone: Arc<StandInMicrophone>,
     cx: HeadlessAppContext,
     window: WindowHandle<Workspace>,
     store: ThreadStore,
@@ -85,6 +107,9 @@ fn open_workspace_with_tools(
     let working_dir = data.path().join("workspace");
     let settings_file = data.path().join("settings.json");
     let theme = ThemeChoice::Dark;
+    let microphone = Arc::new(StandInMicrophone::default());
+    let dictation = microphone.clone();
+    std::fs::create_dir_all(working_dir.join("jobradar")).unwrap();
     cx.update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Dark, cx));
     let window = cx
         .open_window(size(px(window_size.0), px(window_size.1)), {
@@ -105,6 +130,8 @@ fn open_workspace_with_tools(
                             panel_width: None,
                             terminal_command: Some(test_shell()),
                             app_tools,
+                            dictation: Some(dictation),
+                            dictation_words: vec!["GPUI".into()],
                             settings_file,
                             startup_problem: None,
                         },
@@ -116,6 +143,7 @@ fn open_workspace_with_tools(
         })
         .unwrap();
     Harnessed {
+        microphone,
         cx,
         window,
         store,
@@ -2364,4 +2392,188 @@ fn an_agent_reaches_its_own_chats_browser_through_the_tool_socket() {
             "with a browser tab in it"
         );
     });
+}
+
+fn dictate(app: &mut Harnessed) -> polar_speech::Session {
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.toggle_dictation(window, cx)
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+    app.microphone.session()
+}
+
+fn says(app: &mut Harnessed, session: &polar_speech::Session, events: &[polar_speech::Event]) {
+    for event in events {
+        session.send(event.clone());
+    }
+    app.cx.run_until_parked();
+}
+
+fn dictation_line(app: &mut Harnessed, input: &Entity<MessageInput>) -> Option<String> {
+    app.cx.update(|cx| input.read(cx).dictation_text())
+}
+
+fn typed(app: &mut Harnessed, input: &Entity<MessageInput>) -> String {
+    app.cx.update(|cx| input.read(cx).text(cx))
+}
+
+#[test]
+fn what_is_dictated_shows_as_it_is_heard_and_lands_in_the_draft_or_is_sent() {
+    use polar_speech::{Event, Stop};
+
+    let size = (1100., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), size, |_| {});
+    let home = app.home();
+    let input = app.cx.update(|cx| home.read(cx).input());
+
+    let session = dictate(&mut app);
+    assert_eq!(
+        app.microphone.started.lock().unwrap()[0].1,
+        ["GPUI", "jobradar"]
+    );
+    says(&mut app, &session, &[Event::Listening]);
+    assert_eq!(
+        dictation_line(&mut app, &input).unwrap(),
+        "Listening. Return sends, Escape discards."
+    );
+    app.press("h i");
+    says(
+        &mut app,
+        &session,
+        &[Event::Heard("Fix the login bug in".into())],
+    );
+    app.save_snapshot("dictation.png", size);
+    assert_eq!(typed(&mut app, &input), "hi");
+    assert_eq!(session.stop(), None);
+
+    dictate(&mut app);
+    assert_eq!(session.stop(), Some(Stop::Finish));
+    says(
+        &mut app,
+        &session,
+        &[
+            Event::Finishing,
+            Event::Finished("Fix the login bug in jobradar.".into()),
+        ],
+    );
+    assert_eq!(typed(&mut app, &input), "hi Fix the login bug in jobradar.");
+    assert_eq!(dictation_line(&mut app, &input), None);
+    assert!(app.active().is_none());
+
+    let session = dictate(&mut app);
+    says(&mut app, &session, &[Event::Listening]);
+    app.press("enter");
+    assert_eq!(session.stop(), Some(Stop::Finish));
+    assert!(app.active().is_none());
+    says(
+        &mut app,
+        &session,
+        &[Event::Finished("Then test it.".into())],
+    );
+    let (thread, _) = app.active().expect("the message was sent");
+    let sent = app.cx.update(|cx| {
+        thread.read(cx).runtime().transcript().items()[0]
+            .kind
+            .clone()
+    });
+    assert!(
+        format!("{sent:?}").contains("hi Fix the login bug in jobradar. Then test it."),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn dictation_is_discarded_by_escape_finished_by_leaving_and_says_what_went_wrong() {
+    use polar_speech::{Event, Stop};
+
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
+    let (_, view) = app.start_chat("hello");
+    let input = app.cx.update(|cx| view.read(cx).input());
+
+    let session = dictate(&mut app);
+    says(&mut app, &session, &[Event::Listening]);
+    app.press("escape");
+    assert_eq!(session.stop(), Some(Stop::Cancel));
+    says(&mut app, &session, &[Event::Finished("too late".into())]);
+    assert_eq!(typed(&mut app, &input), "");
+    assert_eq!(dictation_line(&mut app, &input), None);
+
+    let session = dictate(&mut app);
+    says(&mut app, &session, &[Event::Listening]);
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.new_chat(window, cx)
+        })
+        .unwrap();
+    assert_eq!(session.stop(), Some(Stop::Finish));
+    says(&mut app, &session, &[Event::Finished("Look later".into())]);
+    assert_eq!(typed(&mut app, &input), "Look later");
+
+    let home = app.home();
+    let input = app.cx.update(|cx| home.read(cx).input());
+    let session = dictate(&mut app);
+    says(
+        &mut app,
+        &session,
+        &[Event::Downloading {
+            received: 120_400_000,
+            total: 731_357_568,
+        }],
+    );
+    assert_eq!(
+        dictation_line(&mut app, &input).unwrap(),
+        "Downloading the speech model, this once: 120 of 731 MB"
+    );
+    says(&mut app, &session, &[Event::Downloaded]);
+    assert_eq!(
+        dictation_line(&mut app, &input).unwrap(),
+        "The speech model is ready. Press the microphone to dictate."
+    );
+
+    let session = dictate(&mut app);
+    says(
+        &mut app,
+        &session,
+        &[Event::Failed("No microphone.".into())],
+    );
+    assert_eq!(dictation_line(&mut app, &input), None);
+    let problem = app.cx.update(|cx| input.read(cx).problem());
+    assert_eq!(problem.unwrap(), "No microphone.");
+}
+
+#[test]
+fn dictation_words_are_edited_in_settings_and_used_at_once() {
+    let size = (1100., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), size, |_| {});
+    let settings = app
+        .window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.open_settings(window, cx);
+            workspace.settings()
+        })
+        .unwrap();
+    app.save_snapshot("settings-dictation.png", size);
+    let words = app.cx.update(|cx| settings.read(cx).words_input());
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            words.update(cx, |words, cx| {
+                words.append(", serde,, Better Auth", window, cx)
+            })
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+    let saved = std::fs::read_to_string(app._data.path().join("settings.json")).unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(
+        saved["dictation_words"],
+        serde_json::json!(["GPUI", "serde", "Better Auth"])
+    );
+    app.press("escape");
+    dictate(&mut app);
+    assert_eq!(
+        app.microphone.started.lock().unwrap()[0].1,
+        ["GPUI", "serde", "Better Auth", "jobradar"]
+    );
 }

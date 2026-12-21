@@ -4,13 +4,21 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, Image, ImageFormat, PathPromptOptions,
-    SharedString, Subscription, Window, div, prelude::*,
+    AnyElement, App, Context, Entity, EventEmitter, Image, ImageFormat, KeyDownEvent,
+    PathPromptOptions, SharedString, Subscription, Task, Window, div, prelude::*,
 };
 use polar_core::{Message, Upload, paths};
+use polar_speech::{Event, Recording};
 
+use crate::dictation::Dictation;
 use crate::theme;
 use crate::ui::{Icon, TextInput, TextInputEvent, attachment_chip, chip_image, icon};
+
+const MODEL_READY: &str = "The speech model is ready. Press the microphone to dictate.";
+
+const NOTHING_HEARD: &str = "No words were heard.";
+
+const LONGEST_LIVE_TEXT: usize = 240;
 
 const PASTED_IMAGE: &str = "Pasted image";
 
@@ -23,7 +31,26 @@ struct Staged {
     preview: Option<Arc<Image>>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+enum Phase {
+    Starting,
+    Downloading { received: u64, total: u64 },
+    Listening,
+    Finishing,
+}
+
+struct Dictating {
+    recording: Recording,
+    phase: Phase,
+    heard: String,
+    send: bool,
+    _events: Task<()>,
+}
+
 pub struct MessageInput {
+    dictation: Entity<Dictation>,
+    dictating: Option<Dictating>,
+    note: Option<SharedString>,
     input: Entity<TextInput>,
     staged: Vec<Staged>,
     problem: Option<SharedString>,
@@ -36,6 +63,7 @@ impl MessageInput {
     pub fn new(
         placeholder: impl Into<SharedString>,
         min_rows: usize,
+        dictation: Entity<Dictation>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -45,11 +73,15 @@ impl MessageInput {
             window,
             |this, _, event: &TextInputEvent, window, cx| match event {
                 TextInputEvent::Submitted(text) => this.submitted(text, cx),
+                TextInputEvent::Changed => {}
                 TextInputEvent::PastedFiles(paths) => this.attach_paths(paths, window, cx),
                 TextInputEvent::PastedImage(image) => this.attach_pasted(image, cx),
             },
         );
         Self {
+            dictation,
+            dictating: None,
+            note: None,
             input,
             staged: Vec::new(),
             problem: None,
@@ -58,6 +90,17 @@ impl MessageInput {
     }
 
     fn submitted(&mut self, text: &str, cx: &mut Context<Self>) {
+        if let Some(dictating) = &mut self.dictating {
+            match dictating.phase {
+                Phase::Listening | Phase::Finishing => {
+                    dictating.send = true;
+                    dictating.recording.finish();
+                    return;
+                }
+                Phase::Starting => self.cancel_dictation(cx),
+                Phase::Downloading { .. } => {}
+            }
+        }
         let message = Message {
             text: text.to_owned(),
             uploads: self.uploads().cloned().collect(),
@@ -65,6 +108,139 @@ impl MessageInput {
         if !message.is_blank() {
             cx.emit(MessageInputEvent::Submitted(message));
         }
+    }
+
+    pub fn offers_dictation(&self, cx: &App) -> bool {
+        self.dictation.read(cx).is_offered()
+    }
+
+    pub fn is_dictating(&self) -> bool {
+        self.dictating.is_some()
+    }
+
+    pub fn prepare_dictation(&self, cx: &App) {
+        self.dictation.read(cx).prepare();
+    }
+
+    pub fn toggle_dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.dictating {
+            None => self.start_dictation(window, cx),
+            Some(dictating) => match dictating.phase {
+                Phase::Listening => dictating.recording.finish(),
+                Phase::Finishing => {}
+                Phase::Starting | Phase::Downloading { .. } => self.cancel_dictation(cx),
+            },
+        }
+    }
+
+    pub fn leave_dictation(&mut self, cx: &mut Context<Self>) {
+        if let Some(dictating) = &self.dictating {
+            match dictating.phase {
+                Phase::Listening => dictating.recording.finish(),
+                Phase::Starting => self.cancel_dictation(cx),
+                Phase::Finishing | Phase::Downloading { .. } => {}
+            }
+        }
+    }
+
+    fn cancel_dictation(&mut self, cx: &mut Context<Self>) {
+        self.dictating = None;
+        cx.notify();
+    }
+
+    fn start_dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(recording) = self.dictation.read(cx).start() else {
+            return;
+        };
+        self.problem = None;
+        self.note = None;
+        let events = recording.events();
+        let _events = cx.spawn_in(window, async move |this, cx| {
+            while let Ok(event) = events.recv().await {
+                let handled =
+                    this.update_in(cx, |this, window, cx| this.dictated(event, window, cx));
+                if handled.is_err() {
+                    break;
+                }
+            }
+        });
+        self.dictating = Some(Dictating {
+            recording,
+            phase: Phase::Starting,
+            heard: String::new(),
+            send: false,
+            _events,
+        });
+        self.focus(window, cx);
+        cx.notify();
+    }
+
+    fn dictated(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dictating) = &mut self.dictating else {
+            return;
+        };
+        match event {
+            Event::Downloading { received, total } => {
+                dictating.phase = Phase::Downloading { received, total };
+            }
+            Event::Listening => dictating.phase = Phase::Listening,
+            Event::Heard(text) => dictating.heard = text,
+            Event::Finishing => dictating.phase = Phase::Finishing,
+            Event::Downloaded => {
+                self.note = Some(MODEL_READY.into());
+                self.end_dictation(cx);
+            }
+            Event::Failed(problem) => {
+                self.problem = Some(problem.into());
+                self.end_dictation(cx);
+            }
+            Event::Finished(text) => {
+                let send = dictating.send;
+                self.end_dictation(cx);
+                match text.is_empty() {
+                    true if !send => self.note = Some(NOTHING_HEARD.into()),
+                    true => {}
+                    false => self
+                        .input
+                        .update(cx, |input, cx| input.insert_spoken(&text, window, cx)),
+                }
+                if send {
+                    self.submit(cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn end_dictation(&mut self, cx: &mut Context<Self>) {
+        if let Some(ended) = self.dictating.take() {
+            cx.defer(move |_| drop(ended));
+        }
+    }
+
+    fn dictation_line(&self) -> Option<SharedString> {
+        let Some(dictating) = &self.dictating else {
+            return self.note.clone();
+        };
+        Some(match &dictating.phase {
+            Phase::Starting => "Starting the microphone\u{2026}".into(),
+            Phase::Downloading { received, total } => format!(
+                "Downloading the speech model, this once: {} of {} MB",
+                received / 1_000_000,
+                total / 1_000_000
+            )
+            .into(),
+            Phase::Listening if dictating.heard.is_empty() => {
+                "Listening. Return sends, Escape discards.".into()
+            }
+            Phase::Listening => live_text(&dictating.heard).into(),
+            Phase::Finishing => "Writing it down\u{2026}".into(),
+        })
+    }
+
+    #[cfg(test)]
+    pub fn dictation_text(&self) -> Option<String> {
+        self.dictation_line().map(|line| line.to_string())
     }
 
     fn uploads(&self) -> impl Iterator<Item = &Upload> {
@@ -169,6 +345,7 @@ impl MessageInput {
             release(staged, cx);
         }
         self.problem = None;
+        self.note = None;
         cx.notify();
     }
 
@@ -225,10 +402,23 @@ impl Render for MessageInput {
             .flex()
             .flex_col()
             .gap_2()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && this.dictating.is_some() {
+                    this.cancel_dictation(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .when(!staged.is_empty(), |input| {
                 input.child(div().flex().flex_wrap().gap_2().children(staged))
             })
             .child(self.input.clone())
+            .children(self.dictation_line().map(|line| {
+                div()
+                    .px_2()
+                    .text_sm()
+                    .text_color(theme::muted())
+                    .child(line)
+            }))
             .children(self.problem.clone().map(|problem| {
                 div()
                     .px_2()
@@ -237,6 +427,16 @@ impl Render for MessageInput {
                     .child(problem)
             }))
     }
+}
+
+fn live_text(heard: &str) -> String {
+    let length = heard.chars().count();
+    if length <= LONGEST_LIVE_TEXT {
+        return heard.to_owned();
+    }
+    let tail: String = heard.chars().skip(length - LONGEST_LIVE_TEXT).collect();
+    let words = tail.split_once(' ').map_or(tail.as_str(), |(_, rest)| rest);
+    format!("\u{2026} {words}")
 }
 
 fn preview(upload: &Upload) -> Option<Arc<Image>> {
@@ -267,6 +467,17 @@ fn pasted_upload(image: &Image) -> Result<Upload> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_live_text_keeps_its_newest_words() {
+        assert_eq!(live_text("Fix the bug"), "Fix the bug");
+        let long = "one two three ".repeat(40) + "end";
+        let shown = live_text(&long);
+        assert!(shown.starts_with("\u{2026} ") && shown.ends_with("three end"));
+        assert!(shown.chars().count() <= LONGEST_LIVE_TEXT + 2);
+        let first = shown.split(' ').nth(1).unwrap();
+        assert!(["one", "two", "three"].contains(&first));
+    }
 
     #[test]
     fn a_pasted_image_in_another_format_becomes_a_png() {

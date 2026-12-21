@@ -1,6 +1,7 @@
 mod app_tools;
 mod browser_view;
 mod composer;
+mod dictation;
 mod dock_icon;
 mod greeting;
 mod home_view;
@@ -29,12 +30,20 @@ use gpui_platform::application;
 use polar_core::{HarnessId, HarnessRegistry, Settings, ThreadStore, paths};
 use polar_harness_claude::ClaudeHarness;
 use polar_harness_replay::ReplayHarness;
+use polar_speech::Parakeet;
 
 use crate::workspace::{WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, Workspace, WorkspaceOptions};
 
 actions!(
     polar_chat,
-    [Quit, NewChat, SearchChats, ToggleSidebar, TogglePanel]
+    [
+        Quit,
+        NewChat,
+        SearchChats,
+        ToggleSidebar,
+        TogglePanel,
+        ToggleDictation
+    ]
 );
 
 const REPLAY_DELAY: Duration = Duration::from_millis(45);
@@ -109,6 +118,8 @@ fn start(cx: &mut App) -> Result<()> {
         harnesses.register(Arc::new(ReplayHarness::demo(REPLAY_DELAY)));
     }
 
+    let dictation = Arc::new(Parakeet::new(paths::models_dir(&data_dir)));
+
     let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
     let opening = cx.open_window(
         WindowOptions {
@@ -138,6 +149,8 @@ fn start(cx: &mut App) -> Result<()> {
                         panel_width: settings.panel_width,
                         terminal_command: None,
                         app_tools,
+                        dictation: Some(dictation),
+                        dictation_words: settings.dictation_words,
                         settings_file,
                         startup_problem,
                     },
@@ -164,6 +177,7 @@ fn start(cx: &mut App) -> Result<()> {
         Menu::new("File").items([
             MenuItem::action("New Chat", NewChat),
             MenuItem::action("Search Chats", SearchChats),
+            MenuItem::action("Dictate", ToggleDictation),
         ]),
         Menu::new("View").items([
             MenuItem::action("Toggle Sidebar", ToggleSidebar),
@@ -189,6 +203,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-k", SearchChats, None),
         KeyBinding::new("cmd-s", ToggleSidebar, None),
         KeyBinding::new("cmd-j", TogglePanel, None),
+        KeyBinding::new("cmd-shift-d", ToggleDictation, None),
         KeyBinding::new("cmd-c", terminal_view::Copy, Some(terminal_view::CONTEXT)),
         KeyBinding::new("cmd-v", terminal_view::Paste, Some(terminal_view::CONTEXT)),
         KeyBinding::new("cmd-l", panel::AddToChat, Some(terminal_view::CONTEXT)),
@@ -247,6 +262,21 @@ fn handle_workspace_actions(
                     .update(cx, |_, window, cx| {
                         workspace
                             .update(cx, |workspace, cx| workspace.focus_search(window, cx))
+                            .ok();
+                    })
+                    .ok();
+            });
+        }
+    });
+    cx.on_action({
+        let workspace = workspace.clone();
+        move |_: &ToggleDictation, cx| {
+            let workspace = workspace.clone();
+            cx.defer(move |cx| {
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        workspace
+                            .update(cx, |workspace, cx| workspace.toggle_dictation(window, cx))
                             .ok();
                     })
                     .ok();

@@ -6,6 +6,7 @@ use gpui::{
 use polar_core::{Draft, HarnessId, Message, Model, PermissionMode, ThreadMeta, paths};
 
 use crate::composer::{self, HOME_WIDTH};
+use crate::dictation::Dictation;
 use crate::greeting;
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
@@ -41,10 +42,11 @@ impl HomeView {
     pub fn new(
         draft: Draft,
         working_dir: PathBuf,
+        dictation: Entity<Dictation>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| MessageInput::new("Ask anything", 2, window, cx));
+        let input = cx.new(|cx| MessageInput::new("Ask anything", 2, dictation, window, cx));
         let _submitted = cx.subscribe(&input, |this, _, event: &MessageInputEvent, cx| {
             let MessageInputEvent::Submitted(message) = event;
             this.start(message.clone(), cx);
@@ -265,7 +267,6 @@ impl HomeView {
         });
     }
 
-    #[cfg(test)]
     pub(crate) fn input(&self) -> Entity<MessageInput> {
         self.input.clone()
     }
@@ -360,7 +361,7 @@ impl Render for HomeView {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(composer::frame(&self.input, [send]))
+                            .child(composer::frame(&self.input, [send], cx))
                             .child(choices),
                     ),
             )

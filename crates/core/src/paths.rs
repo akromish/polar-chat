@@ -19,6 +19,10 @@ pub fn settings_file(data_dir: &Path) -> PathBuf {
     data_dir.join("settings.json")
 }
 
+pub fn models_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("models")
+}
+
 pub fn default_working_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("workspace")
 }

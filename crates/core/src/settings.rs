@@ -90,6 +90,7 @@ pub struct Settings {
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
+    pub dictation_words: Vec<String>,
     pub harness_paths: BTreeMap<HarnessId, PathBuf>,
 }
 
@@ -269,6 +270,7 @@ mod tests {
             sidebar_width: Some(320.),
             sidebar_hidden: true,
             panel_width: Some(520.),
+            dictation_words: vec!["GPUI".into()],
             harness_paths: [(HarnessId::new("claude"), "/opt/tools/claude".into())].into(),
         };
         settings.save(&path).unwrap();

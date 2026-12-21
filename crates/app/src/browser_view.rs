@@ -68,6 +68,7 @@ impl BrowserView {
                     native.reserve_action::<crate::ToggleSidebar>();
                     native.reserve_action::<crate::NewChat>();
                     native.reserve_action::<crate::SearchChats>();
+                    native.reserve_action::<crate::ToggleDictation>();
                     native.reserve_action::<FocusAddress>();
                     native.reserve_action::<crate::panel::AddToChat>();
                     native.set_background(theme::background(), cx);

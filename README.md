@@ -23,6 +23,7 @@ crates/
   harness-claude/   Claude Code, driven over the CLI's streaming JSON protocol
   harness-replay/   a fake harness that plays back a recorded session
   harness-testkit/  the contract every harness adapter must pass
+  speech/           dictation: the microphone and the speech model
   app/              the GPUI window: sidebar, home screen, transcript, requests,
                     composer
 fixtures/           recorded sessions used by tests and the replay harness
@@ -35,8 +36,8 @@ events in `core::event`, and must pass the contract in `harness-testkit`.
 
 ## Running
 
-Requires Rust (stable), Zig 0.17 (`brew install zig`) and, on macOS, the
-Xcode Command Line Tools. Zig builds the terminal's engine, Ghostty's
+Requires Rust (stable), Zig 0.17 and CMake (`brew install zig cmake`) and, on
+macOS, the Xcode Command Line Tools. CMake builds the speech engine. Zig builds the terminal's engine, Ghostty's
 libghostty-vt, which is a git submodule. To chat with Claude Code, install
 its CLI and sign in with it once; the app uses that login and stores no
 credentials of its own.
@@ -75,6 +76,25 @@ They go with your next message, which needs no text of its own.
 - **Files and folders** are given to the agent by path, not copied, so it
   reads and edits the original. Attaching a file lets the agent read it
   without asking, wherever it is.
+
+## Dictation
+
+Press the microphone beside the send button, or Cmd+Shift+D, and talk. The
+words appear under the text as they are heard. Press it again to put them in
+your message at the cursor; you can keep typing meanwhile. Return or the send
+button finishes and sends in one step, and Escape discards. A recording ends
+by itself after five minutes.
+
+It understands English. Speech is turned into text on your machine by NVIDIA's
+[Parakeet Unified](https://huggingface.co/nvidia/parakeet-unified-en-0.6b)
+(NVIDIA Open Model License), run by
+[transcribe.cpp](https://github.com/handy-computer/transcribe.cpp). The sound
+is never saved or sent. The first press downloads the model once, 731 MB, into
+the app's data folder. While in use it takes about as much memory, which is
+given back after ten idle minutes.
+
+If you start the app from a terminal, macOS asks for microphone access in the
+terminal's name.
 
 ## Where chats work
 
@@ -149,6 +169,9 @@ that file as you wrote it.
   own choice (Haiku at medium for Claude Code); `"off"` keeps the first
   line of the first message. Naming sends that message to the default
   harness's provider and uses a little quota.
+
+- **Dictation words** (`dictation_words`): names to expect when you dictate,
+  as a list. The names of the folders in your working folder are added to it.
 
 Set by the app as you use it: `sidebar_hidden` and `sidebar_width`. The
 sidebar is hidden and shown with the button beside the window buttons or

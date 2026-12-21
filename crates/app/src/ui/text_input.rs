@@ -1,21 +1,23 @@
 use std::path::PathBuf;
 
 use gpui::{
-    App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, Image, SharedString, Window,
-    div, prelude::*,
+    App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, Image, SharedString,
+    Subscription, Window, div, prelude::*,
 };
-use gpui_component::input::{Enter, Textarea, TextareaState};
+use gpui_component::input::{Enter, InputEvent, Textarea, TextareaState};
 
 const MAX_ROWS: usize = 8;
 
 pub enum TextInputEvent {
     Submitted(String),
+    Changed,
     PastedFiles(Vec<PathBuf>),
     PastedImage(Image),
 }
 
 pub struct TextInput {
     state: Entity<TextareaState>,
+    _changes: Subscription,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -33,7 +35,12 @@ impl TextInput {
                 .submit_on_enter(true)
                 .auto_grow(min_rows, MAX_ROWS)
         });
-        Self { state }
+        let _changes = cx.subscribe(&state, |_, _, event: &InputEvent, cx| {
+            if let InputEvent::Change = event {
+                cx.emit(TextInputEvent::Changed);
+            }
+        });
+        Self { state, _changes }
     }
 
     pub fn text(&self, cx: &App) -> String {
@@ -52,6 +59,17 @@ impl TextInput {
             let end = state.value().len();
             state.set_selected_range(end..end, cx);
             state.insert(text, window, cx);
+        });
+    }
+
+    pub fn insert_spoken(&mut self, spoken: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            let text = state.value().to_string();
+            let cursor = state.selected_range().end;
+            let (before, after) = text.split_at(cursor);
+            let spoken = spaced(before, spoken, after);
+            state.set_selected_range(cursor..cursor, cx);
+            state.insert(spoken, window, cx);
         });
     }
 
@@ -87,6 +105,16 @@ impl Render for TextInput {
     }
 }
 
+fn spaced(before: &str, spoken: &str, after: &str) -> String {
+    let lead = before
+        .chars()
+        .next_back()
+        .is_some_and(|last| !last.is_whitespace() && !"([{".contains(last));
+    let trail = after.chars().next().is_some_and(char::is_alphanumeric);
+    let space = |wanted| if wanted { " " } else { "" };
+    format!("{}{spoken}{}", space(lead), space(trail))
+}
+
 fn attachable(item: &ClipboardItem) -> Option<TextInputEvent> {
     let files: Vec<PathBuf> = item
         .entries
@@ -108,4 +136,18 @@ fn attachable(item: &ClipboardItem) -> Option<TextInputEvent> {
         ClipboardEntry::Image(image) => Some(TextInputEvent::PastedImage(image.clone())),
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_spoken_is_set_apart_from_the_words_around_it() {
+        assert_eq!(spaced("", "Fix it", ""), "Fix it");
+        assert_eq!(spaced("First.", "Fix it", ""), " Fix it");
+        assert_eq!(spaced("First. ", "Fix it", "now"), "Fix it ");
+        assert_eq!(spaced("(", "fix it", ")"), "fix it");
+        assert_eq!(spaced("line\n", "Fix it", " later"), "Fix it");
+    }
 }
