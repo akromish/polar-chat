@@ -245,6 +245,43 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> State
     button_base(id, label).hover(|style| style.bg(theme::button_hover()))
 }
 
+pub fn choice_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    picked: Option<bool>,
+) -> Stateful<Div> {
+    let description = description.into();
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_1p5()
+        .rounded_md()
+        .bg(theme::button())
+        .hover(|style| style.bg(theme::button_hover()))
+        .cursor_pointer()
+        .text_sm()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(label.into())
+                .when(!description.is_empty(), |text| {
+                    text.child(div().text_color(theme::muted()).child(description))
+                }),
+        )
+        .children(picked.map(|picked| {
+            div().flex_none().size_4().when(picked, |mark| {
+                mark.child(icon(Icon::Check).text_color(theme::accent()))
+            })
+        }))
+}
+
 pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
     button_base(id, label)
         .text_color(theme::danger())

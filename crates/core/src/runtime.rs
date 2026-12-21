@@ -308,7 +308,7 @@ impl ThreadRuntime {
     fn start_session(&mut self) -> Result<SessionEvents> {
         let Some(harness) = self.harness.clone() else {
             bail!(
-                "This chat uses the \"{}\" harness, which this build does not include.",
+                "This chat uses the \"{}\" harness, which was not found. It may no longer be installed.",
                 self.meta.harness
             );
         };

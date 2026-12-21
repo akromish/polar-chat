@@ -10,9 +10,12 @@ publish = false
 
 [workspace.dependencies]
 polar-core = { path = "crates/core" }
+polar-harness-acp = { path = "crates/harness-acp" }
 polar-harness-claude = { path = "crates/harness-claude" }
+polar-harness-codex = { path = "crates/harness-codex" }
 polar-harness-replay = { path = "crates/harness-replay" }
 polar-harness-testkit = { path = "crates/harness-testkit" }
+polar-json-rpc = { path = "crates/json-rpc" }
 polar-browser = { path = "crates/browser" }
 polar-mcp = { path = "crates/mcp" }
 polar-terminal = { path = "crates/terminal" }
@@ -25,6 +28,7 @@ image = { version = "0.25", default-features = false, features = ["bmp", "png", 
 jiff = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+similar = "3"
 tempfile = "3"
 uuid = { version = "1", features = ["v7"] }
 

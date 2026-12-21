@@ -27,7 +27,9 @@ use gpui::{
 };
 use gpui_platform::application;
 use polar_core::{HarnessId, HarnessRegistry, Settings, ThreadStore, paths};
+use polar_harness_acp::AcpHarness;
 use polar_harness_claude::ClaudeHarness;
+use polar_harness_codex::CodexHarness;
 use polar_harness_replay::ReplayHarness;
 
 use crate::workspace::{WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, Workspace, WorkspaceOptions};
@@ -100,11 +102,22 @@ fn start(cx: &mut App) -> Result<()> {
     }
 
     let mut harnesses = HarnessRegistry::default();
-    let claude_path = settings
-        .harness_paths
-        .get(&HarnessId::new(ClaudeHarness::ID))
-        .cloned();
-    harnesses.register(Arc::new(ClaudeHarness::discover(claude_path)));
+    let path_of = |id: &str| settings.harness_paths.get(&HarnessId::new(id)).cloned();
+    harnesses.register(Arc::new(ClaudeHarness::discover(path_of(
+        ClaudeHarness::ID,
+    ))));
+    let codex = CodexHarness::discover(path_of(CodexHarness::ID));
+    if codex.is_installed() {
+        harnesses.register(Arc::new(codex));
+    }
+    if let Some(opencode) = AcpHarness::opencode(path_of(AcpHarness::OPENCODE)) {
+        harnesses.register(Arc::new(opencode));
+    }
+    for (id, agent) in &settings.acp_agents {
+        if harnesses.get(id).is_none() {
+            harnesses.register(Arc::new(AcpHarness::new(id.clone(), agent.clone())));
+        }
+    }
     if cfg!(debug_assertions) {
         harnesses.register(Arc::new(ReplayHarness::demo(REPLAY_DELAY)));
     }

@@ -1,13 +1,13 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use gpui::{
     AnyElement, ClickEvent, Context, Entity, FollowMode, FontWeight, ListAlignment, ListOffset,
     ListState, SharedString, Subscription, Window, div, list, prelude::*, px, relative,
 };
 use polar_core::{
-    Attachment, Decision, FileChange, Group, Headline, Image, Item, ItemKind, Layout, Message,
-    Model, ModelPick, PermissionMode, Place, Request, RequestKind, Response, ThreadRuntime,
-    ToolStatus, Transcript, Turn, paths,
+    Attachment, Choice, Decision, FileChange, Group, Headline, Image, Item, ItemKind, Layout,
+    Message, Model, ModelPick, PermissionMode, Place, Request, RequestKind, Response,
+    ThreadRuntime, ToolStatus, Transcript, Turn, paths,
 };
 
 use crate::composer;
@@ -35,6 +35,7 @@ pub struct ThreadView {
     open_turns: HashSet<usize>,
     open_groups: HashSet<String>,
     open_items: HashSet<String>,
+    picked: HashMap<String, BTreeSet<usize>>,
     responding: bool,
     _subscriptions: [Subscription; 3],
 }
@@ -75,6 +76,7 @@ impl ThreadView {
             open_turns: HashSet::new(),
             open_groups: HashSet::new(),
             open_items: HashSet::new(),
+            picked: HashMap::new(),
             responding: false,
             _subscriptions: [transcript_changes, redraw, submitted],
         };
@@ -483,7 +485,9 @@ impl ThreadView {
 
         let headline = Headline::of(step, is_waiting(step), |name| runtime.tool_kind(name));
         let status = match &step.kind {
-            ItemKind::ToolCall { status, .. } => tool_status(*status, is_waiting(step)),
+            ItemKind::ToolCall { status, .. } => {
+                tool_status(*status, transcript.request_for_item(&step.id))
+            }
             _ => None,
         };
         let thought = group.thought(items).map(|thought| {
@@ -582,7 +586,7 @@ impl ThreadView {
                 changes,
                 ..
             } => {
-                let awaiting_approval = transcript.request_for_item(&item.id).is_some();
+                let awaiting = transcript.request_for_item(&item.id);
                 let output = output
                     .as_deref()
                     .filter(|_| changes.is_empty() || *status == ToolStatus::Failed);
@@ -591,7 +595,7 @@ impl ThreadView {
                         disclosure(("tool", index), open)
                             .child(step_label(name.clone()))
                             .child(step_input(first_line(input)))
-                            .children(tool_status(*status, awaiting_approval))
+                            .children(tool_status(*status, awaiting))
                             .on_click(toggle),
                     )
                     .when(open, |step| {
@@ -603,81 +607,153 @@ impl ThreadView {
         Some(body.into_any_element())
     }
 
+    fn answer(&mut self, request_id: &str, response: Response, cx: &mut Context<Self>) {
+        self.picked.remove(request_id);
+        self.thread.update(cx, |thread, cx| {
+            thread.respond(request_id, response, cx);
+        });
+    }
+
+    fn render_decisions(
+        &self,
+        request: &Request,
+        options: &[Decision],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let buttons = options.iter().enumerate().map(|(option, decision)| {
+            let request_id = request.id.clone();
+            let decision = *decision;
+            button(("answer", option), decision_label(decision)).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.answer(&request_id, Response::Decision(decision), cx);
+                },
+            ))
+        });
+        div().flex().flex_wrap().gap_2().children(buttons)
+    }
+
+    fn render_choices(
+        &self,
+        request: &Request,
+        choices: &[Choice],
+        several: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let picked = self.picked.get(&request.id).cloned().unwrap_or_default();
+        let rows: Vec<_> = choices
+            .iter()
+            .enumerate()
+            .map(|(option, choice)| {
+                let request_id = request.id.clone();
+                let label = choice.label.clone();
+                ui::choice_button(
+                    ("answer", option),
+                    choice.label.clone(),
+                    choice.description.clone(),
+                    several.then(|| picked.contains(&option)),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if several {
+                        let picked = this.picked.entry(request_id.clone()).or_default();
+                        if !picked.remove(&option) {
+                            picked.insert(option);
+                        }
+                        cx.notify();
+                        return;
+                    }
+                    this.answer(&request_id, Response::Answer(vec![label.clone()]), cx);
+                }))
+            })
+            .collect();
+        let labels: Vec<String> = picked
+            .iter()
+            .filter_map(|option| Some(choices.get(*option)?.label.clone()))
+            .collect();
+        let request_id = request.id.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(rows)
+            .when(several, |column| {
+                let answer = button("answer-picked", "Answer");
+                let answer = match labels.is_empty() {
+                    true => answer.opacity(0.5).cursor_default(),
+                    false => answer.on_click(cx.listener(move |this, _, _, cx| {
+                        let answer = Response::Answer(labels.clone());
+                        this.answer(&request_id, answer, cx);
+                    })),
+                };
+                column.child(div().flex().child(answer))
+            })
+    }
+
     fn render_requests(&self, requests: &[Request], cx: &mut Context<Self>) -> Option<AnyElement> {
         if requests.is_empty() {
             return None;
         }
-        let cards = requests.iter().enumerate().map(|(index, request)| {
-            let (heading, detail, answers) = match &request.kind {
-                RequestKind::Approval {
-                    title,
-                    detail,
-                    options,
-                } => (
-                    format!("Allow {title}?"),
-                    Some(detail.clone()),
-                    options
-                        .iter()
-                        .map(|decision| {
-                            (
-                                decision_label(*decision).to_owned(),
-                                Response::Decision(*decision),
-                            )
+        let answered_by_typing = self
+            .thread
+            .read(cx)
+            .runtime()
+            .transcript()
+            .text_question()
+            .map(|request| request.id.clone());
+        let cards: Vec<AnyElement> = requests
+            .iter()
+            .enumerate()
+            .map(|(index, request)| {
+                let card = div()
+                    .id(("request", index))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme::accent())
+                    .bg(theme::surface());
+                match &request.kind {
+                    RequestKind::Approval {
+                        title,
+                        detail,
+                        options,
+                    } => card
+                        .child(request_heading(format!("Allow {title}?")))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_family(theme::MONO_FONT)
+                                .text_color(theme::muted())
+                                .child(SharedString::from(detail.clone())),
+                        )
+                        .child(self.render_decisions(request, options, cx))
+                        .into_any_element(),
+                    RequestKind::Question {
+                        prompt,
+                        choices,
+                        several,
+                        ..
+                    } => card
+                        .child(request_heading(prompt.clone()))
+                        .when(!choices.is_empty(), |card| {
+                            card.child(self.render_choices(request, choices, *several, cx))
                         })
-                        .collect::<Vec<_>>(),
-                ),
-                RequestKind::Question { prompt, choices } => (
-                    prompt.clone(),
-                    choices
-                        .is_empty()
-                        .then(|| "Type your answer below.".to_owned()),
-                    choices
-                        .iter()
-                        .map(|choice| (choice.clone(), Response::Answer(choice.clone())))
-                        .collect(),
-                ),
-            };
-            let buttons = answers
-                .into_iter()
-                .enumerate()
-                .map(|(option, (label, response))| {
-                    let request_id = request.id.clone();
-                    button(("answer", option), label).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.thread.update(cx, |thread, cx| {
-                                thread.respond(&request_id, response.clone(), cx);
-                            });
-                        },
-                    ))
-                });
-
-            div()
-                .id(("request", index))
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p_3()
-                .rounded_md()
-                .border_1()
-                .border_color(theme::accent())
-                .bg(theme::surface())
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(SharedString::from(heading)),
-                )
-                .when_some(detail, |card, detail| {
-                    let is_approval = matches!(request.kind, RequestKind::Approval { .. });
-                    card.child(
-                        div()
-                            .text_sm()
-                            .when(is_approval, |detail| detail.font_family(theme::MONO_FONT))
-                            .text_color(theme::muted())
-                            .child(SharedString::from(detail)),
-                    )
-                })
-                .child(div().flex().flex_wrap().gap_2().children(buttons))
-        });
+                        .when(
+                            answered_by_typing.as_deref() == Some(request.id.as_str()),
+                            |card| {
+                                card.child(div().text_sm().text_color(theme::muted()).child(
+                                    match choices.is_empty() {
+                                        true => "Type your answer below.",
+                                        false => "Or type your own answer below.",
+                                    },
+                                ))
+                            },
+                        )
+                        .into_any_element(),
+                }
+            })
+            .collect();
 
         Some(
             div()
@@ -890,9 +966,19 @@ fn decision_label(decision: Decision) -> &'static str {
     }
 }
 
-fn tool_status(status: ToolStatus, awaiting_approval: bool) -> Option<AnyElement> {
+fn request_heading(text: String) -> impl IntoElement {
+    div()
+        .font_weight(FontWeight::MEDIUM)
+        .child(SharedString::from(text))
+}
+
+fn tool_status(status: ToolStatus, awaiting: Option<&Request>) -> Option<AnyElement> {
+    let waiting = awaiting.map(|request| match request.kind {
+        RequestKind::Approval { .. } => "needs approval",
+        RequestKind::Question { .. } => "needs your answer",
+    });
     let (label, color) = match status {
-        _ if awaiting_approval => ("needs approval", theme::accent()),
+        _ if waiting.is_some() => (waiting?, theme::accent()),
         ToolStatus::Succeeded => return None,
         ToolStatus::Running => {
             return Some(

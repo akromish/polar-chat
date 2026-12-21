@@ -11,8 +11,10 @@ Built with Rust and [GPUI](https://gpui.rs). macOS first.
 ## Status
 
 Early, but usable with Claude Code: you can chat with it, approve or deny its
-tool calls, choose how much it may do without asking, stop a turn, and pick a
-conversation back up later. Next: the Codex adapter.
+tool calls, answer its questions, choose how much it may do without asking,
+stop a turn, and pick a conversation back up later. Codex, OpenCode and other
+agents that speak the [Agent Client Protocol](https://agentclientprotocol.com)
+work too, but are newer and less tried.
 
 ## Layout
 
@@ -21,6 +23,10 @@ crates/
   core/             threads, the event format, the Harness trait, the headless
                     thread runtime, storage
   harness-claude/   Claude Code, driven over the CLI's streaming JSON protocol
+  harness-codex/    Codex, driven over `codex app-server`
+  harness-acp/      OpenCode and any other agent that speaks the Agent Client
+                    Protocol
+  json-rpc/         what the Codex and ACP adapters share
   harness-replay/   a fake harness that plays back a recorded session
   harness-testkit/  the contract every harness adapter must pass
   app/              the GPUI window: sidebar, home screen, transcript, requests,
@@ -39,7 +45,8 @@ Requires Rust (stable), Zig 0.17 (`brew install zig`) and, on macOS, the
 Xcode Command Line Tools. Zig builds the terminal's engine, Ghostty's
 libghostty-vt, which is a git submodule. To chat with Claude Code, install
 its CLI and sign in with it once; the app uses that login and stores no
-credentials of its own.
+credentials of its own. The same goes for Codex and OpenCode, which are offered
+when their CLI is found.
 
 ```sh
 git submodule update --init --depth 1
@@ -117,7 +124,10 @@ the modes the chat's harness supports:
 | Full access | Everything |
 
 The mode is passed to the harness, which is what enforces it; Polar Chat does
-not second-guess it. A change applies to the running session at once.
+not second-guess it. A change applies to the running session at once, except in
+Codex, where it applies from your next message. OpenCode and other agents over
+the Agent Client Protocol have no such modes: they follow their own
+configuration, and still ask in the chat when it tells them to.
 
 The default for new chats is set in `settings.json`:
 
@@ -157,7 +167,24 @@ out over the chat. Drag its right edge to resize it; double-click the edge
 to reset.
 
 Set by hand only: `harness_paths` (e.g. `{"claude": "/path/to/claude"}`),
-for a CLI that is not found automatically.
+for a CLI that is not found automatically. The keys are `claude`, `codex` and
+`opencode`.
+
+`acp_agents`, also set by hand, adds any other agent that speaks the Agent
+Client Protocol. Each needs the command that starts it in that mode; `name` is
+what the app calls it:
+
+```json
+{
+  "acp_agents": {
+    "my-agent": {
+      "name": "My Agent",
+      "command": "/path/to/my-agent",
+      "args": ["acp"]
+    }
+  }
+}
+```
 
 The Claude mark shown beside the Claude Code harness is a trademark of
 Anthropic, used only to label that harness; see
@@ -179,8 +206,9 @@ transcript row and every tool state at once.
 
 No test calls a model. The Claude Code adapter is tested against sessions
 recorded from the real CLI (`crates/harness-claude/tests/fixtures`), replayed
-both through the translator directly and through a fake CLI process. One test
-does talk to the real CLI and is skipped unless asked for:
+both through the translator directly and through a fake CLI process. The Codex
+and ACP adapters are tested the same way. One test in each does talk to the
+real CLI and is skipped unless asked for:
 
 ```sh
 cargo test -p polar-harness-claude -- --ignored live

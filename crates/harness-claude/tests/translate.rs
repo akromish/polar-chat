@@ -39,6 +39,13 @@ fn replay(name: &str) -> Vec<HarnessEvent> {
                 events.extend(output.events);
             }
             ("in", Some("user")) => events.extend(translator.begin_turn()),
+            ("in", Some("control_response"))
+                if line["response"]["response"]["updatedInput"]["answers"].is_object() =>
+            {
+                let (reply, resolved) = answer_as_recorded(&mut translator, line);
+                assert_eq!(reply["response"], line["response"]);
+                events.extend(resolved);
+            }
             ("in", Some("control_response")) => {
                 let response = &line["response"];
                 let decision = match response["response"]["behavior"].as_str() {
@@ -62,6 +69,27 @@ fn replay(name: &str) -> Vec<HarnessEvent> {
     }
     assert!(!translator.is_turn_active(), "{name} left a turn running");
     events
+}
+
+fn answer_as_recorded(translator: &mut Translator, line: &Value) -> (Value, Vec<HarnessEvent>) {
+    let control_id = line["response"]["request_id"].as_str().unwrap();
+    let input = &line["response"]["response"]["updatedInput"];
+    let mut events = Vec::new();
+    let mut reply = None;
+    for (index, question) in input["questions"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(reply, None, "the CLI is answered once, with everything");
+        let answer = &input["answers"][question["question"].as_str().unwrap()];
+        let answer = answer.as_str().unwrap().split(", ").map(str::to_owned);
+        let (line, resolved) = translator
+            .respond(
+                &format!("{control_id}/{index}"),
+                &Response::Answer(answer.collect()),
+            )
+            .unwrap();
+        events.extend(resolved);
+        reply = line;
+    }
+    (reply.expect("the last answer is sent on"), events)
 }
 
 fn outcomes(events: &[HarnessEvent]) -> Vec<&TurnOutcome> {
@@ -507,9 +535,12 @@ fn approval_answers_map_to_cli_permission_results() {
         [HarnessEvent::RequestOpened { request }] if request.item_id.is_none()
     ));
 
-    let (allow, events) = translator
+    let (Some(allow), events) = translator
         .respond("r1", &Response::Decision(Decision::Accept))
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("a decision is sent to the CLI");
+    };
     assert_eq!(
         allow["response"],
         json!({
@@ -536,7 +567,7 @@ fn approval_answers_map_to_cli_permission_results() {
         .respond("r2", &Response::Decision(Decision::AcceptForSession))
         .unwrap();
     assert_eq!(
-        for_session["response"]["response"]["updatedPermissions"],
+        for_session.unwrap()["response"]["response"]["updatedPermissions"],
         json!([{ "type": "setMode", "mode": "acceptEdits" }]),
         "the CLI's own suggestion is what makes it stick"
     );
@@ -545,12 +576,12 @@ fn approval_answers_map_to_cli_permission_results() {
     let (deny, _) = translator
         .respond("r3", &Response::Decision(Decision::Decline))
         .unwrap();
-    assert_eq!(deny["response"]["response"]["behavior"], "deny");
+    assert_eq!(deny.unwrap()["response"]["response"]["behavior"], "deny");
 
     ask(&mut translator, "r4");
     assert!(
         translator
-            .respond("r4", &Response::Answer("yes".into()))
+            .respond("r4", &Response::Answer(vec!["yes".into()]))
             .is_err(),
         "an approval cannot be answered with text"
     );
@@ -930,5 +961,100 @@ fn the_apps_browser_tools_are_asked_about_and_their_answers_read() {
                 Decision::Decline
             ],
         }
+    );
+}
+
+#[test]
+fn questions_are_asked_one_by_one_and_answered_together() {
+    let events = replay("questions");
+    let asked: Vec<&RequestKind> = events
+        .iter()
+        .filter_map(|event| match event {
+            HarnessEvent::RequestOpened { request } => {
+                assert!(request.item_id.is_some(), "it belongs to the tool call");
+                Some(&request.kind)
+            }
+            _ => None,
+        })
+        .collect();
+    let labels = |kind: &RequestKind| match kind {
+        RequestKind::Question {
+            prompt,
+            choices,
+            several,
+            typed,
+        } => (
+            prompt.clone(),
+            choices.iter().map(|choice| choice.label.clone()).collect(),
+            *several,
+            *typed,
+        ),
+        other => panic!("expected a question, got {other:?}"),
+    };
+    let words = |words: &[&str]| -> Vec<String> { words.iter().map(|w| w.to_string()).collect() };
+    assert_eq!(
+        asked.into_iter().map(labels).collect::<Vec<_>>(),
+        [
+            ("Which colour?".into(), words(&["Red", "Blue"]), false, true),
+            (
+                "Which sizes?".into(),
+                words(&["Small", "Medium", "Large"]),
+                true,
+                true
+            ),
+        ]
+    );
+    assert_eq!(outcomes(&events), [&TurnOutcome::Completed]);
+}
+
+#[test]
+fn thinking_is_shown_when_the_cli_sends_its_text() {
+    let events = replay("questions");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        HarnessEvent::ItemCompleted { item }
+            if matches!(&item.kind, ItemKind::Reasoning { text } if !text.trim().is_empty())
+    )));
+}
+
+#[test]
+fn a_question_that_goes_away_closes_every_card_it_opened() {
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
+    translator.begin_turn();
+    let question = |text: &str| json!({ "question": text, "options": [] });
+    translator.handle_line(&line(json!({
+        "type": "control_request",
+        "request_id": "r1",
+        "request": {
+            "subtype": "can_use_tool",
+            "tool_name": "AskUserQuestion",
+            "input": { "questions": [question("One?"), question("Two?")] },
+            "tool_use_id": "toolu_1",
+        },
+    })));
+    assert!(
+        translator
+            .respond("r1/0", &Response::Decision(Decision::Accept))
+            .is_err(),
+        "a question is not a decision"
+    );
+    let (reply, _) = translator
+        .respond("r1/0", &Response::Answer(vec!["yes".into()]))
+        .unwrap();
+    assert_eq!(reply, None, "one answer is still missing");
+    assert!(
+        translator
+            .respond("r1/0", &Response::Answer(vec!["no".into()]))
+            .is_err(),
+        "a question can only be answered once"
+    );
+    let cancelled = translator.handle_line(&line(
+        json!({ "type": "control_cancel_request", "request_id": "r1" }),
+    ));
+    assert_eq!(
+        cancelled.events,
+        [HarnessEvent::RequestResolved {
+            request_id: "r1/1".into()
+        }]
     );
 }

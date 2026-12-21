@@ -15,8 +15,8 @@ pub mod transcript;
 
 pub use draft::Draft;
 pub use event::{
-    Attachment, Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode, Request,
-    RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,
+    Attachment, Choice, Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode,
+    Request, RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,
 };
 pub use fold::{Group, Headline, Layout, Place, Turn, duration_label};
 pub use harness::{
@@ -27,7 +27,7 @@ pub use message::{ImageUpload, Message, Upload};
 pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Toggle};
 pub use runtime::{Sent, ThreadRuntime, Update};
 pub use search::{Excerpt, Matches, MessageSearch, Query};
-pub use settings::{PermissionChoice, Settings, ThemeChoice, TitleChoice};
+pub use settings::{AgentCommand, PermissionChoice, Settings, ThemeChoice, TitleChoice};
 pub use store::ThreadStore;
 pub use thread::{
     DEFAULT_TITLE, ThreadId, ThreadMeta, Unseen, age_label, now_millis, split_completed,

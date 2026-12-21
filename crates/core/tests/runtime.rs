@@ -321,7 +321,7 @@ fn a_thread_whose_harness_is_missing_cannot_send_and_saves_nothing() {
 
     let error = runtime.send("hello").unwrap_err();
 
-    assert!(error.to_string().contains("does not include"), "{error}");
+    assert!(error.to_string().contains("was not found"), "{error}");
     assert!(runtime.transcript().items().is_empty());
     assert!(fixture.store.list().unwrap().is_empty());
     assert_eq!(runtime.harness_name(), "replay (not available)");

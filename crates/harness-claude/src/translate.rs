@@ -5,9 +5,9 @@ use anyhow::{Result, anyhow, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use polar_core::{
-    APP_TOOL_SERVER, Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind, Message,
-    Model, ModelChoice, PermissionMode, Prompt, Request, RequestKind, Response, RunSettings,
-    SessionRef, Toggle, ToolKind, ToolServer, ToolStatus, TurnOutcome,
+    APP_TOOL_SERVER, Choice, Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind,
+    Message, Model, ModelChoice, PermissionMode, Prompt, Request, RequestKind, Response,
+    RunSettings, SessionRef, Toggle, ToolKind, ToolServer, ToolStatus, TurnOutcome,
 };
 use serde_json::{Value, json};
 
@@ -305,6 +305,8 @@ fn text_with_paths(message: &Message) -> String {
     }
 }
 
+const QUESTION_TOOL: &str = "AskUserQuestion";
+
 const DECLINED_MESSAGE: &str = "The user declined this action.";
 
 #[derive(Debug, Default, PartialEq)]
@@ -327,6 +329,7 @@ pub struct Translator {
     open: Vec<Item>,
     silent_thinking: HashSet<String>,
     requests: HashMap<String, PendingApproval>,
+    questions: HashMap<String, PendingQuestions>,
     declined: HashSet<String>,
 }
 
@@ -335,6 +338,39 @@ struct PendingApproval {
     tool_use_id: String,
     input: Value,
     suggestions: Vec<Value>,
+}
+
+#[derive(Debug)]
+struct PendingQuestions {
+    input: Value,
+    asked: Vec<Asked>,
+}
+
+#[derive(Debug)]
+struct Asked {
+    request_id: String,
+    question: String,
+    answer: Option<String>,
+}
+
+impl PendingQuestions {
+    fn unanswered(&self) -> impl Iterator<Item = &str> {
+        self.asked
+            .iter()
+            .filter(|asked| asked.answer.is_none())
+            .map(|asked| asked.request_id.as_str())
+    }
+
+    fn answered_input(&self) -> Value {
+        let answers: serde_json::Map<String, Value> = self
+            .asked
+            .iter()
+            .filter_map(|asked| Some((asked.question.clone(), asked.answer.clone()?.into())))
+            .collect();
+        let mut input = self.input.clone();
+        input["answers"] = Value::Object(answers);
+        input
+    }
 }
 
 impl Translator {
@@ -352,6 +388,7 @@ impl Translator {
             open: Vec::new(),
             silent_thinking: HashSet::new(),
             requests: HashMap::new(),
+            questions: HashMap::new(),
             declined: HashSet::new(),
         }
     }
@@ -447,9 +484,10 @@ impl Translator {
         &mut self,
         request_id: &str,
         response: &Response,
-    ) -> Result<(Value, Vec<HarnessEvent>)> {
-        let Response::Decision(decision) = response else {
-            bail!("Claude Code asked for a decision, not a typed answer.");
+    ) -> Result<(Option<Value>, Vec<HarnessEvent>)> {
+        let decision = match response {
+            Response::Decision(decision) => decision,
+            Response::Answer(answer) => return self.answer(request_id, answer),
         };
         let Some(approval) = self.requests.remove(request_id) else {
             bail!("That request is no longer waiting for an answer.");
@@ -469,18 +507,40 @@ impl Translator {
                 json!({ "behavior": "deny", "message": DECLINED_MESSAGE })
             }
         };
-        let line = json!({
-            "type": "control_response",
-            "response": {
-                "subtype": "success",
-                "request_id": request_id,
-                "response": answer,
-            },
+        Ok((
+            Some(control_response(request_id, answer)),
+            vec![resolved(request_id)],
+        ))
+    }
+
+    fn answer(
+        &mut self,
+        request_id: &str,
+        answer: &[String],
+    ) -> Result<(Option<Value>, Vec<HarnessEvent>)> {
+        let waiting = self.questions.iter_mut().find_map(|(id, pending)| {
+            let asked = pending
+                .asked
+                .iter_mut()
+                .find(|asked| asked.request_id == request_id && asked.answer.is_none())?;
+            Some((id.clone(), asked))
         });
-        let resolved = HarnessEvent::RequestResolved {
-            request_id: request_id.to_owned(),
+        let Some((control_id, asked)) = waiting else {
+            bail!("That question is no longer waiting for an answer.");
         };
-        Ok((line, vec![resolved]))
+        asked.answer = Some(answer.join(", "));
+
+        let events = vec![resolved(request_id)];
+        if self.questions[&control_id].unanswered().next().is_some() {
+            return Ok((None, events));
+        }
+        let line = self.questions.remove(&control_id).map(|pending| {
+            control_response(
+                &control_id,
+                json!({ "behavior": "allow", "updatedInput": pending.answered_input() }),
+            )
+        });
+        Ok((line, events))
     }
 
     pub fn process_exited(&mut self, detail: &str) -> Vec<HarnessEvent> {
@@ -514,12 +574,12 @@ impl Translator {
             Some("user") if !from_subagent => self.handle_user(&message, &mut output),
             Some("control_request") => self.handle_control_request(&message, &mut output),
             Some("control_cancel_request") => {
-                if let Some(request_id) = message["request_id"].as_str()
-                    && self.requests.remove(request_id).is_some()
-                {
-                    output.events.push(HarnessEvent::RequestResolved {
-                        request_id: request_id.to_owned(),
-                    });
+                let request_id = message["request_id"].as_str().unwrap_or_default();
+                if self.requests.remove(request_id).is_some() {
+                    output.events.push(resolved(request_id));
+                }
+                if let Some(pending) = self.questions.remove(request_id) {
+                    output.events.extend(pending.unanswered().map(resolved));
                 }
             }
             Some("result") => self.handle_result(&message, &mut output),
@@ -758,6 +818,11 @@ impl Translator {
             .as_str()
             .unwrap_or_default()
             .to_owned();
+        if request["tool_name"] == QUESTION_TOOL
+            && self.ask(request_id, &tool_use_id, &request["input"], output)
+        {
+            return;
+        }
         let suggestions = request["permission_suggestions"]
             .as_array()
             .cloned()
@@ -799,6 +864,71 @@ impl Translator {
         );
     }
 
+    fn ask(
+        &mut self,
+        control_id: &str,
+        tool_use_id: &str,
+        input: &Value,
+        output: &mut Output,
+    ) -> bool {
+        let questions: Vec<&Value> = input["questions"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter(|question| question["question"].is_string())
+            .collect();
+        if questions.is_empty() {
+            return false;
+        }
+        output.events.extend(self.start_turn_if_needed());
+        let item_id = self
+            .open
+            .iter()
+            .any(|item| item.id == tool_use_id)
+            .then(|| tool_use_id.to_owned());
+        let mut asked = Vec::new();
+        for (index, question) in questions.into_iter().enumerate() {
+            let request_id = format!("{control_id}/{index}");
+            let prompt = question["question"].as_str().unwrap_or_default();
+            let choices: Vec<Choice> = question["options"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .filter_map(|option| {
+                    Some(Choice::new(
+                        option["label"].as_str()?,
+                        option["description"].as_str().unwrap_or_default(),
+                    ))
+                })
+                .collect();
+            output.events.push(HarnessEvent::RequestOpened {
+                request: Request {
+                    id: request_id.clone(),
+                    item_id: item_id.clone(),
+                    kind: RequestKind::Question {
+                        prompt: prompt.to_owned(),
+                        several: question["multiSelect"] == true && !choices.is_empty(),
+                        choices,
+                        typed: true,
+                    },
+                },
+            });
+            asked.push(Asked {
+                request_id,
+                question: prompt.to_owned(),
+                answer: None,
+            });
+        }
+        self.questions.insert(
+            control_id.to_owned(),
+            PendingQuestions {
+                input: input.clone(),
+                asked,
+            },
+        );
+        true
+    }
+
     fn handle_result(&mut self, message: &Value, output: &mut Output) {
         if !self.turn_active {
             return;
@@ -823,6 +953,9 @@ impl Translator {
             for (request_id, _) in self.requests.drain() {
                 events.push(HarnessEvent::RequestResolved { request_id });
             }
+            for (_, pending) in self.questions.drain() {
+                events.extend(pending.unanswered().map(resolved));
+            }
             for mut item in self.open.drain(..) {
                 if let ItemKind::ToolCall { status, .. } = &mut item.kind {
                     *status = ToolStatus::Cancelled;
@@ -831,6 +964,7 @@ impl Translator {
             }
         }
         self.requests.clear();
+        self.questions.clear();
         self.open.clear();
         self.silent_thinking.clear();
         self.declined.clear();
@@ -852,6 +986,9 @@ impl Translator {
             if let Some(value) = input[key].as_str() {
                 return self.shorten_path(value).to_owned();
             }
+        }
+        if let Some(question) = input["questions"][0]["question"].as_str() {
+            return question.to_owned();
         }
         match input.as_object() {
             Some(fields) if !fields.is_empty() => input.to_string(),
@@ -892,6 +1029,23 @@ impl Translator {
             .and_then(Path::to_str)
             .filter(|relative| !relative.is_empty())
             .unwrap_or(value)
+    }
+}
+
+fn control_response(request_id: &str, response: Value) -> Value {
+    json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": request_id,
+            "response": response,
+        },
+    })
+}
+
+fn resolved(request_id: &str) -> HarnessEvent {
+    HarnessEvent::RequestResolved {
+        request_id: request_id.to_owned(),
     }
 }
 

@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -9,9 +9,10 @@ use gpui::{
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, WindowHandle, point, px, size,
 };
 use polar_core::{
-    Attachment, Capabilities, Decision, Effort, Harness, HarnessId, HarnessRegistry, Item,
-    ItemKind, Model, PermissionChoice, PermissionMode, Response, SessionHandle, SessionOptions,
-    ThemeChoice, ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus, Unseen,
+    Attachment, Capabilities, Choice, Decision, Effort, Harness, HarnessEvent, HarnessId,
+    HarnessRegistry, Item, ItemKind, Message, Model, PermissionChoice, PermissionMode, Request,
+    RequestKind, Response, RunSettings, Session, SessionHandle, SessionOptions, ThemeChoice,
+    ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus, Unseen,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -897,6 +898,116 @@ fn a_running_turn_keeps_each_stretch_of_steps_on_one_line() {
 
     app.click(400., 171.);
     assert_eq!(drawn_steps(&mut app), Vec::<usize>::new());
+}
+
+#[derive(Clone, Default)]
+struct Quizmaster {
+    answers: Arc<Mutex<Vec<Response>>>,
+}
+
+struct Quiz {
+    events: async_channel::Sender<HarnessEvent>,
+    answers: Arc<Mutex<Vec<Response>>>,
+}
+
+impl Harness for Quizmaster {
+    fn id(&self) -> HarnessId {
+        HarnessId::new("quizmaster")
+    }
+
+    fn name(&self) -> &str {
+        "Quizmaster"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
+
+    fn start(&self, _: SessionOptions) -> anyhow::Result<SessionHandle> {
+        let (events, receiver) = async_channel::unbounded();
+        let answers = self.answers.clone();
+        Ok(SessionHandle {
+            session: Box::new(Quiz { events, answers }),
+            events: receiver,
+        })
+    }
+}
+
+impl Session for Quiz {
+    fn send(&mut self, _: &Message) -> anyhow::Result<()> {
+        let question = RequestKind::Question {
+            prompt: "Which routes should the expedition map?".into(),
+            choices: vec![
+                Choice::new("Coast", "Follow the ice edge."),
+                Choice::new("Glacier", "Straight up the middle."),
+                Choice::new("Fjord", ""),
+            ],
+            several: true,
+            typed: true,
+        };
+        self.events.try_send(HarnessEvent::TurnStarted)?;
+        self.events.try_send(HarnessEvent::RequestOpened {
+            request: Request {
+                id: "routes".into(),
+                item_id: None,
+                kind: question,
+            },
+        })?;
+        Ok(())
+    }
+
+    fn respond(&mut self, request_id: &str, response: Response) -> anyhow::Result<()> {
+        self.answers.lock().unwrap().push(response);
+        self.events.try_send(HarnessEvent::RequestResolved {
+            request_id: request_id.into(),
+        })?;
+        Ok(())
+    }
+
+    fn interrupt(&mut self) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn set_permission_mode(&mut self, _: PermissionMode) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn switch_model(&mut self, _: &RunSettings) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_question_that_takes_several_choices_is_answered_with_all_that_are_picked() {
+    const SIZE: (f32, f32) = (1100., 620.);
+    let quizmaster = Quizmaster::default();
+    let mut app = open_workspace(quizmaster.clone(), SIZE, |_| {});
+    let (thread, _) = app.start_chat("Plan it");
+    let open_requests = |app: &mut Harnessed| {
+        app.cx
+            .update(|cx| thread.read(cx).runtime().transcript().requests().len())
+    };
+    assert_eq!(open_requests(&mut app), 1);
+
+    app.save_snapshot("question.png", SIZE);
+
+    const COAST: (f32, f32) = (600., 280.);
+    const GLACIER: (f32, f32) = (600., 345.);
+    const FJORD: (f32, f32) = (600., 399.);
+    const ANSWER: (f32, f32) = (374., 441.);
+    app.click(ANSWER.0, ANSWER.1);
+    for (x, y) in [FJORD, GLACIER, COAST, GLACIER] {
+        app.click(x, y);
+    }
+    app.save_snapshot("question-picked.png", SIZE);
+    assert_eq!(open_requests(&mut app), 1);
+
+    app.click(ANSWER.0, ANSWER.1);
+    assert_eq!(open_requests(&mut app), 0);
+    assert_eq!(
+        *quizmaster.answers.lock().unwrap(),
+        [Response::Answer(vec!["Coast".into(), "Fjord".into()])]
+    );
 }
 
 struct Lookalike;

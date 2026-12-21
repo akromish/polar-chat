@@ -473,7 +473,7 @@ until the turn ends, and not while a request is open.
 - *A tool call* is the tool's name in Medium and the first line of its
   input in 12 px mono, cut short with an ellipsis. A status appears at the
   right only when it is not plain success: the turning mark while running,
-  "needs approval" in `accent`, "failed" or "denied" in `danger`,
+  "needs approval" or "needs your answer" in `accent`, "failed" or "denied" in `danger`,
   "cancelled". It opens to a `surface` card, radius 6, in 12 px mono: the
   whole input, then a diff or the output under a hairline. Output is at
   most 240 px high and scrolls inside the card.
@@ -492,7 +492,14 @@ until the turn ends, and not while a request is open.
 
 **Request.** A `surface` card with an accent border, placed directly above
 the composer. The question is in Medium and ends with a question mark. The
-answers are buttons in the order the harness gave them.
+answers are buttons in the order the harness gave them. A question's choices
+are full-width rows on `button`, one above the other, each with its
+description under it in `muted`; a click answers. When several may be picked,
+a click puts an `accent` check at the row's right, and an "Answer" button
+under the rows sends them. It is there from the start, at half strength until
+something is picked, so that no row moves under the pointer. When the question
+also takes typing, a last line in `muted` says so: "Or type your own answer
+below."
 
 **Sidebar.** The button that hides and shows it (`Icon::Sidebar`, also
 Cmd+S) sits just right of the window buttons and never moves, whether the
@@ -619,7 +626,7 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
   "Looks and plans. Changes nothing." That line is the model for the rest.
 - A button starts with its verb: "Allow", "Deny", "Allow for this session".
 - A step's status is one lower-case word or two: "running", "done",
-  "failed", "denied", "cancelled", "needs approval". A chat's status, in
+  "failed", "denied", "cancelled", "needs approval", "needs your answer". A chat's status, in
   the sidebar or at the end of the transcript, is a short phrase in
   sentence case: "Responding…", "Needs your answer", "New reply".
 - An error says what happened, then what to do if there is something to

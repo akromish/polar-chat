@@ -7,8 +7,11 @@ sanitized before it is written: a recording otherwise contains the paths,
 MCP servers, hooks, plugins and account details of whoever made it.
 
     record.py OUT.jsonl [--resume ID] [--deny] [--interrupt-after N]
-              [--model NAME] [--seed DIR] [--attach NAME]... [--mcp-config JSON]
+              [--model NAME] [--effort LEVEL] [--seed DIR] [--attach NAME]... [--mcp-config JSON]
               PROMPT [PROMPT...]
+
+Questions Claude asks are answered with their first choice, or the first two
+where several are allowed.
 
 `--seed DIR` copies the files in DIR into the session's working folder
 first, for prompts that need something to read or edit.
@@ -58,10 +61,20 @@ def with_attachments(prompt, work_dir, names):
     text = prompt + "\n\n" + "\n".join(originals + mentions)
     return blocks + [{"type": "text", "text": text}] if blocks else text
 
-def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mcp_config=None, attach=()):
+def answered(tool_input):
+    if "questions" not in tool_input:
+        return tool_input
+    answers = {question["question"]: ", ".join(
+        option["label"] for option in question["options"][:2 if question.get("multiSelect") else 1])
+        for question in tool_input["questions"]}
+    return dict(tool_input, answers=answers)
+
+def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mcp_config=None, attach=(), effort=None):
     cmd = ["claude", "--print", "--output-format", "stream-json", "--input-format", "stream-json",
            "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio",
-           "--model", model]
+           "--thinking-display", "summarized", "--model", model]
+    if effort:
+        cmd += ["--effort", effort]
     if mcp_config:
         cmd += ["--strict-mcp-config", "--mcp-config", mcp_config]
     if resume:
@@ -105,7 +118,7 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
             if deny:
                 answer = {"behavior": "deny", "message": "The user declined this action."}
             else:
-                answer = {"behavior": "allow", "updatedInput": msg["request"]["input"]}
+                answer = {"behavior": "allow", "updatedInput": answered(msg["request"]["input"])}
             send({"type": "control_response",
                   "response": {"subtype": "success", "request_id": msg["request_id"], "response": answer}})
         elif kind == "stream_event" and msg["event"].get("type") == "content_block_delta":
@@ -318,7 +331,7 @@ def main():
         return
     out_path = args.pop(0)
     resume, deny, interrupt_after, model, seed, mcp_config = None, False, None, "haiku", None, None
-    attach = []
+    attach, effort = [], None
     while args and args[0].startswith("--"):
         flag = args.pop(0)
         if flag == "--resume":
@@ -329,6 +342,8 @@ def main():
             interrupt_after = int(args.pop(0))
         elif flag == "--model":
             model = args.pop(0)
+        elif flag == "--effort":
+            effort = args.pop(0)
         elif flag == "--seed":
             seed = args.pop(0)
         elif flag == "--attach":
@@ -346,7 +361,7 @@ def main():
         else:
             os.mkdir(work_dir)
         raw_path = os.path.join(scratch, "raw.jsonl")
-        record(raw_path, work_dir, args, resume, deny, interrupt_after, model, mcp_config, attach)
+        record(raw_path, work_dir, args, resume, deny, interrupt_after, model, mcp_config, attach, effort)
         sanitize(raw_path, out_path, work_dir)
 
 if __name__ == "__main__":

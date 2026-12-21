@@ -44,7 +44,7 @@ impl Thread {
         if let Some(question) = transcript.text_question() {
             let request_id = question.id.clone();
             let answered = !message.text.trim().is_empty()
-                && self.respond(&request_id, Response::Answer(message.text), cx);
+                && self.respond(&request_id, Response::Answer(vec![message.text]), cx);
             return match answered {
                 true => Taken::Answer,
                 false => Taken::Nothing,

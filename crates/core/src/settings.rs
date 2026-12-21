@@ -79,6 +79,15 @@ impl From<TitleChoice> for Option<String> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentCommand {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub command: PathBuf,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -91,6 +100,7 @@ pub struct Settings {
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
     pub harness_paths: BTreeMap<HarnessId, PathBuf>,
+    pub acp_agents: BTreeMap<HarnessId, AgentCommand>,
 }
 
 impl Settings {
@@ -270,6 +280,14 @@ mod tests {
             sidebar_hidden: true,
             panel_width: Some(520.),
             harness_paths: [(HarnessId::new("claude"), "/opt/tools/claude".into())].into(),
+            acp_agents: BTreeMap::from([(
+                HarnessId::new("gemini"),
+                AgentCommand {
+                    name: Some("Gemini CLI".into()),
+                    command: "/opt/bin/gemini".into(),
+                    args: vec!["--acp".into()],
+                },
+            )]),
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), settings);
