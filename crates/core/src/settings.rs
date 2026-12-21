@@ -10,6 +10,7 @@ use crate::event::PermissionMode;
 use crate::harness::HarnessId;
 use crate::paths;
 use crate::store::write_atomically;
+use crate::thread::ThreadMeta;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -18,6 +19,33 @@ pub enum ThemeChoice {
     System,
     Light,
     Dark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionChoice {
+    LastUsed,
+    #[serde(untagged)]
+    Mode(PermissionMode),
+}
+
+impl Default for PermissionChoice {
+    fn default() -> Self {
+        PermissionChoice::Mode(PermissionMode::default())
+    }
+}
+
+impl PermissionChoice {
+    pub fn resolve(self, threads: &[ThreadMeta]) -> PermissionMode {
+        match self {
+            PermissionChoice::Mode(mode) => mode,
+            PermissionChoice::LastUsed => threads
+                .iter()
+                .max_by_key(|meta| meta.updated_at)
+                .map(|meta| meta.permission_mode)
+                .unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,7 +83,7 @@ impl From<TitleChoice> for Option<String> {
 #[serde(default)]
 pub struct Settings {
     pub working_dir: Option<PathBuf>,
-    pub permission_mode: PermissionMode,
+    pub permission_mode: PermissionChoice,
     pub default_harness: Option<HarnessId>,
     pub theme: ThemeChoice,
     pub title_model: TitleChoice,
@@ -165,6 +193,62 @@ mod tests {
     }
 
     #[test]
+    fn the_default_permission_mode_is_a_mode_or_last_used_and_absent_means_ask() {
+        let read = |json: &str| {
+            serde_json::from_str::<Settings>(json)
+                .unwrap()
+                .permission_mode
+        };
+        assert_eq!(read("{}"), PermissionChoice::Mode(PermissionMode::Ask));
+        assert_eq!(
+            read(r#"{"permission_mode": "plan"}"#),
+            PermissionChoice::Mode(PermissionMode::Plan)
+        );
+        assert_eq!(
+            read(r#"{"permission_mode": "last_used"}"#),
+            PermissionChoice::LastUsed
+        );
+        assert_eq!(
+            serde_json::to_value(PermissionChoice::LastUsed).unwrap(),
+            serde_json::json!("last_used")
+        );
+        assert_eq!(
+            serde_json::to_value(PermissionChoice::Mode(PermissionMode::FullAccess)).unwrap(),
+            serde_json::json!("full_access")
+        );
+    }
+
+    #[test]
+    fn last_used_is_the_mode_of_the_chat_used_most_recently() {
+        use crate::thread::ThreadId;
+        let chat = |mode, updated_at| {
+            let mut meta = ThreadMeta::new(
+                ThreadId::generate(),
+                "A chat",
+                HarnessId::new("alpha"),
+                "/work".into(),
+            );
+            meta.permission_mode = mode;
+            meta.updated_at = updated_at;
+            meta
+        };
+        let threads = [
+            chat(PermissionMode::Plan, 100),
+            chat(PermissionMode::FullAccess, 300),
+            chat(PermissionMode::AcceptEdits, 200),
+        ];
+        assert_eq!(
+            PermissionChoice::LastUsed.resolve(&threads),
+            PermissionMode::FullAccess
+        );
+        assert_eq!(PermissionChoice::LastUsed.resolve(&[]), PermissionMode::Ask);
+        assert_eq!(
+            PermissionChoice::Mode(PermissionMode::Plan).resolve(&threads),
+            PermissionMode::Plan
+        );
+    }
+
+    #[test]
     fn a_missing_file_gives_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let settings = Settings::load(&dir.path().join("settings.json")).unwrap();
@@ -177,7 +261,7 @@ mod tests {
         let path = dir.path().join("nested").join("settings.json");
         let settings = Settings {
             working_dir: Some("~/git".into()),
-            permission_mode: PermissionMode::AcceptEdits,
+            permission_mode: PermissionChoice::Mode(PermissionMode::AcceptEdits),
             default_harness: Some(HarnessId::new("claude")),
             theme: ThemeChoice::Light,
             title_model: TitleChoice::Model("haiku".into()),

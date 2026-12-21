@@ -4,7 +4,10 @@ use gpui::{
 };
 use std::sync::Arc;
 
-use polar_core::{Harness, HarnessId, HarnessRegistry, Model, ThemeChoice, TitleChoice, title};
+use polar_core::{
+    Harness, HarnessId, HarnessRegistry, Model, PermissionChoice, PermissionMode, ThemeChoice,
+    TitleChoice, title,
+};
 
 use crate::composer;
 use crate::theme;
@@ -13,6 +16,7 @@ use crate::ui::{Choice, Icon, Placement, harness_logo, icon, menu, popup};
 pub enum SettingsEvent {
     ThemeChosen(ThemeChoice),
     DefaultHarnessChosen(Option<HarnessId>),
+    PermissionModeChosen(PermissionChoice),
     TitleModelChosen(TitleChoice),
     Closed,
 }
@@ -22,6 +26,9 @@ pub struct SettingsView {
     default_harness: Option<HarnessId>,
     harnesses: Vec<(HarnessId, SharedString)>,
     harness_menu_open: bool,
+    permission_choice: PermissionChoice,
+    permission_modes: Vec<PermissionMode>,
+    permission_menu_open: bool,
     title_choice: TitleChoice,
     title_harness: Option<Arc<dyn Harness>>,
     title_models: Vec<Model>,
@@ -35,10 +42,19 @@ impl SettingsView {
     pub fn new(
         theme: ThemeChoice,
         default_harness: Option<HarnessId>,
+        permission_choice: PermissionChoice,
         title_choice: TitleChoice,
         harnesses: &HarnessRegistry,
         cx: &mut Context<Self>,
     ) -> Self {
+        let permission_modes = PermissionMode::ALL
+            .into_iter()
+            .filter(|mode| {
+                harnesses
+                    .iter()
+                    .any(|harness| harness.capabilities().permission_modes.contains(mode))
+            })
+            .collect();
         let harnesses: Vec<(HarnessId, SharedString)> = harnesses
             .iter()
             .map(|harness| (harness.id(), harness.name().to_owned().into()))
@@ -49,6 +65,9 @@ impl SettingsView {
                 .filter(|wanted| harnesses.iter().any(|(id, _)| id == wanted)),
             harnesses,
             harness_menu_open: false,
+            permission_choice,
+            permission_modes,
+            permission_menu_open: false,
             title_choice,
             title_harness: None,
             title_models: Vec::new(),
@@ -72,9 +91,14 @@ impl SettingsView {
         self.focus.clone()
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
+    fn close_menus(&mut self) {
         self.harness_menu_open = false;
+        self.permission_menu_open = false;
         self.title_menu_open = false;
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.close_menus();
         cx.emit(SettingsEvent::Closed);
         cx.notify();
     }
@@ -96,6 +120,19 @@ impl SettingsView {
         if self.default_harness != harness {
             self.default_harness = harness.clone();
             cx.emit(SettingsEvent::DefaultHarnessChosen(harness));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn choose_permission_mode(
+        &mut self,
+        choice: PermissionChoice,
+        cx: &mut Context<Self>,
+    ) {
+        self.permission_menu_open = false;
+        if self.permission_choice != choice {
+            self.permission_choice = choice;
+            cx.emit(SettingsEvent::PermissionModeChosen(choice));
         }
         cx.notify();
     }
@@ -160,8 +197,9 @@ impl SettingsView {
         .border_1()
         .border_color(theme::border())
         .on_click(cx.listener(|this, _, _, cx| {
-            this.title_menu_open = !this.title_menu_open;
-            this.harness_menu_open = false;
+            let open = !this.title_menu_open;
+            this.close_menus();
+            this.title_menu_open = open;
             cx.notify();
         }));
 
@@ -273,8 +311,83 @@ impl SettingsView {
             )
     }
 
+    #[cfg(test)]
+    pub(crate) fn open_permission_menu(&mut self, cx: &mut Context<Self>) {
+        self.permission_menu_open = true;
+        cx.notify();
+    }
+
+    fn render_permission_mode(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (label, color) = match self.permission_choice {
+            PermissionChoice::LastUsed => (LAST_USED, theme::text()),
+            PermissionChoice::Mode(PermissionMode::FullAccess) => (
+                composer::permission_label(PermissionMode::FullAccess),
+                theme::danger(),
+            ),
+            PermissionChoice::Mode(mode) => (composer::permission_label(mode), theme::text()),
+        };
+        let trigger = composer::picker(
+            "default-permission-mode",
+            None::<gpui::Div>,
+            label,
+            None,
+            color,
+        )
+        .border_1()
+        .border_color(theme::border())
+        .on_click(cx.listener(|this, _, _, cx| {
+            let open = !this.permission_menu_open;
+            this.close_menus();
+            this.permission_menu_open = open;
+            cx.notify();
+        }));
+
+        div()
+            .relative()
+            .flex_none()
+            .child(trigger)
+            .when(self.permission_menu_open, |wrapper| {
+                let mut choices = vec![PermissionChoice::LastUsed];
+                choices.extend(
+                    self.permission_modes
+                        .iter()
+                        .copied()
+                        .map(PermissionChoice::Mode),
+                );
+                let rows = choices
+                    .iter()
+                    .map(|choice| {
+                        let row = match choice {
+                            PermissionChoice::LastUsed => Choice::new(LAST_USED)
+                                .description("The mode of your most recent chat."),
+                            PermissionChoice::Mode(mode) => {
+                                Choice::new(composer::permission_label(*mode))
+                                    .description(composer::permission_description(*mode))
+                                    .danger(*mode == PermissionMode::FullAccess)
+                            }
+                        };
+                        row.selected(*choice == self.permission_choice)
+                    })
+                    .collect();
+                let pick = cx.listener(move |this, index: &usize, _, cx| {
+                    if let Some(choice) = choices.get(*index) {
+                        this.choose_permission_mode(*choice, cx);
+                    }
+                });
+                let dismiss = cx.listener(|this, _, _, cx| {
+                    this.permission_menu_open = false;
+                    cx.notify();
+                });
+                wrapper.child(popup(
+                    Placement::BelowRight,
+                    menu(None, rows, pick),
+                    window,
+                    dismiss,
+                ))
+            })
+    }
+
     fn render_default_harness(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        const LAST_USED: &str = "Last used";
         let current = self
             .default_harness
             .as_ref()
@@ -287,8 +400,9 @@ impl SettingsView {
             .border_1()
             .border_color(theme::border())
             .on_click(cx.listener(|this, _, _, cx| {
-                this.harness_menu_open = !this.harness_menu_open;
-                this.title_menu_open = false;
+                let open = !this.harness_menu_open;
+                this.close_menus();
+                this.harness_menu_open = open;
                 cx.notify();
             }));
 
@@ -330,6 +444,8 @@ impl SettingsView {
 }
 
 const TITLES_OFF: &str = "Off";
+
+const LAST_USED: &str = "Last used";
 
 fn row(
     title: &'static str,
@@ -411,6 +527,11 @@ impl Render for SettingsView {
                 "Default harness",
                 "What a new chat starts on. You can still change it for each chat.",
                 self.render_default_harness(window, cx),
+            ))
+            .child(row(
+                "Default permissions",
+                "How much a new chat may do without asking. You can still change it for each chat.",
+                self.render_permission_mode(window, cx),
             ))
             .child(row(
                 "Title model",

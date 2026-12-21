@@ -100,6 +100,18 @@ impl Thread {
         }
     }
 
+    pub fn set_completed(&mut self, completed: bool, cx: &mut Context<Self>) {
+        let update = self.runtime.set_completed(completed);
+        if update.meta_changed {
+            self.publish(update, cx);
+        }
+    }
+
+    pub fn delete(&mut self) -> anyhow::Result<()> {
+        self._pump = None;
+        self.runtime.delete()
+    }
+
     pub fn respond(
         &mut self,
         request_id: &str,

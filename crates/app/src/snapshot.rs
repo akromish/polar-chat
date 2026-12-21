@@ -9,8 +9,8 @@ use gpui::{
 };
 use polar_core::{
     Capabilities, Decision, Effort, Harness, HarnessId, HarnessRegistry, Item, ItemKind, Model,
-    PermissionMode, Response, SessionHandle, SessionOptions, ThemeChoice, ThreadId, ThreadMeta,
-    ThreadStore, TitleChoice, Toggle, ToolStatus,
+    PermissionChoice, PermissionMode, Response, SessionHandle, SessionOptions, ThemeChoice,
+    ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -71,7 +71,7 @@ fn open_workspace_with(
                             harnesses,
                             default_harness: None,
                             working_dir,
-                            permission_mode: PermissionMode::Ask,
+                            permission_mode: PermissionChoice::default(),
                             theme,
                             title_model: TitleChoice::HarnessDefault,
                             sidebar_width: None,
@@ -753,6 +753,75 @@ fn settings_apply_at_once_and_are_saved() {
 }
 
 #[test]
+fn the_default_permission_mode_is_chosen_in_settings_and_applies_to_each_new_chat() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace_with(two_harnesses(), SIZE, |store| {
+        let mut meta = ThreadMeta::new(
+            ThreadId::generate(),
+            "An earlier chat",
+            HarnessId::new("claude"),
+            "/work".into(),
+        );
+        meta.permission_mode = PermissionMode::AcceptEdits;
+        store.save_meta(&meta).unwrap();
+    });
+    let home = app.home();
+    let settings = app
+        .window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.open_settings(window, cx);
+            workspace.settings()
+        })
+        .unwrap();
+    let settings_file = app._data.path().join("settings.json");
+    let mode = |app: &mut Harnessed| app.cx.update(|cx| home.read(cx).permission_mode());
+    assert_eq!(mode(&mut app), PermissionMode::Ask, "absent means ask");
+
+    app.cx.update(|cx| {
+        settings.update(cx, |settings, cx| {
+            settings.choose_permission_mode(PermissionChoice::Mode(PermissionMode::Plan), cx)
+        })
+    });
+    app.cx.run_until_parked();
+    assert_eq!(mode(&mut app), PermissionMode::Plan);
+
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| {
+            home.reset_permission_mode(PermissionMode::FullAccess, cx)
+        })
+    });
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.new_chat(window, cx)
+        })
+        .unwrap();
+    assert_eq!(
+        mode(&mut app),
+        PermissionMode::Plan,
+        "a new chat starts on the default again"
+    );
+
+    app.cx.update(|cx| {
+        settings.update(cx, |settings, cx| {
+            settings.choose_permission_mode(PermissionChoice::LastUsed, cx)
+        })
+    });
+    app.cx.run_until_parked();
+    assert_eq!(
+        mode(&mut app),
+        PermissionMode::AcceptEdits,
+        "the mode of the chat used last"
+    );
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&settings_file).unwrap()).unwrap();
+    assert_eq!(saved, serde_json::json!({ "permission_mode": "last_used" }));
+
+    app.cx
+        .update(|cx| settings.update(cx, |settings, cx| settings.open_permission_menu(cx)));
+    app.save_snapshot("settings-permissions.png", SIZE);
+}
+
+#[test]
 fn a_new_chat_is_named_from_its_first_message() {
     const SIZE: (f32, f32) = (1100., 720.);
     let harness = ReplayHarness::demo(Duration::ZERO).with_title("Replay demo");
@@ -1129,4 +1198,162 @@ fn a_hidden_sidebar_slides_out_from_the_left_edge() {
     assert_eq!(peek(&mut app), Peek::Closed, "pinning replaces the peek");
     app.cx
         .update(|cx| assert!(!window.read(cx).unwrap().sidebar().1));
+}
+
+#[test]
+fn a_long_title_is_cut_in_the_middle() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    const TITLE: &str = "Rust vs C++ Performance Comparison for Low Latency Trading";
+    let harness = ReplayHarness::demo(Duration::ZERO).with_title(TITLE);
+    let mut app = open_workspace(harness, SIZE, |_| {});
+    app.start_chat("Show me the demo");
+    let window = app.window;
+    app.wait_until("the chat is named", |cx| {
+        window.read(cx).unwrap().threads()[0].title != "Show me the demo"
+    });
+    app.save_snapshot("long-title.png", SIZE);
+}
+
+#[test]
+fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    const ROW_TOP: f32 = 100.;
+    const ROW_PITCH: f32 = 59.;
+    let mut ids = Vec::new();
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |store| {
+        for (title, updated_at) in [("First", 1), ("Second", 2), ("Third", 3)] {
+            let mut meta = ThreadMeta::new(
+                ThreadId::generate(),
+                title,
+                HarnessId::new(ReplayHarness::ID),
+                "/tmp/polar-rows".into(),
+            );
+            meta.updated_at = updated_at;
+            store.save_meta(&meta).unwrap();
+            ids.push(meta.id);
+        }
+    });
+    let window = app.window;
+    let titles = |app: &mut Harnessed| -> Vec<(String, bool)> {
+        app.cx.update(|cx| {
+            window
+                .read(cx)
+                .unwrap()
+                .threads()
+                .iter()
+                .map(|meta| (meta.title.clone(), meta.is_completed()))
+                .collect()
+        })
+    };
+    let at = |x: f32, row: usize| gpui::point(px(x), px(ROW_TOP + 19. + row as f32 * ROW_PITCH));
+    let press = |app: &mut Harnessed, button: MouseButton, position| {
+        app.mouse(MouseDownEvent {
+            button,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        app.mouse(MouseUpEvent {
+            button,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        });
+    };
+    let hover = |app: &mut Harnessed, position| {
+        app.mouse(MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        })
+    };
+
+    hover(&mut app, at(100., 0));
+    app.save_snapshot("sidebar-row-hover.png", SIZE);
+    press(&mut app, MouseButton::Left, at(215., 0));
+    assert!(app.active().is_none(), "completing does not open the chat");
+    assert_eq!(
+        titles(&mut app),
+        [
+            ("Third".into(), true),
+            ("Second".into(), false),
+            ("First".into(), false)
+        ]
+    );
+    let saved = app.store.list().unwrap();
+    assert!(
+        saved
+            .iter()
+            .find(|meta| meta.id == ids[2])
+            .unwrap()
+            .is_completed()
+    );
+
+    press(&mut app, MouseButton::Left, at(100., 1));
+    let first_open = app.active().expect("clicking a row opens it").0;
+    app.cx.update(|cx| {
+        assert_eq!(first_open.read(cx).runtime().meta().id, ids[0]);
+    });
+
+    press(&mut app, MouseButton::Right, at(100., 0));
+    app.cx
+        .update(|cx| assert!(window.read(cx).unwrap().row_menu_open()));
+    app.save_snapshot("sidebar-row-menu.png", SIZE);
+    press(
+        &mut app,
+        MouseButton::Left,
+        at(150., 0) + gpui::point(px(0.), px(50.)),
+    );
+    app.cx
+        .update(|cx| assert!(window.read(cx).unwrap().asking_to_delete()));
+    app.save_snapshot("delete-prompt.png", SIZE);
+    app.press("escape");
+    app.cx
+        .update(|cx| assert!(!window.read(cx).unwrap().asking_to_delete()));
+    assert_eq!(titles(&mut app).len(), 3, "cancelling keeps the chat");
+
+    press(&mut app, MouseButton::Right, at(100., 1));
+    press(
+        &mut app,
+        MouseButton::Left,
+        at(150., 1) + gpui::point(px(0.), px(50.)),
+    );
+    app.press("enter");
+    assert!(app.active().is_none(), "deleting the open chat goes home");
+    assert_eq!(
+        titles(&mut app),
+        [("Third".into(), true), ("Second".into(), false)]
+    );
+    assert!(
+        !app._data
+            .path()
+            .join("threads")
+            .join(ids[0].as_str())
+            .exists()
+    );
+    assert_eq!(app.store.list().unwrap().len(), 2);
+    app.save_snapshot("sidebar-completed.png", SIZE);
+
+    let completed_heading = gpui::point(px(80.), px(SIZE.1 - 64.));
+    press(&mut app, MouseButton::Left, completed_heading);
+    app.save_snapshot("sidebar-completed-open.png", SIZE);
+    let completed_row = gpui::point(px(100.), px(SIZE.1 - 86.));
+    press(&mut app, MouseButton::Right, completed_row);
+    press(
+        &mut app,
+        MouseButton::Left,
+        completed_row + gpui::point(px(30.), px(20.)),
+    );
+    assert_eq!(
+        titles(&mut app),
+        [("Third".into(), false), ("Second".into(), false)],
+        "Reopen in the completed section's menu puts the chat back"
+    );
+
+    app.cx
+        .update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Light, cx));
+    hover(&mut app, at(100., 0));
+    hover(&mut app, at(215., 0));
+    app.save_snapshot("sidebar-complete-hover-light.png", SIZE);
 }

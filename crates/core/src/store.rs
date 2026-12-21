@@ -88,6 +88,22 @@ impl ThreadStore {
         Ok(items)
     }
 
+    pub fn delete(&self, id: &ThreadId) -> Result<()> {
+        let mut parts = Path::new(id.as_str()).components();
+        if !matches!(
+            (parts.next(), parts.next()),
+            (Some(Component::Normal(_)), None)
+        ) {
+            bail!("{id} is not the name of a chat");
+        }
+        let dir = self.thread_dir(id);
+        match fs::remove_dir_all(&dir) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error).with_context(|| format!("removing {}", dir.display())),
+        }
+    }
+
     pub fn save_image(&self, id: &ThreadId, media_type: &str, bytes: &[u8]) -> Result<String> {
         let extension = match media_type {
             "image/png" => "png",
@@ -270,6 +286,34 @@ mod tests {
             .unwrap();
 
         assert!(store.load_items(&thread.id).is_err());
+    }
+
+    #[test]
+    fn a_deleted_thread_is_gone_with_its_folder() {
+        let (dir, store) = store();
+        let kept = meta("kept", 1);
+        let gone = meta("gone", 2);
+        store.save_meta(&kept).unwrap();
+        store.save_meta(&gone).unwrap();
+        store.append_item(&gone.id, &message("1", "hi")).unwrap();
+
+        store.delete(&gone.id).unwrap();
+        assert_eq!(store.list().unwrap(), [kept]);
+        assert!(!dir.path().join("threads").join(gone.id.as_str()).exists());
+        store.delete(&gone.id).unwrap();
+    }
+
+    #[test]
+    fn deleting_cannot_leave_the_threads_folder() {
+        let (dir, store) = store();
+        let outside = dir.path().join("keep");
+        fs::create_dir_all(&outside).unwrap();
+        for name in ["../keep", "..", "", "/tmp"] {
+            let id: ThreadId = serde_json::from_value(serde_json::json!(name)).unwrap();
+            assert!(store.delete(&id).is_err(), "{name:?} was accepted");
+        }
+        assert!(outside.is_dir());
+        assert!(dir.path().join("threads").is_dir());
     }
 
     #[test]

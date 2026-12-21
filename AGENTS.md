@@ -129,6 +129,10 @@ turns and validates what it emits.
   adapter maps them to its harness's names and declares only the ones the
   harness really enforces. Never imitate a mode the harness lacks by
   answering requests on the user's behalf.
+- The default permission mode is a setting (`PermissionChoice`): one mode,
+  or Last used, the mode of the chat with the newest activity. Absent means
+  Ask. Every new chat starts on it again; a mode picked on the home screen
+  is for that chat only.
 
 ## Changing the UI
 
@@ -163,6 +167,9 @@ turns and validates what it emits.
   must be a child of a `.relative()` element wrapping the control it opens
   from, added only while open. It catches every press outside the menu, so
   a press on the control that opened it closes it and does not reopen it.
+  A right-click menu uses `Placement::Pointer` instead and opens where the
+  press was; it can sit anywhere in the tree, so the workspace draws it at
+  its root, outside the sidebar's scrolling list.
 - `theme::aurora()` marks what a harness does by default: the badge on the
   default model, and the default stop of a slider. Do not use it for
   anything else, or the mark stops meaning something.
@@ -227,3 +234,11 @@ turns and validates what it emits.
 - `meta.json` carries a `version`. Files written by older versions must keep
   loading; when the layout changes, add a test that parses the old shape.
 - `log.jsonl` is append-only. Never rewrite it in place.
+- A completed chat has `completed_at` in its `meta.json`. Completing is not
+  activity, so it leaves `updated_at` alone; a new message reopens the
+  chat. An open chat is completed through its runtime, never by saving
+  `meta.json` beside it, or the runtime's next save puts the old state back.
+- Deleting removes the chat's folder (`ThreadStore::delete`, which refuses
+  an id that is not a single folder name). An open chat is deleted through
+  `ThreadRuntime::delete`, which stops the session first and saves nothing
+  after, so a late title or a queued event cannot bring the folder back.

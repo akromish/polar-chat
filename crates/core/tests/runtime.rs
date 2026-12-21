@@ -544,3 +544,56 @@ fn a_harness_that_cannot_switch_model_refuses() {
     let error = runtime.switch_model(RunSettings::default()).unwrap_err();
     assert!(error.to_string().contains("cannot change model"), "{error}");
 }
+
+#[test]
+fn completing_is_saved_without_counting_as_activity_and_a_new_message_reopens() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let events = runtime.send("one").unwrap().events.unwrap();
+    pump(&mut runtime, &events, Decision::Accept);
+    let updated_at = runtime.meta().updated_at;
+
+    let update = runtime.set_completed(true);
+    assert!(update.meta_changed);
+    assert!(update.save_error.is_none());
+    assert!(runtime.meta().is_completed());
+    assert_eq!(runtime.meta().updated_at, updated_at);
+    assert!(fixture.store.list().unwrap()[0].is_completed());
+    assert!(!runtime.set_completed(true).meta_changed);
+
+    runtime.send("two").unwrap();
+    assert!(!runtime.meta().is_completed());
+    assert!(!fixture.store.list().unwrap()[0].is_completed());
+}
+
+#[test]
+fn a_deleted_chat_stops_its_session_and_saves_nothing_more() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let sent = runtime.send("can you add titles?").unwrap();
+    let events = sent.events.unwrap();
+    let first = events.receiver.recv_blocking().unwrap();
+    runtime.handle_event(events.generation, first);
+    let thread_dir = fixture
+        .dir
+        .path()
+        .join("threads")
+        .join(fixture.meta.id.as_str());
+    assert!(thread_dir.is_dir());
+
+    runtime.delete().unwrap();
+    assert!(!thread_dir.exists());
+    while let Ok(event) = events.receiver.try_recv() {
+        let update = runtime.handle_event(events.generation, event);
+        assert!(update.change.finished.is_empty());
+    }
+    runtime
+        .retitle("can you add titles?", "Chat titles")
+        .unwrap();
+    runtime.set_completed(true);
+    runtime.session_closed(events.generation);
+
+    assert!(!thread_dir.exists(), "nothing brought the folder back");
+    assert!(fixture.store.list().unwrap().is_empty());
+    assert!(runtime.send("still there?").is_err());
+}

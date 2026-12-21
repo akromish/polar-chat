@@ -207,8 +207,9 @@ functions in `theme.rs`; never write a hex value in a view.
   `success` for done, `danger` for failed and denied, `accent` for waiting
   on you. No status gets a filled pill, and no status is shown by color
   alone: the word is always there.
-- **Danger is for consequences.** Red text marks a failure or a choice that
-  removes a safeguard, such as full access in the permission menu. A
+- **Danger is for consequences.** Red text marks a failure, a choice that
+  removes a safeguard, such as full access in the permission menu, or one
+  that cannot be undone, such as Delete. A
   control showing a choice already made stays `muted`, full access
   included. It is not for emphasis.
 - **Theirs keeps its color.** A harness's logo is drawn in its own colors
@@ -274,6 +275,7 @@ Fixed measures:
 
 | Thing | Size |
 | --- | --- |
+| Window | 620 by 480 at least: the narrowest sidebar beside the narrowest page |
 | Sidebar | 260 wide by default; dragged from 200 to 480 |
 | Title bar | 48 high |
 | Transcript column | 760 at most and 90% of the page, centered; the composer shares it |
@@ -281,6 +283,7 @@ Fixed measures:
 | The user's bubble | 80% of the column at most |
 | Menu | 200 to 300 wide |
 | Modal panel | 80% of the window, 860 by 640 at most |
+| Confirmation | 380 wide |
 | Round button | 32 |
 | Icon | 16 |
 
@@ -394,7 +397,17 @@ and the text `muted`. On, both are `accent`.
 padding. A row has radius 6 and takes the `button` fill under the pointer.
 The current choice carries an accent check at the right edge. A row may
 have a one-line description in 12 px `muted`, and a menu may have a heading
-in the same style. A risky row has `danger` text.
+in the same style. A risky row has `danger` text. A menu opened by a right
+click has its top-left corner at the pointer.
+
+**Confirmation.** Asked before a choice that cannot be undone. A modal: the
+scrim, then a 380 wide panel in `background` with a border, radius 12, a
+shadow and 24 of padding. The question in Medium names the thing and ends
+with a question mark ("Delete “Second”?"); under it, one or two sentences in
+`muted` say what will happen. The buttons sit at the bottom right: "Cancel",
+then the action, which is `danger` text on the `button` fill and takes the
+`removed` fill under the pointer. Escape or a press on the scrim cancels;
+Return does the action.
 
 **Segmented control.** A `button` track with radius 8 and 2 of padding. The
 chosen segment is `surface` with `text`; the others are `muted`. For two to
@@ -444,12 +457,27 @@ it. The sidebar's right edge can be dragged; a 2 px `muted` line shows
 under the pointer and while dragging, and a double click puts the width
 back to 260.
 
-**Sidebar row.** A 14 px title cut short with an ellipsis, with the chat's
+**Sidebar row.** A 14 px title cut short with an ellipsis two thirds of the way along (`ui::title_text`, as in the chat's header), so its start and end both show, with the chat's
 age at its right in 12 px `muted`: "now", then minutes, hours and days
 ("9m", "3h", "2d"). Below, a 12 px status line that is empty unless the
 chat is working or waiting on an answer, with the harness's logo at its
 right. A harness with no logo shows its name there. `hover` under the
 pointer, `selected` when open. Rows are ordered by latest activity.
+Under the pointer, an open chat's age gives way to "Complete" with a check,
+in 12 px `muted`. Under the pointer the button takes the `button_hover`
+fill, and its word and check turn `text`: the row under it is already
+`hover`, which in the light palette is the same as `button`, so the button
+needs the darker step to stand apart. A right click opens a menu with
+"Complete" ("Reopen" for a completed chat) and "Delete" in `danger`, which
+asks for confirmation.
+
+**Completed chats.** They leave the list for a section pinned to the
+bottom of the sidebar, above Settings, under a hairline like the one under
+"New chat": a disclosure, "Completed" and how many, closed when the app
+starts. Open, it grows upward and lists them with the most recently
+completed first, in the same rows; past half the sidebar's height it
+scrolls on its own. A new message in a completed chat brings it back to
+the list.
 
 **Chat header.** The title in Medium, then the harness's logo and what the
 chat runs on in 14 px `muted`, over a hairline. The transcript scrolls

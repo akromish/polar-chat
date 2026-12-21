@@ -25,6 +25,7 @@ pub struct ThreadRuntime {
     session: Option<Box<dyn Session>>,
     generation: u64,
     turn_started: Option<Instant>,
+    deleted: bool,
 }
 
 #[derive(Debug, Default)]
@@ -61,6 +62,7 @@ impl ThreadRuntime {
             session: None,
             generation: 0,
             turn_started: None,
+            deleted: false,
         })
     }
 
@@ -158,14 +160,34 @@ impl ThreadRuntime {
         })
     }
 
+    pub fn set_completed(&mut self, completed: bool) -> Update {
+        if !self.meta.set_completed(completed) {
+            return Update::default();
+        }
+        Update {
+            meta_changed: true,
+            save_error: self.save_meta_if_saved().err(),
+            ..Update::default()
+        }
+    }
+
+    pub fn delete(&mut self) -> Result<()> {
+        self.session = None;
+        self.deleted = true;
+        self.store.delete(&self.meta.id)
+    }
+
     fn save_meta_if_saved(&self) -> Result<()> {
-        if self.transcript.items().is_empty() {
+        if self.deleted || self.transcript.items().is_empty() {
             return Ok(());
         }
         self.store.save_meta(&self.meta)
     }
 
     pub fn send(&mut self, text: &str) -> Result<Sent> {
+        if self.deleted {
+            bail!("This chat has been deleted.");
+        }
         if self.transcript.is_turn_active() {
             bail!("A turn is already in progress.");
         }
@@ -187,6 +209,7 @@ impl ThreadRuntime {
         if self.meta.title == DEFAULT_TITLE {
             self.meta.title = title_from(text);
         }
+        self.meta.set_completed(false);
         self.meta.touch();
         let save_error = self
             .store
@@ -328,6 +351,9 @@ impl ThreadRuntime {
     }
 
     fn save(&self, change: &Change, meta_changed: bool) -> Result<()> {
+        if self.deleted {
+            return Ok(());
+        }
         for item in &change.finished {
             self.store.append_item(&self.meta.id, item)?;
         }

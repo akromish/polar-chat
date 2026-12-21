@@ -240,6 +240,16 @@ impl HomeView {
         Some(self.draft.model()?.id.clone())
     }
 
+    pub fn reset_permission_mode(&mut self, mode: PermissionMode, cx: &mut Context<Self>) {
+        self.draft.reset_permission_mode(mode);
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn permission_mode(&self) -> PermissionMode {
+        self.draft.permission_mode()
+    }
+
     pub(crate) fn harness_id(&self) -> Option<HarnessId> {
         Some(self.draft.harness()?.id())
     }

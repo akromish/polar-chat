@@ -22,7 +22,7 @@ pub use harness::{
 };
 pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Toggle};
 pub use runtime::{Sent, ThreadRuntime, Update};
-pub use settings::{Settings, ThemeChoice, TitleChoice};
+pub use settings::{PermissionChoice, Settings, ThemeChoice, TitleChoice};
 pub use store::ThreadStore;
-pub use thread::{DEFAULT_TITLE, ThreadId, ThreadMeta, age_label, now_millis};
+pub use thread::{DEFAULT_TITLE, ThreadId, ThreadMeta, age_label, now_millis, split_completed};
 pub use transcript::{Change, Transcript};

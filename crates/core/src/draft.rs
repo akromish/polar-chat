@@ -140,6 +140,10 @@ impl Draft {
         }
     }
 
+    pub fn reset_permission_mode(&mut self, mode: PermissionMode) {
+        self.wanted_mode = mode;
+    }
+
     pub fn start(&self, working_dir: PathBuf) -> Option<ThreadMeta> {
         let harness = self.harness.clone()?;
         let mut meta = ThreadMeta::new(ThreadId::generate(), DEFAULT_TITLE, harness, working_dir);
@@ -279,6 +283,15 @@ mod tests {
         assert!(!draft.offers_permission_modes(), "gamma has no modes");
         select(&mut draft, "alpha");
         assert_eq!(draft.permission_mode(), Plan, "back on alpha");
+    }
+
+    #[test]
+    fn a_reset_mode_applies_even_if_the_harness_in_use_lacks_it() {
+        let mut draft = Draft::new(registry(), &[], Some(HarnessId::new("beta")), Ask);
+        draft.reset_permission_mode(Plan);
+        assert_eq!(draft.permission_mode(), Ask, "beta has no plan mode");
+        select(&mut draft, "alpha");
+        assert_eq!(draft.permission_mode(), Plan);
     }
 
     #[test]

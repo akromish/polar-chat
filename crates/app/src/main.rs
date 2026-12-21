@@ -25,7 +25,7 @@ use polar_core::{HarnessId, HarnessRegistry, Settings, ThreadStore, paths};
 use polar_harness_claude::ClaudeHarness;
 use polar_harness_replay::ReplayHarness;
 
-use crate::workspace::{Workspace, WorkspaceOptions};
+use crate::workspace::{WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, Workspace, WorkspaceOptions};
 
 actions!(polar_chat, [Quit, NewChat, ToggleSidebar]);
 
@@ -88,6 +88,7 @@ fn start(cx: &mut App) -> Result<()> {
     let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(WINDOW_MIN_WIDTH), px(WINDOW_MIN_HEIGHT))),
             titlebar: Some(TitlebarOptions {
                 title: Some("Polar Chat".into()),
                 appears_transparent: true,

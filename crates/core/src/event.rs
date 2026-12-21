@@ -106,6 +106,14 @@ pub enum PermissionMode {
 }
 
 impl PermissionMode {
+    pub const ALL: [PermissionMode; 5] = [
+        PermissionMode::Ask,
+        PermissionMode::AcceptEdits,
+        PermissionMode::Auto,
+        PermissionMode::Plan,
+        PermissionMode::FullAccess,
+    ];
+
     pub fn resolve_in(self, supported: &[PermissionMode]) -> PermissionMode {
         match supported.first() {
             Some(first) if !supported.contains(&self) => *first,

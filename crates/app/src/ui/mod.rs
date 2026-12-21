@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyView, App, AppContext as _, Div, ElementId, Entity, Img, MouseButton, Pixels, Point,
-    SharedString, Stateful, Svg, TimedTransformation, Transformation, Window, div, img, point,
-    prelude::*, px, radians, svg,
+    SharedString, Stateful, Svg, TextOverflow, TimedTransformation, Transformation, Window, div,
+    img, point, prelude::*, px, radians, svg,
 };
 use gpui_component::theme::{Theme, ThemeMode};
 
@@ -198,6 +198,16 @@ pub fn disclosure(id: impl Into<ElementId>, open: bool) -> Stateful<Div> {
 }
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    button_base(id, label).hover(|style| style.bg(theme::button_hover()))
+}
+
+pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    button_base(id, label)
+        .text_color(theme::danger())
+        .hover(|style| style.bg(theme::removed()))
+}
+
+fn button_base(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -205,7 +215,6 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> State
         .py_1p5()
         .rounded_md()
         .bg(theme::button())
-        .hover(|style| style.bg(theme::button_hover()))
         .cursor_pointer()
         .text_sm()
         .child(label.into())
@@ -230,6 +239,12 @@ pub fn quiet_icon_button(
         .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
         .child(icon(glyph).text_color(theme::muted()))
         .child(label.into())
+}
+
+pub fn title_text(title: impl Into<SharedString>) -> Div {
+    let mut text = div().min_w_0().overflow_hidden().whitespace_nowrap();
+    text.text_style().text_overflow = Some(TextOverflow::TruncateMiddle("\u{2026}".into()));
+    text.child(title.into())
 }
 
 pub fn problem_banner(message: SharedString) -> Div {

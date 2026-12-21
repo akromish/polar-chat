@@ -53,6 +53,8 @@ pub struct ThreadMeta {
     pub permission_mode: PermissionMode,
     pub created_at: u64,
     pub updated_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<u64>,
 }
 
 fn first_meta_version() -> u32 {
@@ -80,12 +82,32 @@ impl ThreadMeta {
             permission_mode: PermissionMode::default(),
             created_at: now,
             updated_at: now,
+            completed_at: None,
         }
     }
 
     pub fn touch(&mut self) {
         self.updated_at = now_millis();
     }
+
+    pub fn is_completed(&self) -> bool {
+        self.completed_at.is_some()
+    }
+
+    pub fn set_completed(&mut self, completed: bool) -> bool {
+        if completed == self.is_completed() {
+            return false;
+        }
+        self.completed_at = completed.then(now_millis);
+        true
+    }
+}
+
+pub fn split_completed(threads: &[ThreadMeta]) -> (Vec<&ThreadMeta>, Vec<&ThreadMeta>) {
+    let (mut completed, open): (Vec<&ThreadMeta>, Vec<&ThreadMeta>) =
+        threads.iter().partition(|meta| meta.is_completed());
+    completed.sort_by_key(|meta| std::cmp::Reverse(meta.completed_at));
+    (open, completed)
 }
 
 const MINUTE_MILLIS: u64 = 60_000;
@@ -182,5 +204,60 @@ mod tests {
         assert_eq!(meta.session, None);
         assert_eq!(meta.permission_mode, PermissionMode::Ask);
         assert_eq!(meta.title, "Show me the demo");
+        assert!(!meta.is_completed());
+    }
+
+    #[test]
+    fn an_open_chat_does_not_write_a_completion() {
+        let meta = ThreadMeta::new(
+            ThreadId::generate(),
+            "Open",
+            HarnessId::new("replay"),
+            "/tmp/x".into(),
+        );
+        let json = serde_json::to_value(&meta).unwrap();
+        assert!(json.get("completed_at").is_none());
+    }
+
+    #[test]
+    fn completed_chats_come_apart_newest_completion_first() {
+        let meta = |title: &str, updated_at: u64, completed_at: Option<u64>| ThreadMeta {
+            updated_at,
+            completed_at,
+            ..ThreadMeta::new(
+                ThreadId::generate(),
+                title,
+                HarnessId::new("replay"),
+                "/tmp/x".into(),
+            )
+        };
+        let threads = [
+            meta("open newest", 9, None),
+            meta("done first", 8, Some(1)),
+            meta("open older", 7, None),
+            meta("done last", 6, Some(5)),
+        ];
+        let titles = |list: Vec<&ThreadMeta>| -> Vec<String> {
+            list.into_iter().map(|meta| meta.title.clone()).collect()
+        };
+        let (open, completed) = split_completed(&threads);
+        assert_eq!(titles(open), ["open newest", "open older"]);
+        assert_eq!(titles(completed), ["done last", "done first"]);
+    }
+
+    #[test]
+    fn completing_twice_changes_nothing_the_second_time() {
+        let mut meta = ThreadMeta::new(
+            ThreadId::generate(),
+            "Chat",
+            HarnessId::new("replay"),
+            "/tmp/x".into(),
+        );
+        assert!(meta.set_completed(true));
+        let completed_at = meta.completed_at;
+        assert!(!meta.set_completed(true));
+        assert_eq!(meta.completed_at, completed_at);
+        assert!(meta.set_completed(false));
+        assert_eq!(meta.completed_at, None);
     }
 }

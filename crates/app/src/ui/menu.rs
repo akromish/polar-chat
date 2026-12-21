@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, App, Div, ElementId, MouseDownEvent, SharedString, Stateful, Window,
-    anchored, deferred, div, point, prelude::*, px,
+    Anchor, AnyElement, App, Div, ElementId, MouseDownEvent, Pixels, Point, SharedString, Stateful,
+    Window, anchored, deferred, div, point, prelude::*, px,
 };
 
 use super::{Icon, icon};
@@ -145,6 +145,7 @@ pub fn menu(
 pub enum Placement {
     AboveRight,
     BelowRight,
+    Pointer(Point<Pixels>),
 }
 
 pub fn popup(
@@ -171,17 +172,15 @@ pub fn popup(
             Anchor::TopRight,
             div().pt(px(GAP)).child(content),
         ),
+        Placement::Pointer(_) => (div(), Anchor::TopLeft, div().child(content)),
+    };
+    let placed = anchored().anchor(anchor).snap_to_window_with_margin(px(8.));
+    let placed = match placement {
+        Placement::Pointer(position) => placed.position(position),
+        _ => placed,
     };
     holder
         .absolute()
         .child(deferred(anchored().position(point(px(0.), px(0.))).child(catcher)).with_priority(1))
-        .child(
-            deferred(
-                anchored()
-                    .anchor(anchor)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(content.occlude()),
-            )
-            .with_priority(2),
-        )
+        .child(deferred(placed.child(content.occlude())).with_priority(2))
 }

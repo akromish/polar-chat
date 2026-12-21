@@ -642,13 +642,7 @@ impl Render for ThreadView {
             .gap_3()
             .border_b_1()
             .border_color(theme::border())
-            .child(
-                div()
-                    .min_w_0()
-                    .font_weight(FontWeight::MEDIUM)
-                    .truncate()
-                    .child(title),
-            )
+            .child(ui::title_text(title).font_weight(FontWeight::MEDIUM))
             .child(
                 div()
                     .flex_none()

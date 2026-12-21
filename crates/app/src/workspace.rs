@@ -3,13 +3,15 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, DispatchPhase, Div, Entity, FontWeight,
-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Rgba, SharedString,
-    Subscription, Task, Window, canvas, div, ease_in_out, prelude::*, px,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, DispatchPhase, Div, ElementId,
+    Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, SharedString, Stateful, Subscription, Task,
+    Window, canvas, div, ease_in_out, prelude::*, px, relative,
 };
 use polar_core::{
-    Draft, HarnessId, HarnessRegistry, Model, PermissionMode, Settings, ThemeChoice, ThreadId,
-    ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, age_label, now_millis, title,
+    Draft, HarnessId, HarnessRegistry, Model, PermissionChoice, Settings, ThemeChoice, ThreadId,
+    ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, age_label, now_millis, split_completed,
+    title,
 };
 
 use crate::home_view::{HomeEvent, HomeView};
@@ -17,12 +19,17 @@ use crate::settings_view::{SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::thread_view::{self, ThreadView};
-use crate::ui::{self, Icon, icon_button, problem_banner, quiet_icon_button, title_bar};
+use crate::ui::{
+    self, Choice, Icon, Placement, button, danger_button, disclosure, icon, icon_button, menu,
+    popup, problem_banner, quiet_icon_button, title_bar,
+};
 
 const SIDEBAR_WIDTH: f32 = 260.;
 const SIDEBAR_MIN_WIDTH: f32 = 200.;
 const SIDEBAR_MAX_WIDTH: f32 = 480.;
 const MAIN_MIN_WIDTH: f32 = 420.;
+pub const WINDOW_MIN_WIDTH: f32 = SIDEBAR_MIN_WIDTH + MAIN_MIN_WIDTH;
+pub const WINDOW_MIN_HEIGHT: f32 = 480.;
 const RESIZE_HANDLE_WIDTH: f32 = 6.;
 
 const PEEK_EDGE: f32 = 8.;
@@ -52,12 +59,16 @@ fn sidebar_width_within(wanted: f32, window_width: f32) -> f32 {
 
 const AGE_REFRESH: Duration = Duration::from_secs(20);
 
+const DELETE_PROMPT_WIDTH: f32 = 380.;
+
+const COMPLETED_MAX_SHARE: f32 = 0.5;
+
 pub struct WorkspaceOptions {
     pub store: ThreadStore,
     pub harnesses: HarnessRegistry,
     pub default_harness: Option<HarnessId>,
     pub working_dir: PathBuf,
-    pub permission_mode: PermissionMode,
+    pub permission_mode: PermissionChoice,
     pub theme: ThemeChoice,
     pub title_model: TitleChoice,
     pub sidebar_width: Option<f32>,
@@ -78,6 +89,7 @@ pub struct Workspace {
     settings_file: PathBuf,
     theme: ThemeChoice,
     default_harness: Option<HarnessId>,
+    permission_choice: PermissionChoice,
     title_choice: TitleChoice,
     models: HashMap<HarnessId, Vec<Model>>,
     sidebar_width: f32,
@@ -88,7 +100,18 @@ pub struct Workspace {
     peek_armed: bool,
     peek_timer: Option<Task<()>>,
     problem: Option<SharedString>,
+    hovered_row: Option<ThreadId>,
+    row_menu: Option<RowMenu>,
+    deleting: Option<ThreadId>,
+    delete_focus: FocusHandle,
+    completed_open: bool,
     _subscriptions: [Subscription; 3],
+}
+
+#[derive(Clone)]
+struct RowMenu {
+    id: ThreadId,
+    position: Point<Pixels>,
 }
 
 struct RowStatus {
@@ -129,7 +152,7 @@ impl Workspace {
             harnesses.clone(),
             &threads,
             default_harness.clone(),
-            permission_mode,
+            permission_mode.resolve(&threads),
         );
         let home = cx.new(|cx| HomeView::new(draft, working_dir, window, cx));
         for harness in harnesses.iter() {
@@ -156,6 +179,7 @@ impl Workspace {
             SettingsView::new(
                 theme,
                 default_harness.clone(),
+                permission_mode,
                 title_model.clone(),
                 &harnesses,
                 cx,
@@ -191,6 +215,7 @@ impl Workspace {
             settings_file,
             theme,
             default_harness,
+            permission_choice: permission_mode,
             title_choice: title_model,
             models: HashMap::new(),
             sidebar_width: sidebar_width
@@ -203,6 +228,11 @@ impl Workspace {
             peek_armed: true,
             peek_timer: None,
             problem: startup_problem.or(list_problem),
+            hovered_row: None,
+            row_menu: None,
+            deleting: None,
+            delete_focus: cx.focus_handle(),
+            completed_open: false,
             _subscriptions: [_home_events, settings_events, appearance],
         };
         workspace.apply_theme(window, cx);
@@ -240,7 +270,7 @@ impl Workspace {
                 self.open_peek(cx)
             }
             Peek::Closed => {}
-            Peek::Open if x <= reach => self.peek_timer = None,
+            Peek::Open if x <= reach || self.holds_peek_open() => self.peek_timer = None,
             Peek::Open => self.linger_then_close(cx),
             Peek::Leaving if x <= reach => self.open_peek(cx),
             Peek::Leaving => {}
@@ -249,9 +279,13 @@ impl Workspace {
 
     fn pointer_left_window(&mut self, event: &MouseExitEvent, cx: &mut Context<Self>) {
         let through_left_edge = f32::from(event.position.x) <= PEEK_EDGE;
-        if self.peek == Peek::Open && !through_left_edge {
+        if self.peek == Peek::Open && !through_left_edge && !self.holds_peek_open() {
             self.linger_then_close(cx);
         }
+    }
+
+    fn holds_peek_open(&self) -> bool {
+        self.row_menu.is_some() || self.deleting.is_some()
     }
 
     fn open_peek(&mut self, cx: &mut Context<Self>) {
@@ -420,6 +454,11 @@ impl Workspace {
                 self.refresh_title_source(cx);
                 Settings::write_one(&self.settings_file, "default_harness", harness)
             }
+            SettingsEvent::PermissionModeChosen(choice) => {
+                self.permission_choice = *choice;
+                self.reset_home_permission_mode(cx);
+                Settings::write_one(&self.settings_file, "permission_mode", choice)
+            }
             SettingsEvent::TitleModelChosen(choice) => {
                 self.title_choice = choice.clone();
                 Settings::write_one(&self.settings_file, "title_model", choice)
@@ -442,8 +481,15 @@ impl Workspace {
         cx.notify();
     }
 
+    fn reset_home_permission_mode(&self, cx: &mut Context<Self>) {
+        let mode = self.permission_choice.resolve(&self.threads);
+        self.home
+            .update(cx, |home, cx| home.reset_permission_mode(mode, cx));
+    }
+
     pub fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active = None;
+        self.reset_home_permission_mode(cx);
         self.home.update(cx, |home, cx| {
             home.next_greeting();
             cx.notify();
@@ -542,6 +588,107 @@ impl Workspace {
         cx.notify();
     }
 
+    fn focus_current(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.active_open() {
+            Some(open) => open
+                .view
+                .update(cx, |view, cx| view.focus_input(window, cx)),
+            None => self.focus_home(window, cx),
+        }
+    }
+
+    pub(crate) fn set_completed(&mut self, id: &ThreadId, completed: bool, cx: &mut Context<Self>) {
+        if let Some(open) = self.open.get(id) {
+            open.thread
+                .update(cx, |thread, cx| thread.set_completed(completed, cx));
+            cx.notify();
+            return;
+        }
+        let Some(meta) = self.threads.iter_mut().find(|meta| meta.id == *id) else {
+            return;
+        };
+        if !meta.set_completed(completed) {
+            return;
+        }
+        if let Err(error) = self.store.save_meta(meta) {
+            self.problem = Some(format!("Could not save \"{}\": {error:#}", meta.title).into());
+        }
+        cx.notify();
+    }
+
+    fn open_row_menu(&mut self, id: ThreadId, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.row_menu = Some(RowMenu { id, position });
+        cx.notify();
+    }
+
+    fn pick_from_row_menu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(RowMenu { id, .. }) = self.row_menu.take() else {
+            return;
+        };
+        let completed = self
+            .threads
+            .iter()
+            .find(|meta| meta.id == id)
+            .is_some_and(ThreadMeta::is_completed);
+        match index {
+            0 => self.set_completed(&id, !completed, cx),
+            _ => self.ask_to_delete(id, window, cx),
+        }
+        cx.notify();
+    }
+
+    fn ask_to_delete(&mut self, id: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        self.deleting = Some(id);
+        window.focus(&self.delete_focus, cx);
+        cx.notify();
+    }
+
+    fn cancel_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.deleting = None;
+        self.focus_current(window, cx);
+        cx.notify();
+    }
+
+    fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.deleting.take() else {
+            return;
+        };
+        let title = self
+            .threads
+            .iter()
+            .find(|meta| meta.id == id)
+            .map(|meta| meta.title.clone())
+            .unwrap_or_default();
+        let deleted = match self.open.remove(&id) {
+            Some(open) => open.thread.update(cx, |thread, _| thread.delete()),
+            None => self.store.delete(&id),
+        };
+        match deleted {
+            Ok(()) => self.threads.retain(|meta| meta.id != id),
+            Err(error) => {
+                self.problem = Some(format!("Could not delete \"{title}\": {error:#}").into());
+            }
+        }
+        if self.hovered_row.as_ref() == Some(&id) {
+            self.hovered_row = None;
+        }
+        match self.active.as_ref() == Some(&id) {
+            true => self.new_chat(window, cx),
+            false => self.focus_current(window, cx),
+        }
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn row_menu_open(&self) -> bool {
+        self.row_menu.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn asking_to_delete(&self) -> bool {
+        self.deleting.is_some()
+    }
+
     fn active_open(&self) -> Option<&OpenThread> {
         self.open.get(self.active.as_ref()?)
     }
@@ -631,64 +778,46 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)));
 
         let now = now_millis();
-        let rows = self.threads.iter().enumerate().map(|(index, meta)| {
-            let id = meta.id.clone();
-            let is_active = self.active.as_ref() == Some(&meta.id);
-            let status = self.row_status(meta, cx);
-            div()
-                .id(("thread", index))
+        let (open_threads, completed) = split_completed(&self.threads);
+        let rows: Vec<_> = open_threads
+            .iter()
+            .map(|meta| self.render_thread_row(meta, now, cx))
+            .collect();
+        let completed_section = (!completed.is_empty()).then(|| {
+            let heading = disclosure("completed", self.completed_open)
                 .px_3()
-                .py_2()
-                .rounded_md()
-                .cursor_pointer()
-                .when(is_active, |row| row.bg(theme::selected()))
-                .when(!is_active, |row| {
-                    row.hover(|style| style.bg(theme::hover()))
-                })
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.select(id.clone(), window, cx)),
-                )
+                .text_sm()
+                .child("Completed")
+                .child(SharedString::from(completed.len().to_string()))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.completed_open = !this.completed_open;
+                    cx.notify();
+                }));
+            let rows: Vec<_> = match self.completed_open {
+                true => completed
+                    .iter()
+                    .map(|meta| self.render_thread_row(meta, now, cx))
+                    .collect(),
+                false => Vec::new(),
+            };
+            div()
+                .flex_none()
+                .max_h(relative(COMPLETED_MAX_SHARE))
+                .flex()
+                .flex_col()
+                .child(div().flex_none().mx_2().h_px().bg(theme::border()))
+                .child(div().flex_none().px_2().pt_2().child(heading))
                 .child(
                     div()
+                        .id("completed-list")
+                        .min_h_0()
+                        .overflow_y_scroll()
                         .flex()
-                        .items_baseline()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_sm()
-                                .truncate()
-                                .child(SharedString::from(meta.title.clone())),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_xs()
-                                .text_color(theme::muted())
-                                .child(SharedString::from(age_label(meta.updated_at, now))),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .h_5()
-                        .text_xs()
-                        .children(status.map(|status| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .text_color(status.color)
-                                .when(status.working, |line| {
-                                    line.child(ui::working().size_3().text_color(status.color))
-                                })
-                                .child(status.label)
-                        }))
-                        .child(div().flex_1())
-                        .child(self.harness_badge(&meta.harness)),
+                        .flex_col()
+                        .gap_0p5()
+                        .px_2()
+                        .pt_0p5()
+                        .children(rows),
                 )
         });
 
@@ -712,7 +841,203 @@ impl Workspace {
                     .py_2()
                     .children(rows),
             )
+            .children(completed_section)
             .child(div().flex_none().px_2().py_2().child(settings))
+    }
+
+    fn render_thread_row(
+        &self,
+        meta: &ThreadMeta,
+        now: u64,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = meta.id.clone();
+        let is_active = self.active.as_ref() == Some(&meta.id);
+        let offer_complete = !meta.is_completed() && self.hovered_row.as_ref() == Some(&meta.id);
+        let status = self.row_status(meta, cx);
+        let corner = match offer_complete {
+            true => {
+                let id = id.clone();
+                div()
+                    .id("complete")
+                    .group("complete")
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_1p5()
+                    .rounded_md()
+                    .text_xs()
+                    .text_color(theme::muted())
+                    .hover(|style| style.bg(theme::button_hover()).text_color(theme::text()))
+                    .child(
+                        icon(Icon::Check)
+                            .size_3()
+                            .text_color(theme::muted())
+                            .group_hover("complete", |style| style.text_color(theme::text())),
+                    )
+                    .child("Complete")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.set_completed(&id, true, cx);
+                    }))
+                    .into_any_element()
+            }
+            false => div()
+                .flex_none()
+                .text_xs()
+                .text_color(theme::muted())
+                .child(SharedString::from(age_label(meta.updated_at, now)))
+                .into_any_element(),
+        };
+        div()
+            .id(ElementId::Name(format!("thread-{}", meta.id).into()))
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .cursor_pointer()
+            .when(is_active, |row| row.bg(theme::selected()))
+            .when(!is_active, |row| {
+                row.hover(|style| style.bg(theme::hover()))
+            })
+            .on_hover({
+                let id = id.clone();
+                cx.listener(move |this, hovered: &bool, _, cx| {
+                    match *hovered {
+                        true => this.hovered_row = Some(id.clone()),
+                        false if this.hovered_row.as_ref() == Some(&id) => this.hovered_row = None,
+                        false => return,
+                    }
+                    cx.notify();
+                })
+            })
+            .on_mouse_down(MouseButton::Right, {
+                let id = id.clone();
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.open_row_menu(id.clone(), event.position, cx);
+                })
+            })
+            .on_click(cx.listener(move |this, _, window, cx| this.select(id.clone(), window, cx)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(ui::title_text(meta.title.clone()).flex_1().text_sm())
+                    .child(corner),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .h_5()
+                    .text_xs()
+                    .children(status.map(|status| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_color(status.color)
+                            .when(status.working, |line| {
+                                line.child(ui::working().size_3().text_color(status.color))
+                            })
+                            .child(status.label)
+                    }))
+                    .child(div().flex_1())
+                    .child(self.harness_badge(&meta.harness)),
+            )
+    }
+
+    fn render_row_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let RowMenu { id, position } = self.row_menu.clone()?;
+        let meta = self.threads.iter().find(|meta| meta.id == id)?;
+        let toggle = match meta.is_completed() {
+            true => "Reopen",
+            false => "Complete",
+        };
+        let list = menu(
+            None,
+            vec![Choice::new(toggle), Choice::new("Delete").danger(true)],
+            cx.listener(|this, index: &usize, window, cx| {
+                this.pick_from_row_menu(*index, window, cx)
+            }),
+        );
+        Some(popup(
+            Placement::Pointer(position),
+            list,
+            window,
+            cx.listener(|this, _, _, cx| {
+                this.row_menu = None;
+                cx.notify();
+            }),
+        ))
+    }
+
+    fn render_delete_prompt(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let id = self.deleting.as_ref()?;
+        let title = &self.threads.iter().find(|meta| meta.id == *id)?.title;
+        let panel = div()
+            .w(px(DELETE_PROMPT_WIDTH))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_6()
+            .rounded_xl()
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::background())
+            .shadow_lg()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(SharedString::from(format!(
+                        "Delete \u{201c}{title}\u{201d}?"
+                    ))),
+            )
+            .child(div().text_color(theme::muted()).child(
+                "The chat and everything in it are removed from this Mac. This cannot be undone.",
+            ))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .pt_2()
+                    .child(button("cancel-delete", "Cancel").on_click(
+                        cx.listener(|this, _, window, cx| this.cancel_delete(window, cx)),
+                    ))
+                    .child(danger_button("confirm-delete", "Delete").on_click(
+                        cx.listener(|this, _, window, cx| this.confirm_delete(window, cx)),
+                    )),
+            );
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme::scrim())
+                .text_size(px(theme::TEXT_SIZE))
+                .text_color(theme::text())
+                .occlude()
+                .track_focus(&self.delete_focus)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    match event.keystroke.key.as_str() {
+                        "escape" => this.cancel_delete(window, cx),
+                        "enter" => this.confirm_delete(window, cx),
+                        _ => {}
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| this.cancel_delete(window, cx)),
+                )
+                .child(panel),
+        )
     }
 
     fn sidebar_title(&self, top_bar: Div) -> Div {
@@ -941,6 +1266,8 @@ impl Render for Workspace {
                 root.child(self.render_resizing(cx))
             })
             .children(self.settings_open.then(|| self.settings.clone()))
+            .children(self.render_row_menu(window, cx))
+            .children(self.render_delete_prompt(cx))
     }
 }
 
