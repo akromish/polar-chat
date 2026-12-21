@@ -20,7 +20,8 @@ harness's name.
 Write no comments, in any language: no line comments, no doc comments, no
 docstrings. Names, types and tests carry the meaning. Do not add comments
 when editing existing code either. Knowledge that code cannot express goes
-in this file or in `DECISIONS.md`. The one exception is text the program
+in this file, in `DESIGN.md` if it is about the look, or in `DECISIONS.md`.
+The one exception is text the program
 itself uses, such as the module docstring `record.py` prints as its usage.
 
 ## Before handing off
@@ -108,6 +109,15 @@ turns and validates what it emits.
 
 ## Changing the UI
 
+- `DESIGN.md` is the design language: what each color, size, radius and
+  word is for, and how the mark is built. Read it before adding or
+  restyling anything a person sees, and follow it for new work. Its last
+  section lists where the app does not match it yet; remove an entry when
+  you fix it. A change to the look that the guide does not cover goes into
+  the guide in the same commit.
+- The mark and the app icon are in `crates/app/assets/brand/`. Nothing
+  serves that folder to the window yet: to draw the mark there,
+  `ui/assets.rs` must offer `brand/mark.svg` as it offers the icons.
 - Third-party widgets (`gpui_component`) are used only inside
   `crates/app/src/ui/`, wrapped in types this app owns such as `TextInput`.
   The rest of the app must not name that library; a test enforces this. To

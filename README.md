@@ -1,3 +1,5 @@
+<img src="crates/app/assets/brand/app-icon.png" width="112" alt="">
+
 # Polar Chat
 
 A native desktop chat app that sits on top of coding-agent harnesses such as
@@ -153,6 +155,8 @@ cargo test -p polar-harness-claude -- --ignored live
 ```
 
 Guidance for coding agents working in this repo is in [AGENTS.md](AGENTS.md).
+How the app should look, move and speak, and how its mark is built, is in
+[DESIGN.md](DESIGN.md).
 
 ## License
 

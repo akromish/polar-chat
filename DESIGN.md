@@ -1,0 +1,453 @@
+# Polar Chat design language
+
+How Polar Chat looks, moves and speaks, and why. Use it when adding or
+changing anything a person sees.
+
+It sits beside two other files. `AGENTS.md` holds the rules of the code
+(where widgets live, how colors are read, what a test enforces). This file
+holds the taste those rules serve. `crates/app/src/theme.rs` holds the color
+values the app draws with; the tables here record their roles, and when a
+value differs, `theme.rs` is right and this file needs updating.
+
+The app does not match all of it yet. The last section lists where.
+
+<p>
+  <img src="crates/app/assets/brand/app-icon.png" width="128" alt="The Polar Chat app icon">
+</p>
+
+## The idea
+
+In a long-exposure photograph of the northern sky, every star draws an arc.
+One does not. The pole star stays where it is and the rest of the sky turns
+around it.
+
+Polar Chat is that point. Harnesses, models, tools and permission schemes
+differ and keep changing. The app holds still: one window, one transcript
+format, one set of words, whichever harness a chat runs on. Everything in
+this guide follows from wanting the app to be the still thing on the screen.
+
+## Principles
+
+1. **Still.** The chrome does not move, glow or ask for attention. Motion
+   and strong color mean something is happening or something needs you.
+   If neither is true, the window is at rest.
+2. **Cold.** The app's own surfaces and ink share one hue, a blue-slate
+   that runs from night to ice. Warm color in the window belongs to someone
+   else (a harness's logo, an image a tool returned) or reports a problem.
+3. **The transcript is the content.** Chrome is muted and narrow so that
+   what the model wrote and what the tools did is the brightest and widest
+   thing in view.
+4. **Plain.** A state is a word in a color, not a badge with an icon. A
+   control says what it does in the words a person would use. Nothing is
+   decorated.
+5. **Honest.** The window shows what the harness can do and no more, and
+   says what happened in the harness's terms when something fails. Danger
+   is written in red where the choice is made, never softened or tucked
+   away.
+
+## The mark
+
+<p>
+  <img src="crates/app/assets/brand/construction.svg" width="420" alt="How the mark is constructed">
+</p>
+
+A pole and two star trails. The pole is a filled dot. Each trail is an arc
+centered on the pole.
+
+The identity has two pieces. The mark is the small one: it goes in the
+window, beside the name, and anywhere under about 64 px. The app icon is
+the large one: a polar bear walking under the same pole star. The star and
+its trails are what the two share.
+
+### Geometry
+
+Everything is measured in one unit, the stroke width.
+
+| Part | Rule |
+| --- | --- |
+| Pole | A dot one stroke in radius. |
+| Gaps | 0.7 of a stroke, between the pole and the inner trail and between the two trails. |
+| Trails | One stroke wide with round ends, at radii 2.2 and 3.9 strokes. |
+| Sweep | Both trails sweep 150°. In one exposure every star turns through the same angle. |
+| Axis | Tilted 23.4° clockwise from vertical, the tilt of the Earth's axis. The trails sit on opposite sides of it, and it crosses neither. |
+| Size | 4.4 strokes from the pole to the outer edge. |
+
+On the 24-unit grid the icons use, the stroke is 2.5 and the pole is the
+exact center, so the mark fills the box to within one unit. The outer trail
+opens to the right and reads as a C.
+
+### Files
+
+All in `crates/app/assets/brand/`. They were drawn for this project and are
+under its MIT license.
+
+| File | Use |
+| --- | --- |
+| `mark.svg` | One color, on the 24 grid, in the same form as the icons in `assets/icons/`. The form to draw inside the app, tinted by `.text_color`. |
+| `mark-dark.svg` | Two colors, for a dark background. |
+| `mark-light.svg` | Two colors, for a light background. |
+| `app-icon.svg` | The app icon, 1024 square: the bear under the pole star. The source for the two files below. |
+| `app-icon.png` | The app icon rendered at 1024. |
+| `AppIcon.icns` | The macOS icon, 16 to 1024. |
+| `construction.svg` | The diagram above. |
+
+### Color
+
+| Where | Trails | Pole |
+| --- | --- | --- |
+| Dark background | `accent` `#7cc7f8` | `text` `#e4edf6` |
+| Light background | `accent` `#1675b8` | `text` `#15202b` |
+| One color | the color of the text beside it | the same |
+
+The two-color mark follows the palette. If `accent` or `text` changes in
+`theme.rs`, change `mark-dark.svg` and `mark-light.svg` to match.
+
+### The app icon
+
+A polar bear in side profile, walking to the right across the top of the
+world, under the pole star. It sits inside the macOS icon shape: an 824
+square with a 186 corner radius, centered on a 1024 canvas.
+
+- **The star** is the mark's pole: a dot in the same near-white, up and to
+  the right, where the bear is heading. Seven faint trails turn around it,
+  each sweeping the same 150° as the mark's. Some pass behind the bear.
+- **The bear** is flat and has two tones: near-white for the body and the
+  near legs, a cooler grey-blue for the far legs. Its only details are an
+  eye and a nose. What makes it a polar bear and not another bear is the
+  outline: the hips higher than the shoulders, the long neck carried low,
+  and the long, blunt muzzle. Keep those if it is redrawn.
+- **The snow** is the horizon of a very large circle in `accent`, darker
+  toward the bottom. The feet sink into it a little, and a soft shadow lies
+  under them.
+- **The sky** is night, lightest around the star.
+
+The gradients of the sky and the snow are the only ones in the product.
+
+The bear appears in the app icon and nowhere else. It is not drawn in the
+window, it has no other poses, and it does not speak. At 16 px it is a
+white shape on blue, which is enough for an icon in a list; in the window
+that size belongs to the mark.
+
+To rebuild the raster files after changing `app-icon.svg`, render it at
+2048 with a transparent background, scale it down to 1024 as
+`app-icon.png`, and build the icon set:
+
+```sh
+cd crates/app/assets/brand
+mkdir AppIcon.iconset
+for size in 16 32 128 256 512; do
+  sips -z $size $size app-icon.png --out AppIcon.iconset/icon_${size}x${size}.png
+  sips -z $((size * 2)) $((size * 2)) app-icon.png --out AppIcon.iconset/icon_${size}x${size}@2x.png
+done
+iconutil -c icns -o AppIcon.icns AppIcon.iconset
+rm -r AppIcon.iconset
+```
+
+### Using it
+
+- Leave clear space of two strokes, the pole's diameter, on every side.
+- Do not draw the mark smaller than 16 px.
+- The name is "Polar Chat": two words, both capitalized. Beside the mark it
+  is set in the UI font at Medium weight, with a gap of two strokes. There
+  is no drawn wordmark. `polar-chat` is the package and the binary, not the
+  name.
+- The app icon is used whole, in its rounded square. Do not lift the bear
+  out of it.
+- At rest the mark is never rotated, mirrored, outlined, given a speech
+  bubble, or set on a warm or busy background. The one transformation it
+  takes is turning about the pole to show work (see Motion).
+
+## Color
+
+Two palettes, dark and light, with the same roles. Read them through the
+functions in `theme.rs`; never write a hex value in a view.
+
+| Role | Dark | Light | What it is for |
+| --- | --- | --- | --- |
+| `sidebar` | `#0a1017` | `#edf3f8` | The deepest layer: the sidebar. |
+| `background` | `#0f151d` | `#f7fafd` | The page: the transcript, the home screen, a modal panel. |
+| `surface` | `#161f2b` | `#ffffff` | Something placed on the page: the composer, a tool card, a menu. |
+| `border` | `#233041` | `#d3dfea` | Every hairline. |
+| `text` | `#e4edf6` | `#15202b` | What is read. |
+| `muted` | `#8496aa` | `#5c6f82` | What is glanced at: labels, details, resting icons, tool input and output. |
+| `hover` | `#131c27` | `#e3ecf4` | A row under the pointer. |
+| `selected` | `#1a2838` | `#d6e5f2` | The current row. |
+| `button` | `#1f2c3c` | `#e3ecf4` | A resting button, a track, a control under the pointer. |
+| `button_hover` | `#293a4f` | `#d3e0ec` | A button under the pointer. |
+| `user_bubble` | `#1b3450` | `#d9ebf9` | What the user said. |
+| `accent` | `#7cc7f8` | `#1675b8` | Yours to act on. |
+| `aurora` | `#a9b8ff` | `#4a5bbf` | The harness's own default. |
+| `success` | `#6fcf97` | `#1d8348` | It worked. Added lines. |
+| `danger` | `#f2777a` | `#c0392b` | It failed, was denied, or is risky. Removed lines. |
+| `added` | `#12291f` | `#e2f4e8` | Behind an added line. |
+| `removed` | `#2e1a1f` | `#fbe5e5` | Behind a removed line. |
+| `scrim` | black at 55% | black at 25% | Over the window, under a modal. |
+
+### Rules
+
+- **Accent means "yours".** It marks the one thing waiting on the user or
+  chosen by them: the send button, the border of a request, "Needs your
+  answer", "needs approval", the check beside the current choice, a link.
+  It is never decoration, and never a heading or an icon at rest.
+- **Aurora means "theirs by default".** It marks what a harness does when
+  nothing is chosen: the word "Default" beside a model, and the stop for a
+  model's default level on a slider. It is the one color beside accent
+  that is not a status, so it is used for nothing else. It stays in the
+  cold family: a periwinkle, a step toward violet from accent. On a fill
+  of `text` (the filled part of a slider) use the other palette's aurora,
+  `theme::aurora_on_text`, which is the one that shows there.
+- **One accent fill per screen.** Only the primary round button is filled
+  with accent. Everything else that uses accent is a line or a word.
+- **Layers are told apart by lightness, then by a border.** In the dark
+  palette a higher layer is lighter. Neighbouring layers differ by very
+  little, so a surface on the page always carries a 1 px border.
+- **Status is a colored word.** `muted` for running and cancelled,
+  `success` for done, `danger` for failed and denied, `accent` for waiting
+  on you. No status gets a filled pill, and no status is shown by color
+  alone: the word is always there.
+- **Danger is for consequences.** Red text marks a failure or a choice that
+  removes a safeguard, such as full access. It is not for emphasis.
+- **Theirs keeps its color.** A harness's logo is drawn in its own colors
+  through `ui::harness_logo`. It is the only saturated warm thing the app
+  draws on purpose.
+- **A new color goes in both palettes** and gets a row in the table above.
+  Before adding one, check that an existing role does not already say it.
+
+### Contrast
+
+Text meets 4.5:1 against whatever it sits on, in both palettes, including
+`muted` on `button` and `selected`. Lines and shapes that carry meaning,
+such as an accent border, meet 3:1. `border` is exempt: it separates, and
+nothing depends on seeing it.
+
+## Type
+
+Two families. The UI font is the system's (San Francisco on macOS); the app
+names none and lets GPUI choose. The mono font is `theme::MONO_FONT`,
+Menlo.
+
+| Size | Weight | Used for |
+| --- | --- | --- |
+| 30 | Regular | The question on the home screen. Nothing else. |
+| 20 | Medium | The title of a screen or panel, such as Settings. |
+| 16 | Regular | Transcript prose, the user's messages, the composer, the name of a setting. |
+| 14 | Regular | Controls, menus, sidebar rows, tool cards, reasoning, descriptions. |
+| 12 | Regular | The status line under a title, menu headings and descriptions, tool output, diffs. |
+
+- Two weights: Regular and Medium. Medium names a thing: the app, the open
+  chat, a tool, the question in a request, "Thinking". Bold appears only
+  where a model's markdown asks for it.
+- Prose a person reads at length has a line height of 1.5. Controls keep
+  the default.
+- Mono is for what a machine wrote or will read exactly: commands, paths,
+  tool input and output, diffs, code. It is never used for style.
+- Text is left-aligned. Centering is for the home screen alone.
+- Emphasis comes from color (`text` against `muted`) before weight, and
+  from weight before size. No underlines except links, no capitals, no
+  letter-spacing.
+
+## Space and layout
+
+Spacing is in steps of 4 px. The steps in use are 2, 4, 6, 8, 12, 16, 24
+and 32.
+
+| Step | Where |
+| --- | --- |
+| 2 | Between rows in a list. Around a segment inside its track. |
+| 4 | Between controls in a group. Around the rows of a menu. |
+| 6 | Above and below the text of a button or a card's header. |
+| 8 | Between an icon and its label, between buttons, between stacked cards. Above and below a list row. |
+| 12 | Left and right of text inside a button, a row or a card. |
+| 16 | Between transcript rows. |
+| 24 | The gutter either side of the transcript column. |
+| 32 | The padding of a modal panel. |
+
+Fixed measures:
+
+| Thing | Size |
+| --- | --- |
+| Sidebar | 260 wide |
+| Title bar | 48 high |
+| Transcript column | 760 at most, centered |
+| Home column | 570 |
+| The user's bubble | 80% of the column at most |
+| Menu | 200 to 300 wide |
+| Modal panel | 80% of the window, 860 by 640 at most |
+| Round button | 32 |
+| Icon | 16 |
+
+The transcript column is the measure of the app. A new screen lines up with
+it or with the home column rather than choosing a width of its own.
+
+## Shape
+
+**Round ends, plain lines.** The mark's trails end in round caps, and so do
+the icons. Corners are rounded, never cut or squared.
+
+**Radius grows with what a thing holds.**
+
+| Radius | What |
+| --- | --- |
+| 6 | A control, a row, a tool card, a request. |
+| 8 | A menu, the user's bubble, the track of a segmented control. |
+| 12 | The composer, a modal panel. |
+| Full | A round button, a dot. |
+
+A thing never has a larger radius than the thing that holds it.
+
+**Borders.** Always 1 px, always `border`, except the accent border of a
+request. A 2 px rule down the left marks an aside: reasoning, a quotation.
+
+**Depth.** Three layers rest on one another with no shadow: sidebar, page,
+surface. Only what floats over the window casts one: a menu and a modal,
+with `shadow_lg`, a border, and for a modal the scrim. Nothing is
+translucent or blurred, and no surface in the window carries a gradient.
+
+**Dots.** The pole recurs as the app's smallest shape: a filled circle for
+a position on a scale, such as the reasoning level, with the chosen one
+larger. Use a dot where a quantity has a few fixed steps.
+
+## Icons
+
+- Drawn on a 24 grid with a 2-unit stroke, round caps and round joins, and
+  no fill, apart from a dot where the drawing needs one. Keep the drawing
+  within the middle 16 units.
+- Shown at 16 px, beside 14 px text, with a gap of 8.
+- One color, taken from `.text_color`: `muted` at rest and `text` under the
+  pointer or on a filled button.
+- An icon accompanies a label or stands for an action with no room for
+  one. It never decorates a heading or a status.
+- A new icon is a new SVG file in `crates/app/assets/icons/`, listed in
+  `ui/assets.rs`, named for what it shows.
+
+## Motion
+
+- Nothing moves unless something is happening. No entrance animations, no
+  springs, no hover transitions: a color under the pointer changes at once.
+- Text from a model appears as it arrives. It is not typed out or faded in.
+- A menu opens and closes at once.
+- **Work is shown by the sky turning.** The one looping animation is
+  `mark.svg` rotating about its center: the trails turn, the pole stays.
+  It turns counter-clockwise, as the northern sky does, one turn in three
+  seconds, at a constant rate. It appears wherever a harness is working
+  and the window would otherwise look idle, and stops the moment the turn
+  ends.
+- When the system asks for reduced motion, the mark stays still and the
+  word beside it carries the meaning.
+
+## Components
+
+Each exists once, in `crates/app/src/ui/` or the file named, and is reused
+rather than redrawn.
+
+**Button** (`ui::button`). `button` fill, `button_hover` under the pointer,
+radius 6, 14 px text, padding 12 by 6. Buttons are neutral: the answer to a
+request is not colored by whether it allows or denies.
+
+**Round button** (`ui::round_button`). A 32 px circle holding one icon.
+The prominent form is filled with `accent` and its icon is drawn in
+`background`; a screen has one, and it sends. The plain form uses `button`.
+
+**Quiet button** (`ui::quiet_icon_button`). An icon and a label in `muted`
+with no fill. Under the pointer it gains the `hover` fill and `text`. For
+navigation in the sidebar.
+
+**Picker** (`composer::picker`). A label, an optional detail in `muted`,
+and a chevron, with no fill until the pointer is over it. It opens a menu.
+The pickers under the composer sit outside its frame, right-aligned.
+
+**Menu** (`ui::menu`). `surface`, a border, radius 8, a shadow, 4 of
+padding. A row has radius 6 and takes the `button` fill under the pointer.
+The current choice carries an accent check at the right edge. A row may
+have a one-line description in 12 px `muted`, and a menu may have a heading
+in the same style. A risky row has `danger` text.
+
+**Segmented control.** A `button` track with radius 8 and 2 of padding. The
+chosen segment is `surface` with `text`; the others are `muted`. For two to
+four exclusive choices that fit on a line.
+
+**Composer** (`composer::frame`). `surface`, a border, radius 12. The input
+grows with its text up to eight rows. The round button is at the bottom
+right.
+
+**User message.** Right-aligned in a `user_bubble` with radius 8.
+
+**Assistant message.** Prose on the page with no box, at the full width of
+the column, drawn by `ui::markdown`.
+
+**Reasoning.** 14 px `muted` behind a 2 px rule, under the word "Thinking"
+in Medium.
+
+**Tool card.** `surface`, a border, radius 6. The header is one line: the
+tool's name in Medium, its input in mono `muted` cut short with an
+ellipsis, and its status at the right. Anything below the header (output, a
+diff, an image) is a section under a hairline, in 12 px mono.
+
+**Request.** A `surface` card with an accent border, placed directly above
+the composer. The question is in Medium and ends with a question mark. The
+answers are buttons in the order the harness gave them.
+
+**Sidebar row.** A 14 px title cut short with an ellipsis, over a 12 px
+status line. `hover` under the pointer, `selected` when open.
+
+**Problem banner** (`ui::problem_banner`). One line of `danger` text over a
+hairline. No fill and no icon.
+
+**Modal.** A `background` panel with a border, radius 12 and a shadow, over
+the scrim. It has a 20 px Medium title and a close button, and closes on
+Escape or on a press outside it.
+
+**Focus.** Where the keyboard is shows as an accent border in place of the
+neutral one. No glow and no outer ring.
+
+A new kind of transcript row follows the tool card or the assistant
+message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
+
+## Words
+
+- Sentence case everywhere: "New chat", "Ask first", "Needs your answer".
+- A label has no full stop. A description is one or two full sentences
+  with them.
+- Short, plain and literal. Say what a thing does, in the present tense:
+  "Looks and plans. Changes nothing." That line is the model for the rest.
+- A button starts with its verb: "Allow", "Deny", "Allow for this session".
+- A status in the transcript is one lower-case word or two: "running",
+  "done", "failed", "denied", "cancelled", "needs approval". A status in
+  the sidebar is a short phrase in sentence case: "Responding…", "Needs
+  your answer".
+- An error says what happened, then what to do if there is something to
+  do: "The harness stopped before finishing the turn." No apology, no
+  "oops", no exclamation mark, no error code alone.
+- The app says "you" to the user. It says "we" once, on the home screen.
+  It does not say "I".
+- A harness's things keep the harness's names: "Claude Code", a model's
+  display name. The app's own ideas use the app's words, the same on every
+  harness: the four permission modes and the reasoning levels.
+- Use the ellipsis character, not three full stops. No emoji.
+- Paths, commands and code are shown exactly as they are, in mono.
+
+## Where the app does not match yet
+
+Known differences between this guide and the app as of 2026-12-21. Remove
+an entry when it is fixed.
+
+1. **Neither piece of the identity is in the app.** The sidebar title is
+   the name alone, with no mark. The app is not bundled, so it has no Dock
+   icon; `AppIcon.icns` is ready for when it is.
+2. **Nothing shows work by turning.** A running turn is the word
+   "Responding…" in the sidebar and "running" on a tool card.
+3. **Placeholder text is off the palette.** The composer's placeholder is
+   the widget library's neutral grey (`#737373`), not `muted`. On the dark
+   surface that is 3.5:1.
+4. **Markdown's code and table headings are off the palette.** Code blocks,
+   inline code and table headings sit on a neutral grey (`#292f37` in the
+   dark palette) rather than a blue-slate role.
+5. **The light palette misses the contrast floor in five places.** `muted`
+   on `button` (4.3:1) and on `selected` (4.0:1); `accent` on `sidebar`
+   (4.4:1) and on `selected` (3.8:1), which is "Needs your answer" on the
+   open chat; `success` on `added` (4.2:1). Values that pass everywhere:
+   `muted` `#556779`, `accent` `#10659f`, `success` `#1a7a42`.
+6. **The working folder on the home screen is in the UI font.** It is a
+   path, so it would be mono.
+7. **Focus is not drawn.** The pickers and menus have no keyboard control
+   yet, so there is nothing for the focus rule to show.
