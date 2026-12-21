@@ -445,6 +445,10 @@ impl Workspace {
 
     pub fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active = None;
+        self.home.update(cx, |home, cx| {
+            home.next_greeting();
+            cx.notify();
+        });
         self.focus_home(window, cx);
         cx.notify();
     }

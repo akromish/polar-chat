@@ -130,7 +130,7 @@ that file as you wrote it.
 
 Set by the app as you use it: `sidebar_hidden` and `sidebar_width`. The
 sidebar is hidden and shown with the button beside the window buttons or
-Cmd+B; while hidden, moving the pointer to the window's left edge slides it
+Cmd+S; while hidden, moving the pointer to the window's left edge slides it
 out over the chat. Drag its right edge to resize it; double-click the edge
 to reset.
 

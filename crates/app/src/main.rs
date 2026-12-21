@@ -1,5 +1,6 @@
 mod composer;
 mod dock_icon;
+mod greeting;
 mod home_view;
 mod model_menu;
 mod settings_view;
@@ -148,7 +149,7 @@ fn start(cx: &mut App) -> Result<()> {
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-n", NewChat, None),
-        KeyBinding::new("cmd-b", ToggleSidebar, None),
+        KeyBinding::new("cmd-s", ToggleSidebar, None),
     ]);
     cx.set_menus([
         Menu::new("Polar Chat").items([MenuItem::action("Quit Polar Chat", Quit)]),

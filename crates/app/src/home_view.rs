@@ -6,6 +6,7 @@ use gpui::{
 use polar_core::{Draft, HarnessId, Model, PermissionMode, ThreadMeta, paths};
 
 use crate::composer::{self, HOME_WIDTH};
+use crate::greeting;
 use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
 use crate::theme;
 use crate::ui::{Icon, Placement, SliderEvent, TextInput, TextInputEvent, popup, round_button};
@@ -28,6 +29,8 @@ pub struct HomeView {
     open_menu: Option<HomeMenu>,
     browsing: Option<HarnessId>,
     effort_drag: Option<f32>,
+    greeting: &'static str,
+    greeting_turn: usize,
     _submitted: Subscription,
 }
 
@@ -53,8 +56,21 @@ impl HomeView {
             open_menu: None,
             browsing: None,
             effort_drag: None,
+            greeting: "",
+            greeting_turn: greeting::first_turn(),
             _submitted,
         }
+        .with_next_greeting()
+    }
+
+    fn with_next_greeting(mut self) -> Self {
+        self.next_greeting();
+        self
+    }
+
+    pub fn next_greeting(&mut self) {
+        self.greeting = greeting::quip(greeting::local_hour(), self.greeting_turn);
+        self.greeting_turn = self.greeting_turn.wrapping_add(1);
     }
 
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -279,7 +295,7 @@ impl Render for HomeView {
             .flex_col()
             .items_center()
             .gap_2()
-            .child(div().text_size(px(30.)).child("What should we work on?"))
+            .child(div().text_size(px(30.)).text_center().child(self.greeting))
             .child(
                 div()
                     .max_w_full()

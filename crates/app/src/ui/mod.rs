@@ -134,7 +134,7 @@ pub fn window_root(
 
 pub const TITLE_BAR_HEIGHT: f32 = 48.;
 
-const WINDOW_BUTTONS_END: f32 = 76.;
+const WINDOW_BUTTONS_END: f32 = 86.;
 
 const FULLSCREEN_START: f32 = 12.;
 

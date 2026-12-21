@@ -236,7 +236,7 @@ Menlo.
 
 | Size | Weight | Used for |
 | --- | --- | --- |
-| 30 | Regular | The question on the home screen. Nothing else. |
+| 30 | Regular | The greeting on the home screen. Nothing else. |
 | 20 | Medium | The title of a screen or panel, such as Settings. |
 | 16 | Regular | The name of a setting. |
 | 14 | Regular | Transcript prose, the user's messages, the composer, controls, menus, sidebar rows, steps of work, descriptions. `theme::TEXT_SIZE`. |
@@ -433,7 +433,7 @@ the composer. The question is in Medium and ends with a question mark. The
 answers are buttons in the order the harness gave them.
 
 **Sidebar.** The button that hides and shows it (`Icon::Sidebar`, also
-Cmd+B) sits just right of the window buttons and never moves, whether the
+Cmd+S) sits just right of the window buttons and never moves, whether the
 sidebar is shown, hidden or sliding out; titles to its right start after
 it. The sidebar's right edge can be dragged; a 2 px `muted` line shows
 under the pointer and while dragging, and a double click puts the width
@@ -484,6 +484,12 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
   do: "The harness stopped before finishing the turn." No apology, no
   "oops", no exclamation mark, no error code alone.
 - The app says "you" to the user. It says "we" once, on the home screen.
+- The home screen's greeting is the one place with a little play in it. It
+  is picked by the local hour from a few lines for each part of the day
+  (`greeting.rs`), and the next one comes round each time a new chat is
+  opened. Each is at most 39 characters so it stays on one line, ends in a
+  full stop or a question mark, never an exclamation, and may borrow from
+  the polar theme now and then.
   It does not say "I".
 - A harness's things keep the harness's names: "Claude Code", a model's
   display name. The app's own ideas use the app's words, the same on every
