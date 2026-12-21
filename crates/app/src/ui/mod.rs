@@ -5,6 +5,7 @@
 //! it means rewriting this module and nothing else. A test below keeps it
 //! that way.
 
+mod markdown;
 mod text_input;
 
 use gpui::{
@@ -13,6 +14,7 @@ use gpui::{
 };
 use gpui_component::theme::{Theme, ThemeMode};
 
+pub use markdown::markdown;
 pub use text_input::{TextInput, TextInputEvent};
 
 use crate::theme;
@@ -21,6 +23,26 @@ use crate::theme;
 pub fn init(cx: &mut App) {
     gpui_component::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
+
+    // The library paints from its own theme. Point the colors its widgets
+    // use at this app's palette, so that a table or a code block inside a
+    // message belongs to the same window as everything around it.
+    Theme::update(cx, |colors| {
+        colors.background = theme::background().into();
+        colors.foreground = theme::text().into();
+        colors.muted = theme::surface().into();
+        colors.muted_foreground = theme::muted().into();
+        colors.border = theme::border().into();
+        colors.accent = theme::button().into();
+        colors.link = theme::accent().into();
+        colors.link_hover = theme::accent().into();
+        // The library fills a table's body with its popover color.
+        colors.popover = theme::background().into();
+        colors.table_head = theme::surface().into();
+        colors.table_head_foreground = theme::muted().into();
+        colors.table_hover = theme::hover().into();
+        colors.mono_font_family = theme::MONO_FONT.into();
+    });
 }
 
 /// Wraps a window's top view in the layer the widget library needs for

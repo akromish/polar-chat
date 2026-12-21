@@ -1,6 +1,8 @@
 //! Draws one thread: its transcript, any requests waiting on the user, and
 //! the composer. All state lives in the [`Thread`] it observes.
 
+use std::path::Path;
+
 use gpui::{
     AnyElement, App, Context, Entity, FollowMode, FontWeight, ListAlignment, ListState, Rgba,
     SharedString, Subscription, Window, div, list, prelude::*, px, relative,
@@ -12,7 +14,7 @@ use polar_core::{
 use crate::composer::{self, CONTENT_WIDTH};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
-use crate::ui::{TextInput, TextInputEvent, button, problem_banner};
+use crate::ui::{TextInput, TextInputEvent, button, markdown, problem_banner};
 
 pub struct ThreadView {
     thread: Entity<Thread>,
@@ -96,7 +98,9 @@ impl ThreadView {
     }
 
     fn render_item(&self, index: usize, cx: &App) -> AnyElement {
-        let transcript = self.thread.read(cx).runtime().transcript();
+        let runtime = self.thread.read(cx).runtime();
+        let working_dir = &runtime.meta().working_dir;
+        let transcript = runtime.transcript();
         let Some(item) = transcript.items().get(index) else {
             return div().into_any_element();
         };
@@ -111,7 +115,12 @@ impl ThreadView {
                     .max_w(px(CONTENT_WIDTH))
                     .px_6()
                     .py_2()
-                    .child(render_item_body(item, awaiting_approval)),
+                    .child(render_item_body(
+                        index,
+                        item,
+                        awaiting_approval,
+                        working_dir,
+                    )),
             )
             .into_any_element()
     }
@@ -364,7 +373,12 @@ fn tool_status(status: ToolStatus, awaiting_approval: bool) -> (&'static str, Rg
     }
 }
 
-fn render_item_body(item: &Item, awaiting_approval: bool) -> AnyElement {
+fn render_item_body(
+    index: usize,
+    item: &Item,
+    awaiting_approval: bool,
+    working_dir: &Path,
+) -> AnyElement {
     match &item.kind {
         ItemKind::UserMessage { text } => div()
             .flex()
@@ -382,7 +396,7 @@ fn render_item_body(item: &Item, awaiting_approval: bool) -> AnyElement {
 
         ItemKind::AssistantMessage { text } => div()
             .line_height(relative(1.5))
-            .child(SharedString::from(text.clone()))
+            .child(markdown(("message", index), text.clone(), working_dir))
             .into_any_element(),
 
         ItemKind::Reasoning { text } => div()
@@ -395,11 +409,11 @@ fn render_item_body(item: &Item, awaiting_approval: bool) -> AnyElement {
             .text_sm()
             .text_color(theme::muted())
             .child(div().font_weight(FontWeight::MEDIUM).child("Thinking"))
-            .child(
-                div()
-                    .line_height(relative(1.5))
-                    .child(SharedString::from(text.clone())),
-            )
+            .child(div().line_height(relative(1.5)).child(markdown(
+                ("reasoning", index),
+                text.clone(),
+                working_dir,
+            )))
             .into_any_element(),
 
         ItemKind::ToolCall {

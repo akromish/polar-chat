@@ -56,6 +56,9 @@ The rules are listed at the top of `crates/harness-testkit/src/lib.rs`.
   `crates/app/src/ui/`, wrapped in types this app owns such as `TextInput`.
   The rest of the app must not name that library; a test enforces this. To
   use another of its widgets, add a wrapper in `ui/` and use the wrapper.
+- Text from a model is untrusted. Draw it with `ui::markdown`, which renders
+  no HTML and loads no remote image. Nothing a model writes may make the app
+  send a request by being displayed.
 - Colors come from `crates/app/src/theme.rs`. Wrappers draw their own border
   and background and turn the library's off.
 

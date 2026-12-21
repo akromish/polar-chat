@@ -67,6 +67,13 @@ Until you set it, chats share an empty folder of the app's own, so an agent
 cannot touch anything of yours by default. A short `AGENTS.md` in the folder
 you choose, listing what each subfolder is, helps the agent find its way.
 
+## What a reply can show
+
+Replies are drawn as Markdown: headings, lists, tables, code blocks, links,
+and images that are files on this machine. Text can be selected and copied.
+A reply cannot make the app fetch anything: HTML in it is shown as written,
+and remote images are not loaded.
+
 ## Permissions
 
 Each chat has a permission mode, shown under the composer. Clicking it
