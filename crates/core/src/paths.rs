@@ -1,4 +1,5 @@
 use std::env;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -35,6 +36,19 @@ pub fn expand_home(path: &Path) -> PathBuf {
         Some(home) => home.join(rest),
         None => path.to_owned(),
     }
+}
+
+pub fn visible_folders(inside: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(inside)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    names.sort();
+    names
 }
 
 pub fn file_name(path: &Path) -> String {
@@ -75,6 +89,17 @@ mod tests {
         assert_eq!(abbreviate_home(&home.join("git")), "~/git");
         assert_eq!(abbreviate_home(&home), "~");
         assert_eq!(abbreviate_home(Path::new("/srv/code")), "/srv/code");
+    }
+
+    #[test]
+    fn visible_folders_leave_out_files_and_hidden_ones() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in ["polar-chat", "arc2zen", ".git"] {
+            fs::create_dir(folder.path().join(name)).unwrap();
+        }
+        fs::write(folder.path().join("AGENTS.md"), "").unwrap();
+        assert_eq!(visible_folders(folder.path()), ["arc2zen", "polar-chat"]);
+        assert!(visible_folders(&folder.path().join("missing")).is_empty());
     }
 
     #[test]

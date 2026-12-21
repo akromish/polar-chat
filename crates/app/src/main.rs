@@ -159,6 +159,7 @@ fn start(cx: &mut App) -> Result<()> {
                         working_dir,
                         permission_mode: settings.permission_mode,
                         theme: settings.theme,
+                        follow_up: settings.follow_up,
                         title_model: settings.title_model,
                         sidebar_width: settings.sidebar_width,
                         sidebar_hidden: settings.sidebar_hidden,

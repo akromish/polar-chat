@@ -17,6 +17,7 @@ struct Fake {
     delay: Duration,
     exit_after_lines: Option<usize>,
     lines_printed: usize,
+    steers: VecDeque<Value>,
 }
 
 enum TurnEnd {
@@ -51,9 +52,10 @@ fn main() {
         delay: env_number("FAKE_CLAUDE_DELAY_MS").map_or(Duration::ZERO, Duration::from_millis),
         exit_after_lines: env_number("FAKE_CLAUDE_EXIT_AFTER_LINES").map(|lines| lines as usize),
         lines_printed: 0,
+        steers: VecDeque::new(),
     };
     let mut played = 0;
-    while let Ok(message) = fake.stdin.recv() {
+    while let Some(message) = fake.next_message() {
         match message["type"].as_str() {
             Some("control_request") => fake.acknowledge(&message),
             Some("user") => {
@@ -128,6 +130,34 @@ fn is_interrupt(message: &Value) -> bool {
 }
 
 impl Fake {
+    fn next_message(&mut self) -> Option<Value> {
+        match self.steers.pop_front() {
+            Some(steer) => {
+                self.report(&steer["uuid"], "started");
+                Some(steer)
+            }
+            None => self.stdin.recv().ok(),
+        }
+    }
+
+    fn report(&mut self, uuid: &Value, state: &str) {
+        self.print(&json!({ "type": "command_lifecycle", "command_uuid": uuid, "state": state }));
+    }
+
+    fn received_mid_turn(&mut self, message: &Value) {
+        if message["type"] == "user" {
+            self.report(&message["uuid"], "queued");
+            self.steers.push_back(message.clone());
+        } else if message["request"]["subtype"] == "cancel_async_message" {
+            let uuid = &message["request"]["message_uuid"];
+            self.steers.retain(|steer| steer["uuid"] != *uuid);
+            self.report(uuid, "cancelled");
+            self.acknowledge(message);
+        } else if message["request"]["subtype"] == "get_settings" {
+            self.acknowledge(message);
+        }
+    }
+
     fn print(&mut self, line: &Value) {
         let mut stdout = std::io::stdout().lock();
         if writeln!(stdout, "{line}")
@@ -197,6 +227,7 @@ impl Fake {
                         self.end_interrupted(&message);
                         return TurnEnd::Finished;
                     }
+                    self.received_mid_turn(&message);
                 }
                 if line["type"] == "control_response"
                     && let Some(request) = recorded_interrupt.take()
@@ -224,6 +255,7 @@ impl Fake {
                 if !awaiting_interrupt && message["type"] == line["type"] {
                     break;
                 }
+                self.received_mid_turn(&message);
             }
         }
         TurnEnd::Finished

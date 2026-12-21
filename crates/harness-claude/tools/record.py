@@ -8,7 +8,7 @@ MCP servers, hooks, plugins and account details of whoever made it.
 
     record.py OUT.jsonl [--resume ID] [--deny] [--interrupt-after N]
               [--model NAME] [--effort LEVEL] [--seed DIR] [--attach NAME]... [--mcp-config JSON]
-              [--local-api]
+              [--local-api [--local-tool COMMAND]] [--steer TEXT [--stop-steer]]
               PROMPT [PROMPT...]
 
 Questions Claude asks are answered with their first choice, or the first two
@@ -29,6 +29,12 @@ example `canned_tools` answers like them without an app:
 `--local-api` answers the CLI from this script in place of the real API, with
 "Reply 1.", "Reply 2." and so on, for a recording of what the CLI itself does.
 It calls no model and leaves nothing in the recorder's Claude Code settings.
+With `--local-tool COMMAND` its first reply runs COMMAND in the shell.
+
+`--steer TEXT` sends TEXT while the first turn runs, the way the adapter
+steers: once a tool has started, or else at the first piece of the reply.
+`--stop-steer` then takes TEXT back and interrupts, as the adapter does when
+the user stops a turn whose last message was not read yet.
 
     record.py --sanitize RAW.jsonl OUT.jsonl
     record.py --models OUT.jsonl
@@ -54,10 +60,11 @@ Each line of the transcript is {"dir": "in" | "out" | "exit", "line": {...}}.
 Except where noted, this calls a real model and uses real quota. Keep
 prompts tiny.
 """
-import base64, http.server, json, os, shutil, subprocess, sys, tempfile, threading
+import base64, http.server, json, os, shutil, subprocess, sys, tempfile, threading, time
 
 FAKE_SESSION = "00000000-0000-4000-8000-000000000001"
 WORK = "/work"
+STEER_ID = "01900000-0000-7000-8000-000000000001"
 
 def with_attachments(prompt, work_dir, names):
     if not names:
@@ -76,6 +83,8 @@ def with_attachments(prompt, work_dir, names):
 
 class LocalApi(http.server.BaseHTTPRequestHandler):
     replies = 0
+    tool = None
+    slow = False
 
     def log_message(self, *args):
         pass
@@ -99,18 +108,31 @@ class LocalApi(http.server.BaseHTTPRequestHandler):
         message = {"id": f"msg_local{LocalApi.replies}", "type": "message", "role": "assistant",
                    "model": request["model"], "content": [], "stop_reason": None, "stop_sequence": None,
                    "usage": {"input_tokens": 1, "output_tokens": 1}}
+        first = LocalApi.replies == 1
+        if first and LocalApi.tool:
+            block = {"type": "tool_use", "id": "toolu_local1", "name": "Bash", "input": {}}
+            call = json.dumps({"command": LocalApi.tool, "description": "Run it"})
+            deltas, stop = [{"type": "input_json_delta", "partial_json": call}], "tool_use"
+        else:
+            block, stop = {"type": "text", "text": ""}, "end_turn"
+            deltas = [{"type": "text_delta", "text": text} for text in ("Reply ", f"{LocalApi.replies}.")]
         events = [
             {"type": "message_start", "message": message},
-            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
-            {"type": "content_block_delta", "index": 0,
-             "delta": {"type": "text_delta", "text": f"Reply {LocalApi.replies}."}},
+            {"type": "content_block_start", "index": 0, "content_block": block},
+            *({"type": "content_block_delta", "index": 0, "delta": delta} for delta in deltas),
             {"type": "content_block_stop", "index": 0},
-            {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
              "usage": {"output_tokens": 1}},
             {"type": "message_stop"},
         ]
-        stream = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
-        self.answer(stream.encode(), "text/event-stream")
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.end_headers()
+        for event in events:
+            self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+            self.wfile.flush()
+            if first and LocalApi.slow and event["type"] == "content_block_delta":
+                time.sleep(0.5)
 
 def local_api(config_dir):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LocalApi)
@@ -126,7 +148,8 @@ def answered(tool_input):
         for question in tool_input["questions"]}
     return dict(tool_input, answers=answers)
 
-def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mcp_config=None, attach=(), effort=None, extra_env=None):
+def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mcp_config=None, attach=(), effort=None, extra_env=None,
+           steer=None, stop_steer=False):
     cmd = ["claude", "--print", "--output-format", "stream-json", "--input-format", "stream-json",
            "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio",
            "--thinking-display", "summarized", "--model", model]
@@ -161,7 +184,18 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
 
     send({"type": "control_request", "request_id": "init-1", "request": {"subtype": "initialize", "hooks": None}})
     send_next()
-    deltas, interrupted = 0, False
+    finished = False
+    deltas, interrupted, steer_state = 0, False, "unsent" if steer else "completed"
+
+    def send_steer():
+        send({"type": "user", "uuid": STEER_ID, "priority": "next", "message": {"role": "user", "content": steer},
+              "parent_tool_use_id": None, "session_id": ""})
+        if stop_steer:
+            time.sleep(0.5)
+            send({"type": "control_request", "request_id": "cancel-1",
+                  "request": {"subtype": "cancel_async_message", "message_uuid": STEER_ID}})
+            send({"type": "control_request", "request_id": "int-1", "request": {"subtype": "interrupt"}})
+
     for raw in proc.stdout:
         raw = raw.strip()
         if not raw:
@@ -172,6 +206,13 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
             continue
         note("out", msg)
         kind = msg.get("type")
+        tool_started = kind == "assistant" and any(b.get("type") == "tool_use" for b in msg["message"]["content"])
+        replying = kind == "stream_event" and msg["event"].get("delta", {}).get("type") == "text_delta"
+        if steer_state == "unsent" and (tool_started or replying):
+            steer_state = "sent"
+            threading.Timer(0.3 if tool_started else 0, send_steer).start()
+        if kind == "command_lifecycle" and msg["command_uuid"] == STEER_ID:
+            steer_state = msg["state"]
         if kind == "control_request" and msg["request"].get("subtype") == "can_use_tool":
             if deny:
                 answer = {"behavior": "deny", "message": "The user declined this action."}
@@ -185,6 +226,9 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
                 interrupted = True
                 send({"type": "control_request", "request_id": "int-1", "request": {"subtype": "interrupt"}})
         elif kind == "result":
+            finished = True
+        if finished and steer_state in ("completed", "cancelled"):
+            finished = False
             if pending:
                 send_next()
             else:
@@ -377,6 +421,8 @@ def sanitize_line(direction, msg):
         return {"type": kind, "response": response}
     if kind == "control_cancel_request":
         return msg
+    if kind == "command_lifecycle":
+        return keep(msg, "type", "command_uuid", "state")
     return None
 
 def sanitize(raw_path, out_path, work_dir):
@@ -438,7 +484,7 @@ def main():
         return
     out_path = args.pop(0)
     resume, deny, interrupt_after, model, seed, mcp_config = None, False, None, "haiku", None, None
-    attach, effort, local = [], None, False
+    attach, effort, local, steer, stop_steer = [], None, False, None, False
     while args and args[0].startswith("--"):
         flag = args.pop(0)
         if flag == "--resume":
@@ -457,6 +503,12 @@ def main():
             attach.append(args.pop(0))
         elif flag == "--local-api":
             local = True
+        elif flag == "--local-tool":
+            LocalApi.tool = args.pop(0)
+        elif flag == "--steer":
+            steer, LocalApi.slow = args.pop(0), True
+        elif flag == "--stop-steer":
+            stop_steer = True
         elif flag == "--mcp-config":
             mcp_config = args.pop(0)
         else:
@@ -471,7 +523,8 @@ def main():
             os.mkdir(work_dir)
         raw_path = os.path.join(scratch, "raw.jsonl")
         extra_env = local_api(os.path.join(scratch, "config")) if local else None
-        record(raw_path, work_dir, args, resume, deny, interrupt_after, model, mcp_config, attach, effort, extra_env)
+        record(raw_path, work_dir, args, resume, deny, interrupt_after, model, mcp_config, attach, effort, extra_env,
+               steer, stop_steer)
         sanitize(raw_path, out_path, work_dir)
 
 if __name__ == "__main__":

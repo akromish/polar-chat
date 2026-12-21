@@ -92,6 +92,25 @@ the chat back to before it was sent, so the agent forgets it and everything
 after it. Files the agent changed are left as they are. A message cannot be
 edited while the agent is working.
 
+## Sending while the agent works
+
+You can send a message before the agent is done. What happens to it is a
+setting, "Messages while working":
+
+- **Steer** (the default) adds it to the turn that is running. The agent reads
+  it at its next step, such as after the command it is running. Codex also
+  breaks off a reply it is writing.
+- **Queue** keeps it until the turn ends, then sends it. Several go one at a
+  time, in order.
+
+Return does what the setting says and Cmd+Return does the other. Messages
+that have not been read yet are listed above the composer, where a queued one
+can be steered, edited or removed. Stopping the agent, an error or a restart
+pauses the queue; sending any message starts it again.
+
+Claude Code, Codex and OpenCode can be steered. With any other agent every
+message is queued.
+
 ## Dictation
 
 Press the microphone beside the send button, or Cmd+Shift+D, and talk. The
@@ -113,10 +132,7 @@ terminal's name.
 
 ## Where chats work
 
-There are no projects or folders to pick. Every chat works in one folder, and
-you tell the agent where to go in the conversation ("in jobradar, fix the
-login bug"). Set that folder once in `settings.json`, to somewhere that
-contains your work:
+Set one folder in `settings.json`, somewhere that contains your work:
 
 ```json
 {
@@ -124,9 +140,18 @@ contains your work:
 }
 ```
 
-Until you set it, chats share an empty folder of the app's own, so an agent
-cannot touch anything of yours by default. A short `AGENTS.md` in the folder
-you choose, listing what each subfolder is, helps the agent find its way.
+A new chat has no repo: it starts in that folder, and you tell the agent where
+to go in the conversation ("in jobradar, fix the login bug"). Nothing has to be
+picked before you can ask something. A short `AGENTS.md` in the folder, listing
+what each subfolder is, helps the agent find its way.
+
+To start inside one of the subfolders instead, pick it under the message box.
+Any subfolder can be picked, whether or not it uses git; hidden ones are left
+out. The agent and the chat's terminal then start there, and the chat keeps
+that repo for good. The next new chat has no repo again.
+
+Until you set the folder, chats share an empty one of the app's own, so an
+agent does not start among your files.
 
 ## What a reply can show
 
@@ -205,6 +230,8 @@ that file as you wrote it.
 - **Appearance** (`theme`): `"system"` (the default), `"light"` or `"dark"`.
 - **Default harness** (`default_harness`): what a new chat starts on. Unset
   means the harness you last started a chat with.
+- **Messages while working** (`follow_up`): `"steer"` (the default) or
+  `"queue"`; see "Sending while the agent works".
 - **Title model** (`title_model`): the model that names each new chat from
   its first message, run on the default harness. Unset means the harness's
   own choice (Haiku at medium for Claude Code); `"off"` keeps the first

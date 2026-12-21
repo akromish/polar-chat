@@ -9,7 +9,7 @@ use gpui::{
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, WindowHandle, point, px, size,
 };
 use polar_core::{
-    Attachment, Capabilities, Choice, Decision, Effort, Harness, HarnessEvent, HarnessId,
+    Attachment, Capabilities, Choice, Decision, Effort, FollowUp, Harness, HarnessEvent, HarnessId,
     HarnessRegistry, Item, ItemKind, Message, Model, PermissionChoice, PermissionMode, Request,
     RequestKind, Response, RunSettings, Session, SessionHandle, SessionOptions, ThemeChoice,
     ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus, Unseen, UsageLimit,
@@ -36,6 +36,8 @@ fn test_shell() -> polar_terminal::Command {
 }
 
 const COMPLETED_HEADING_FROM_BOTTOM: f32 = 101.;
+
+const RUNNING_HEADING_FROM_BOTTOM: f32 = 268.;
 
 const PICTURE: &[u8] = include_bytes!("../assets/brand/app-icon.png");
 
@@ -128,6 +130,7 @@ fn open_workspace_with_tools(
                             working_dir,
                             permission_mode: PermissionChoice::default(),
                             theme,
+                            follow_up: FollowUp::default(),
                             title_model: TitleChoice::HarnessDefault,
                             sidebar_width: None,
                             sidebar_hidden: false,
@@ -291,39 +294,12 @@ fn workspace_with_a_replayed_chat() {
     assert!(app.active().is_none());
     app.save_snapshot("home.png", SIZE);
 
-    let (thread, view) = app.start_chat("Show me the demo");
+    let (thread, _) = app.start_chat("Show me the demo");
     let home = app.home();
     app.cx.update(|cx| {
         assert_eq!(home.read(cx).input_text(cx), "", "sent text is cleared");
         assert_eq!(home.read(cx).problem(), None);
     });
-
-    app.wait_until("the message is sent", |cx| {
-        thread.read(cx).runtime().transcript().is_turn_active()
-    });
-    app.window
-        .update(&mut app.cx, |_, window, cx| {
-            view.update(cx, |view, cx| view.type_and_submit("too early", window, cx));
-        })
-        .unwrap();
-    app.cx.run_until_parked();
-    app.cx.update(|cx| {
-        assert_eq!(view.read(cx).input_text(cx), "too early");
-        let user_messages = thread
-            .read(cx)
-            .runtime()
-            .transcript()
-            .items()
-            .iter()
-            .filter(|item| matches!(item.kind, ItemKind::UserMessage { .. }))
-            .count();
-        assert_eq!(user_messages, 1, "the second message was not sent");
-    });
-    app.window
-        .update(&mut app.cx, |_, window, cx| {
-            view.update(cx, |view, cx| view.type_and_submit("", window, cx));
-        })
-        .unwrap();
 
     app.wait_until("the approval request opens", |cx| {
         !thread.read(cx).runtime().transcript().requests().is_empty()
@@ -418,6 +394,7 @@ fn typing_on_the_home_screen_and_pressing_enter_starts_a_chat() {
                 text: "hi\nyo".into(),
                 attachments: Vec::new(),
                 sent_from: None,
+                steered: false,
             }
         );
         assert!(transcript.is_turn_active());
@@ -604,17 +581,6 @@ fn a_chat_takes_pasted_and_dropped_files_and_keeps_them_until_they_are_sent() {
     app.cx
         .update(|cx| assert_eq!(view.read(cx).input_text(cx), "why?", "text is still text"));
 
-    app.press("enter");
-    assert_eq!(app.attached(&input).len(), 3, "the turn is still running");
-    app.cx.update(|cx| {
-        thread.update(cx, |thread, cx| {
-            let request_id = thread.runtime().transcript().requests()[0].id.clone();
-            thread.respond(&request_id, Response::Decision(Decision::Accept), cx);
-        });
-    });
-    app.wait_until("the first turn ends", |cx| {
-        !thread.read(cx).runtime().transcript().is_turn_active()
-    });
     std::fs::remove_file(&log).unwrap();
     app.press("enter");
     assert_eq!(app.attached(&input).len(), 3, "a refused message is kept");
@@ -628,6 +594,11 @@ fn a_chat_takes_pasted_and_dropped_files_and_keeps_them_until_they_are_sent() {
     assert!(app.attached(&input).is_empty());
     app.cx
         .update(|cx| assert_eq!(view.read(cx).input_text(cx), ""));
+    app.save_snapshot("queue-attachments.png", SIZE);
+    allow(&mut app, &thread);
+    app.wait_until("the turn ends", |cx| {
+        !thread.read(cx).runtime().transcript().is_turn_active()
+    });
     assert_eq!(
         sent_attachments(&mut app, &thread)
             .iter()
@@ -698,6 +669,7 @@ fn gallery_of_every_transcript_state() {
                 text: "An earlier turn, folded once it ended".into(),
                 attachments: Vec::new(),
                 sent_from: None,
+                steered: false,
             },
             ItemKind::Reasoning {
                 text: "I should look before answering.".into(),
@@ -735,6 +707,7 @@ fn gallery_of_every_transcript_state() {
                     },
                 ],
                 sent_from: None,
+                steered: false,
             },
             ItemKind::Error {
                 message: "The harness stopped before finishing the turn.".into(),
@@ -851,6 +824,7 @@ fn a_tool_image_of_any_shape_stays_whole_and_clear_of_the_next_row() {
                 text: "Look at both".into(),
                 attachments: Vec::new(),
                 sent_from: None,
+                steered: false,
             },
             read("tall.png", &solid_png(1100, 2550, TALL)),
             read("wide.png", &solid_png(1200, 300, WIDE)),
@@ -1134,6 +1108,102 @@ fn the_home_screen_offers_its_choices_in_menus() {
 }
 
 #[test]
+fn a_chat_starts_in_the_picked_repo_and_the_next_one_in_none() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});
+    let base = app._data.path().join("workspace");
+    let home = app.home();
+    app.wait_until("the models are listed", |cx| {
+        home.read(cx).model_id().is_some()
+    });
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| {
+            assert_eq!(home.repo(), None);
+            assert_eq!(home.repos(), ["jobradar"]);
+            home.choose(&HarnessId::new(ReplayHarness::ID), None, None, cx);
+        });
+    });
+
+    let (without, _) = app.start_chat("Look around");
+    app.cx.update(|cx| {
+        let meta = without.read(cx).runtime().meta().clone();
+        assert_eq!((meta.working_dir, meta.repo), (base.clone(), None));
+    });
+
+    for index in 0..24 {
+        std::fs::create_dir(base.join(format!("project-{index:02}"))).unwrap();
+    }
+    let new_chat = |app: &mut Harnessed| {
+        app.window
+            .update(&mut app.cx, |workspace, window, cx| {
+                workspace.new_chat(window, cx)
+            })
+            .unwrap();
+        app.cx.run_until_parked();
+    };
+    new_chat(&mut app);
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| {
+            assert_eq!(home.repos().len(), 25, "new folders are found");
+            cx.notify();
+        });
+    });
+    const PICKER: (f32, f32) = (690., 433.);
+    const FIRST_REPO: (f32, f32) = (506., 151.);
+    const LAST_REPO: (f32, f32) = (506., 390.);
+    app.click(PICKER.0, PICKER.1);
+    app.save_snapshot("home-repos.png", SIZE);
+    app.mouse(gpui::ScrollEvent {
+        position: point(px(LAST_REPO.0), px(LAST_REPO.1)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+        ..Default::default()
+    });
+    app.save_snapshot("home-repos-scrolled.png", SIZE);
+    app.click(LAST_REPO.0, LAST_REPO.1);
+    app.cx
+        .update(|cx| assert_eq!(home.read(cx).repo(), Some("project-23")));
+    app.click(PICKER.0, PICKER.1);
+    app.click(FIRST_REPO.0, FIRST_REPO.1);
+    app.cx
+        .update(|cx| assert_eq!(home.read(cx).repo(), Some("jobradar")));
+    app.save_snapshot("home-repo-picked.png", SIZE);
+
+    let (within, _) = app.start_chat("Fix the login bug");
+    app.cx.update(|cx| {
+        let meta = within.read(cx).runtime().meta().clone();
+        assert_eq!(meta.working_dir, base.join("jobradar"));
+        assert_eq!(meta.repo.as_deref(), Some("jobradar"));
+    });
+    app.save_snapshot("chat-in-a-repo.png", SIZE);
+    new_chat(&mut app);
+    app.cx.update(|cx| assert_eq!(home.read(cx).repo(), None));
+}
+
+#[test]
+fn a_repo_deleted_before_sending_is_reported_and_the_message_is_kept() {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
+    let repo = app._data.path().join("workspace").join("jobradar");
+    let home = app.home();
+    app.cx
+        .update(|cx| home.update(cx, |home, cx| home.pick_repo(Some("jobradar"), cx)));
+    std::fs::remove_dir(&repo).unwrap();
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            home.update(cx, |home, cx| home.type_and_submit("hi", window, cx));
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+    assert!(app.active().is_none());
+    assert!(!repo.exists());
+    app.cx.update(|cx| {
+        let home = home.read(cx);
+        assert_eq!(home.input_text(cx), "hi");
+        assert!(home.problem().unwrap().contains("jobradar"));
+    });
+    app.save_snapshot("home-repo-gone.png", (1100., 720.));
+}
+
+#[test]
 fn the_home_screen_offers_each_harness_its_models_and_reasoning_levels() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});
@@ -1263,6 +1333,7 @@ fn settings_apply_at_once_and_are_saved() {
         settings.update(cx, |settings, cx| {
             settings.choose_theme(ThemeChoice::Light, cx);
             settings.choose_default_harness(Some(HarnessId::new(ReplayHarness::ID)), cx);
+            settings.choose_follow_up(FollowUp::Queue, cx);
         });
     });
     app.cx.run_until_parked();
@@ -1283,12 +1354,25 @@ fn settings_apply_at_once_and_are_saved() {
             "working_dir": "~/git",
             "theme": "light",
             "default_harness": "replay",
+            "follow_up": "queue",
         })
     );
 
     app.cx
         .update(|cx| settings.update(cx, |settings, cx| settings.open_harness_menu(cx)));
     app.save_snapshot("settings.png", SIZE);
+    app.press("escape");
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.open_settings(window, cx);
+        })
+        .unwrap();
+    app.mouse(gpui::ScrollEvent {
+        position: point(px(400.), px(400.)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-600.))),
+        ..Default::default()
+    });
+    app.save_snapshot("settings-end.png", SIZE);
 }
 
 const MINUTE: u64 = 60_000;
@@ -2114,15 +2198,42 @@ fn running_chats_stay_in_view_under_a_long_ready_list() {
     app.save_snapshot("sidebar-sections-long.png", SIZE);
     app.click(80., SIZE.1 - COMPLETED_HEADING_FROM_BOTTOM);
     app.save_snapshot("sidebar-sections-long-open.png", SIZE);
-    for index in 0..8 {
-        app.window
+}
+
+#[test]
+fn only_the_latest_running_chats_show_until_the_section_is_opened() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let harness = ReplayHarness::from_jsonl(WORKS_UNTIL_STOPPED, Duration::ZERO).unwrap();
+    let mut app = open_workspace(harness, SIZE, |store| {
+        for index in 1..=8 {
+            let mut meta = ThreadMeta::new(
+                ThreadId::generate(),
+                format!("Earlier {index}"),
+                HarnessId::new(ReplayHarness::ID),
+                "/tmp/polar-running".into(),
+            );
+            meta.updated_at = index;
+            meta.set_completed(index % 2 == 0);
+            store.save_meta(&meta).unwrap();
+        }
+    });
+    let window = app.window;
+    let shown = move |cx: &mut App| window.read(cx).unwrap().running_titles_shown(cx);
+    for index in 1..=7 {
+        thread::sleep(Duration::from_millis(3));
+        window
             .update(&mut app.cx, |workspace, window, cx| {
                 workspace.new_chat(window, cx)
             })
             .unwrap();
         app.start_chat(&format!("Working {index}"));
     }
+    assert_eq!(app.cx.update(shown), ["Working 7", "Working 6"]);
     app.save_snapshot("sidebar-sections-many-running.png", SIZE);
+
+    app.click(80., SIZE.1 - RUNNING_HEADING_FROM_BOTTOM);
+    assert_eq!(app.cx.update(shown).len(), 7);
+    app.save_snapshot("sidebar-sections-many-running-open.png", SIZE);
 }
 
 #[test]
@@ -2278,6 +2389,7 @@ fn search_store(store: &ThreadStore) {
                 text,
                 attachments: Vec::new(),
                 sent_from: None,
+                steered: false,
             },
             _ => ItemKind::AssistantMessage { text },
         },
@@ -3219,4 +3331,129 @@ fn the_quran_opens_beside_any_chat_and_keeps_its_place() {
         .update(|cx| window.read(cx).unwrap().active_panel())
         .unwrap();
     assert!(panel_open, "the chat's own panel is still there");
+}
+
+fn queued(app: &mut Harnessed, thread: &Entity<Thread>) -> Vec<(String, bool)> {
+    app.cx.update(|cx| {
+        let queue = thread.read(cx).runtime().queue().iter();
+        queue
+            .map(|entry| (entry.text.clone(), entry.steering))
+            .collect()
+    })
+}
+
+fn wait_for_a_request(app: &mut Harnessed, thread: &Entity<Thread>) -> String {
+    let mut open = None;
+    app.wait_until("the harness asks", |cx| {
+        let requests = thread.read(cx).runtime().transcript().requests();
+        open = requests.first().map(|request| request.id.clone());
+        open.is_some()
+    });
+    open.unwrap()
+}
+
+fn allow(app: &mut Harnessed, thread: &Entity<Thread>) {
+    let request = wait_for_a_request(app, thread);
+    app.cx.update(|cx| {
+        thread.update(cx, |thread, cx| {
+            thread.respond(&request, Response::Decision(Decision::Accept), cx)
+        })
+    });
+    app.wait_until("the answer is taken", |cx| {
+        let requests = thread.read(cx).runtime().transcript().requests();
+        requests.iter().all(|open| open.id != request)
+    });
+}
+
+fn said(app: &mut Harnessed, thread: &Entity<Thread>) -> Vec<String> {
+    app.cx.update(|cx| {
+        let items = thread.read(cx).runtime().transcript().items().iter();
+        items
+            .filter_map(|item| match &item.kind {
+                ItemKind::UserMessage { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn return_steers_the_running_turn_and_command_return_queues() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    let (thread, view) = app.start_chat("first");
+    wait_for_a_request(&mut app, &thread);
+
+    app.press("a l s o enter");
+    app.press("l a t e r cmd-enter");
+    assert_eq!(
+        queued(&mut app, &thread),
+        [("also".into(), true), ("later".into(), false)]
+    );
+
+    let settings = app
+        .window
+        .update(&mut app.cx, |workspace, _, _| workspace.settings())
+        .unwrap();
+    app.cx
+        .update(|cx| settings.update(cx, |it, cx| it.choose_follow_up(FollowUp::Queue, cx)));
+    app.press("l a s t enter");
+    app.press("n o w cmd-enter");
+    let waiting = queued(&mut app, &thread);
+    assert_eq!(waiting[2..], [("last".into(), false), ("now".into(), true)]);
+    assert_eq!(app.cx.update(|cx| view.read(cx).input_text(cx)), "");
+
+    app.press("d r a f t");
+    app.save_snapshot("queue.png", SIZE);
+
+    for _ in 0..3 {
+        allow(&mut app, &thread);
+    }
+    app.wait_until("the queue is empty and the last turn is over", |cx| {
+        let runtime = thread.read(cx).runtime();
+        runtime.queue().is_empty() && !runtime.transcript().is_turn_active()
+    });
+    assert_eq!(
+        said(&mut app, &thread),
+        ["first", "also", "now", "later", "last"]
+    );
+}
+
+#[test]
+fn stopping_keeps_the_queue_for_the_user_to_send_edit_or_remove() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    let (thread, view) = app.start_chat("first");
+    wait_for_a_request(&mut app, &thread);
+    for text in ["one", "two", "three"] {
+        app.cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.submit(text.into(), FollowUp::Queue, cx);
+            });
+        });
+    }
+    app.cx
+        .update(|cx| thread.update(cx, |thread, cx| thread.interrupt(cx)));
+    app.wait_until("the turn has stopped", |cx| {
+        !thread.read(cx).runtime().transcript().is_turn_active()
+    });
+    assert_eq!(queued(&mut app, &thread).len(), 3);
+    app.save_snapshot("queue-paused.png", SIZE);
+
+    const SEND: f32 = 945.;
+    const EDIT: f32 = 987.;
+    const REMOVE: f32 = 1015.;
+    const LAST_ROW: f32 = 550.;
+    const ROW_ABOVE: f32 = 518.;
+    app.click(REMOVE, LAST_ROW);
+    app.click(EDIT, ROW_ABOVE);
+    assert_eq!(queued(&mut app, &thread), [("two".into(), false)]);
+    assert_eq!(app.cx.update(|cx| view.read(cx).input_text(cx)), "one");
+    app.click(SEND, LAST_ROW);
+    assert_eq!(queued(&mut app, &thread), []);
+    allow(&mut app, &thread);
+    app.wait_until("the turn ends", |cx| {
+        !thread.read(cx).runtime().transcript().is_turn_active()
+    });
+    assert_eq!(said(&mut app, &thread), ["first", "two"]);
 }

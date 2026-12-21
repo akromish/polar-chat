@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use polar_core::paths;
 use polar_speech::{Dictate, Recording};
 
 const MOST_FOLDERS: usize = 100;
@@ -13,10 +14,12 @@ pub struct Dictation {
 
 impl Dictation {
     pub fn new(engine: Option<Arc<dyn Dictate>>, words: Vec<String>, working_dir: &Path) -> Self {
+        let mut folders = paths::visible_folders(working_dir);
+        folders.truncate(MOST_FOLDERS);
         Self {
             engine,
             words,
-            folders: folder_names(working_dir),
+            folders,
         }
     }
 
@@ -51,20 +54,6 @@ pub fn parse_words(text: &str) -> Vec<String> {
     words
 }
 
-fn folder_names(folder: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| entry.path().is_dir())
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| !name.starts_with('.'))
-        .collect();
-    names.sort();
-    names.truncate(MOST_FOLDERS);
-    names
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,16 +65,5 @@ mod tests {
             ["GPUI", "serde", "Better Auth"]
         );
         assert!(parse_words(" \n,").is_empty());
-    }
-
-    #[test]
-    fn projects_are_the_visible_folders() {
-        let folder = tempfile::tempdir().unwrap();
-        for name in ["polar-chat", "arc2zen", ".git"] {
-            std::fs::create_dir(folder.path().join(name)).unwrap();
-        }
-        std::fs::write(folder.path().join("AGENTS.md"), "").unwrap();
-        assert_eq!(folder_names(folder.path()), ["arc2zen", "polar-chat"]);
-        assert!(folder_names(&folder.path().join("missing")).is_empty());
     }
 }

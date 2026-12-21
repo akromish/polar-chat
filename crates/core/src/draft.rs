@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::event::PermissionMode;
@@ -13,6 +13,7 @@ pub struct Draft {
     models: BTreeMap<HarnessId, Vec<Model>>,
     pick: ModelPick,
     wanted_mode: PermissionMode,
+    repo: Option<String>,
 }
 
 impl Draft {
@@ -42,6 +43,7 @@ impl Draft {
                 [],
             ),
             wanted_mode: permission_mode,
+            repo: None,
         }
     }
 
@@ -144,9 +146,26 @@ impl Draft {
         self.wanted_mode = mode;
     }
 
-    pub fn start(&self, working_dir: PathBuf) -> Option<ThreadMeta> {
+    pub fn repo(&self) -> Option<&str> {
+        self.repo.as_deref()
+    }
+
+    pub fn select_repo(&mut self, repo: Option<String>) {
+        self.repo = repo;
+    }
+
+    pub fn working_dir(&self, base: &Path) -> PathBuf {
+        match &self.repo {
+            Some(repo) => base.join(repo),
+            None => base.to_owned(),
+        }
+    }
+
+    pub fn start(&self, base: &Path) -> Option<ThreadMeta> {
         let harness = self.harness.clone()?;
+        let working_dir = self.working_dir(base);
         let mut meta = ThreadMeta::new(ThreadId::generate(), DEFAULT_TITLE, harness, working_dir);
+        meta.repo = self.repo.clone();
         meta.permission_mode = self.permission_mode();
         let settings = self.pick.settle(self.current_models());
         meta.model = settings.model;
@@ -263,6 +282,30 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_works_in_the_base_folder_unless_a_repo_is_picked() {
+        let base = Path::new("/work");
+        let mut draft = Draft::new(registry(), &[], None, Ask);
+        assert_eq!(draft.repo(), None);
+        let meta = draft.start(base).unwrap();
+        assert_eq!((meta.working_dir, meta.repo), ("/work".into(), None));
+
+        draft.select_repo(Some("jobradar".into()));
+        let meta = draft.start(base).unwrap();
+        assert_eq!(meta.working_dir, Path::new("/work/jobradar"));
+        assert_eq!(meta.repo.as_deref(), Some("jobradar"));
+
+        draft.select_repo(None);
+        assert_eq!(draft.start(base).unwrap().working_dir, base);
+    }
+
+    #[test]
+    fn a_new_draft_has_no_repo_even_if_the_last_chat_had_one() {
+        let mut last = chat("alpha", 100);
+        last.repo = Some("jobradar".into());
+        assert_eq!(Draft::new(registry(), &[last], None, Ask).repo(), None);
+    }
+
+    #[test]
     fn with_no_harness_there_is_nothing_to_start() {
         let mut draft = Draft::new(HarnessRegistry::default(), &[], None, Ask);
         select(&mut draft, "alpha");
@@ -270,7 +313,7 @@ mod tests {
         assert!(draft.harness().is_none());
         assert!(!draft.offers_permission_modes());
         assert!(draft.permission_choices().is_empty());
-        assert!(draft.start("/work".into()).is_none());
+        assert!(draft.start(Path::new("/work")).is_none());
     }
 
     #[test]
@@ -444,11 +487,11 @@ mod tests {
         draft.set_toggle("fast", true);
         draft.set_toggle("unknown", true);
         assert!(draft.is_on("fast") && !draft.is_on("unknown"));
-        assert_eq!(draft.start("/work".into()).unwrap().toggles, ["fast"]);
+        assert_eq!(draft.start(Path::new("/work")).unwrap().toggles, ["fast"]);
 
         draft.select_model(&alpha, Some("light"));
         assert!(!draft.is_on("fast"), "light has no such toggle");
-        assert!(draft.start("/work".into()).unwrap().toggles.is_empty());
+        assert!(draft.start(Path::new("/work")).unwrap().toggles.is_empty());
 
         draft.select_model(&alpha, Some("big"));
         draft.set_toggle("fast", false);
@@ -468,7 +511,7 @@ mod tests {
         let threads = [older_alpha, newest, last_alpha];
 
         let mut draft = Draft::new(registry(), &threads, Some(HarnessId::new("alpha")), Ask);
-        let meta = draft.start("/work".into()).unwrap();
+        let meta = draft.start(Path::new("/work")).unwrap();
         assert_eq!(meta.model.as_deref(), Some("light"));
         assert_eq!(
             meta.effort,
@@ -481,7 +524,7 @@ mod tests {
             &HarnessId::new("alpha"),
             vec![model("light", &[Effort::Low], Some(Effort::Low))],
         );
-        let meta = draft.start("/work".into()).unwrap();
+        let meta = draft.start(Path::new("/work")).unwrap();
         assert_eq!(meta.model.as_deref(), Some("light"));
         assert_eq!(
             meta.effort,
@@ -493,18 +536,18 @@ mod tests {
     #[test]
     fn starting_produces_a_thread_with_the_model_and_effort_in_effect() {
         let mut draft = with_models();
-        let meta = draft.start("/work".into()).unwrap();
+        let meta = draft.start(Path::new("/work")).unwrap();
         assert_eq!(meta.model.as_deref(), Some("big"));
         assert_eq!(meta.effort, Some(Effort::High), "the defaults, spelled out");
 
         draft.select_model(&HarnessId::new("alpha"), Some("light"));
         draft.select_effort(Effort::High);
-        let meta = draft.start("/work".into()).unwrap();
+        let meta = draft.start(Path::new("/work")).unwrap();
         assert_eq!(meta.model.as_deref(), Some("light"));
         assert_eq!(meta.effort, Some(Effort::High));
 
         let plain = Draft::new(registry(), &[], None, Ask);
-        let meta = plain.start("/work".into()).unwrap();
+        let meta = plain.start(Path::new("/work")).unwrap();
         assert_eq!((meta.model, meta.effort), (None, None));
     }
 
@@ -512,7 +555,7 @@ mod tests {
     fn starting_produces_a_thread_with_the_choices_made() {
         let mut draft = Draft::new(registry(), &[], None, Ask);
         draft.select_permission_mode(AcceptEdits);
-        let meta = draft.start("/work".into()).unwrap();
+        let meta = draft.start(Path::new("/work")).unwrap();
         assert_eq!(meta.harness, HarnessId::new("alpha"));
         assert_eq!(meta.permission_mode, AcceptEdits);
         assert_eq!(meta.working_dir, PathBuf::from("/work"));
@@ -521,6 +564,9 @@ mod tests {
 
         let mut draft = Draft::new(registry(), &[], None, Plan);
         select(&mut draft, "beta");
-        assert_eq!(draft.start("/work".into()).unwrap().permission_mode, Ask);
+        assert_eq!(
+            draft.start(Path::new("/work")).unwrap().permission_mode,
+            Ask
+        );
     }
 }

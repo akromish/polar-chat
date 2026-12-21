@@ -18,6 +18,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     app_tools: false,
     rewind: false,
     usage: false,
+    steer: true,
 };
 
 fn fixture(name: &str) -> String {
@@ -45,6 +46,13 @@ fn replay_with(name: &str, capabilities: Capabilities) -> Vec<HarnessEvent> {
                 );
                 events.extend(output.events);
             }
+            ("in", Some("user")) if line["uuid"].is_string() => {
+                let text = line["message"]["content"].as_str().unwrap();
+                let sent = translator
+                    .steer(line["uuid"].as_str().unwrap(), &text.into())
+                    .unwrap();
+                assert_eq!(sent, *line);
+            }
             ("in", Some("user")) => events.extend(translator.begin_turn()),
             ("in", Some("control_response"))
                 if line["response"]["response"]["updatedInput"]["answers"].is_object() =>
@@ -66,7 +74,18 @@ fn replay_with(name: &str, capabilities: Capabilities) -> Vec<HarnessEvent> {
                 events.extend(resolved);
             }
             ("in", Some("control_request")) if line["request"]["subtype"] == "interrupt" => {
-                assert!(translator.interrupt().is_some());
+                let lines = translator.interrupt();
+                let recorded: Vec<Value> = fixture(name)
+                    .lines()
+                    .map(|raw| serde_json::from_str::<Value>(raw).unwrap())
+                    .filter(|entry| {
+                        entry["dir"] == "in" && entry["line"]["type"] == *"control_request"
+                    })
+                    .map(|mut entry| entry["line"]["request"].take())
+                    .filter(|request| request["subtype"] != "initialize")
+                    .collect();
+                let sent: Vec<&Value> = lines.iter().map(|line| &line["request"]).collect();
+                assert_eq!(sent, recorded.iter().collect::<Vec<_>>());
             }
             _ => {}
         }
@@ -137,6 +156,92 @@ fn streamed(events: &[HarnessEvent], item_id: &str) -> String {
             _ => None,
         })
         .collect()
+}
+
+fn told(events: &[HarnessEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            HarnessEvent::ItemCompleted { item } => Some(match &item.kind {
+                ItemKind::AssistantMessage { text } => format!("said {text}"),
+                ItemKind::ToolCall { status, .. } => format!("tool {status:?}"),
+                other => panic!("unexpected {other:?}"),
+            }),
+            HarnessEvent::SteerTaken { id } => Some(format!("took {id}")),
+            HarnessEvent::TurnEnded { outcome } => Some(format!("{outcome:?}")),
+            _ => None,
+        })
+        .collect()
+}
+
+const STEER: &str = "01900000-0000-7000-8000-000000000001";
+
+#[test]
+fn a_steer_is_read_after_the_tool_that_was_running() {
+    assert_eq!(
+        told(&replay("steer-tool")),
+        [
+            "tool Succeeded",
+            &format!("took {STEER}"),
+            "said Reply 2.",
+            "Completed"
+        ]
+    );
+}
+
+#[test]
+fn a_steer_that_misses_the_reply_still_belongs_to_the_turn() {
+    assert_eq!(
+        told(&replay("steer-text")),
+        [
+            "said Reply 1.",
+            &format!("took {STEER}"),
+            "said Reply 2.",
+            "Completed"
+        ]
+    );
+}
+
+#[test]
+fn stopping_takes_an_unread_steer_back() {
+    assert_eq!(
+        told(&replay("steer-stopped")),
+        ["tool Failed", "Interrupted", "said Reply 2.", "Completed"]
+    );
+}
+
+#[test]
+fn a_cli_that_does_not_report_steers_does_not_hold_the_turn_open() {
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
+    assert!(translator.steer(STEER, &"early".into()).is_err());
+    let mut events = translator.begin_turn();
+    translator.steer(STEER, &"and this".into()).unwrap();
+    let mut asked = Vec::new();
+    for raw in fixture("steer-text").lines() {
+        let entry: Value = serde_json::from_str(raw).unwrap();
+        if entry["dir"] == "out" && entry["line"]["type"] != "command_lifecycle" {
+            let output = translator.handle_line(&entry["line"].to_string());
+            events.extend(output.events);
+            asked.extend(output.replies);
+        }
+        if entry["line"]["type"] == "result" {
+            break;
+        }
+    }
+    assert!(translator.is_turn_active());
+    let [question] = asked.as_slice() else {
+        panic!("expected one question, got {asked:?}");
+    };
+    let answer = json!({
+        "type": "control_response",
+        "response": { "subtype": "success", "request_id": question["request_id"], "response": {} },
+    });
+    events.extend(translator.handle_line(&answer.to_string()).events);
+    assert_eq!(
+        told(&events),
+        ["said Reply 1.", &format!("took {STEER}"), "Completed"]
+    );
+    assert_eq!(validate(&events, CAPABILITIES), Ok(()));
 }
 
 #[test]
@@ -587,12 +692,12 @@ fn commands_produce_the_lines_the_cli_expects() {
     let mut translator = Translator::new("/work", PermissionMode::Ask);
     assert_eq!(
         translator.interrupt(),
-        None,
+        Vec::<Value>::new(),
         "nothing to interrupt before a turn"
     );
     translator.begin_turn();
     assert_eq!(
-        translator.interrupt().unwrap()["request"],
+        translator.interrupt()[0]["request"],
         json!({ "subtype": "interrupt" })
     );
 }

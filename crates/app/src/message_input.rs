@@ -12,7 +12,7 @@ use polar_speech::{Event, Recording};
 
 use crate::dictation::Dictation;
 use crate::theme;
-use crate::ui::{Icon, TextInput, TextInputEvent, attachment_chip, chip_image, icon};
+use crate::ui::{Icon, Submit, TextInput, TextInputEvent, attachment_chip, chip_image, icon};
 
 const MODEL_READY: &str = "The speech model is ready. Press the microphone to dictate.";
 
@@ -23,7 +23,7 @@ const LONGEST_LIVE_TEXT: usize = 240;
 const PASTED_IMAGE: &str = "Pasted image";
 
 pub enum MessageInputEvent {
-    Submitted(Message),
+    Submitted(Message, Submit),
 }
 
 struct Staged {
@@ -43,7 +43,7 @@ struct Dictating {
     recording: Recording,
     phase: Phase,
     heard: String,
-    send: bool,
+    send: Option<Submit>,
     _events: Task<()>,
 }
 
@@ -72,7 +72,7 @@ impl MessageInput {
             &input,
             window,
             |this, _, event: &TextInputEvent, window, cx| match event {
-                TextInputEvent::Submitted(text) => this.submitted(text, cx),
+                TextInputEvent::Submitted(text, how) => this.submitted(text, *how, cx),
                 TextInputEvent::Changed => {}
                 TextInputEvent::PastedFiles(paths) => this.attach_paths(paths, window, cx),
                 TextInputEvent::PastedImage(image) => this.attach_pasted(image, cx),
@@ -89,11 +89,11 @@ impl MessageInput {
         }
     }
 
-    fn submitted(&mut self, text: &str, cx: &mut Context<Self>) {
+    fn submitted(&mut self, text: &str, how: Submit, cx: &mut Context<Self>) {
         if let Some(dictating) = &mut self.dictating {
             match dictating.phase {
                 Phase::Listening | Phase::Finishing => {
-                    dictating.send = true;
+                    dictating.send = Some(how);
                     dictating.recording.finish();
                     return;
                 }
@@ -106,7 +106,7 @@ impl MessageInput {
             uploads: self.uploads().cloned().collect(),
         };
         if !message.is_blank() {
-            cx.emit(MessageInputEvent::Submitted(message));
+            cx.emit(MessageInputEvent::Submitted(message, how));
         }
     }
 
@@ -168,7 +168,7 @@ impl MessageInput {
             recording,
             phase: Phase::Starting,
             heard: String::new(),
-            send: false,
+            send: None,
             _events,
         });
         self.focus(window, cx);
@@ -198,14 +198,14 @@ impl MessageInput {
                 let send = dictating.send;
                 self.end_dictation(cx);
                 match text.is_empty() {
-                    true if !send => self.note = Some(NOTHING_HEARD.into()),
+                    true if send.is_none() => self.note = Some(NOTHING_HEARD.into()),
                     true => {}
                     false => self
                         .input
                         .update(cx, |input, cx| input.insert_spoken(&text, window, cx)),
                 }
-                if send {
-                    self.submit(cx);
+                if let Some(how) = send {
+                    self.submit_as(how, cx);
                 }
             }
         }
@@ -370,7 +370,15 @@ impl MessageInput {
     }
 
     pub fn submit(&mut self, cx: &mut Context<Self>) {
-        self.input.update(cx, |input, cx| input.submit(cx));
+        self.submit_as(Submit::Usual, cx);
+    }
+
+    fn submit_as(&mut self, how: Submit, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.submit(how, cx));
+    }
+
+    pub fn has_draft(&self, cx: &App) -> bool {
+        self.is_dictating() || !self.staged.is_empty() || !self.input.read(cx).is_blank(cx)
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {

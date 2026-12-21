@@ -65,6 +65,14 @@ SCENARIOS = {
     "interrupt": {"turns": ["Count.", "Carry on."], "interrupt_after": 3,
                   "model": [{"text": "one two three four five six", "hang": True}, {"text": "Carried on."}]},
     "failure": {"turns": ["Hello."], "model": [{"status": 400}]},
+    "steer-tool": {"turns": ["Wait."], "steer": "Also say done.",
+                   "model": [{"call": ["exec_command", {"cmd": "sleep 1"}]}, {"text": "Waited. Done."}]},
+    "steer-text": {"turns": ["Count."], "steer": "Now backwards.",
+                   "model": [{"text": "one two three", "slow": True}, {"text": "three two one"}]},
+    "steer-interrupt": {"turns": ["Wait.", "Carry on."], "steer": "Also say done.", "interrupt_steer": True,
+                        "model": [{"call": ["exec_command", {"cmd": "sleep 5"}]}, {"text": "Carried on."}]},
+    "steer-late": {"turns": ["Say hello."], "steer": "Too late.", "steer_late": True,
+                   "model": [{"text": "Hello there."}]},
     "attachments": {"turns": [[{"type": "image", "url": PNG},
                                {"type": "text", "text": "What is this?\n\nAttached: /work/note.txt", "text_elements": []}]],
                     "model": [{"text": "A pixel and a note."}]},
@@ -118,6 +126,7 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(f"event: response.completed\ndata: {json.dumps(done)}\n\n".encode())
 
     def events(self, number, step):
+        server = self.server
         yield {"type": "response.created", "response": {"id": f"resp_{number}"}}
         if "reason" in step:
             item = {"type": "reasoning", "id": f"rs_{number}", "summary": []}
@@ -134,6 +143,8 @@ class Model(BaseHTTPRequestHandler):
             for word in re.findall(r"\S+\s*", step["text"]):
                 yield {"type": "response.output_text.delta", "item_id": item["id"], "output_index": 1,
                        "content_index": 0, "delta": word}
+                if step.get("slow"):
+                    server.stopped.wait(0.3)
             if not step.get("hang"):
                 content = [{"type": "output_text", "text": step["text"]}]
                 yield {"type": "response.output_item.done", "output_index": 1, "item": dict(item, content=content)}
@@ -153,7 +164,7 @@ class Model(BaseHTTPRequestHandler):
 
 class Session:
     def __init__(self, codex, scenario, home, work, log):
-        self.scenario, self.log, self.calls = scenario, log, 0
+        self.scenario, self.log, self.calls, self.steered = scenario, log, 0, False
         env = {k: v for k, v in os.environ.items() if not k.startswith(("OPENAI", "CODEX"))}
         env["CODEX_HOME"] = home
         self.work = work
@@ -207,6 +218,21 @@ class Session:
             decision = params["availableDecisions"][decision]
         return {"decision": decision}
 
+    def steer(self, thread, turn_id):
+        text = self.scenario.get("steer")
+        if text is None or self.steered:
+            return
+        self.steered = True
+        self.calls += 1
+        self.send({"id": self.calls, "method": "turn/steer", "params": {
+            "threadId": thread, "expectedTurnId": turn_id, "clientUserMessageId": "steer-1",
+            "input": [{"type": "text", "text": text, "text_elements": []}]}})
+        if self.scenario.get("interrupt_steer"):
+            self.calls += 1
+            interrupt = {"id": self.calls, "method": "turn/interrupt",
+                         "params": {"threadId": thread, "turnId": turn_id}}
+            threading.Timer(0.5, self.send, [interrupt]).start()
+
     def turn(self, thread, prompt):
         text = [{"type": "text", "text": prompt, "text_elements": []}] if isinstance(prompt, str) else prompt
         self.calls += 1
@@ -220,6 +246,10 @@ class Session:
                 self.send({"id": message["id"], "result": self.answer(message)})
             if method == "turn/started":
                 turn_id = message["params"]["turn"]["id"]
+            tool_started = method == "item/started" and message["params"]["item"]["type"] == "commandExecution"
+            late = self.scenario.get("steer_late")
+            if not late and (tool_started or method == "item/agentMessage/delta"):
+                self.steer(thread, turn_id)
             if method == "item/agentMessage/delta":
                 deltas += 1
                 if deltas == self.scenario.get("interrupt_after"):
@@ -227,6 +257,9 @@ class Session:
                     self.send({"id": self.calls, "method": "turn/interrupt",
                                "params": {"threadId": thread, "turnId": turn_id}})
             if method == "turn/completed":
+                if late:
+                    self.steer(thread, turn_id)
+                    next(message for message in self.read() if message.get("id") == self.calls)
                 return
 
     def close(self):

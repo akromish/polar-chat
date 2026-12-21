@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::event::{PermissionMode, SessionRef, TurnOutcome};
+use crate::follow_up::Queued;
 use crate::harness::HarnessId;
 use crate::model::Effort;
 
@@ -64,6 +65,8 @@ pub struct ThreadMeta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub toggles: Vec<String>,
     pub working_dir: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     #[serde(default)]
     pub session: Option<SessionRef>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -78,6 +81,8 @@ pub struct ThreadMeta {
     pub completed_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unseen: Option<Unseen>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<Queued>,
 }
 
 fn first_meta_version() -> u32 {
@@ -101,6 +106,7 @@ impl ThreadMeta {
             effort: None,
             toggles: Vec::new(),
             working_dir,
+            repo: None,
             session: None,
             rewound: false,
             permission_mode: PermissionMode::default(),
@@ -109,6 +115,7 @@ impl ThreadMeta {
             status_changed_at: None,
             completed_at: None,
             unseen: None,
+            queue: Vec::new(),
         }
     }
 
@@ -267,6 +274,8 @@ mod tests {
         assert!(!meta.is_completed());
         assert_eq!(meta.unseen, None);
         assert_eq!(meta.in_status_since(), 2);
+        assert!(meta.queue.is_empty());
+        assert!(serde_json::to_value(&meta).unwrap().get("queue").is_none());
     }
 
     #[test]

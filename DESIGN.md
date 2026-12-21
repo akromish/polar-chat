@@ -380,6 +380,8 @@ request is not colored by whether it allows or denies.
 **Round button** (`ui::round_button`). A 32 px circle holding one icon.
 The prominent form is filled with `accent` and its icon is drawn in
 `background`; a screen has one, and it sends. The plain form uses `button`.
+While a harness works, Stop is alone. With something written, Send stands at
+its left, and Stop keeps its place, so it never moves under the pointer.
 
 **Quiet button** (`ui::quiet_icon_button`). An icon and a label in `muted`
 with no fill. Under the pointer it gains the `hover` fill and `text`. For
@@ -390,6 +392,9 @@ and a chevron, with no fill until the pointer is over it. It opens a menu.
 The pickers under the composer sit outside its frame, right-aligned. The
 model picker opens a wider panel, 400, built like a menu: models in a
 list, and under a hairline the reasoning slider and the model's switches.
+On the home screen the repo picker comes first: "No repo" in `muted`, or the
+repo's name in `text`. "No repo" tops its menu. The path under the greeting
+follows the choice. With no folders to offer, the picker is not drawn.
 
 **Slider** (`ui::slider`). A 150 by 20 `button` track, filled with `text`
 up to a 16 px knob, with a 4 px dot at each stop. The model's default level
@@ -406,7 +411,8 @@ padding. A row has radius 6 and takes the `button` fill under the pointer.
 The current choice carries an accent check at the right edge. A row may
 have a one-line description in 12 px `muted`, and a menu may have a heading
 in the same style. A risky row has `danger` text. A menu opened by a right
-click has its top-left corner at the pointer.
+click has its top-left corner at the pointer. Past 320 high its rows scroll
+under the heading.
 
 **Confirmation.** Asked before a choice that cannot be undone. A modal: the
 scrim, then a 380 wide panel in `background` with a border, radius 12, a
@@ -439,6 +445,17 @@ line of `muted` text under the message says what is happening: first how to
 end it, then the words as they are heard, the newest 240 characters of them.
 They become `text` when they are in the message. Nothing pulses or shows a
 sound level. What went wrong is a line of `danger` text in the same place.
+
+**Waiting messages.** What was sent while a harness works and has not been
+read stands between any request and the composer: one `surface` box with a
+border and radius 6, a 32 px row for each message, cut to one line. Past 178
+high it scrolls. A small `Icon::Paperclip` in `muted` leads a message with
+attachments. A message on its way into the turn says "steering" in `muted`.
+Any other has a small button, "Steer" while the harness works and "Send" when
+it does not, then edit and remove as 24 px icon buttons. Edit puts the
+message back in the composer. When the queue is paused, a first line in
+`muted` says so and how to go on. A message leaves the box when it appears in
+the transcript, where it looks like any other.
 
 **Attachment** (`ui::attachment_chip`). A `background` box with a border and
 radius 6: a 38 px square of the image, cropped to fill it, or `Icon::File`
@@ -532,9 +549,12 @@ it is your turn: the harness finished, failed, was stopped, or needs your
 answer. Each heading is 14 px `muted` with how many chats it has, and a
 section with no chats is not drawn. In each, the chat whose status changed
 last is on top, so one that just finished tops "Ready" whenever it was
-started. "Running" follows right under "Ready" and never scrolls away: a long
-"Ready" scrolls on its own above it, and "Running" scrolls on its own past
-about half of the space the two share.
+started. "Running" is pinned to the bottom, just above "Completed" and under
+the same hairline, and a long "Ready" scrolls on its own above it. It shows
+the two chats that started working last. With more than two its heading is a
+disclosure, like "Completed", closed when the app starts: the count tells how
+many there are, and open it lists them all, scrolling on its own past about
+half of the space it shares with "Ready".
 
 **Sidebar row.** A 14 px title cut short with an ellipsis two thirds of the way along (`ui::title_text`, as in the chat's header), so its start and end both show, with the time
 since its status last changed at its right in 12 px `muted`: "now", then minutes, hours and days
@@ -559,8 +579,9 @@ completed first, in the same rows; past half the sidebar's height it
 scrolls on its own. A new message in a completed chat brings it back to
 "Running", and "Reopen" to the top of "Ready".
 
-**Chat header.** The title in Medium, then the harness's logo and what the
-chat runs on in 14 px `muted`, over a hairline. The transcript scrolls
+**Chat header.** The title in Medium, then the chat's repo if it has one, then
+the harness's logo and what the chat runs on, both in 14 px `muted`, over a
+hairline. The transcript scrolls
 under the hairline with no fade. Its first message sits 24 below the
 hairline (16 above the row's own 8), and the last row ends 16 above the
 row's own bottom space, so scrolled to the end it clears the composer by
@@ -644,7 +665,8 @@ words, never by a color or an arrow alone: "Lasts until it resets" in
 
 **Modal** (`ui::modal`). A `background` panel with a border, radius 12 and a shadow, over
 the scrim. It has a 20 px Medium title and a close button, and closes on
-Escape or on a press outside it.
+Escape or on a press outside it. A body taller than the panel scrolls under
+the title.
 
 **Focus.** Where the keyboard is shows as an accent border in place of the
 neutral one. No glow and no outer ring.
@@ -663,7 +685,8 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
   "Looks and plans. Changes nothing." That line is the model for the rest.
 - A button starts with its verb: "Allow", "Deny", "Allow for this session".
 - A step's status is one lower-case word or two: "running", "done",
-  "failed", "denied", "cancelled", "needs approval", "needs your answer". A chat's status, in
+  "failed", "denied", "cancelled", "needs approval", "needs your answer". A
+  waiting message's is "steering". A chat's status, in
   the sidebar or at the end of the transcript, is a short phrase in
   sentence case: "Diving…", "Needs your answer", "New reply".
 - An error says what happened, then what to do if there is something to

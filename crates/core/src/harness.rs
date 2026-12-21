@@ -41,6 +41,7 @@ pub struct Capabilities {
     pub app_tools: bool,
     pub rewind: bool,
     pub usage: bool,
+    pub steer: bool,
 }
 
 pub const APP_TOOL_SERVER: &str = "polar";
@@ -96,6 +97,10 @@ pub trait Harness: Send + Sync {
 
 pub trait Session: Send {
     fn send(&mut self, message: &Message) -> Result<()>;
+
+    fn steer(&mut self, _id: &str, _message: &Message) -> Result<()> {
+        bail!("This harness cannot take a message during a turn.")
+    }
 
     fn respond(&mut self, request_id: &str, response: Response) -> Result<()>;
 

@@ -12,9 +12,11 @@ use crate::event::{
     Attachment, HarnessEvent, Image, ItemKind, PermissionMode, Response, SessionRef, ToolKind,
     TurnOutcome,
 };
+use crate::follow_up::{FollowUp, Queued};
 use crate::harness::{Capabilities, Harness, Session, SessionHandle, SessionOptions, ToolServer};
 use crate::message::{Message, Upload};
 use crate::model::RunSettings;
+use crate::paths;
 use crate::store::ThreadStore;
 use crate::thread::{DEFAULT_TITLE, ThreadMeta, Unseen, title_from};
 use crate::transcript::{Change, Transcript};
@@ -29,6 +31,8 @@ pub struct ThreadRuntime {
     turn_started: Option<Instant>,
     deleted: bool,
     tools: Option<ToolServer>,
+    stopping: bool,
+    queue_paused: bool,
 }
 
 struct RewindTarget {
@@ -70,6 +74,8 @@ impl ThreadRuntime {
     ) -> Result<Self> {
         let items = store.load_items(&meta.id)?;
         Ok(Self {
+            stopping: false,
+            queue_paused: !meta.queue.is_empty(),
             meta,
             store,
             harness,
@@ -227,15 +233,22 @@ impl ThreadRuntime {
         if self.transcript.is_turn_active() {
             bail!("A turn is already in progress.");
         }
-        let sent_from = self.meta.session.clone();
         let attachments = self.keep_uploads(&message.uploads)?;
-        let events = match self.deliver(&message) {
-            Ok(events) => events,
-            Err(error) => {
-                self.discard(&attachments);
-                return Err(error);
-            }
-        };
+        self.start_turn(message, attachments.clone(), None)
+            .inspect_err(|_| self.discard(&attachments))
+    }
+
+    fn start_turn(
+        &mut self,
+        message: Message,
+        attachments: Vec<Attachment>,
+        queued: Option<&str>,
+    ) -> Result<Sent> {
+        let sent_from = self.meta.session.clone();
+        let events = self.deliver(&message)?;
+        self.meta.queue.retain(|entry| Some(&*entry.id) != queued);
+        self.queue_paused = false;
+        self.stopping = false;
 
         let len_before = self.transcript.items().len();
         let title = title_from(&message.headline());
@@ -270,6 +283,132 @@ impl ThreadRuntime {
         })
     }
 
+    pub fn queue(&self) -> &[Queued] {
+        &self.meta.queue
+    }
+
+    pub fn is_queue_paused(&self) -> bool {
+        self.queue_paused && !self.meta.queue.is_empty()
+    }
+
+    pub fn can_steer(&self) -> bool {
+        self.transcript.is_turn_active() && !self.stopping && self.capabilities().steer
+    }
+
+    pub fn follow_up(&mut self, message: impl Into<Message>, how: FollowUp) -> Result<Update> {
+        let message = message.into();
+        if self.deleted {
+            bail!("This chat has been deleted.");
+        }
+        if !self.transcript.is_turn_active() {
+            bail!("No turn is running.");
+        }
+        let attachments = self.keep_uploads(&message.uploads)?;
+        let mut queued = Queued::new(message.clone(), attachments);
+        queued.steering = how == FollowUp::Steer
+            && self.can_steer()
+            && self
+                .session
+                .as_mut()
+                .is_some_and(|session| session.steer(&queued.id, &message).is_ok());
+        self.meta.queue.push(queued);
+        self.queue_paused = false;
+        self.meta.touch();
+        Ok(self.queue_changed())
+    }
+
+    pub fn send_queued(&mut self, id: &str) -> Result<Sent> {
+        if self.deleted {
+            bail!("This chat has been deleted.");
+        }
+        let index = self.settled_entry(id)?;
+        if !self.transcript.is_turn_active() {
+            return self.start_queued(index);
+        }
+        if self.stopping {
+            let entry = self.meta.queue.remove(index);
+            self.meta.queue.insert(0, entry);
+            self.queue_paused = false;
+        } else {
+            let message = self.queued_message(index)?;
+            match self.session.as_mut() {
+                Some(session) => session.steer(id, &message)?,
+                None => bail!("This chat has no running session."),
+            }
+            self.meta.queue[index].steering = true;
+        }
+        Ok(Sent {
+            update: self.queue_changed(),
+            events: None,
+        })
+    }
+
+    pub fn send_next(&mut self) -> Option<Result<Sent>> {
+        let waits = self.deleted || self.queue_paused || self.transcript.is_turn_active();
+        if waits || self.meta.queue.is_empty() {
+            return None;
+        }
+        let sent = self.start_queued(0);
+        self.queue_paused = sent.is_err();
+        Some(sent)
+    }
+
+    pub fn edit_queued(&mut self, id: &str) -> Result<(Update, Message)> {
+        let index = self.settled_entry(id)?;
+        let message = self.queued_message(index)?;
+        Ok((self.drop_queued(index), message))
+    }
+
+    pub fn remove_queued(&mut self, id: &str) -> Result<Update> {
+        let index = self.settled_entry(id)?;
+        Ok(self.drop_queued(index))
+    }
+
+    fn settled_entry(&self, id: &str) -> Result<usize> {
+        let index = self.meta.queue.iter().position(|entry| entry.id == id);
+        let Some(index) = index else {
+            bail!("That message is no longer waiting.");
+        };
+        if self.meta.queue[index].steering {
+            bail!("{} already has that message.", self.harness_name());
+        }
+        Ok(index)
+    }
+
+    fn start_queued(&mut self, index: usize) -> Result<Sent> {
+        let message = self.queued_message(index)?;
+        let Queued {
+            id, attachments, ..
+        } = self.meta.queue[index].clone();
+        self.start_turn(message, attachments, Some(&id))
+    }
+
+    fn queued_message(&self, index: usize) -> Result<Message> {
+        let entry = &self.meta.queue[index];
+        let uploads = match entry.uploads_in_memory() {
+            Some(uploads) => uploads.to_vec(),
+            None => self.read_back(&entry.attachments)?,
+        };
+        Ok(Message {
+            text: entry.text.clone(),
+            uploads,
+        })
+    }
+
+    fn drop_queued(&mut self, index: usize) -> Update {
+        let entry = self.meta.queue.remove(index);
+        self.discard(&entry.attachments);
+        self.queue_changed()
+    }
+
+    fn queue_changed(&self) -> Update {
+        Update {
+            meta_changed: true,
+            save_error: self.save_meta_if_saved().err(),
+            ..Update::default()
+        }
+    }
+
     pub fn can_rewind_to(&self, item_id: &str) -> bool {
         self.rewind_target(item_id).is_some()
     }
@@ -282,6 +421,7 @@ impl ThreadRuntime {
             text,
             attachments,
             sent_from,
+            ..
         } = &items[index].kind
         else {
             return None;
@@ -310,12 +450,7 @@ impl ThreadRuntime {
         let Some(target) = self.rewind_target(item_id) else {
             bail!("This chat cannot go back to that message.");
         };
-        let mut uploads = Vec::with_capacity(target.attachments.len());
-        for attachment in &target.attachments {
-            let upload = Upload::from_attachment(attachment, |file| self.image_path(file))
-                .with_context(|| format!("could not read {} again", attachment.name()))?;
-            uploads.push(upload);
-        }
+        let uploads = self.read_back(&target.attachments)?;
 
         self.store.append_rewind(&self.meta.id, item_id)?;
         let len_before = self.transcript.items().len();
@@ -338,6 +473,16 @@ impl ThreadRuntime {
                 uploads,
             },
         })
+    }
+
+    fn read_back(&self, attachments: &[Attachment]) -> Result<Vec<Upload>> {
+        attachments
+            .iter()
+            .map(|attachment| {
+                Upload::from_attachment(attachment, |file| self.image_path(file))
+                    .with_context(|| format!("could not read {} again", attachment.name()))
+            })
+            .collect()
     }
 
     fn keep_uploads(&self, uploads: &[Upload]) -> Result<Vec<Attachment>> {
@@ -403,6 +548,14 @@ impl ThreadRuntime {
                 self.meta.harness
             );
         };
+        if let Some(repo) = &self.meta.repo
+            && !self.meta.working_dir.is_dir()
+        {
+            bail!(
+                "This chat works in \"{repo}\", but there is no folder at {}. It may have been moved or deleted.",
+                paths::abbreviate_home(&self.meta.working_dir)
+            );
+        }
         fs::create_dir_all(&self.meta.working_dir)
             .with_context(|| format!("creating {}", self.meta.working_dir.display()))?;
 
@@ -458,6 +611,7 @@ impl ThreadRuntime {
     fn apply(&mut self, mut event: HarnessEvent) -> Update {
         let image_error = self.keep_images(&mut event).err();
         let mut meta_changed = false;
+        let mut taken = None;
         match &event {
             HarnessEvent::SessionUpdated { session } => {
                 if self.meta.session.as_ref() != Some(session) || self.meta.rewound {
@@ -475,7 +629,17 @@ impl ThreadRuntime {
             HarnessEvent::TurnEnded { outcome } => {
                 self.meta.unseen = Unseen::after(outcome);
                 self.meta.touch();
+                self.stopping = false;
+                self.queue_paused |= matches!(outcome, TurnOutcome::Failed { .. });
+                for entry in &mut self.meta.queue {
+                    entry.steering = false;
+                }
                 meta_changed = true;
+            }
+            HarnessEvent::SteerTaken { id } => {
+                let index = self.meta.queue.iter().position(|entry| entry.id == *id);
+                taken = index.map(|index| self.meta.queue.remove(index));
+                meta_changed |= taken.is_some();
             }
             _ => {}
         }
@@ -483,6 +647,12 @@ impl ThreadRuntime {
         let turn_ended = matches!(event, HarnessEvent::TurnEnded { .. });
         let was_working = self.is_working();
         let mut change = self.transcript.apply(event);
+        if let Some(entry) = taken {
+            let item = self
+                .transcript
+                .push_steered_message(entry.text, entry.attachments);
+            change.finished.push(item);
+        }
         if turn_ended || was_working != self.is_working() {
             self.meta.status_changed();
             meta_changed = true;
@@ -546,10 +716,14 @@ impl ThreadRuntime {
         if !self.capabilities().interrupt {
             bail!("{} cannot stop a turn.", self.harness_name());
         }
-        match self.session.as_mut() {
-            Some(session) => session.interrupt(),
-            None => Ok(()),
+        if let Some(session) = self.session.as_mut() {
+            session.interrupt()?;
         }
+        if self.transcript.is_turn_active() {
+            self.stopping = true;
+            self.queue_paused = true;
+        }
+        Ok(())
     }
 
     pub fn respond(&mut self, request_id: &str, response: Response) -> Result<()> {

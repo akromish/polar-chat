@@ -23,6 +23,7 @@ struct Fake {
     delay: Duration,
     exit_after_lines: Option<usize>,
     lines_printed: usize,
+    joined: Vec<Value>,
 }
 
 const SCOPED_IDS: [&str; 6] = [
@@ -77,6 +78,7 @@ pub fn run(dialect: Dialect) {
         delay: env_number("FAKE_AGENT_DELAY_MS").map_or(Duration::ZERO, Duration::from_millis),
         exit_after_lines: env_number("FAKE_AGENT_EXIT_AFTER_LINES").map(|lines| lines as usize),
         lines_printed: 0,
+        joined: Vec::new(),
     }
     .serve(&turns, &answers);
 }
@@ -150,6 +152,7 @@ impl Fake {
                         self.end_interrupted(request, turn, cycle, &message);
                         return true;
                     }
+                    self.join(&message);
                 }
                 let mut line = entry.line.clone();
                 let answers_the_turn = line["method"].is_null() && line["id"] == *recorded_id;
@@ -160,6 +163,12 @@ impl Fake {
                     line["id"] = request["id"].clone();
                 }
                 self.print(&line);
+                if answers_the_turn {
+                    for id in std::mem::take(&mut self.joined) {
+                        line["id"] = id;
+                        self.print(&line);
+                    }
+                }
                 continue;
             }
             let expects_interrupt = self.is_interrupt(&entry.line);
@@ -177,9 +186,16 @@ impl Fake {
                 if message["method"] == entry.line["method"] {
                     break;
                 }
+                self.join(&message);
             }
         }
         true
+    }
+
+    fn join(&mut self, message: &Value) {
+        if message["method"] == self.dialect.turn_method {
+            self.joined.push(message["id"].clone());
+        }
     }
 
     fn is_interrupt(&self, message: &Value) -> bool {
@@ -204,8 +220,11 @@ impl Fake {
         if cycle > 0 {
             suffix_ids(&mut started, None, &format!("-replay{cycle}"));
         }
-        for line in (self.dialect.end_interrupted)(&started, &request["id"]) {
-            self.print(&line);
+        let joined = std::mem::take(&mut self.joined);
+        for id in [request["id"].clone()].into_iter().chain(joined) {
+            for line in (self.dialect.end_interrupted)(&started, &id) {
+                self.print(&line);
+            }
         }
     }
 

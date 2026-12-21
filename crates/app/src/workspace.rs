@@ -11,7 +11,7 @@ use gpui::{
     relative,
 };
 use polar_core::{
-    Draft, Excerpt, HarnessId, HarnessRegistry, Matches, Message, MessageSearch, Model,
+    Draft, Excerpt, FollowUp, HarnessId, HarnessRegistry, Matches, Message, MessageSearch, Model,
     PermissionChoice, Query, Sections, Settings, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime,
     ThreadStore, TitleChoice, Unseen, age_label, now_millis, title,
 };
@@ -92,6 +92,8 @@ const COMPLETED_MAX_SHARE: f32 = 0.5;
 
 const RUNNING_MAX_SHARE: f32 = 0.55;
 
+const RUNNING_SHOWN_CLOSED: usize = 2;
+
 const SEARCH_FIELD_HEIGHT: f32 = 32.;
 
 fn search_note(text: &'static str) -> Div {
@@ -117,6 +119,35 @@ fn section_heading(label: &'static str, count: usize) -> Div {
         .child(SharedString::from(count.to_string()))
 }
 
+fn section_disclosure(label: &'static str, count: usize, open: bool) -> Stateful<Div> {
+    disclosure(label, open)
+        .px_3()
+        .text_sm()
+        .child(label)
+        .child(SharedString::from(count.to_string()))
+}
+
+fn pinned_section(id: &'static str, heading: AnyElement, rows: Vec<Stateful<Div>>) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .child(div().flex_none().mx_2().h_px().bg(theme::border()))
+        .child(div().flex_none().px_2().pt_2().child(heading))
+        .child(
+            div()
+                .id(id)
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .px_2()
+                .pt_0p5()
+                .children(rows),
+        )
+}
+
 fn excerpt_text(excerpt: &Excerpt) -> StyledText {
     let found = HighlightStyle {
         color: Some(theme::text().into()),
@@ -133,6 +164,7 @@ pub struct WorkspaceOptions {
     pub working_dir: PathBuf,
     pub permission_mode: PermissionChoice,
     pub theme: ThemeChoice,
+    pub follow_up: FollowUp,
     pub title_model: TitleChoice,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
@@ -167,6 +199,7 @@ pub struct Workspace {
     theme: ThemeChoice,
     default_harness: Option<HarnessId>,
     permission_choice: PermissionChoice,
+    follow_up: FollowUp,
     title_choice: TitleChoice,
     models: HashMap<HarnessId, Vec<Model>>,
     sidebar_width: f32,
@@ -187,6 +220,7 @@ pub struct Workspace {
     row_menu: Option<RowMenu>,
     asking: Option<Question>,
     prompt_focus: FocusHandle,
+    running_open: bool,
     completed_open: bool,
     search_input: Entity<LineInput>,
     search_focused: bool,
@@ -237,6 +271,7 @@ impl Workspace {
             working_dir,
             permission_mode,
             theme,
+            follow_up,
             title_model,
             sidebar_width,
             sidebar_hidden,
@@ -291,6 +326,7 @@ impl Workspace {
                     theme,
                     default_harness: default_harness.clone(),
                     permission_choice: permission_mode,
+                    follow_up,
                     title_choice: title_model.clone(),
                     dictation_words,
                 },
@@ -360,6 +396,7 @@ impl Workspace {
             theme,
             default_harness,
             permission_choice: permission_mode,
+            follow_up,
             title_choice: title_model,
             models: HashMap::new(),
             sidebar_width: sidebar_width
@@ -384,6 +421,7 @@ impl Workspace {
             row_menu: None,
             asking: None,
             prompt_focus: cx.focus_handle(),
+            running_open: false,
             completed_open: false,
             search_input,
             search_focused: false,
@@ -806,6 +844,14 @@ impl Workspace {
                 self.reset_home_permission_mode(cx);
                 Settings::write_one(&self.settings_file, "permission_mode", choice)
             }
+            SettingsEvent::FollowUpChosen(follow_up) => {
+                self.follow_up = *follow_up;
+                for open in self.open.values() {
+                    open.view
+                        .update(cx, |view, _| view.set_follow_up(*follow_up));
+                }
+                Settings::write_one(&self.settings_file, "follow_up", follow_up)
+            }
             SettingsEvent::TitleModelChosen(choice) => {
                 self.title_choice = choice.clone();
                 Settings::write_one(&self.settings_file, "title_model", choice)
@@ -857,7 +903,7 @@ impl Workspace {
         self.active = None;
         self.reset_home_permission_mode(cx);
         self.home.update(cx, |home, cx| {
-            home.next_greeting();
+            home.refresh();
             cx.notify();
         });
         self.focus_home(window, cx);
@@ -927,9 +973,11 @@ impl Workspace {
         let models = self.models.get(&meta_harness).cloned().unwrap_or_default();
         let sidebar_hidden = self.sidebar_hidden;
         let quran_open = self.quran_open;
+        let follow_up = self.follow_up;
         let view = cx.new(|cx| {
             let mut view = ThreadView::new(thread.clone(), self.dictation.clone(), window, cx);
             view.set_models(models, cx);
+            view.set_follow_up(follow_up);
             view.set_sidebar_hidden(sidebar_hidden, cx);
             view.set_panel_open(quran_open, cx);
             view
@@ -1381,17 +1429,36 @@ impl Workspace {
             .map(|metas| metas.into_iter().map(|meta| meta.title.clone()).collect())
     }
 
-    fn render_section(
+    #[cfg(test)]
+    pub(crate) fn running_titles_shown(&self, cx: &App) -> Vec<String> {
+        let running = self.sections(cx).running;
+        running[..self.running_shown(running.len())]
+            .iter()
+            .map(|meta| meta.title.clone())
+            .collect()
+    }
+
+    fn running_shown(&self, count: usize) -> usize {
+        match self.running_open {
+            true => count,
+            false => count.min(RUNNING_SHOWN_CLOSED),
+        }
+    }
+
+    fn render_rows(
         &self,
-        label: &'static str,
         chats: &[&ThreadMeta],
         now: u64,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let rows: Vec<_> = chats
+    ) -> Vec<Stateful<Div>> {
+        chats
             .iter()
             .map(|meta| self.render_thread_row(meta, now, None, false, cx))
-            .collect();
+            .collect()
+    }
+
+    fn render_ready(&self, chats: &[&ThreadMeta], now: u64, cx: &mut Context<Self>) -> Option<Div> {
+        let rows = self.render_rows(chats, now, cx);
         (!rows.is_empty()).then(|| {
             div()
                 .min_h_0()
@@ -1402,11 +1469,11 @@ impl Workspace {
                     div()
                         .flex_none()
                         .px_2()
-                        .child(section_heading(label, rows.len())),
+                        .child(section_heading("Ready", rows.len())),
                 )
                 .child(
                     div()
-                        .id(label)
+                        .id("ready-list")
                         .min_h_0()
                         .overflow_y_scroll()
                         .flex()
@@ -1417,6 +1484,49 @@ impl Workspace {
                         .children(rows),
                 )
         })
+    }
+
+    fn render_running(
+        &self,
+        chats: &[&ThreadMeta],
+        now: u64,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let heading = match chats.len() {
+            0 => return None,
+            1..=RUNNING_SHOWN_CLOSED => section_heading("Running", chats.len()).into_any_element(),
+            count => section_disclosure("Running", count, self.running_open)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.running_open = !this.running_open;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        };
+        let shown = &chats[..self.running_shown(chats.len())];
+        let rows = self.render_rows(shown, now, cx);
+        Some(pinned_section("running-list", heading, rows).max_h(relative(RUNNING_MAX_SHARE)))
+    }
+
+    fn render_completed(
+        &self,
+        chats: &[&ThreadMeta],
+        now: u64,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if chats.is_empty() {
+            return None;
+        }
+        let heading = section_disclosure("Completed", chats.len(), self.completed_open)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.completed_open = !this.completed_open;
+                cx.notify();
+            }))
+            .into_any_element();
+        let rows = match self.completed_open {
+            true => self.render_rows(chats, now, cx),
+            false => Vec::new(),
+        };
+        Some(pinned_section("completed-list", heading, rows).max_h(relative(COMPLETED_MAX_SHARE)))
     }
 
     fn row_status(&self, meta: &ThreadMeta, cx: &App) -> Option<RowStatus> {
@@ -1581,51 +1691,21 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .pb_2()
-                .children(self.render_section("Ready", &ready, now, cx))
-                .children(
-                    self.render_section("Running", &running, now, cx)
-                        .map(|section| section.flex_none().max_h(relative(RUNNING_MAX_SHARE))),
-                )
-                .into_any_element(),
-        };
-        let show_completed = self.search.is_none() && !completed.is_empty();
-        let completed_section = show_completed.then(|| {
-            let heading = disclosure("completed", self.completed_open)
-                .px_3()
-                .text_sm()
-                .child("Completed")
-                .child(SharedString::from(completed.len().to_string()))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.completed_open = !this.completed_open;
-                    cx.notify();
-                }));
-            let rows: Vec<_> = match self.completed_open {
-                true => completed
-                    .iter()
-                    .map(|meta| self.render_thread_row(meta, now, None, false, cx))
-                    .collect(),
-                false => Vec::new(),
-            };
-            div()
-                .flex_none()
-                .max_h(relative(COMPLETED_MAX_SHARE))
-                .flex()
-                .flex_col()
-                .child(div().flex_none().mx_2().h_px().bg(theme::border()))
-                .child(div().flex_none().px_2().pt_2().child(heading))
                 .child(
                     div()
-                        .id("completed-list")
+                        .flex_1()
                         .min_h_0()
-                        .overflow_y_scroll()
                         .flex()
                         .flex_col()
-                        .gap_0p5()
-                        .px_2()
-                        .pt_0p5()
-                        .children(rows),
+                        .children(self.render_ready(&ready, now, cx)),
                 )
-        });
+                .children(self.render_running(&running, now, cx))
+                .into_any_element(),
+        };
+        let completed_section = match self.search {
+            Some(_) => None,
+            None => self.render_completed(&completed, now, cx),
+        };
 
         div()
             .flex()

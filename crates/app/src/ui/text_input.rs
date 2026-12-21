@@ -8,8 +8,14 @@ use gpui_component::input::{Enter, InputEvent, Textarea, TextareaState};
 
 const MAX_ROWS: usize = 8;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Submit {
+    Usual,
+    Alternate,
+}
+
 pub enum TextInputEvent {
-    Submitted(String),
+    Submitted(String, Submit),
     Changed,
     PastedFiles(Vec<PathBuf>),
     PastedImage(Image),
@@ -77,8 +83,12 @@ impl TextInput {
         self.set_text("", window, cx);
     }
 
-    pub fn submit(&mut self, cx: &mut Context<Self>) {
-        cx.emit(TextInputEvent::Submitted(self.text(cx)));
+    pub fn is_blank(&self, cx: &App) -> bool {
+        self.state.read(cx).value().trim().is_empty()
+    }
+
+    pub fn submit(&mut self, how: Submit, cx: &mut Context<Self>) {
+        cx.emit(TextInputEvent::Submitted(self.text(cx), how));
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -100,7 +110,13 @@ impl Render for TextInput {
             });
         div()
             .w_full()
-            .on_action(cx.listener(|this, _: &Enter, _, cx| this.submit(cx)))
+            .on_action(cx.listener(|this, enter: &Enter, _, cx| {
+                let how = match enter.secondary {
+                    true => Submit::Alternate,
+                    false => Submit::Usual,
+                };
+                this.submit(how, cx);
+            }))
             .child(field)
     }
 }

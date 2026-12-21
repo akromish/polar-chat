@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
@@ -207,6 +207,7 @@ enum Call {
     Initialize,
     OpenThread,
     StartTurn,
+    Steer,
     Interrupt,
 }
 
@@ -254,6 +255,9 @@ pub struct Codex {
     open: Vec<Open>,
     requests: HashMap<String, Pending>,
     questions: Vec<PendingAnswers>,
+    steers: HashSet<String>,
+    unsent_steers: Vec<(String, Vec<Value>)>,
+    cut_short: HashSet<String>,
 }
 
 impl Codex {
@@ -280,6 +284,9 @@ impl Codex {
             open: Vec::new(),
             requests: HashMap::new(),
             questions: Vec::new(),
+            steers: HashSet::new(),
+            unsent_steers: Vec::new(),
+            cut_short: HashSet::new(),
         }
     }
 
@@ -330,6 +337,55 @@ impl Codex {
             self.tier_sent = true;
         }
         self.call(Call::StartTurn, "turn/start", params)
+    }
+
+    pub fn steer(&mut self, id: &str, message: &Message) -> Result<Output> {
+        if !self.turn_active || self.interrupt_requested {
+            bail!("Codex has no turn that can take a message.");
+        }
+        self.steers.insert(id.to_owned());
+        self.unsent_steers
+            .push((id.to_owned(), message_input(message)));
+        Ok(self.send_steers())
+    }
+
+    fn send_steers(&mut self) -> Output {
+        let mut output = Output::default();
+        let Some(turn_id) = self.turn_id.clone() else {
+            return output;
+        };
+        for (id, input) in std::mem::take(&mut self.unsent_steers) {
+            let params = json!({
+                "threadId": self.thread_id,
+                "expectedTurnId": turn_id,
+                "clientUserMessageId": id,
+                "input": input,
+            });
+            output
+                .messages
+                .push(self.call(Call::Steer, "turn/steer", params));
+        }
+        output
+    }
+
+    fn take_steer(&mut self, item: &Value) -> Vec<HarnessEvent> {
+        let Some(id) = item["clientId"].as_str() else {
+            return Vec::new();
+        };
+        if !self.steers.remove(id) {
+            return Vec::new();
+        }
+        let (cut_short, open) = std::mem::take(&mut self.open)
+            .into_iter()
+            .partition(|open: &Open| open.item.kind.streaming_text().is_some());
+        self.open = open;
+        let mut events = Vec::new();
+        for Open { item, .. } in cut_short {
+            self.cut_short.insert(item.id.clone());
+            events.push(HarnessEvent::ItemCompleted { item });
+        }
+        events.push(HarnessEvent::SteerTaken { id: id.to_owned() });
+        events
     }
 
     pub fn interrupt(&mut self) -> Output {
@@ -470,6 +526,9 @@ impl Codex {
         self.requests.clear();
         self.questions.clear();
         self.open.clear();
+        self.steers.clear();
+        self.unsent_steers.clear();
+        self.cut_short.clear();
         self.queued = None;
         self.turn_id = None;
         self.turn_active = false;
@@ -492,7 +551,7 @@ impl Codex {
             }
             (Call::StartTurn, Ok(result)) => self.turn_began(&result["turn"]["id"]),
             (Call::StartTurn, Err(error)) => Output::events(self.fail_turn(error_text(&error))),
-            (Call::Interrupt, _) => Output::default(),
+            (Call::Steer | Call::Interrupt, _) => Output::default(),
         }
     }
 
@@ -542,7 +601,7 @@ impl Codex {
         self.turn_id = id.as_str().map(str::to_owned);
         match self.interrupt_requested {
             true => self.interrupt_running_turn(),
-            false => Output::default(),
+            false => self.send_steers(),
         }
     }
 
@@ -592,6 +651,9 @@ impl Codex {
             return Vec::new();
         }
         let id = scoped(&params["turnId"], &params["itemId"]);
+        if self.cut_short.contains(&id) {
+            return Vec::new();
+        }
         let section = params["summaryIndex"].as_u64().unwrap_or(0);
         let mut events = Vec::new();
         let position = match self.open.iter().position(|open| open.item.id == id) {
@@ -627,6 +689,9 @@ impl Codex {
     }
 
     fn item_started(&mut self, turn_id: &Value, item: &Value) -> Vec<HarnessEvent> {
+        if item["type"] == "userMessage" {
+            return self.take_steer(item);
+        }
         let Some(kind) = self.tool_call(item) else {
             return Vec::new();
         };
@@ -648,6 +713,9 @@ impl Codex {
             return Vec::new();
         }
         let id = scoped(turn_id, &item["id"]);
+        if self.cut_short.contains(&id) {
+            return Vec::new();
+        }
         let streamed = self
             .open
             .iter()

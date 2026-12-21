@@ -287,6 +287,7 @@ mod tests {
                 text: text.into(),
                 attachments: Vec::new(),
                 sent_from: None,
+                steered: false,
             },
         )
     }

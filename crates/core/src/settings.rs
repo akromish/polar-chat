@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::event::PermissionMode;
+use crate::follow_up::FollowUp;
 use crate::harness::HarnessId;
 use crate::paths;
 use crate::store::write_atomically;
@@ -95,6 +96,7 @@ pub struct Settings {
     pub permission_mode: PermissionChoice,
     pub default_harness: Option<HarnessId>,
     pub theme: ThemeChoice,
+    pub follow_up: FollowUp,
     pub title_model: TitleChoice,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
@@ -206,6 +208,14 @@ mod tests {
     }
 
     #[test]
+    fn a_follow_up_steers_unless_the_file_says_queue() {
+        let read = |json: &str| serde_json::from_str::<Settings>(json).unwrap().follow_up;
+        assert_eq!(read("{}"), FollowUp::Steer);
+        assert_eq!(read(r#"{"follow_up": "steer"}"#), FollowUp::Steer);
+        assert_eq!(read(r#"{"follow_up": "queue"}"#), FollowUp::Queue);
+    }
+
+    #[test]
     fn the_default_permission_mode_is_a_mode_or_last_used_and_absent_means_ask() {
         let read = |json: &str| {
             serde_json::from_str::<Settings>(json)
@@ -277,6 +287,7 @@ mod tests {
             permission_mode: PermissionChoice::Mode(PermissionMode::AcceptEdits),
             default_harness: Some(HarnessId::new("claude")),
             theme: ThemeChoice::Light,
+            follow_up: FollowUp::Queue,
             title_model: TitleChoice::Model("haiku".into()),
             sidebar_width: Some(320.),
             sidebar_hidden: true,

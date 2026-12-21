@@ -80,6 +80,9 @@ turns and validates what it emits.
 13. A harness takes a message that carries images, files and folders.
 14. A harness that declares `rewind` reports its session with a new, non-empty
     `resume_cursor` before each turn that completes ends.
+15. A harness that declares `steer` reports each message it takes with
+    `SteerTaken`: once, inside the turn the message was steered into. A
+    message not reported when that turn ends was not read and never will be.
 
 - Every adapter crate runs `assert_harness_contract` in its tests.
 - To change a rule, change the validator, its test and this list in the
@@ -184,6 +187,12 @@ turns and validates what it emits.
   the model back on its own default). It answers both on the control
   channel, but the adapter does not read the answers, so a refusal is not
   shown.
+- A chat works in the base folder (`working_dir` in the settings) or in one of
+  its visible subfolders, its `repo`. `None` is a full choice and what every
+  new chat starts with: never require a repo, warn about its absence or carry
+  one over from the last chat. Only the base folder is created when it is
+  missing; a repo that is gone is an error, because an empty folder in its
+  place would look like lost work. A chat cannot change its repo.
 - The rules for which model, level and switches are in effect live in
   `core`'s `ModelPick`, shared by the home screen's `Draft` and by a chat.
   The menu that shows them is `model_menu.rs`, shared by both screens; a
@@ -233,6 +242,36 @@ turns and validates what it emits.
 - The recorders for Codex and ACP run the real CLI against a local server
   that plays the model, in an empty home. They need no account and use no
   quota, so record as often as you like.
+- A message sent while a turn runs is a follow-up (`core`'s `FollowUp`):
+  steered into the turn (`Session::steer`) or queued for after it. Both wait
+  in the chat's queue (`ThreadMeta::queue`, `Queued`). A steered one leaves it
+  at `SteerTaken` and joins the transcript there, marked `steered`. One the
+  turn never took goes out as a turn of its own, like a queued one. The
+  runtime decides all of this; `thread.rs` calls `send_next` after each event.
+- The queue sends one message per turn. Stop, a failed turn and a restart
+  pause it, so nothing goes out that the user may have thought better of;
+  the next message the user sends resumes it. A harness without `steer`, and
+  a refused `steer`, queue instead.
+- A steered message has no `sent_from`, so it cannot be edited afterwards.
+  It does not end the running turn for `fold::Layout`.
+- Claude Code takes a steer as a `user` line with a `uuid` and `priority:
+  "next"`, and reports it in `command_lifecycle` lines: `queued` at once,
+  `started` when read. During a tool it is read after the tool, in the same
+  turn. During the last reply it is read after the `result`, in a second turn
+  of the CLI's own, so the adapter holds the first `result` back and the app
+  sees one turn. An unread steer would run by itself after an interrupt, so
+  the adapter sends `cancel_async_message` first. A CLI that sends no
+  `command_lifecycle` is asked `get_settings` after the `result`; its answer
+  stands for "read". `record.py --steer` and `--stop-steer` record this.
+- Codex takes `turn/steer` with the turn's id. It cuts off a reply it is
+  writing, with no `item/completed`, so the adapter completes that item with
+  the text it has. The `userMessage` item with our `clientId` says it was
+  read. One not read before an interrupt is dropped by Codex.
+- OpenCode takes a second `session/prompt` during the first and answers both
+  when the turn ends. It never says when it read the second, so the adapter
+  reports it at the next step it sees, or at the end. After a stop OpenCode
+  keeps an unread one in its history, so it counts as taken. No other ACP
+  agent has been recorded doing this, so only OpenCode declares `steer`.
 - Permission modes are this app's own four terms (`PermissionMode`). An
   adapter maps them to its harness's names and declares only the ones the
   harness really enforces. Never imitate a mode the harness lacks by
@@ -284,6 +323,8 @@ turns and validates what it emits.
   field, what is attached, and why something could not be. It turns drops,
   pasted files and pasted images into uploads. Pasted text wins over a
   pasted image. A refused message keeps its text and its attachments.
+  It reports Return as `Submit::Usual` and Command-Return as
+  `Submit::Alternate`; the chat turns that into the setting or its opposite.
 - `composer::drop_zone` makes a whole screen take dropped files, and
   `composer::frame` lights up while they are over it. GPUI applies
   `group_drag_over` only to an element with a hitbox, which `.group` gives
@@ -524,6 +565,9 @@ turns and validates what it emits.
 - An attached image is copied into the chat's `images` folder before the
   message is sent, and removed again if it is not sent. An attached file or
   folder is only a path: the agent works on the original.
+- `queue` in `meta.json` holds the messages that wait to be sent, with their
+  images already in the chat's `images` folder. Whether one was being steered
+  is not saved: after a restart it is an ordinary waiting message.
 - A completed chat has `completed_at` in its `meta.json`. Completing is not
   activity, so it leaves `updated_at` alone; a new message reopens the
   chat. An open chat is completed through its runtime, never by saving

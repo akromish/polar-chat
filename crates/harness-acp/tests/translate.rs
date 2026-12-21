@@ -18,6 +18,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     app_tools: true,
     rewind: false,
     usage: false,
+    steer: true,
 };
 
 fn fixture(name: &str) -> Vec<(bool, Value)> {
@@ -95,6 +96,58 @@ fn png(block: &Value) -> Vec<u8> {
         .unwrap()
 }
 
+fn told(events: &[HarnessEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            HarnessEvent::ItemCompleted { item } => Some(match &item.kind {
+                ItemKind::AssistantMessage { text } => format!("said {text}"),
+                ItemKind::ToolCall { status, .. } => format!("tool {status:?}"),
+                other => panic!("unexpected {other:?}"),
+            }),
+            HarnessEvent::SteerTaken { id } => Some(format!("took {id}")),
+            HarnessEvent::TurnEnded { outcome } => Some(format!("{outcome:?}")),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_steer_shows_before_the_step_that_read_it() {
+    assert_eq!(
+        told(&replay("steer-tool")),
+        [
+            "tool Succeeded",
+            "took steer-1",
+            "said Waited. Done.",
+            "Completed"
+        ]
+    );
+    assert_eq!(
+        told(&replay("steer-text")),
+        [
+            "said one two three",
+            "took steer-1",
+            "said three two one",
+            "Completed"
+        ]
+    );
+}
+
+#[test]
+fn a_steer_opencode_keeps_after_a_stop_is_not_offered_again() {
+    assert_eq!(
+        told(&replay("steer-interrupt")),
+        [
+            "tool Succeeded",
+            "took steer-1",
+            "Interrupted",
+            "said Carried on.",
+            "Completed"
+        ]
+    );
+}
+
 fn replay(name: &str) -> Vec<HarnessEvent> {
     let lines = fixture(name);
     let mut acp = Acp::new("OpenCode", recorded_options(&lines));
@@ -104,6 +157,9 @@ fn replay(name: &str) -> Vec<HarnessEvent> {
     for (from_agent, line) in &lines {
         let output = match (from_agent, line["method"].as_str()) {
             (true, _) => acp.receive(Incoming::parse(&line.to_string()).unwrap()),
+            (false, Some("session/prompt")) if acp.is_turn_active() => acp
+                .steer("steer-1", &recorded_message(&line["params"]))
+                .unwrap(),
             (false, Some("session/prompt")) => acp.send(&recorded_message(&line["params"])),
             (false, Some("session/cancel")) => acp.interrupt(),
             (false, Some(_)) => Output::default(),

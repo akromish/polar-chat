@@ -65,6 +65,7 @@ impl Harness for CodexHarness {
             app_tools: true,
             rewind: false,
             usage: false,
+            steer: true,
         }
     }
 
@@ -107,6 +108,10 @@ struct CodexSession {
 impl Session for CodexSession {
     fn send(&mut self, message: &Message) -> Result<()> {
         self.connection.act(|codex| Ok(codex.send(message)))
+    }
+
+    fn steer(&mut self, id: &str, message: &Message) -> Result<()> {
+        self.connection.act(|codex| codex.steer(id, message))
     }
 
     fn respond(&mut self, request_id: &str, response: Response) -> Result<()> {
