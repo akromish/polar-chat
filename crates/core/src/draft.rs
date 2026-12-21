@@ -17,15 +17,23 @@ pub struct Draft {
 }
 
 impl Draft {
-    /// Starts on `preferred` if that harness is registered, and on the first
-    /// registered harness otherwise.
+    /// Starts on the harness last used to start a chat: that of the newest
+    /// of `threads`. Before any chat exists it starts on `fallback`. A
+    /// harness that is not registered is passed over, down to the first
+    /// registered one if nothing else is left.
     pub fn new(
         harnesses: HarnessRegistry,
-        preferred: Option<HarnessId>,
+        threads: &[ThreadMeta],
+        fallback: Option<HarnessId>,
         permission_mode: PermissionMode,
     ) -> Self {
-        let harness = preferred
-            .filter(|id| harnesses.get(id).is_some())
+        let mut newest_first: Vec<&ThreadMeta> = threads.iter().collect();
+        newest_first.sort_by_key(|meta| std::cmp::Reverse(meta.created_at));
+        let harness = newest_first
+            .into_iter()
+            .map(|meta| meta.harness.clone())
+            .chain(fallback)
+            .find(|id| harnesses.get(id).is_some())
             .or_else(|| harnesses.iter().next().map(|harness| harness.id()));
         Self {
             harnesses,
@@ -140,19 +148,49 @@ mod tests {
         draft.harness().unwrap().id().to_string()
     }
 
+    /// A saved chat that used `harness` and was started at `created_at`.
+    fn chat(harness: &str, created_at: u64) -> ThreadMeta {
+        let id = ThreadId::generate();
+        let mut meta = ThreadMeta::new(id, "A chat", HarnessId::new(harness), "/work".into());
+        meta.created_at = created_at;
+        meta
+    }
+
     #[test]
-    fn starts_on_the_preferred_harness_if_it_is_registered() {
-        let preferred = Draft::new(registry(), Some(HarnessId::new("beta")), Ask);
+    fn with_no_chats_it_starts_on_the_fallback_if_it_is_registered() {
+        let preferred = Draft::new(registry(), &[], Some(HarnessId::new("beta")), Ask);
         assert_eq!(harness_id(&preferred), "beta");
-        let unknown = Draft::new(registry(), Some(HarnessId::new("missing")), Ask);
+        let unknown = Draft::new(registry(), &[], Some(HarnessId::new("missing")), Ask);
         assert_eq!(harness_id(&unknown), "alpha");
-        let unset = Draft::new(registry(), None, Ask);
+        let unset = Draft::new(registry(), &[], None, Ask);
         assert_eq!(harness_id(&unset), "alpha");
     }
 
     #[test]
+    fn it_starts_on_the_harness_of_the_newest_chat() {
+        // Listed out of order, and the older chat was used more recently:
+        // what counts is which chat was started last.
+        let mut older = chat("gamma", 100);
+        older.updated_at = 900;
+        let threads = [older, chat("beta", 300), chat("alpha", 200)];
+        let draft = Draft::new(registry(), &threads, Some(HarnessId::new("gamma")), Ask);
+        assert_eq!(harness_id(&draft), "beta");
+    }
+
+    #[test]
+    fn a_chat_whose_harness_is_gone_is_passed_over() {
+        let threads = [chat("missing", 300), chat("gamma", 200), chat("beta", 100)];
+        let draft = Draft::new(registry(), &threads, None, Ask);
+        assert_eq!(harness_id(&draft), "gamma");
+
+        let threads = [chat("missing", 300)];
+        let draft = Draft::new(registry(), &threads, Some(HarnessId::new("beta")), Ask);
+        assert_eq!(harness_id(&draft), "beta");
+    }
+
+    #[test]
     fn switching_goes_round_every_harness() {
-        let mut draft = Draft::new(registry(), None, Ask);
+        let mut draft = Draft::new(registry(), &[], None, Ask);
         assert!(draft.can_switch_harness());
         let mut seen = Vec::new();
         for _ in 0..4 {
@@ -164,7 +202,7 @@ mod tests {
 
     #[test]
     fn with_no_harness_there_is_nothing_to_start() {
-        let mut draft = Draft::new(HarnessRegistry::default(), None, Ask);
+        let mut draft = Draft::new(HarnessRegistry::default(), &[], None, Ask);
         draft.switch_harness();
         draft.cycle_permission_mode();
         assert!(draft.harness().is_none());
@@ -175,7 +213,7 @@ mod tests {
 
     #[test]
     fn the_mode_asked_for_survives_a_harness_that_lacks_it() {
-        let mut draft = Draft::new(registry(), None, Plan);
+        let mut draft = Draft::new(registry(), &[], None, Plan);
         assert_eq!(draft.permission_mode(), Plan);
         draft.switch_harness();
         assert_eq!(draft.permission_mode(), Ask, "beta has no plan mode");
@@ -187,7 +225,7 @@ mod tests {
 
     #[test]
     fn clicking_never_reaches_full_access() {
-        let mut draft = Draft::new(registry(), None, Ask);
+        let mut draft = Draft::new(registry(), &[], None, Ask);
         let mut seen = Vec::new();
         for _ in 0..4 {
             draft.cycle_permission_mode();
@@ -196,7 +234,7 @@ mod tests {
         assert_eq!(seen, [AcceptEdits, Plan, Ask, AcceptEdits]);
 
         // Full access set as the default is kept until clicked away from.
-        let mut draft = Draft::new(registry(), None, FullAccess);
+        let mut draft = Draft::new(registry(), &[], None, FullAccess);
         assert_eq!(draft.permission_mode(), FullAccess);
         draft.cycle_permission_mode();
         assert_eq!(draft.permission_mode(), Ask);
@@ -204,7 +242,7 @@ mod tests {
 
     #[test]
     fn starting_produces_a_thread_with_the_choices_made() {
-        let mut draft = Draft::new(registry(), None, Ask);
+        let mut draft = Draft::new(registry(), &[], None, Ask);
         draft.cycle_permission_mode();
         let meta = draft.start("/work".into()).unwrap();
         assert_eq!(meta.harness, HarnessId::new("alpha"));
@@ -214,7 +252,7 @@ mod tests {
         assert_eq!(meta.session, None);
 
         // A mode the chosen harness lacks is not carried into the thread.
-        let mut draft = Draft::new(registry(), None, Plan);
+        let mut draft = Draft::new(registry(), &[], None, Plan);
         draft.switch_harness();
         assert_eq!(draft.start("/work".into()).unwrap().permission_mode, Ask);
     }

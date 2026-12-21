@@ -24,7 +24,8 @@ const SIDEBAR_WIDTH: f32 = 260.;
 pub struct WorkspaceOptions {
     pub store: ThreadStore,
     pub harnesses: HarnessRegistry,
-    /// The harness new chats use, if it is one of `harnesses`.
+    /// The harness a new chat is offered before any chat has been started.
+    /// After that it is the one last used to start a chat.
     pub default_harness: Option<HarnessId>,
     /// The one folder every new chat works in.
     pub working_dir: PathBuf,
@@ -60,7 +61,7 @@ impl Workspace {
         let WorkspaceOptions {
             store,
             harnesses,
-            default_harness: preferred_harness,
+            default_harness,
             working_dir,
             permission_mode,
             startup_problem,
@@ -72,7 +73,12 @@ impl Workspace {
                 Some(format!("Could not list chats: {error:#}").into()),
             ),
         };
-        let draft = Draft::new(harnesses.clone(), preferred_harness, permission_mode);
+        let draft = Draft::new(
+            harnesses.clone(),
+            &threads,
+            default_harness,
+            permission_mode,
+        );
         let home = cx.new(|cx| HomeView::new(draft, working_dir, window, cx));
         let _home_events =
             cx.subscribe_in(&home, window, |this, _, event: &HomeEvent, window, cx| {

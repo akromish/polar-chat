@@ -46,8 +46,9 @@ Set `POLAR_CHAT_DATA_DIR` to use a different folder.
 
 The app opens on its home screen, and "New chat" in the sidebar returns to
 it. Type there to start a chat; with more than one harness available, click
-the harness name in the composer to switch. A chat is created, and appears
-in the sidebar, when its first message is sent.
+the harness name in the composer to switch. It starts on the harness you
+last started a chat with. A chat is created, and appears in the sidebar,
+when its first message is sent.
 
 ## Where chats work
 
@@ -94,8 +95,9 @@ The values are `ask` (the default), `accept_edits`, `plan` and `full_access`.
 
 ## Other settings
 
-`default_harness` (e.g. `"claude"`) and `harness_paths` (e.g.
-`{"claude": "/path/to/claude"}`) for a CLI that is not found automatically.
+`default_harness` (e.g. `"claude"`) is the harness the home screen offers
+before you have started any chat. `harness_paths` (e.g.
+`{"claude": "/path/to/claude"}`) is for a CLI that is not found automatically.
 
 ## Development loop
 
