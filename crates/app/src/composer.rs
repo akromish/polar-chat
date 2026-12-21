@@ -89,8 +89,9 @@ pub fn effort_label(effort: Effort) -> &'static str {
 
 fn permission_label(mode: PermissionMode) -> &'static str {
     match mode {
-        PermissionMode::Ask => "Ask first",
+        PermissionMode::Ask => "Ask for approval",
         PermissionMode::AcceptEdits => "Accept edits",
+        PermissionMode::Auto => "Approve for me",
         PermissionMode::Plan => "Plan only",
         PermissionMode::FullAccess => "Full access",
     }
@@ -100,6 +101,7 @@ fn permission_description(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Ask => "Asks before changing files or running commands.",
         PermissionMode::AcceptEdits => "Changes files on its own. Asks before running commands.",
+        PermissionMode::Auto => "Decides for you what is safe to run. Asks about the rest.",
         PermissionMode::Plan => "Looks and plans. Changes nothing.",
         PermissionMode::FullAccess => "Does everything without asking.",
     }

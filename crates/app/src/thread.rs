@@ -68,8 +68,7 @@ impl Thread {
     }
 
     pub fn permission_choices(&self) -> Vec<PermissionMode> {
-        let supported = self.runtime.capabilities().permission_modes;
-        self.runtime.permission_mode().choices_in(supported)
+        self.runtime.capabilities().permission_modes.to_vec()
     }
 
     pub fn select_permission_mode(&mut self, mode: PermissionMode, cx: &mut Context<Self>) {

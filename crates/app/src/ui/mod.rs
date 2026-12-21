@@ -50,6 +50,7 @@ pub fn apply_theme(scheme: theme::Scheme, cx: &mut App) {
         colors.table_head_foreground = theme::muted().into();
         colors.table_hover = theme::hover().into();
         colors.mono_font_family = theme::MONO_FONT.into();
+        colors.font_size = px(theme::TEXT_SIZE);
     });
     cx.refresh_windows();
 }
@@ -59,6 +60,7 @@ pub enum Icon {
     ArrowUp,
     Check,
     ChevronDown,
+    ChevronRight,
     Close,
     Plus,
     Settings,
@@ -70,6 +72,7 @@ pub fn icon(icon: Icon) -> Svg {
         Icon::ArrowUp => "arrow-up",
         Icon::Check => "check",
         Icon::ChevronDown => "chevron-down",
+        Icon::ChevronRight => "chevron-right",
         Icon::Close => "close",
         Icon::Plus => "plus",
         Icon::Settings => "settings",
@@ -161,6 +164,23 @@ pub fn top_fade() -> Div {
             linear_color_stop(ground, 0.),
             linear_color_stop(ground.opacity(0.), 1.),
         ))
+}
+
+pub fn disclosure(id: impl Into<ElementId>, open: bool) -> Stateful<Div> {
+    let glyph = match open {
+        true => Icon::ChevronDown,
+        false => Icon::ChevronRight,
+    };
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .py_1()
+        .cursor_pointer()
+        .text_color(theme::muted())
+        .hover(|style| style.text_color(theme::text()))
+        .child(icon(glyph).size_3().text_color(theme::muted()))
 }
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {

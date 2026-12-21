@@ -1,18 +1,20 @@
+use std::collections::HashSet;
+
 use gpui::{
-    AnyElement, App, Context, Entity, FollowMode, FontWeight, ListAlignment, ListState, Rgba,
+    AnyElement, ClickEvent, Context, Entity, FollowMode, FontWeight, ListAlignment, ListState,
     SharedString, Subscription, Window, div, img, list, prelude::*, px, relative,
 };
 use polar_core::{
-    Decision, FileChange, Image, Item, ItemKind, PermissionMode, Request, RequestKind, Response,
-    ThreadRuntime, ToolStatus,
+    Decision, FileChange, Image, ItemKind, Layout, PermissionMode, Place, Request, RequestKind,
+    Response, ThreadRuntime, ToolStatus, Turn,
 };
 
 use crate::composer::{self, CONTENT_WIDTH};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::ui::{
-    Icon, TOP_FADE_HEIGHT, TextInput, TextInputEvent, button, harness_logo, markdown,
-    problem_banner, round_button, title_bar, top_fade,
+    Icon, TOP_FADE_HEIGHT, TextInput, TextInputEvent, button, disclosure, harness_logo, markdown,
+    problem_banner, round_button, title_bar, top_fade, working,
 };
 
 pub struct ThreadView {
@@ -20,6 +22,9 @@ pub struct ThreadView {
     list_state: ListState,
     input: Entity<TextInput>,
     mode_menu_open: bool,
+    layout: Layout,
+    open_turns: HashSet<usize>,
+    open_items: HashSet<String>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -45,13 +50,18 @@ impl ThreadView {
             },
         );
 
-        Self {
+        let mut view = Self {
             thread,
             list_state,
             input,
             mode_menu_open: false,
+            layout: Layout::default(),
+            open_turns: HashSet::new(),
+            open_items: HashSet::new(),
             _subscriptions: [transcript_changes, redraw, submitted],
-        }
+        };
+        view.refresh_layout(cx);
+        view
     }
 
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -79,7 +89,7 @@ impl ThreadView {
     }
 
     #[cfg(test)]
-    pub(crate) fn input_text(&self, cx: &App) -> String {
+    pub(crate) fn input_text(&self, cx: &gpui::App) -> String {
         self.input.read(cx).text(cx)
     }
 
@@ -92,15 +102,81 @@ impl ThreadView {
         for &index in updated {
             self.list_state.remeasure_items(index..index + 1);
         }
+        self.refresh_layout(cx);
     }
 
-    fn render_item(&self, index: usize, cx: &App) -> AnyElement {
+    fn refresh_layout(&mut self, cx: &mut Context<Self>) {
         let runtime = self.thread.read(cx).runtime();
         let transcript = runtime.transcript();
-        let Some(item) = transcript.items().get(index) else {
-            return div().into_any_element();
+        let layout = Layout::of(transcript.items(), transcript.is_turn_active(), |name| {
+            runtime.tool_kind(name)
+        });
+        let known = self.list_state.item_count();
+        let moved = (0..known).any(|index| layout.place(index) != self.layout.place(index));
+        self.layout = layout;
+        if moved {
+            self.list_state.remeasure();
+        }
+    }
+
+    fn toggle_turn(&mut self, turn: usize, cx: &mut Context<Self>) {
+        if !self.open_turns.remove(&turn) {
+            self.open_turns.insert(turn);
+        }
+        if let Some(fold) = self.layout.turn(turn) {
+            self.list_state.remeasure_items(fold.work.clone());
+        }
+        cx.notify();
+    }
+
+    fn toggle_item(&mut self, id: &str, index: usize, cx: &mut Context<Self>) {
+        if !self.open_items.remove(id) {
+            self.open_items.insert(id.to_owned());
+        }
+        self.list_state.remeasure_items(index..index + 1);
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_everything(&mut self, cx: &mut Context<Self>) {
+        let items = self.thread.read(cx).runtime().transcript().items();
+        let ids: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
+        self.open_turns = (0..ids.len()).collect();
+        self.open_items = ids.into_iter().collect();
+        self.list_state.remeasure();
+        cx.notify();
+    }
+
+    fn render_item(&self, index: usize, cx: &Context<Self>) -> AnyElement {
+        let (fold, shown, in_fold) = match self.layout.place(index) {
+            Place::Hidden => return div().into_any_element(),
+            Place::Shown => (None, true, false),
+            Place::Work(turn) => {
+                let Some(fold) = self.layout.turn(turn) else {
+                    return div().into_any_element();
+                };
+                let open = self.open_turns.contains(&turn);
+                let head =
+                    (index == fold.work.start).then(|| self.render_fold(turn, fold, open, cx));
+                (head, open, true)
+            }
         };
-        let awaiting_approval = transcript.request_for_item(&item.id).is_some();
+        let body = match shown {
+            true => self.render_body(index, cx),
+            false => None,
+        };
+        if fold.is_none() && body.is_none() {
+            return div().into_any_element();
+        }
+        let body = body.map(|body| match in_fold {
+            true => div()
+                .ml(px(5.))
+                .pl_3()
+                .border_l_1()
+                .border_color(theme::border())
+                .child(body),
+            false => div().child(body),
+        });
         div()
             .w_full()
             .flex()
@@ -110,11 +186,133 @@ impl ThreadView {
                     .w_full()
                     .max_w(px(CONTENT_WIDTH))
                     .px_6()
-                    .py_2()
                     .when(index == 0, |first| first.pt(px(TOP_FADE_HEIGHT)))
-                    .child(render_item_body(index, item, awaiting_approval, runtime)),
+                    .children(fold)
+                    .children(body),
             )
             .into_any_element()
+    }
+
+    fn render_fold(&self, turn: usize, fold: &Turn, open: bool, cx: &Context<Self>) -> AnyElement {
+        let summary = (!fold.summary.is_empty()).then(|| {
+            div()
+                .min_w_0()
+                .truncate()
+                .child(SharedString::from(format!("\u{b7} {}", fold.summary)))
+        });
+        div()
+            .pt_1()
+            .child(
+                disclosure(("fold", turn), open)
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(SharedString::from(fold.heading.clone())),
+                    )
+                    .children(summary)
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_turn(turn, cx))),
+            )
+            .into_any_element()
+    }
+
+    fn render_body(&self, index: usize, cx: &Context<Self>) -> Option<AnyElement> {
+        let runtime = self.thread.read(cx).runtime();
+        let transcript = runtime.transcript();
+        let item = transcript.items().get(index)?;
+        let working_dir = &runtime.meta().working_dir;
+        let open = self.open_items.contains(&item.id);
+        let id = item.id.clone();
+        let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.toggle_item(&id, index, cx);
+        });
+
+        let body = match &item.kind {
+            ItemKind::TurnTime { .. } => return None,
+
+            ItemKind::UserMessage { text } => div().py_2().flex().justify_end().child(
+                div()
+                    .max_w(relative(0.8))
+                    .px_3()
+                    .py_2()
+                    .rounded_lg()
+                    .bg(theme::user_bubble())
+                    .child(SharedString::from(text.clone())),
+            ),
+
+            ItemKind::AssistantMessage { text } => div()
+                .py_2()
+                .line_height(relative(1.5))
+                .child(markdown(("message", index), text.clone(), working_dir)),
+
+            ItemKind::Error { message } => div()
+                .py_2()
+                .text_color(theme::danger())
+                .child(SharedString::from(message.clone())),
+
+            ItemKind::Reasoning { text } => {
+                let thinking = transcript.is_turn_active() && index + 1 == transcript.items().len();
+                let label = match thinking {
+                    true => "Thinking",
+                    false => "Thought",
+                };
+                div()
+                    .child(
+                        disclosure(("thought", index), open)
+                            .child(label)
+                            .on_click(toggle),
+                    )
+                    .when(open, |step| {
+                        step.child(
+                            div()
+                                .pl(px(DETAIL_INDENT))
+                                .pb_1()
+                                .text_color(theme::muted())
+                                .line_height(relative(1.5))
+                                .child(markdown(("reasoning", index), text.clone(), working_dir)),
+                        )
+                    })
+            }
+
+            ItemKind::ToolCall {
+                name,
+                input,
+                output,
+                status,
+                changes,
+                images,
+            } => {
+                let awaiting_approval = transcript.request_for_item(&item.id).is_some();
+                let output = output
+                    .as_deref()
+                    .filter(|_| changes.is_empty() || *status == ToolStatus::Failed);
+                div()
+                    .child(
+                        disclosure(("tool", index), open)
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(SharedString::from(name.clone())),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_family(theme::MONO_FONT)
+                                    .text_size(px(MONO_SIZE))
+                                    .child(SharedString::from(first_line(input))),
+                            )
+                            .children(tool_status(*status, awaiting_approval))
+                            .on_click(toggle),
+                    )
+                    .when(open, |step| {
+                        step.child(render_tool_detail(index, input, output, changes))
+                    })
+                    .children(images.iter().map(|image| render_image(image, runtime)))
+            }
+        };
+        Some(body.into_any_element())
     }
 
     fn render_requests(&self, requests: &[Request], cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -355,6 +553,7 @@ impl Render for ThreadView {
             .size_full()
             .min_w_0()
             .bg(theme::background())
+            .text_size(px(theme::TEXT_SIZE))
             .child(header)
             .child(transcript)
             .children(problem.map(problem_banner))
@@ -392,22 +591,109 @@ fn decision_label(decision: Decision) -> &'static str {
     }
 }
 
-fn tool_status(status: ToolStatus, awaiting_approval: bool) -> (&'static str, Rgba) {
-    if awaiting_approval {
-        return ("needs approval", theme::accent());
-    }
-    match status {
-        ToolStatus::Running => ("running", theme::muted()),
-        ToolStatus::Succeeded => ("done", theme::success()),
+fn tool_status(status: ToolStatus, awaiting_approval: bool) -> Option<AnyElement> {
+    let (label, color) = match status {
+        _ if awaiting_approval => ("needs approval", theme::accent()),
+        ToolStatus::Succeeded => return None,
+        ToolStatus::Running => {
+            return Some(
+                working()
+                    .size_3()
+                    .text_color(theme::muted())
+                    .into_any_element(),
+            );
+        }
         ToolStatus::Failed => ("failed", theme::danger()),
         ToolStatus::Denied => ("denied", theme::danger()),
         ToolStatus::Cancelled => ("cancelled", theme::muted()),
-    }
+    };
+    Some(
+        div()
+            .flex_none()
+            .text_color(color)
+            .child(label)
+            .into_any_element(),
+    )
 }
+
+const DETAIL_INDENT: f32 = 18.;
+
+const MONO_SIZE: f32 = 12.;
 
 const MAX_DIFF_LINES: usize = 40;
 
+const MAX_OUTPUT_LINES: usize = 400;
+
+const MAX_OUTPUT_LINE_LENGTH: usize = 2000;
+
+const MAX_OUTPUT_HEIGHT: f32 = 240.;
+
 const MAX_IMAGE_SIZE: (f32, f32) = (480., 320.);
+
+fn first_line(text: &str) -> String {
+    text.lines().next().unwrap_or_default().to_owned()
+}
+
+fn clipped_output(output: &str) -> (String, usize) {
+    let lines: Vec<&str> = output
+        .lines()
+        .take(MAX_OUTPUT_LINES)
+        .map(
+            |line| match line.char_indices().nth(MAX_OUTPUT_LINE_LENGTH) {
+                Some((end, _)) => &line[..end],
+                None => line,
+            },
+        )
+        .collect();
+    let hidden = output.lines().count().saturating_sub(lines.len());
+    (lines.join("\n"), hidden)
+}
+
+fn render_tool_detail(
+    index: usize,
+    input: &str,
+    output: Option<&str>,
+    changes: &[FileChange],
+) -> impl IntoElement {
+    let output = output.map(|output| {
+        let (text, hidden) = clipped_output(output);
+        div()
+            .id(("output", index))
+            .max_h(px(MAX_OUTPUT_HEIGHT))
+            .overflow_y_scroll()
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(theme::border())
+            .text_color(theme::muted())
+            .child(SharedString::from(text))
+            .when(hidden > 0, |output| {
+                output.child(
+                    div()
+                        .pt_1()
+                        .child(SharedString::from(format!("\u{2026} {hidden} more lines"))),
+                )
+            })
+    });
+    div()
+        .ml(px(DETAIL_INDENT))
+        .mb_1()
+        .rounded_md()
+        .border_1()
+        .border_color(theme::border())
+        .bg(theme::surface())
+        .overflow_hidden()
+        .font_family(theme::MONO_FONT)
+        .text_size(px(MONO_SIZE))
+        .child(
+            div()
+                .px_3()
+                .py_2()
+                .child(SharedString::from(input.to_owned())),
+        )
+        .children(changes.iter().map(render_change))
+        .children(output)
+}
 
 fn render_change(change: &FileChange) -> impl IntoElement {
     let total = change.diff.lines().count();
@@ -424,8 +710,6 @@ fn render_change(change: &FileChange) -> impl IntoElement {
         .py_1p5()
         .border_t_1()
         .border_color(theme::border())
-        .font_family(theme::MONO_FONT)
-        .text_xs()
         .children(rows)
         .when(hidden > 0, |diff| {
             diff.child(
@@ -433,7 +717,7 @@ fn render_change(change: &FileChange) -> impl IntoElement {
                     .px_3()
                     .pt_1()
                     .text_color(theme::muted())
-                    .child(SharedString::from(format!("… {hidden} more lines"))),
+                    .child(SharedString::from(format!("\u{2026} {hidden} more lines"))),
             )
         })
 }
@@ -443,11 +727,7 @@ fn render_image(image: &Image, runtime: &ThreadRuntime) -> AnyElement {
         Image::Saved { file, .. } => runtime.image_path(file),
         Image::Inline { .. } => None,
     };
-    let frame = div()
-        .px_3()
-        .py_2()
-        .border_t_1()
-        .border_color(theme::border());
+    let frame = div().pl(px(DETAIL_INDENT)).py_1();
     match path {
         Some(path) => frame
             .child(
@@ -465,118 +745,23 @@ fn render_image(image: &Image, runtime: &ThreadRuntime) -> AnyElement {
     }
 }
 
-fn render_item_body(
-    index: usize,
-    item: &Item,
-    awaiting_approval: bool,
-    runtime: &ThreadRuntime,
-) -> AnyElement {
-    let working_dir = &runtime.meta().working_dir;
-    match &item.kind {
-        ItemKind::UserMessage { text } => div()
-            .flex()
-            .justify_end()
-            .child(
-                div()
-                    .max_w(relative(0.8))
-                    .px_3()
-                    .py_2()
-                    .rounded_lg()
-                    .bg(theme::user_bubble())
-                    .child(SharedString::from(text.clone())),
-            )
-            .into_any_element(),
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-        ItemKind::AssistantMessage { text } => div()
-            .line_height(relative(1.5))
-            .child(markdown(("message", index), text.clone(), working_dir))
-            .into_any_element(),
+    #[test]
+    fn long_output_is_cut_by_lines_and_by_line_length() {
+        let (text, hidden) = clipped_output("a\nb");
+        assert_eq!((text.as_str(), hidden), ("a\nb", 0));
 
-        ItemKind::Reasoning { text } => div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .pl_3()
-            .border_l_2()
-            .border_color(theme::border())
-            .text_sm()
-            .text_color(theme::muted())
-            .child(div().font_weight(FontWeight::MEDIUM).child("Thinking"))
-            .child(div().line_height(relative(1.5)).child(markdown(
-                ("reasoning", index),
-                text.clone(),
-                working_dir,
-            )))
-            .into_any_element(),
+        let many = "x\n".repeat(MAX_OUTPUT_LINES + 7);
+        let (text, hidden) = clipped_output(&many);
+        assert_eq!(text.lines().count(), MAX_OUTPUT_LINES);
+        assert_eq!(hidden, 7);
 
-        ItemKind::ToolCall {
-            name,
-            input,
-            output,
-            status,
-            changes,
-            images,
-        } => {
-            let (status_label, status_color) = tool_status(*status, awaiting_approval);
-            let output = output
-                .clone()
-                .filter(|_| changes.is_empty() || *status == ToolStatus::Failed);
-            div()
-                .rounded_md()
-                .border_1()
-                .border_color(theme::border())
-                .bg(theme::surface())
-                .text_sm()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .py_1p5()
-                        .child(
-                            div()
-                                .flex_none()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(SharedString::from(name.clone())),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .font_family(theme::MONO_FONT)
-                                .text_color(theme::muted())
-                                .child(SharedString::from(input.clone())),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_color(status_color)
-                                .child(status_label),
-                        ),
-                )
-                .children(changes.iter().map(render_change))
-                .when_some(output, |card, output| {
-                    card.child(
-                        div()
-                            .px_3()
-                            .py_2()
-                            .border_t_1()
-                            .border_color(theme::border())
-                            .font_family(theme::MONO_FONT)
-                            .text_xs()
-                            .text_color(theme::muted())
-                            .child(SharedString::from(output)),
-                    )
-                })
-                .children(images.iter().map(|image| render_image(image, runtime)))
-                .into_any_element()
-        }
-
-        ItemKind::Error { message } => div()
-            .text_color(theme::danger())
-            .child(SharedString::from(message.clone()))
-            .into_any_element(),
+        let wide = "\u{e9}".repeat(MAX_OUTPUT_LINE_LENGTH + 5);
+        let (text, hidden) = clipped_output(&wide);
+        assert_eq!(text.chars().count(), MAX_OUTPUT_LINE_LENGTH);
+        assert_eq!(hidden, 0);
     }
 }

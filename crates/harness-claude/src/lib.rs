@@ -5,7 +5,9 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
-use polar_core::{Capabilities, Harness, HarnessId, Model, SessionHandle, SessionOptions};
+use polar_core::{
+    Capabilities, Harness, HarnessId, Model, SessionHandle, SessionOptions, ToolKind,
+};
 
 const BINARY_NAME: &str = "claude";
 
@@ -44,6 +46,10 @@ impl Harness for ClaudeHarness {
             interrupt: true,
             permission_modes: &translate::PERMISSION_MODES,
         }
+    }
+
+    fn tool_kind(&self, tool_name: &str) -> ToolKind {
+        translate::tool_kind(tool_name)
     }
 
     fn models(&self) -> Result<Vec<Model>> {

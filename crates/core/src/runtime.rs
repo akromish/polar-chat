@@ -1,13 +1,16 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use async_channel::Receiver;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
-use crate::event::{HarnessEvent, Image, ItemKind, PermissionMode, Response, TurnOutcome};
+use crate::event::{
+    HarnessEvent, Image, ItemKind, PermissionMode, Response, ToolKind, TurnOutcome,
+};
 use crate::harness::{Capabilities, Harness, Session, SessionHandle, SessionOptions};
 use crate::store::ThreadStore;
 use crate::thread::{DEFAULT_TITLE, ThreadMeta, title_from};
@@ -20,6 +23,7 @@ pub struct ThreadRuntime {
     transcript: Transcript,
     session: Option<Box<dyn Session>>,
     generation: u64,
+    turn_started: Option<Instant>,
 }
 
 #[derive(Debug, Default)]
@@ -55,6 +59,7 @@ impl ThreadRuntime {
             transcript: Transcript::from_items(items),
             session: None,
             generation: 0,
+            turn_started: None,
         })
     }
 
@@ -74,6 +79,13 @@ impl ThreadRuntime {
         match &self.harness {
             Some(harness) => harness.name().to_owned(),
             None => format!("{} (not available)", self.meta.harness),
+        }
+    }
+
+    pub fn tool_kind(&self, tool_name: &str) -> ToolKind {
+        match &self.harness {
+            Some(harness) => harness.tool_kind(tool_name),
+            None => ToolKind::Other,
         }
     }
 
@@ -133,6 +145,7 @@ impl ThreadRuntime {
 
         let len_before = self.transcript.items().len();
         let item = self.transcript.push_user_message(text);
+        self.turn_started = Some(Instant::now());
         if self.meta.title == DEFAULT_TITLE {
             self.meta.title = title_from(text);
         }
@@ -232,7 +245,12 @@ impl ThreadRuntime {
             _ => {}
         }
 
-        let change = self.transcript.apply(event);
+        let turn_ended = matches!(event, HarnessEvent::TurnEnded { .. });
+        let mut change = self.transcript.apply(event);
+        if turn_ended && let Some(started) = self.turn_started.take() {
+            let millis = started.elapsed().as_millis() as u64;
+            change.finished.push(self.transcript.push_turn_time(millis));
+        }
         let save_error = self.save(&change, meta_changed).err().or(image_error);
         Update {
             change,

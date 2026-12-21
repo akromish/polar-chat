@@ -326,14 +326,18 @@ fn the_mode_can_be_changed_on_a_running_session() {
     let mut handle = fake.start();
     handle
         .session
-        .set_permission_mode(PermissionMode::Plan)
+        .set_permission_mode(PermissionMode::Auto)
+        .unwrap();
+    handle
+        .session
+        .set_permission_mode(PermissionMode::FullAccess)
         .unwrap();
     assert!(
         handle
             .session
-            .set_permission_mode(PermissionMode::FullAccess)
+            .set_permission_mode(PermissionMode::Plan)
             .is_err(),
-        "full access needs a new session"
+        "plan mode is not offered"
     );
 
     handle.session.send("hello").unwrap();

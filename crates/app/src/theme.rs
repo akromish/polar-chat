@@ -103,6 +103,8 @@ fn palette() -> &'static Palette {
     }
 }
 
+pub const TEXT_SIZE: f32 = 14.;
+
 pub fn background() -> Rgba {
     rgb(palette().background)
 }

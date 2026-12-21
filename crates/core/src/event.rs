@@ -32,6 +32,19 @@ pub enum ItemKind {
     Error {
         message: String,
     },
+    TurnTime {
+        millis: u64,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ToolKind {
+    Command,
+    Read,
+    Edit,
+    Search,
+    Web,
+    Other,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +100,7 @@ pub enum PermissionMode {
     #[default]
     Ask,
     AcceptEdits,
+    Auto,
     Plan,
     FullAccess,
 }
@@ -97,16 +111,6 @@ impl PermissionMode {
             Some(first) if !supported.contains(&self) => *first,
             _ => self,
         }
-    }
-
-    pub fn choices_in(self, supported: &[PermissionMode]) -> Vec<PermissionMode> {
-        supported
-            .iter()
-            .copied()
-            .filter(|mode| {
-                *mode != PermissionMode::FullAccess || self == PermissionMode::FullAccess
-            })
-            .collect()
     }
 }
 
@@ -189,23 +193,6 @@ mod tests {
         assert_eq!(Plan.resolve_in(&[Ask, FullAccess]), Ask);
         assert_eq!(FullAccess.resolve_in(&[Ask, FullAccess]), FullAccess);
         assert_eq!(Plan.resolve_in(&[]), Plan, "no modes means no opinion");
-    }
-
-    #[test]
-    fn a_menu_offers_every_mode_but_full_access() {
-        let all = [Ask, AcceptEdits, Plan, FullAccess];
-        for mode in [Ask, AcceptEdits, Plan] {
-            assert_eq!(mode.choices_in(&all), [Ask, AcceptEdits, Plan]);
-        }
-        assert_eq!(Ask.choices_in(&[Ask, FullAccess]), [Ask]);
-        assert_eq!(Plan.choices_in(&[]), []);
-    }
-
-    #[test]
-    fn full_access_is_offered_only_when_it_is_already_the_mode() {
-        let all = [Ask, AcceptEdits, Plan, FullAccess];
-        assert_eq!(FullAccess.choices_in(&all), all);
-        assert_eq!(FullAccess.choices_in(&[Ask, Plan]), [Ask, Plan]);
     }
 
     #[test]

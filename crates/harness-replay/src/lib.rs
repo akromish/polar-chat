@@ -10,7 +10,8 @@ use anyhow::{Context, Result, bail};
 use async_channel::Sender;
 use polar_core::{
     Capabilities, Decision, Harness, HarnessEvent, HarnessId, Item, ItemKind, PermissionMode,
-    Request, Response, Session, SessionHandle, SessionOptions, SessionRef, ToolStatus, TurnOutcome,
+    Request, Response, Session, SessionHandle, SessionOptions, SessionRef, ToolKind, ToolStatus,
+    TurnOutcome,
 };
 
 const DEMO_SCRIPT: &str = include_str!("../../../fixtures/demo.jsonl");
@@ -60,6 +61,16 @@ impl Harness for ReplayHarness {
             resume: true,
             interrupt: true,
             permission_modes: &[PermissionMode::Ask, PermissionMode::FullAccess],
+        }
+    }
+
+    fn tool_kind(&self, tool_name: &str) -> ToolKind {
+        match tool_name {
+            "Bash" => ToolKind::Command,
+            "Read" => ToolKind::Read,
+            "Edit" | "Write" => ToolKind::Edit,
+            "Grep" => ToolKind::Search,
+            _ => ToolKind::Other,
         }
     }
 
@@ -365,6 +376,7 @@ mod tests {
                 ItemKind::Reasoning { .. } => "reasoning",
                 ItemKind::ToolCall { .. } => "tool",
                 ItemKind::Error { .. } => "error",
+                ItemKind::TurnTime { .. } => "time",
             })
             .collect()
     }

@@ -241,7 +241,7 @@ fn workspace_with_a_replayed_chat() {
         let thread = thread.read(cx);
         assert_eq!(thread.problem(), None);
         let transcript = thread.runtime().transcript();
-        assert_eq!(transcript.items().len(), 4);
+        assert_eq!(transcript.items().len(), 5);
         assert_eq!(tool_statuses(transcript.items()), [ToolStatus::Succeeded]);
     });
 
@@ -249,7 +249,7 @@ fn workspace_with_a_replayed_chat() {
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].title, "Show me the demo");
     assert!(saved[0].session.is_some());
-    assert_eq!(app.store.load_items(&saved[0].id).unwrap().len(), 4);
+    assert_eq!(app.store.load_items(&saved[0].id).unwrap().len(), 5);
 
     app.save_snapshot("workspace.png", SIZE);
 }
@@ -366,6 +366,32 @@ fn gallery_of_every_transcript_state() {
         store.save_meta(&meta).unwrap();
         let saved = [
             ItemKind::UserMessage {
+                text: "An earlier turn, folded once it ended".into(),
+            },
+            ItemKind::Reasoning {
+                text: "I should look before answering.".into(),
+            },
+            ItemKind::ToolCall {
+                name: "Bash".into(),
+                input: "ls".into(),
+                output: Some("Cargo.toml\ncrates".into()),
+                status: ToolStatus::Succeeded,
+                changes: Vec::new(),
+                images: Vec::new(),
+            },
+            ItemKind::ToolCall {
+                name: "Read".into(),
+                input: "Cargo.toml".into(),
+                output: Some("[workspace]".into()),
+                status: ToolStatus::Succeeded,
+                changes: Vec::new(),
+                images: Vec::new(),
+            },
+            ItemKind::AssistantMessage {
+                text: "The answer stays in view; the work is under the line above.".into(),
+            },
+            ItemKind::TurnTime { millis: 68_000 },
+            ItemKind::UserMessage {
                 text: "An earlier message, loaded from disk".into(),
             },
             ItemKind::Error {
@@ -406,6 +432,8 @@ fn gallery_of_every_transcript_state() {
                 ToolStatus::Succeeded,
                 ToolStatus::Succeeded,
                 ToolStatus::Succeeded,
+                ToolStatus::Succeeded,
+                ToolStatus::Succeeded,
                 ToolStatus::Failed,
                 ToolStatus::Denied,
                 ToolStatus::Cancelled,
@@ -422,6 +450,7 @@ fn gallery_of_every_transcript_state() {
                 ItemKind::Reasoning { .. } => "reasoning",
                 ItemKind::ToolCall { .. } => "tool",
                 ItemKind::Error { .. } => "error",
+                ItemKind::TurnTime { .. } => "time",
             })
             .collect();
         for kind in ["user", "assistant", "reasoning", "tool", "error"] {
@@ -436,6 +465,12 @@ fn gallery_of_every_transcript_state() {
     });
 
     app.save_snapshot("gallery.png", SIZE);
+
+    let (_, view) = app.active().expect("the thread is still on screen");
+    app.cx
+        .update(|cx| view.update(cx, |view, cx| view.open_everything(cx)));
+    app.cx.run_until_parked();
+    app.save_snapshot("gallery-open.png", SIZE);
 }
 
 struct Lookalike;

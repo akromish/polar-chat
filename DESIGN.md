@@ -236,8 +236,8 @@ Menlo.
 | --- | --- | --- |
 | 30 | Regular | The question on the home screen. Nothing else. |
 | 20 | Medium | The title of a screen or panel, such as Settings. |
-| 16 | Regular | Transcript prose, the user's messages, the composer, the name of a setting. |
-| 14 | Regular | Controls, menus, sidebar rows, tool cards, reasoning, descriptions. |
+| 16 | Regular | The name of a setting. |
+| 14 | Regular | Transcript prose, the user's messages, the composer, controls, menus, sidebar rows, steps of work, descriptions. `theme::TEXT_SIZE`. |
 | 12 | Regular | The status line under a title, menu headings and descriptions, tool output, diffs. |
 
 - Two weights: Regular and Medium. Medium names a thing: the app, the open
@@ -394,13 +394,23 @@ the turning mark and "Responding…" while the harness works.
 **Assistant message.** Prose on the page with no box, at the full width of
 the column, drawn by `ui::markdown`.
 
-**Reasoning.** 14 px `muted` behind a 2 px rule, under the word "Thinking"
-in Medium.
+**Work.** Everything a harness does on the way to its answer is a step: one
+`muted` line with a chevron (`ui::disclosure`), closed until clicked.
 
-**Tool card.** `surface`, a border, radius 6. The header is one line: the
-tool's name in Medium, its input in mono `muted` cut short with an
-ellipsis, and its status at the right. Anything below the header (output, a
-diff, an image) is a section under a hairline, in 12 px mono.
+- *A thought* reads "Thought" ("Thinking" while it is being written) and
+  opens to its text in `muted`.
+- *A tool call* is the tool's name in Medium and the first line of its
+  input in 12 px mono, cut short with an ellipsis. A status appears at the
+  right only when it is not plain success: the turning mark while running,
+  "needs approval" in `accent`, "failed" or "denied" in `danger`,
+  "cancelled". It opens to a `surface` card, radius 6, in 12 px mono: the
+  whole input, then a diff or the output under a hairline. Output is at
+  most 240 px high and scrolls inside the card.
+- *An image* a tool returned is shown under its step without opening it.
+- *A finished turn's steps* fold under one line: "Worked for 1m 8s", then
+  a count of what was done ("ran 2 commands, read 3 files"). Open, the
+  steps hang from a 1 px rule. The answer, an error and a running turn are
+  never folded.
 
 **Request.** A `surface` card with an accent border, placed directly above
 the composer. The question is in Medium and ends with a question mark. The
@@ -431,7 +441,7 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 
 ## Words
 
-- Sentence case everywhere: "New chat", "Ask first", "Needs your answer".
+- Sentence case everywhere: "New chat", "Accept edits", "Needs your answer".
   The one exception is the macOS menu bar, which follows the system's
   title case: "New Chat".
 - A label has no full stop. A description is one or two full sentences

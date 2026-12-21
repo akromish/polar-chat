@@ -83,7 +83,7 @@ fn a_full_turn_is_saved_and_can_be_reopened() {
     );
 
     assert!(!runtime.transcript().is_turn_active());
-    assert_eq!(runtime.transcript().items().len(), 4);
+    assert_eq!(runtime.transcript().items().len(), 5);
     assert_eq!(
         runtime.meta().session,
         Some(SessionRef {
@@ -111,16 +111,19 @@ fn a_second_message_reuses_the_session() {
         sent.events.is_none(),
         "no new session for the second message"
     );
-    assert_eq!(sent.update.change.len_before, 4);
+    assert_eq!(sent.update.change.len_before, 5);
     pump(&mut runtime, &events, Decision::Accept);
 
-    assert_eq!(runtime.transcript().items().len(), 8);
+    assert_eq!(runtime.transcript().items().len(), 10);
     assert_eq!(
         runtime.meta().title,
         "one",
         "the title comes from the first message"
     );
-    assert_eq!(fixture.store.load_items(&fixture.meta.id).unwrap().len(), 8);
+    assert_eq!(
+        fixture.store.load_items(&fixture.meta.id).unwrap().len(),
+        10
+    );
 }
 
 #[test]
@@ -287,8 +290,11 @@ fn a_session_that_dies_mid_turn_fails_the_turn_and_the_next_message_resumes() {
 
     assert!(!runtime.transcript().is_turn_active());
     assert!(update.meta_changed);
-    let last = runtime.transcript().items().last().unwrap();
-    assert!(matches!(last.kind, ItemKind::Error { .. }), "{last:?}");
+    let [.., error, time] = runtime.transcript().items() else {
+        panic!("expected the turn's error and its time");
+    };
+    assert!(matches!(error.kind, ItemKind::Error { .. }), "{error:?}");
+    assert!(matches!(time.kind, ItemKind::TurnTime { .. }), "{time:?}");
 
     let stale = runtime.handle_event(first.generation, HarnessEvent::TurnStarted);
     assert!(!stale.meta_changed && !runtime.transcript().is_turn_active());
@@ -379,7 +385,7 @@ fn a_threads_permission_mode_reaches_the_harness() {
             break;
         }
     }
-    assert_eq!(runtime.transcript().items().len(), 4);
+    assert_eq!(runtime.transcript().items().len(), 5);
 }
 
 #[test]

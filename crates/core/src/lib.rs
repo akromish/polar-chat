@@ -1,5 +1,6 @@
 pub mod draft;
 pub mod event;
+pub mod fold;
 pub mod harness;
 pub mod model;
 pub mod paths;
@@ -12,8 +13,9 @@ pub mod transcript;
 pub use draft::Draft;
 pub use event::{
     Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode, Request,
-    RequestKind, Response, SessionRef, ToolStatus, TurnOutcome,
+    RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,
 };
+pub use fold::{Layout, Place, Turn, duration_label};
 pub use harness::{
     Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle, SessionOptions,
 };

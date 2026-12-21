@@ -1,0 +1,391 @@
+use std::ops::Range;
+
+use crate::event::{Item, ItemKind, ToolKind, ToolStatus};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Shown,
+    Work(usize),
+    Hidden,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Turn {
+    pub work: Range<usize>,
+    pub heading: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Layout {
+    places: Vec<Place>,
+    turns: Vec<Turn>,
+}
+
+impl Layout {
+    pub fn of(items: &[Item], turn_active: bool, tool_kind: impl Fn(&str) -> ToolKind) -> Self {
+        let mut layout = Layout {
+            places: items
+                .iter()
+                .map(|item| match item.kind {
+                    ItemKind::TurnTime { .. } => Place::Hidden,
+                    _ => Place::Shown,
+                })
+                .collect(),
+            turns: Vec::new(),
+        };
+
+        let mut start = 0;
+        for (index, item) in items.iter().enumerate() {
+            if matches!(item.kind, ItemKind::UserMessage { .. }) {
+                layout.fold(items, start..index, &tool_kind);
+                start = index + 1;
+            }
+        }
+        if !turn_active {
+            layout.fold(items, start..items.len(), &tool_kind);
+        }
+        layout
+    }
+
+    fn fold(&mut self, items: &[Item], turn: Range<usize>, tool_kind: &impl Fn(&str) -> ToolKind) {
+        let inside = &items[turn.clone()];
+        let answer = inside
+            .iter()
+            .rposition(|item| matches!(item.kind, ItemKind::AssistantMessage { .. }));
+        let stop = inside.iter().position(|item| {
+            matches!(
+                item.kind,
+                ItemKind::Error { .. } | ItemKind::TurnTime { .. }
+            )
+        });
+        let end = answer
+            .unwrap_or(inside.len())
+            .min(stop.unwrap_or(inside.len()));
+        if end == 0 {
+            return;
+        }
+        let work = turn.start..turn.start + end;
+        let millis = inside.iter().find_map(|item| match item.kind {
+            ItemKind::TurnTime { millis } => Some(millis),
+            _ => None,
+        });
+        for place in &mut self.places[work.clone()] {
+            *place = Place::Work(self.turns.len());
+        }
+        self.turns.push(Turn {
+            heading: match millis {
+                Some(millis) => format!("Worked for {}", duration_label(millis)),
+                None => "Worked".to_owned(),
+            },
+            summary: summary(&items[work.clone()], tool_kind),
+            work,
+        });
+    }
+
+    pub fn place(&self, index: usize) -> Place {
+        self.places.get(index).copied().unwrap_or(Place::Hidden)
+    }
+
+    pub fn turn(&self, turn: usize) -> Option<&Turn> {
+        self.turns.get(turn)
+    }
+}
+
+pub fn duration_label(millis: u64) -> String {
+    let seconds = millis.div_ceil(1000).max(1);
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}h {minutes}m")
+    } else if minutes > 0 {
+        format!("{minutes}m {seconds}s")
+    } else {
+        format!("{seconds}s")
+    }
+}
+
+fn summary(work: &[Item], tool_kind: &impl Fn(&str) -> ToolKind) -> String {
+    let mut counts: Vec<(ToolKind, Vec<&str>)> = Vec::new();
+    let mut failed = 0;
+    for item in work {
+        let ItemKind::ToolCall {
+            name,
+            input,
+            status,
+            ..
+        } = &item.kind
+        else {
+            continue;
+        };
+        if matches!(status, ToolStatus::Failed | ToolStatus::Denied) {
+            failed += 1;
+        }
+        let kind = tool_kind(name);
+        let position = counts.iter().position(|(counted, _)| *counted == kind);
+        let inputs = match position {
+            Some(position) => &mut counts[position].1,
+            None => {
+                counts.push((kind, Vec::new()));
+                &mut counts.last_mut().expect("just pushed").1
+            }
+        };
+        let counts_files = matches!(kind, ToolKind::Read | ToolKind::Edit);
+        if !(counts_files && inputs.contains(&input.as_str())) {
+            inputs.push(input);
+        }
+    }
+
+    let mut parts: Vec<String> = counts
+        .iter()
+        .map(|(kind, inputs)| phrase(*kind, inputs.len()))
+        .collect();
+    if failed > 0 {
+        parts.push(format!("{failed} failed"));
+    }
+    parts.join(", ")
+}
+
+fn phrase(kind: ToolKind, count: usize) -> String {
+    let (verb, one, many) = match kind {
+        ToolKind::Command => ("ran", "command", "commands"),
+        ToolKind::Read => ("read", "file", "files"),
+        ToolKind::Edit => ("edited", "file", "files"),
+        ToolKind::Search => ("searched", "time", "times"),
+        ToolKind::Web => ("used the web", "time", "times"),
+        ToolKind::Other => ("used", "tool", "tools"),
+    };
+    match count {
+        1 => format!("{verb} 1 {one}"),
+        _ => format!("{verb} {count} {many}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Place::{Hidden, Shown, Work};
+    use super::*;
+
+    fn item(id: usize, kind: ItemKind) -> Item {
+        Item {
+            id: format!("i{id}"),
+            kind,
+        }
+    }
+
+    fn user() -> ItemKind {
+        ItemKind::UserMessage { text: "hi".into() }
+    }
+
+    fn says() -> ItemKind {
+        ItemKind::AssistantMessage {
+            text: "text".into(),
+        }
+    }
+
+    fn thinks() -> ItemKind {
+        ItemKind::Reasoning { text: "hmm".into() }
+    }
+
+    fn error() -> ItemKind {
+        ItemKind::Error {
+            message: "stopped".into(),
+        }
+    }
+
+    fn time(millis: u64) -> ItemKind {
+        ItemKind::TurnTime { millis }
+    }
+
+    fn tool(name: &str, input: &str, status: ToolStatus) -> ItemKind {
+        ItemKind::ToolCall {
+            name: name.into(),
+            input: input.into(),
+            output: None,
+            status,
+            changes: Vec::new(),
+            images: Vec::new(),
+        }
+    }
+
+    fn ran(name: &str, input: &str) -> ItemKind {
+        tool(name, input, ToolStatus::Succeeded)
+    }
+
+    fn kind_of(name: &str) -> ToolKind {
+        match name {
+            "Bash" => ToolKind::Command,
+            "Read" => ToolKind::Read,
+            "Edit" => ToolKind::Edit,
+            "Grep" => ToolKind::Search,
+            "Fetch" => ToolKind::Web,
+            _ => ToolKind::Other,
+        }
+    }
+
+    fn layout(kinds: Vec<ItemKind>, turn_active: bool) -> Layout {
+        let items: Vec<Item> = kinds
+            .into_iter()
+            .enumerate()
+            .map(|(id, kind)| item(id, kind))
+            .collect();
+        Layout::of(&items, turn_active, kind_of)
+    }
+
+    fn places(layout: &Layout, count: usize) -> Vec<Place> {
+        (0..count).map(|index| layout.place(index)).collect()
+    }
+
+    #[test]
+    fn everything_before_the_last_reply_is_the_turns_work() {
+        let layout = layout(
+            vec![
+                user(),
+                thinks(),
+                says(),
+                ran("Bash", "ls"),
+                says(),
+                time(36_000),
+            ],
+            false,
+        );
+        assert_eq!(
+            places(&layout, 6),
+            [Shown, Work(0), Work(0), Work(0), Shown, Hidden]
+        );
+        let turn = layout.turn(0).unwrap();
+        assert_eq!(turn.work, 1..4);
+        assert_eq!(turn.heading, "Worked for 36s");
+        assert_eq!(turn.summary, "ran 1 command");
+    }
+
+    #[test]
+    fn a_reply_with_no_work_has_no_fold() {
+        let layout = layout(vec![user(), says(), time(900)], false);
+        assert_eq!(places(&layout, 3), [Shown, Shown, Hidden]);
+        assert!(layout.turn(0).is_none());
+    }
+
+    #[test]
+    fn the_running_turn_is_not_folded_but_earlier_ones_are() {
+        let layout = layout(
+            vec![
+                user(),
+                ran("Read", "a"),
+                says(),
+                user(),
+                thinks(),
+                ran("Bash", "ls"),
+                says(),
+            ],
+            true,
+        );
+        assert_eq!(
+            places(&layout, 7),
+            [Shown, Work(0), Shown, Shown, Shown, Shown, Shown]
+        );
+    }
+
+    #[test]
+    fn the_same_turn_folds_once_it_ends() {
+        let layout = layout(vec![user(), thinks(), ran("Bash", "ls"), says()], false);
+        assert_eq!(places(&layout, 4), [Shown, Work(0), Work(0), Shown]);
+        assert_eq!(layout.turn(0).unwrap().heading, "Worked");
+    }
+
+    #[test]
+    fn an_error_is_never_folded_and_nothing_after_it_is() {
+        let layout = layout(
+            vec![user(), ran("Bash", "ls"), says(), error(), time(2_000)],
+            false,
+        );
+        assert_eq!(places(&layout, 5), [Shown, Work(0), Shown, Shown, Hidden]);
+
+        let no_reply = super::tests::layout(
+            vec![user(), thinks(), ran("Bash", "ls"), error(), time(2_000)],
+            false,
+        );
+        assert_eq!(
+            places(&no_reply, 5),
+            [Shown, Work(0), Work(0), Shown, Hidden]
+        );
+    }
+
+    #[test]
+    fn work_after_the_last_reply_stays_in_view() {
+        let layout = layout(
+            vec![user(), ran("Read", "a"), says(), ran("Bash", "ls")],
+            false,
+        );
+        assert_eq!(places(&layout, 4), [Shown, Work(0), Shown, Shown]);
+    }
+
+    #[test]
+    fn each_turn_gets_its_own_fold() {
+        let layout = layout(
+            vec![
+                user(),
+                ran("Read", "a"),
+                says(),
+                time(1_000),
+                user(),
+                ran("Bash", "ls"),
+                says(),
+                time(61_000),
+            ],
+            false,
+        );
+        assert_eq!(
+            places(&layout, 8),
+            [Shown, Work(0), Shown, Hidden, Shown, Work(1), Shown, Hidden]
+        );
+        assert_eq!(layout.turn(1).unwrap().heading, "Worked for 1m 1s");
+    }
+
+    #[test]
+    fn the_summary_counts_by_kind_in_order_of_first_use() {
+        let layout = layout(
+            vec![
+                user(),
+                ran("Read", "a.rs"),
+                ran("Bash", "ls"),
+                ran("Read", "a.rs"),
+                ran("Read", "b.rs"),
+                ran("Bash", "ls"),
+                ran("Edit", "a.rs"),
+                ran("Grep", "x"),
+                ran("Fetch", "url"),
+                ran("Mystery", ""),
+                tool("Bash", "false", ToolStatus::Failed),
+                tool("Edit", ".env", ToolStatus::Denied),
+                says(),
+            ],
+            false,
+        );
+        assert_eq!(
+            layout.turn(0).unwrap().summary,
+            "read 2 files, ran 3 commands, edited 2 files, searched 1 time, \
+             used the web 1 time, used 1 tool, 2 failed"
+        );
+    }
+
+    #[test]
+    fn work_with_no_tools_has_an_empty_summary() {
+        let layout = layout(vec![user(), thinks(), says()], false);
+        assert_eq!(layout.turn(0).unwrap().summary, "");
+    }
+
+    #[test]
+    fn durations_read_in_the_two_largest_units() {
+        assert_eq!(duration_label(0), "1s");
+        assert_eq!(duration_label(400), "1s");
+        assert_eq!(duration_label(36_000), "36s");
+        assert_eq!(duration_label(68_000), "1m 8s");
+        assert_eq!(duration_label(3_600_000), "1h 0m");
+        assert_eq!(duration_label(3_725_000), "1h 2m");
+    }
+
+    #[test]
+    fn a_place_past_the_end_is_hidden() {
+        assert_eq!(Layout::default().place(3), Hidden);
+    }
+}

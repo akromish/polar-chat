@@ -134,7 +134,7 @@ impl Draft {
     }
 
     pub fn permission_choices(&self) -> Vec<PermissionMode> {
-        self.permission_mode().choices_in(self.supported_modes())
+        self.supported_modes().to_vec()
     }
 
     pub fn select_permission_mode(&mut self, mode: PermissionMode) {
@@ -292,20 +292,20 @@ mod tests {
     }
 
     #[test]
-    fn full_access_cannot_be_selected() {
+    fn every_mode_the_harness_has_can_be_selected() {
         let mut draft = Draft::new(registry(), &[], None, Ask);
-        assert_eq!(draft.permission_choices(), [Ask, AcceptEdits, Plan]);
+        assert_eq!(
+            draft.permission_choices(),
+            [Ask, AcceptEdits, Plan, FullAccess]
+        );
+        draft.select_permission_mode(FullAccess);
+        assert_eq!(draft.permission_mode(), FullAccess);
         draft.select_permission_mode(Plan);
         assert_eq!(draft.permission_mode(), Plan);
-        draft.select_permission_mode(FullAccess);
-        assert_eq!(draft.permission_mode(), Plan);
 
-        let mut draft = Draft::new(registry(), &[], None, FullAccess);
-        assert_eq!(draft.permission_mode(), FullAccess);
-        assert!(draft.permission_choices().contains(&FullAccess));
-        draft.select_permission_mode(Ask);
-        draft.select_permission_mode(FullAccess);
-        assert_eq!(draft.permission_mode(), Ask);
+        select(&mut draft, "beta");
+        draft.select_permission_mode(AcceptEdits);
+        assert_eq!(draft.permission_mode(), Ask, "beta has no such mode");
     }
 
     fn model(id: &str, efforts: &[Effort], default_effort: Option<Effort>) -> Model {

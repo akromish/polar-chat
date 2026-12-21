@@ -7,7 +7,7 @@ use anyhow::Result;
 use async_channel::Receiver;
 use serde::{Deserialize, Serialize};
 
-use crate::event::{HarnessEvent, PermissionMode, Response, SessionRef};
+use crate::event::{HarnessEvent, PermissionMode, Response, SessionRef, ToolKind};
 use crate::model::{Effort, Model};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -56,6 +56,10 @@ pub trait Harness: Send + Sync {
 
     fn models(&self) -> Result<Vec<Model>> {
         Ok(Vec::new())
+    }
+
+    fn tool_kind(&self, _tool_name: &str) -> ToolKind {
+        ToolKind::Other
     }
 
     fn start(&self, options: SessionOptions) -> Result<SessionHandle>;

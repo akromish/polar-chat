@@ -45,8 +45,8 @@ turns and validates what it emits.
    is an assistant message or reasoning.
 5. `ItemCompleted` keeps the item's kind, and for streamed text the
    completed text equals what was streamed.
-6. Harnesses never emit user messages or error items. A failure is
-   reported through `TurnEnded`.
+6. Harnesses never emit user messages, error items or turn times. A
+   failure is reported through `TurnEnded`.
 7. A request id is used once. A request about an item names one that is
    still open. An approval offers at least one option.
 8. `RequestResolved` names a request that is open.
@@ -155,9 +155,24 @@ turns and validates what it emits.
   harness's logo is `harness-<id>.svg`, drawn in its own colors; a harness
   without one shows its name alone. Only add a logo whose license allows
   it, and record where it came from in `NOTICE.md` beside it.
-- Full access is never offered in a permission menu unless it is already
-  the mode (`PermissionMode::choices_in`). The settings screen must not
-  offer it either; it is set by hand in `settings.json`.
+- A permission menu offers every mode the harness declares, full access
+  included; it is drawn in `danger`. Claude Code is started with
+  `--allow-dangerously-skip-permissions` so a chat can switch into full
+  access while it runs; without that flag the CLI refuses the switch.
+- The transcript hides a finished turn's work under one line. Which rows
+  are work is decided by `core`'s `fold::Layout` from the items alone and
+  is never saved; `thread_view.rs` only keeps what the reader has opened.
+  The rules: the answer is the turn's last assistant message, everything
+  before it is work, the running turn is never folded, and an error is
+  never hidden. Every step is closed until clicked.
+- The list in `thread_view.rs` has one entry per transcript item, so an
+  index means the same thing everywhere. A hidden item draws as nothing.
+  After changing what is hidden, remeasure the entries that changed.
+- A thread times its own turns: the runtime appends a `TurnTime` item when
+  a turn ends. A harness never emits one.
+- A harness sorts its own tool names into kinds with `Harness::tool_kind`;
+  the fold's summary ("ran 2 commands") counts by kind. `core` knows no
+  tool names.
 - The settings screen saves one key at a time with `Settings::write_one`,
   which keeps the rest of the file. Do not save the whole `Settings` struct
   from the app: the file is also edited by hand and may hold keys this

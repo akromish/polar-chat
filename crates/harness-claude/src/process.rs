@@ -150,6 +150,7 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
             "--include-partial-messages",
             "--permission-prompt-tool",
             "stdio",
+            "--allow-dangerously-skip-permissions",
             "--permission-mode",
             cli_mode(options.permission_mode),
         ])

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use polar_core::{
     Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind, Model, PermissionMode,
-    Request, RequestKind, Response, SessionRef, Toggle, ToolStatus, TurnOutcome,
+    Request, RequestKind, Response, SessionRef, Toggle, ToolKind, ToolStatus, TurnOutcome,
 };
 use serde_json::{Value, json};
 
@@ -24,9 +24,20 @@ const SUMMARY_KEYS: [&str; 10] = [
 pub const PERMISSION_MODES: [PermissionMode; 4] = [
     PermissionMode::Ask,
     PermissionMode::AcceptEdits,
-    PermissionMode::Plan,
+    PermissionMode::Auto,
     PermissionMode::FullAccess,
 ];
+
+pub fn tool_kind(tool_name: &str) -> ToolKind {
+    match tool_name {
+        "Bash" | "BashOutput" | "KillShell" => ToolKind::Command,
+        "Read" | "NotebookRead" => ToolKind::Read,
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => ToolKind::Edit,
+        "Grep" | "Glob" | "LS" => ToolKind::Search,
+        "WebFetch" | "WebSearch" => ToolKind::Web,
+        _ => ToolKind::Other,
+    }
+}
 
 pub fn cli_effort(effort: Effort) -> &'static str {
     match effort {
@@ -147,6 +158,7 @@ pub fn cli_mode(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Ask => "default",
         PermissionMode::AcceptEdits => "acceptEdits",
+        PermissionMode::Auto => "auto",
         PermissionMode::Plan => "plan",
         PermissionMode::FullAccess => "bypassPermissions",
     }
@@ -156,7 +168,7 @@ fn mode_from_cli(name: &str) -> Option<PermissionMode> {
     match name {
         "default" | "manual" => Some(PermissionMode::Ask),
         "acceptEdits" => Some(PermissionMode::AcceptEdits),
-        "plan" => Some(PermissionMode::Plan),
+        "auto" => Some(PermissionMode::Auto),
         "bypassPermissions" => Some(PermissionMode::FullAccess),
         _ => None,
     }
@@ -261,8 +273,8 @@ impl Translator {
     }
 
     pub fn set_permission_mode(&mut self, mode: PermissionMode) -> Result<Value> {
-        if mode == PermissionMode::FullAccess {
-            bail!("Claude Code can only be given full access when a chat's session starts.");
+        if !PERMISSION_MODES.contains(&mode) {
+            bail!("Claude Code is not offered that permission mode here.");
         }
         self.mode = mode;
         self.mode_changes_sent += 1;

@@ -671,16 +671,21 @@ fn a_mode_the_cli_moves_to_by_itself_is_reported_once() {
 fn changing_mode_sends_the_clis_name_for_it() {
     let mut translator = Translator::new("/work", PermissionMode::Ask);
     let request = translator
-        .set_permission_mode(PermissionMode::Plan)
+        .set_permission_mode(PermissionMode::Auto)
         .unwrap();
     assert_eq!(
         request["request"],
-        json!({ "subtype": "set_permission_mode", "mode": "plan" })
+        json!({ "subtype": "set_permission_mode", "mode": "auto" })
     );
     translator.begin_turn();
     assert_eq!(
-        mode_changes(&translator.handle_line(&init("plan")).events),
+        mode_changes(&translator.handle_line(&init("auto")).events),
         []
+    );
+    assert_eq!(
+        mode_changes(&translator.handle_line(&init("plan")).events),
+        [],
+        "a mode the adapter does not declare is not reported"
     );
 
     assert_eq!(
@@ -690,18 +695,35 @@ fn changing_mode_sends_the_clis_name_for_it() {
 }
 
 #[test]
-fn full_access_cannot_be_switched_to_mid_session() {
+fn full_access_can_be_switched_to_and_from_mid_session() {
     let mut translator = Translator::new("/work", PermissionMode::Ask);
-    let error = translator
+    let request = translator
         .set_permission_mode(PermissionMode::FullAccess)
-        .unwrap_err();
-    assert!(
-        error.to_string().contains("when a chat's session starts"),
-        "{error}"
-    );
-
-    let mut translator = Translator::new("/work", PermissionMode::FullAccess);
+        .unwrap();
+    assert_eq!(request["request"]["mode"], "bypassPermissions");
     assert!(translator.set_permission_mode(PermissionMode::Ask).is_ok());
+}
+
+#[test]
+fn a_mode_that_is_not_declared_is_refused() {
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
+    assert!(
+        translator
+            .set_permission_mode(PermissionMode::Plan)
+            .is_err()
+    );
+}
+
+#[test]
+fn tools_are_sorted_into_kinds_for_the_work_summary() {
+    use polar_core::ToolKind;
+    use polar_harness_claude::translate::tool_kind;
+    assert_eq!(tool_kind("Bash"), ToolKind::Command);
+    assert_eq!(tool_kind("Read"), ToolKind::Read);
+    assert_eq!(tool_kind("Write"), ToolKind::Edit);
+    assert_eq!(tool_kind("Grep"), ToolKind::Search);
+    assert_eq!(tool_kind("WebFetch"), ToolKind::Web);
+    assert_eq!(tool_kind("mcp__some__tool"), ToolKind::Other);
 }
 
 #[test]

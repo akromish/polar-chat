@@ -95,24 +95,23 @@ the modes the chat's harness supports:
 
 | Mode | What the agent may do without asking |
 | --- | --- |
-| Ask first | Nothing that changes files or runs commands |
+| Ask for approval | Nothing that changes files or runs commands |
 | Accept edits | Change files; commands still ask |
-| Plan only | Look and plan; change nothing |
+| Approve for me | What the harness judges safe; the rest still asks |
 | Full access | Everything |
 
 The mode is passed to the harness, which is what enforces it; Polar Chat does
 not second-guess it. A change applies to the running session at once.
 
-Clicking never steps into full access. The only way in is to make it the
-default for new chats in `settings.json`:
+The default for new chats is set in `settings.json`:
 
 ```json
 {
-  "permission_mode": "full_access"
+  "permission_mode": "accept_edits"
 }
 ```
 
-The values are `ask` (the default), `accept_edits`, `plan` and `full_access`.
+The values are `ask` (the default), `accept_edits`, `auto` and `full_access`.
 
 ## Settings
 

@@ -65,6 +65,15 @@ impl Transcript {
         item
     }
 
+    pub fn push_turn_time(&mut self, millis: u64) -> Item {
+        let item = Item {
+            id: new_item_id(),
+            kind: ItemKind::TurnTime { millis },
+        };
+        self.items.push(item.clone());
+        item
+    }
+
     pub fn apply(&mut self, event: HarnessEvent) -> Change {
         let mut change = Change {
             len_before: self.items.len(),

@@ -200,6 +200,7 @@ fn check_kind(item: &Item) -> Result<(), String> {
         ItemKind::Error { .. } => {
             Err("harnesses report failure through TurnEnded, not error items".into())
         }
+        ItemKind::TurnTime { .. } => Err("only a thread times its turns".into()),
         ItemKind::ToolCall {
             changes, images, ..
         } => {
