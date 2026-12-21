@@ -20,8 +20,10 @@ pub struct TextInput {
 impl EventEmitter<TextInputEvent> for TextInput {}
 
 impl TextInput {
+    /// The field is `min_rows` tall when empty and grows from there.
     pub fn new(
         placeholder: impl Into<SharedString>,
+        min_rows: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -29,7 +31,7 @@ impl TextInput {
             TextareaState::new(window, cx)
                 .placeholder(placeholder)
                 .submit_on_enter(true)
-                .auto_grow(1, MAX_ROWS)
+                .auto_grow(min_rows, MAX_ROWS)
         });
         Self { state }
     }

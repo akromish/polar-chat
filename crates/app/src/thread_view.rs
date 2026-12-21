@@ -9,11 +9,10 @@ use polar_core::{
     Decision, Item, ItemKind, PermissionMode, Request, RequestKind, Response, ToolStatus,
 };
 
+use crate::composer::{self, CONTENT_WIDTH};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::ui::{TextInput, TextInputEvent, button, problem_banner};
-
-const CONTENT_WIDTH: f32 = 760.;
 
 pub struct ThreadView {
     thread: Entity<Thread>,
@@ -27,7 +26,7 @@ impl ThreadView {
         let item_count = thread.read(cx).runtime().transcript().items().len();
         let list_state = ListState::new(item_count, ListAlignment::Top, px(1000.));
         list_state.set_follow_mode(FollowMode::Tail);
-        let input = cx.new(|cx| TextInput::new("Message", window, cx));
+        let input = cx.new(|cx| TextInput::new("Message", 1, window, cx));
 
         let transcript_changes = cx.subscribe(&thread, |this, _, event: &ThreadEvent, cx| {
             if let ThreadEvent::TranscriptChanged { updated } = event {
@@ -199,17 +198,15 @@ impl ThreadView {
             div()
                 .flex()
                 .flex_col()
-                .flex_none()
                 .gap_2()
-                .px_4()
-                .pt_3()
                 .children(cards)
                 .into_any_element(),
         )
     }
 
-    /// The text field and its one button. The button answers a typed
-    /// question if one is open, stops a running turn, or sends.
+    /// The text field and its one button, with the permission mode under
+    /// them. The button answers a typed question if one is open, stops a
+    /// running turn, or sends.
     fn render_composer(
         &self,
         turn_active: bool,
@@ -221,24 +218,10 @@ impl ThreadView {
         // Shown only when the harness has modes to choose between. Clicking
         // steps through them, but never into full access.
         let mode_control = permission_mode.map(|mode| {
-            div()
-                .id("permission-mode")
-                .flex_none()
-                .px_2()
-                .py_1p5()
-                .rounded_md()
-                .cursor_pointer()
-                .text_sm()
-                .text_color(match mode {
-                    PermissionMode::FullAccess => theme::danger(),
-                    _ => theme::muted(),
-                })
-                .hover(|style| style.bg(theme::button()))
-                .child(permission_mode_label(mode))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.thread
-                        .update(cx, |thread, cx| thread.cycle_permission_mode(cx));
-                }))
+            composer::permission_mode_option(mode).on_click(cx.listener(|this, _, _, cx| {
+                this.thread
+                    .update(cx, |thread, cx| thread.cycle_permission_mode(cx));
+            }))
         });
 
         let submit = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
@@ -258,20 +241,12 @@ impl ThreadView {
             None
         };
 
-        div().flex_none().px_4().py_3().child(
-            div()
-                .flex()
-                .items_end()
-                .gap_2()
-                .p_2()
-                .rounded_lg()
-                .border_1()
-                .border_color(theme::border())
-                .bg(theme::surface())
-                .child(div().flex_1().min_w_0().child(self.input.clone()))
-                .children(mode_control)
-                .children(action),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(composer::frame(self.input.clone(), action))
+            .child(div().flex().justify_end().children(mode_control))
     }
 }
 
@@ -342,31 +317,28 @@ impl Render for ThreadView {
             .child(header)
             .child(transcript)
             .children(problem.map(problem_banner))
+            // The same column as the messages above, so everything lines up.
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .border_t_1()
-                    .border_color(theme::border())
-                    .children(self.render_requests(&requests, cx))
-                    .child(self.render_composer(
-                        turn_active,
-                        can_interrupt,
-                        awaiting_typed_answer,
-                        permission_mode,
-                        cx,
-                    )),
+                div().flex_none().flex().justify_center().child(
+                    div()
+                        .w_full()
+                        .max_w(px(CONTENT_WIDTH))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .px_6()
+                        .pt_2()
+                        .pb_3()
+                        .children(self.render_requests(&requests, cx))
+                        .child(self.render_composer(
+                            turn_active,
+                            can_interrupt,
+                            awaiting_typed_answer,
+                            permission_mode,
+                            cx,
+                        )),
+                ),
             )
-    }
-}
-
-fn permission_mode_label(mode: PermissionMode) -> &'static str {
-    match mode {
-        PermissionMode::Ask => "Ask first",
-        PermissionMode::AcceptEdits => "Accept edits",
-        PermissionMode::Plan => "Plan only",
-        PermissionMode::FullAccess => "Full access",
     }
 }
 

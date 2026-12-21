@@ -1,6 +1,7 @@
 //! Everything Polar Chat knows that is not UI and not specific to one harness:
 //! the shared event vocabulary, the harness interface, threads, and storage.
 
+pub mod draft;
 pub mod event;
 pub mod harness;
 pub mod paths;
@@ -10,6 +11,7 @@ pub mod store;
 pub mod thread;
 pub mod transcript;
 
+pub use draft::Draft;
 pub use event::{
     Decision, HarnessEvent, Item, ItemKind, PermissionMode, Request, RequestKind, Response,
     SessionRef, ToolStatus, TurnOutcome,

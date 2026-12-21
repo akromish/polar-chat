@@ -11,7 +11,8 @@
 
 Put logic in `core`, where it is tested without a window. In `app`,
 `thread.rs` feeds session events to the runtime and `thread_view.rs` only
-draws. The UI decides what to offer from `Capabilities`, never from a
+draws; the choices on the home screen are `core`'s `Draft`, and
+`home_view.rs` only draws them. The UI decides what to offer from `Capabilities`, never from a
 harness's name.
 
 ## Before handing off

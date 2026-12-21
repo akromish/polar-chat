@@ -44,6 +44,23 @@ pub fn expand_home(path: &Path) -> PathBuf {
     }
 }
 
+/// The reverse of [`expand_home`], for showing a path to the user: a path
+/// inside the home folder is written starting with `~`.
+pub fn abbreviate_home(path: &Path) -> String {
+    let inside_home = dirs::home_dir().and_then(|home| {
+        let rest = path.strip_prefix(home).ok()?;
+        // Joining an empty remainder would leave a trailing slash.
+        Some(match rest.as_os_str().is_empty() {
+            true => PathBuf::from("~"),
+            false => Path::new("~").join(rest),
+        })
+    });
+    match inside_home {
+        Some(short) => short.display().to_string(),
+        None => path.display().to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,6 +70,14 @@ mod tests {
         let home = dirs::home_dir().unwrap();
         assert_eq!(expand_home(Path::new("~/git")), home.join("git"));
         assert_eq!(expand_home(Path::new("~")), home);
+    }
+
+    #[test]
+    fn paths_inside_the_home_folder_are_shown_with_a_tilde() {
+        let home = dirs::home_dir().unwrap();
+        assert_eq!(abbreviate_home(&home.join("git")), "~/git");
+        assert_eq!(abbreviate_home(&home), "~");
+        assert_eq!(abbreviate_home(Path::new("/srv/code")), "/srv/code");
     }
 
     #[test]

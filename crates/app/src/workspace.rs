@@ -1,4 +1,5 @@
-//! The main window: a sidebar listing threads, and the selected thread.
+//! The main window: a sidebar listing threads, and beside it either the
+//! selected thread or the home screen, where a new chat begins.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -7,10 +8,11 @@ use gpui::{
     App, Context, Entity, FontWeight, Rgba, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use polar_core::{
-    DEFAULT_TITLE, HarnessId, HarnessRegistry, PermissionMode, ThreadId, ThreadMeta, ThreadRuntime,
+    Draft, HarnessId, HarnessRegistry, PermissionMode, ThreadId, ThreadMeta, ThreadRuntime,
     ThreadStore,
 };
 
+use crate::home_view::{HomeEvent, HomeView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::thread_view::ThreadView;
@@ -35,18 +37,16 @@ pub struct WorkspaceOptions {
 pub struct Workspace {
     store: ThreadStore,
     harnesses: HarnessRegistry,
-    /// The harness `new_default_chat` uses. `None` only if none are registered.
-    default_harness: Option<HarnessId>,
-    /// The one folder every new chat works in.
-    working_dir: PathBuf,
-    permission_mode: PermissionMode,
-    /// Newest first. Includes new threads that have not been saved yet.
+    /// Newest first.
     threads: Vec<ThreadMeta>,
     /// Threads opened this run. They stay alive when not selected, so a turn
     /// keeps running while another thread is on screen.
     open: HashMap<ThreadId, OpenThread>,
+    /// The thread on screen. `None` shows the home screen.
     active: Option<ThreadId>,
+    home: Entity<HomeView>,
     problem: Option<SharedString>,
+    _home_events: Subscription,
 }
 
 struct OpenThread {
@@ -72,79 +72,113 @@ impl Workspace {
                 Some(format!("Could not list chats: {error:#}").into()),
             ),
         };
-        let default_harness = preferred_harness
-            .filter(|id| harnesses.get(id).is_some())
-            .or_else(|| harnesses.iter().next().map(|harness| harness.id()));
+        let draft = Draft::new(harnesses.clone(), preferred_harness, permission_mode);
+        let home = cx.new(|cx| HomeView::new(draft, working_dir, window, cx));
+        let _home_events =
+            cx.subscribe_in(&home, window, |this, _, event: &HomeEvent, window, cx| {
+                let HomeEvent::Started { meta, text } = event;
+                this.start_chat(meta.clone(), text, window, cx);
+            });
 
-        let mut workspace = Self {
+        let workspace = Self {
             store,
             harnesses,
-            default_harness,
-            working_dir,
-            permission_mode,
             threads,
             open: HashMap::new(),
             active: None,
+            home,
             problem: startup_problem.or(list_problem),
+            _home_events,
         };
-        if let Some(latest) = workspace.threads.first().map(|meta| meta.id.clone()) {
-            workspace.select(latest, window, cx);
-        }
+        workspace.focus_home(window, cx);
         workspace
     }
 
-    /// Starts a chat with the default harness.
-    pub fn new_default_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(harness) = self.default_harness.clone() {
-            self.new_chat(harness, window, cx);
-        }
+    /// Shows the home screen, where the next message starts a new chat.
+    pub fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.active = None;
+        self.focus_home(window, cx);
+        cx.notify();
     }
 
-    /// Adds a thread and selects it. Nothing is written to disk until its
-    /// first message, so an unused new chat leaves no trace.
-    fn new_chat(&mut self, harness: HarnessId, window: &mut Window, cx: &mut Context<Self>) {
-        let id = ThreadId::generate();
-        let working_dir = self.working_dir.clone();
-        let mut meta = ThreadMeta::new(id.clone(), DEFAULT_TITLE, harness, working_dir);
-        meta.permission_mode = self.permission_mode;
-        self.threads.insert(0, meta);
+    fn focus_home(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.home
+            .update(cx, |home, cx| home.focus_input(window, cx));
+    }
+
+    /// Turns the home screen's first message into a thread and shows it.
+    /// If the message cannot be sent, no thread is made: the home screen
+    /// stays, says why, and keeps the text.
+    fn start_chat(
+        &mut self,
+        meta: ThreadMeta,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = meta.id.clone();
+        let open = match self.open_thread(meta, window, cx) {
+            Ok(open) => open,
+            Err(error) => {
+                let problem = format!("{error:#}").into();
+                self.home.update(cx, |home, cx| home.failed(problem, cx));
+                return;
+            }
+        };
+        if !open.thread.update(cx, |thread, cx| thread.send(text, cx)) {
+            let problem = open.thread.read(cx).problem();
+            let problem = problem.unwrap_or_else(|| "The message could not be sent.".into());
+            self.home.update(cx, |home, cx| home.failed(problem, cx));
+            return;
+        }
+        self.home.update(cx, |home, cx| home.started(window, cx));
+        // Sending gave the thread its title, so list it as the runtime has it.
+        self.threads
+            .insert(0, open.thread.read(cx).runtime().meta().clone());
+        self.open.insert(id.clone(), open);
         self.select(id, window, cx);
     }
 
-    fn select(&mut self, id: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_thread(
+        &mut self,
+        meta: ThreadMeta,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<OpenThread> {
+        let harness = self.harnesses.get(&meta.harness);
+        let runtime = ThreadRuntime::open(meta, self.store.clone(), harness)?;
+        let thread = cx.new(|_| Thread::new(runtime));
+        let view = cx.new(|cx| ThreadView::new(thread.clone(), window, cx));
+        // Any change can alter the sidebar: the title, the order, or
+        // whether the thread is running or waiting on the user.
+        let _events = cx.subscribe(&thread, |this, thread, event: &ThreadEvent, cx| {
+            if let ThreadEvent::MetaChanged = event {
+                let meta = thread.read(cx).runtime().meta().clone();
+                this.update_meta(meta);
+            }
+            cx.notify();
+        });
+        Ok(OpenThread {
+            thread,
+            view,
+            _events,
+        })
+    }
+
+    pub(crate) fn select(&mut self, id: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         if !self.open.contains_key(&id) {
             let Some(meta) = self.threads.iter().find(|meta| meta.id == id).cloned() else {
                 return;
             };
-            let harness = self.harnesses.get(&meta.harness);
             let title = meta.title.clone();
-            let runtime = match ThreadRuntime::open(meta, self.store.clone(), harness) {
-                Ok(runtime) => runtime,
+            match self.open_thread(meta, window, cx) {
+                Ok(open) => self.open.insert(id.clone(), open),
                 Err(error) => {
                     self.problem = Some(format!("Could not open \"{title}\": {error:#}").into());
                     cx.notify();
                     return;
                 }
             };
-            let thread = cx.new(|_| Thread::new(runtime));
-            let view = cx.new(|cx| ThreadView::new(thread.clone(), window, cx));
-            // Any change can alter the sidebar: the title, the order, or
-            // whether the thread is running or waiting on the user.
-            let _events = cx.subscribe(&thread, |this, thread, event: &ThreadEvent, cx| {
-                if let ThreadEvent::MetaChanged = event {
-                    let meta = thread.read(cx).runtime().meta().clone();
-                    this.update_meta(meta);
-                }
-                cx.notify();
-            });
-            self.open.insert(
-                id.clone(),
-                OpenThread {
-                    thread,
-                    view,
-                    _events,
-                },
-            );
         }
         if let Some(open) = self.open.get(&id) {
             open.view
@@ -166,6 +200,11 @@ impl Workspace {
     #[cfg(test)]
     pub(crate) fn active_view(&self) -> Option<Entity<ThreadView>> {
         Some(self.active_open()?.view.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn home(&self) -> Entity<HomeView> {
+        self.home.clone()
     }
 
     #[cfg(test)]
@@ -208,17 +247,8 @@ impl Workspace {
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let new_chat_buttons = self.harnesses.iter().enumerate().map(|(index, harness)| {
-            let id = harness.id();
-            // With one harness there is nothing to tell apart.
-            let label = match self.harnesses.iter().count() {
-                1 => "+  New chat".to_owned(),
-                _ => format!("+  New chat · {}", harness.name()),
-            };
-            quiet_button(("new-chat", index), label).on_click(
-                cx.listener(move |this, _, window, cx| this.new_chat(id.clone(), window, cx)),
-            )
-        });
+        let new_chat = quiet_button("new-chat", "+  New chat")
+            .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)));
 
         let rows = self.threads.iter().enumerate().map(|(index, meta)| {
             let id = meta.id.clone();
@@ -272,7 +302,7 @@ impl Workspace {
                             .font_weight(FontWeight::MEDIUM)
                             .child("Polar Chat"),
                     )
-                    .children(new_chat_buttons),
+                    .child(new_chat),
             )
             .child(div().flex_none().mx_2().h_px().bg(theme::border()))
             .child(
@@ -293,16 +323,10 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let main = div().flex_1().min_w_0().h_full();
         let main = match self.active_open() {
-            Some(open) => div().flex_1().min_w_0().h_full().child(open.view.clone()),
-            None => div()
-                .flex_1()
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(theme::muted())
-                .child("Start a new chat from the sidebar."),
+            Some(open) => main.child(open.view.clone()),
+            None => main.child(self.home.clone()),
         };
 
         div()

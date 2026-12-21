@@ -113,4 +113,12 @@ impl HarnessRegistry {
     pub fn iter(&self) -> impl Iterator<Item = &Arc<dyn Harness>> {
         self.harnesses.values()
     }
+
+    pub fn len(&self) -> usize {
+        self.harnesses.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.harnesses.is_empty()
+    }
 }

@@ -1,3 +1,5 @@
+mod composer;
+mod home_view;
 #[cfg(all(test, target_os = "macos"))]
 mod snapshot;
 mod theme;
@@ -108,7 +110,7 @@ fn start(cx: &mut App) -> Result<()> {
                 window_handle
                     .update(cx, |_, window, cx| {
                         weak_workspace
-                            .update(cx, |workspace, cx| workspace.new_default_chat(window, cx))
+                            .update(cx, |workspace, cx| workspace.new_chat(window, cx))
                             .ok();
                     })
                     .ok();

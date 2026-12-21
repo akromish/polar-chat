@@ -99,12 +99,9 @@ impl ThreadRuntime {
     /// The mode this thread runs in: the one it was given if its harness
     /// supports that, and otherwise the first the harness does support.
     pub fn permission_mode(&self) -> PermissionMode {
-        let supported = self.capabilities().permission_modes;
-        let wanted = self.meta.permission_mode;
-        if supported.is_empty() || supported.contains(&wanted) {
-            return wanted;
-        }
-        supported[0]
+        self.meta
+            .permission_mode
+            .resolve_in(self.capabilities().permission_modes)
     }
 
     /// Changes the thread's permission mode, now if a session is running and

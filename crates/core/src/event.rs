@@ -85,6 +85,16 @@ pub enum PermissionMode {
 }
 
 impl PermissionMode {
+    /// The mode that applies when this one is asked of a harness supporting
+    /// `supported`: this one if the harness has it, or has no modes at all,
+    /// and otherwise the first the harness does have.
+    pub fn resolve_in(self, supported: &[PermissionMode]) -> PermissionMode {
+        match supported.first() {
+            Some(first) if !supported.contains(&self) => *first,
+            _ => self,
+        }
+    }
+
     /// The mode a click on the mode control selects: the next of `supported`
     /// after this one, wrapping around. `FullAccess` is never stepped into,
     /// only out of, so that it cannot be reached by an idle click.
@@ -217,6 +227,14 @@ pub enum HarnessEvent {
 #[cfg(test)]
 mod tests {
     use super::PermissionMode::{self, AcceptEdits, Ask, FullAccess, Plan};
+
+    #[test]
+    fn a_mode_the_harness_lacks_resolves_to_its_first() {
+        assert_eq!(Plan.resolve_in(&[Ask, AcceptEdits, Plan]), Plan);
+        assert_eq!(Plan.resolve_in(&[Ask, FullAccess]), Ask);
+        assert_eq!(FullAccess.resolve_in(&[Ask, FullAccess]), FullAccess);
+        assert_eq!(Plan.resolve_in(&[]), Plan, "no modes means no opinion");
+    }
 
     #[test]
     fn a_click_cycles_through_the_supported_modes() {

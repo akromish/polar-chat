@@ -4,6 +4,7 @@
 //! `cargo test -p polar-chat snapshot` and open the files in
 //! `target/snapshots/`.
 //!
+//! - `home.png`: the home screen, where a new chat begins.
 //! - `workspace.png`: the window after one full replayed turn.
 //! - `gallery.png`: every kind of transcript row and every tool state at
 //!   once. When adding a row kind or state, add it to
@@ -16,12 +17,14 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, Entity, HeadlessAppContext, Keystroke, WindowHandle, px, size};
 use polar_core::{
-    Decision, HarnessId, HarnessRegistry, Item, ItemKind, PermissionMode, Response, ThreadId,
-    ThreadMeta, ThreadStore, ToolStatus,
+    Capabilities, Decision, Harness, HarnessId, HarnessRegistry, Item, ItemKind, PermissionMode,
+    Response, SessionHandle, SessionOptions, ThreadId, ThreadMeta, ThreadStore, ToolStatus,
 };
 use polar_harness_replay::ReplayHarness;
 
+use crate::home_view::HomeView;
 use crate::thread::Thread;
+use crate::thread_view::ThreadView;
 use crate::workspace::{Workspace, WorkspaceOptions};
 
 const GALLERY_SCRIPT: &str = include_str!("../../../fixtures/gallery.jsonl");
@@ -36,7 +39,7 @@ struct Harnessed {
 /// Opens the workspace off-screen over an empty data folder that `seed` may
 /// fill first, with `harness` as the only harness.
 fn open_workspace(
-    harness: ReplayHarness,
+    harness: impl Harness + 'static,
     window_size: (f32, f32),
     seed: impl FnOnce(&ThreadStore),
 ) -> Harnessed {
@@ -110,11 +113,31 @@ impl Harnessed {
         self.cx.run_until_parked();
     }
 
-    fn active_thread(&mut self) -> Entity<Thread> {
+    fn home(&mut self) -> Entity<HomeView> {
         self.window
-            .update(&mut self.cx, |workspace, _, _| workspace.active_thread())
+            .update(&mut self.cx, |workspace, _, _| workspace.home())
             .unwrap()
-            .expect("a thread is selected")
+    }
+
+    /// The thread on screen, if one is. `None` means the home screen is.
+    fn active(&mut self) -> Option<(Entity<Thread>, Entity<ThreadView>)> {
+        self.window
+            .update(&mut self.cx, |workspace, _, _| {
+                Some((workspace.active_thread()?, workspace.active_view()?))
+            })
+            .unwrap()
+    }
+
+    /// Sends `text` from the home screen, as a user starting a chat does.
+    fn start_chat(&mut self, text: &str) -> (Entity<Thread>, Entity<ThreadView>) {
+        let home = self.home();
+        self.window
+            .update(&mut self.cx, |_, window, cx| {
+                home.update(cx, |home, cx| home.type_and_submit(text, window, cx));
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+        self.active().expect("the new chat is on screen")
     }
 
     fn save_snapshot(&mut self, name: &str, window_size: (f32, f32)) {
@@ -144,28 +167,23 @@ fn workspace_with_a_replayed_chat() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
 
-    // One chat left empty, then one that plays a full turn, sent the way a
-    // user sends it: typed into the composer and submitted.
-    let (thread, view) = app
-        .window
-        .update(&mut app.cx, |workspace, window, cx| {
-            workspace.new_default_chat(window, cx);
-            workspace.new_default_chat(window, cx);
-            let thread = workspace.active_thread().expect("the new chat is selected");
-            let view = workspace.active_view().expect("the new chat is selected");
-            view.update(cx, |view, cx| {
-                view.type_and_submit("Show me the demo", window, cx);
-            });
-            (thread, view)
-        })
-        .unwrap();
+    // The app opens on the home screen, with nothing listed.
+    assert!(app.active().is_none());
+    app.save_snapshot("home.png", SIZE);
+
+    // A chat that plays a full turn, started the way a user starts it:
+    // typed into the home screen's composer and submitted.
+    let (thread, view) = app.start_chat("Show me the demo");
+    let home = app.home();
+    app.cx.update(|cx| {
+        assert_eq!(home.read(cx).input_text(cx), "", "sent text is cleared");
+        assert_eq!(home.read(cx).problem(), None);
+    });
 
     // Text submitted while the turn runs is not sent, and is not lost.
     app.wait_until("the message is sent", |cx| {
         thread.read(cx).runtime().transcript().is_turn_active()
     });
-    app.cx
-        .update(|cx| assert_eq!(view.read(cx).input_text(cx), "", "sent text is cleared"));
     app.window
         .update(&mut app.cx, |_, window, cx| {
             view.update(cx, |view, cx| view.type_and_submit("too early", window, cx));
@@ -212,7 +230,7 @@ fn workspace_with_a_replayed_chat() {
             .iter()
             .map(|meta| meta.title.as_str())
             .collect();
-        assert_eq!(titles, ["Show me the demo", "New chat"]);
+        assert_eq!(titles, ["Show me the demo"]);
 
         let thread = thread.read(cx);
         assert_eq!(thread.problem(), None);
@@ -221,7 +239,7 @@ fn workspace_with_a_replayed_chat() {
         assert_eq!(tool_statuses(transcript.items()), [ToolStatus::Succeeded]);
     });
 
-    // Only the chat that was used reached the disk, with its whole transcript.
+    // The chat reached the disk with its whole transcript.
     let saved = app.store.list().unwrap();
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].title, "Show me the demo");
@@ -231,33 +249,26 @@ fn workspace_with_a_replayed_chat() {
     app.save_snapshot("workspace.png", SIZE);
 }
 
-/// The keyboard path, end to end: a new chat has the composer focused, typed
-/// characters land in it, Shift+Enter breaks the line, and Enter sends.
+/// The keyboard path, end to end: the app opens with the home screen's
+/// composer focused, typed characters land in it, Shift+Enter breaks the
+/// line, and Enter starts the chat and moves focus to its composer.
 #[test]
-fn typing_in_the_composer_and_pressing_enter_sends() {
+fn typing_on_the_home_screen_and_pressing_enter_starts_a_chat() {
     const SIZE: (f32, f32) = (900., 600.);
     let mut app = open_workspace(ReplayHarness::demo(Duration::from_millis(50)), SIZE, |_| {});
-    let (thread, view) = app
-        .window
-        .update(&mut app.cx, |workspace, window, cx| {
-            workspace.new_default_chat(window, cx);
-            (
-                workspace.active_thread().unwrap(),
-                workspace.active_view().unwrap(),
-            )
-        })
-        .unwrap();
+    let home = app.home();
     // Keys are routed by what the last frame drew, so draw one first.
     app.cx.run_until_parked();
     app.cx.capture_screenshot(app.window.into()).unwrap();
 
     app.press("h i shift-enter y o");
-    app.cx.update(|cx| {
-        assert_eq!(view.read(cx).input_text(cx), "hi\nyo");
-        assert!(thread.read(cx).runtime().transcript().items().is_empty());
-    });
+    app.cx
+        .update(|cx| assert_eq!(home.read(cx).input_text(cx), "hi\nyo"));
+    assert!(app.active().is_none(), "typing alone starts nothing");
+    assert!(app.store.list().unwrap().is_empty());
 
     app.press("enter");
+    let (thread, view) = app.active().expect("the chat is on screen");
     app.cx.update(|cx| {
         let transcript = thread.read(cx).runtime().transcript();
         assert_eq!(
@@ -267,12 +278,21 @@ fn typing_in_the_composer_and_pressing_enter_sends() {
             }
         );
         assert!(transcript.is_turn_active());
-        assert_eq!(
-            view.read(cx).input_text(cx),
-            "",
-            "the field clears after sending"
-        );
+        assert_eq!(home.read(cx).input_text(cx), "", "the field clears");
     });
+
+    // Focus followed into the chat: keys now land in its composer.
+    app.cx.capture_screenshot(app.window.into()).unwrap();
+    app.press("o k");
+    app.cx.update(|cx| {
+        assert_eq!(view.read(cx).input_text(cx), "ok");
+        assert_eq!(home.read(cx).input_text(cx), "");
+    });
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.type_and_submit("", window, cx));
+        })
+        .unwrap();
 
     // Enter on an empty field sends nothing.
     app.press("enter");
@@ -287,6 +307,52 @@ fn typing_in_the_composer_and_pressing_enter_sends() {
             .count();
         assert_eq!(user_messages, 1);
     });
+}
+
+/// A harness whose sessions never start, like a CLI that is not installed.
+struct Broken;
+
+impl Harness for Broken {
+    fn id(&self) -> HarnessId {
+        HarnessId::new("broken")
+    }
+
+    fn name(&self) -> &str {
+        "Broken"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
+
+    fn start(&self, _: SessionOptions) -> anyhow::Result<SessionHandle> {
+        anyhow::bail!("The broken harness is not installed.")
+    }
+}
+
+/// A first message that cannot be sent makes no thread: the home screen
+/// stays, says why, and still holds the text.
+#[test]
+fn a_chat_that_cannot_start_stays_on_the_home_screen() {
+    let mut app = open_workspace(Broken, (900., 600.), |_| {});
+    let home = app.home();
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            home.update(cx, |home, cx| home.type_and_submit("hello", window, cx));
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+
+    assert!(app.active().is_none());
+    app.cx.update(|cx| {
+        assert_eq!(home.read(cx).input_text(cx), "hello");
+        assert_eq!(
+            home.read(cx).problem().as_deref(),
+            Some("The broken harness is not installed.")
+        );
+        assert!(app.window.read(cx).unwrap().threads().is_empty());
+    });
+    assert!(app.store.list().unwrap().is_empty());
 }
 
 #[test]
@@ -321,9 +387,15 @@ fn gallery_of_every_transcript_state() {
         }
     });
 
-    // The saved thread is selected on startup. The script stops mid-turn on
+    // Open the saved thread from the sidebar. The script stops mid-turn on
     // purpose, leaving its running states and open requests on screen.
-    let thread = app.active_thread();
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            let id = workspace.threads()[0].id.clone();
+            workspace.select(id, window, cx);
+        })
+        .unwrap();
+    let (thread, _) = app.active().expect("the saved thread is on screen");
     app.cx.update(|cx| {
         thread.update(cx, |thread, cx| thread.send("Show me every state", cx));
     });

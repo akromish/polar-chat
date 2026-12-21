@@ -21,7 +21,8 @@ crates/
   harness-claude/   Claude Code, driven over the CLI's streaming JSON protocol
   harness-replay/   a fake harness that plays back a recorded session
   harness-testkit/  the contract every harness adapter must pass
-  app/              the GPUI window: sidebar, transcript, requests, composer
+  app/              the GPUI window: sidebar, home screen, transcript, requests,
+                    composer
 fixtures/           recorded sessions used by tests and the replay harness
 ```
 
@@ -43,6 +44,11 @@ cargo run -p polar-chat
 Threads and settings are stored in `~/Library/Application Support/Polar Chat`.
 Set `POLAR_CHAT_DATA_DIR` to use a different folder.
 
+The app opens on its home screen, and "New chat" in the sidebar returns to
+it. Type there to start a chat; with more than one harness available, click
+the harness name in the composer to switch. A chat is created, and appears
+in the sidebar, when its first message is sent.
+
 ## Where chats work
 
 There are no projects or folders to pick. Every chat works in one folder, and
@@ -62,7 +68,7 @@ you choose, listing what each subfolder is, helps the agent find its way.
 
 ## Permissions
 
-Each chat has a permission mode, shown next to the Send button. Clicking it
+Each chat has a permission mode, shown under the composer. Clicking it
 steps through the modes its harness supports:
 
 | Mode | What the agent may do without asking |
@@ -101,7 +107,8 @@ cargo test --workspace             # everything, including the snapshot test
 
 The snapshot tests draw the real window off-screen and write PNGs to
 `target/snapshots/`, so the UI can be inspected without launching the app.
-`gallery.png` shows every kind of transcript row and every tool state at once.
+`home.png` is the home screen, and `gallery.png` shows every kind of
+transcript row and every tool state at once.
 
 No test calls a model. The Claude Code adapter is tested against sessions
 recorded from the real CLI (`crates/harness-claude/tests/fixtures`), replayed
