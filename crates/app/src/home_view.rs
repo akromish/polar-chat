@@ -8,8 +8,7 @@ use polar_core::{Draft, HarnessId, Model, PermissionMode, ThreadMeta, paths};
 use crate::composer::{self, HOME_WIDTH};
 use crate::theme;
 use crate::ui::{
-    Choice, Icon, Placement, TextInput, TextInputEvent, choice_row, harness_logo, popup,
-    round_button,
+    Icon, Placement, TextInput, TextInputEvent, harness_logo, icon, popup, round_button,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,15 +108,23 @@ impl HomeView {
     fn render_harness_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let harness = self.draft.harness()?;
         let logo = harness_logo(harness.id().as_str());
-        let name = match self.draft.model() {
-            Some(model) => model.name.clone(),
-            None => harness.name().to_owned(),
+        let (label, detail, color) = match self.draft.model() {
+            Some(model) => {
+                let mut detail: Vec<&str> = Vec::new();
+                detail.extend(self.draft.effort().map(composer::effort_label));
+                detail.extend(
+                    model
+                        .toggles
+                        .iter()
+                        .filter(|toggle| self.draft.is_on(&toggle.id))
+                        .map(|toggle| toggle.name.as_str()),
+                );
+                let detail = (!detail.is_empty()).then(|| detail.join(" \u{b7} ").into());
+                (model.name.clone(), detail, theme::text())
+            }
+            None => (harness.name().to_owned(), None, theme::muted()),
         };
-        let label = match self.draft.effort() {
-            Some(effort) => format!("{name} \u{b7} {}", composer::effort_label(effort)),
-            None => name,
-        };
-        let trigger = composer::picker("harness", logo, label, theme::muted())
+        let trigger = composer::picker("harness", logo, label, detail, color)
             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(HomeMenu::Harness, cx)));
         let open = self.open_menu == Some(HomeMenu::Harness);
         Some(div().relative().child(trigger).when(open, |wrapper| {
@@ -142,7 +149,7 @@ impl HomeView {
                 None => {
                     let initial: String = harness.name().chars().take(1).collect();
                     div()
-                        .text_sm()
+                        .text_xs()
                         .text_color(theme::muted())
                         .child(initial)
                         .into_any_element()
@@ -150,7 +157,7 @@ impl HomeView {
             };
             div()
                 .id(("rail", index))
-                .size_8()
+                .size_7()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -177,16 +184,12 @@ impl HomeView {
                     .unwrap_or_default();
                 let harness = browsing.clone();
                 vec![
-                    choice_row(
-                        "harness-only",
-                        Choice::new(name)
-                            .lead(harness_logo(browsing.as_str()))
-                            .selected(on_current),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.draft.select_model(&harness, None);
-                        cx.notify();
-                    })),
+                    picker_row("harness-only", name.into(), false, on_current).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.draft.select_model(&harness, None);
+                            cx.notify();
+                        }),
+                    ),
                 ]
             }
             false => models
@@ -196,12 +199,11 @@ impl HomeView {
                     let harness = browsing.clone();
                     let id = model.id.clone();
                     let selected = on_current && selected_model.as_ref() == Some(&model.id);
-                    choice_row(
+                    picker_row(
                         ("model", index),
-                        Choice::new(model.name.clone())
-                            .description(model.description.clone())
-                            .lead(harness_logo(browsing.as_str()))
-                            .selected(selected),
+                        model.name.clone().into(),
+                        model.is_default,
+                        selected,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.draft.select_model(&harness, Some(&id));
@@ -211,91 +213,152 @@ impl HomeView {
                 .collect(),
         };
 
-        let effort = self.draft.effort();
-        let efforts = self.draft.effort_choices();
-        let effort_rows: Vec<_> = std::iter::once(None)
-            .chain(efforts.iter().copied().map(Some))
-            .enumerate()
-            .map(|(index, choice)| {
-                let label = choice.map_or("Default", composer::effort_label);
-                choice_row(
-                    ("effort", index),
-                    Choice::new(label).selected(choice == effort),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.draft.select_effort(choice);
-                    cx.notify();
-                }))
-            })
-            .collect();
-        let effort_model = self
-            .draft
-            .model()
-            .map(|model| SharedString::from(model.name.clone()));
-
         div()
+            .w(px(400.))
             .flex()
+            .flex_col()
             .rounded_lg()
             .border_1()
             .border_color(theme::border())
             .bg(theme::surface())
             .shadow_lg()
+            .text_sm()
             .text_color(theme::text())
             .child(
                 div()
-                    .flex_none()
                     .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_1p5()
-                    .border_r_1()
-                    .border_color(theme::border())
-                    .children(rail),
-            )
-            .child(
-                div()
-                    .w(px(300.))
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .p_1()
-                    .children(model_rows),
-            )
-            .child(
-                div()
-                    .w(px(190.))
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .p_1()
-                    .border_l_1()
-                    .border_color(theme::border())
                     .child(
                         div()
+                            .flex_none()
                             .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .px_3()
-                            .pt_1p5()
-                            .pb_1()
-                            .text_sm()
-                            .text_color(theme::muted())
-                            .child("Reasoning")
-                            .children(effort_model.map(|name| div().truncate().child(name))),
+                            .flex_col()
+                            .gap_1()
+                            .p_1()
+                            .border_r_1()
+                            .border_color(theme::border())
+                            .children(rail),
                     )
-                    .when(efforts.is_empty(), |column| {
-                        column.child(
-                            div()
-                                .px_3()
-                                .py_1p5()
-                                .text_sm()
-                                .text_color(theme::muted())
-                                .child("No levels to choose from."),
-                        )
-                    })
-                    .when(!efforts.is_empty(), |column| column.children(effort_rows)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .p_1()
+                            .children(model_rows),
+                    ),
             )
+            .children(self.render_run_options(cx))
+    }
+
+    fn render_run_options(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let model = self.draft.model()?;
+        if model.efforts.is_empty() && model.toggles.is_empty() {
+            return None;
+        }
+        let effort = self.draft.effort();
+        let default_effort = model.default_effort;
+
+        let stops = model.efforts.iter().enumerate().map(|(index, level)| {
+            let level = *level;
+            let dot = match Some(level) == effort {
+                true => div().size_3p5().rounded_full().bg(theme::text()),
+                false => div()
+                    .size_1()
+                    .rounded_full()
+                    .bg(match Some(level) == default_effort {
+                        true => theme::accent(),
+                        false => theme::muted(),
+                    }),
+            };
+            div()
+                .id(("effort", index))
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.draft.select_effort(level);
+                    cx.notify();
+                }))
+                .child(dot)
+        });
+        let effort_control = effort.map(|effort| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(composer::effort_label(effort))
+                        .when(Some(effort) == default_effort, |label| {
+                            label.child(default_badge())
+                        }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(96.))
+                        .h_5()
+                        .flex()
+                        .items_center()
+                        .rounded_full()
+                        .bg(theme::button())
+                        .children(stops),
+                )
+        });
+
+        let toggles = model.toggles.iter().enumerate().map(|(index, toggle)| {
+            let id = toggle.id.clone();
+            let on = self.draft.is_on(&toggle.id);
+            div()
+                .id(("toggle", index))
+                .flex_none()
+                .px_2()
+                .py_0p5()
+                .rounded_md()
+                .border_1()
+                .cursor_pointer()
+                .text_xs()
+                .when(on, |chip| {
+                    chip.border_color(theme::accent())
+                        .bg(theme::accent())
+                        .text_color(theme::background())
+                })
+                .when(!on, |chip| {
+                    chip.border_color(theme::border())
+                        .text_color(theme::muted())
+                        .hover(|style| style.text_color(theme::text()))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let on = this.draft.is_on(&id);
+                    this.draft.set_toggle(&id, !on);
+                    cx.notify();
+                }))
+                .child(SharedString::from(toggle.name.clone()))
+        });
+
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap_2()
+                .px_2p5()
+                .py_2()
+                .border_t_1()
+                .border_color(theme::border())
+                .children(effort_control)
+                .children(toggles),
+        )
     }
 
     #[cfg(test)]
@@ -313,7 +376,9 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) {
         self.draft.select_model(harness, model);
-        self.draft.select_effort(effort);
+        if let Some(effort) = effort {
+            self.draft.select_effort(effort);
+        }
         cx.notify();
     }
 
@@ -349,6 +414,41 @@ impl HomeView {
     pub(crate) fn problem(&self) -> Option<SharedString> {
         self.problem.clone()
     }
+}
+
+fn default_badge() -> Div {
+    div()
+        .flex_none()
+        .px_1p5()
+        .rounded_sm()
+        .bg(theme::button())
+        .text_xs()
+        .text_color(theme::muted())
+        .child("Default")
+}
+
+fn picker_row(
+    id: impl Into<gpui::ElementId>,
+    name: SharedString,
+    is_default: bool,
+    selected: bool,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2p5()
+        .py_1()
+        .rounded_md()
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::button()))
+        .child(div().truncate().child(name))
+        .when(is_default, |row| row.child(default_badge()))
+        .child(div().flex_1())
+        .child(div().flex_none().size_4().when(selected, |mark| {
+            mark.child(icon(Icon::Check).text_color(theme::accent()))
+        }))
 }
 
 impl Render for HomeView {

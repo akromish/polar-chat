@@ -7,7 +7,7 @@ use gpui::{App, AppContext as _, Entity, HeadlessAppContext, Keystroke, WindowHa
 use polar_core::{
     Capabilities, Decision, Effort, Harness, HarnessId, HarnessRegistry, Item, ItemKind, Model,
     PermissionMode, Response, SessionHandle, SessionOptions, ThemeChoice, ThreadId, ThreadMeta,
-    ThreadStore, ToolStatus,
+    ThreadStore, Toggle, ToolStatus,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -448,40 +448,33 @@ impl Harness for Lookalike {
     }
 
     fn models(&self) -> anyhow::Result<Vec<Model>> {
-        let efforts = vec![
-            Effort::Low,
-            Effort::Medium,
-            Effort::High,
-            Effort::ExtraHigh,
-            Effort::Max,
-        ];
-        let model = |id: &str, name: &str, description: &str| Model {
+        let toggle = |id: &str, name: &str| Toggle {
             id: id.into(),
             name: name.into(),
-            description: description.into(),
-            efforts: efforts.clone(),
+            description: String::new(),
+        };
+        let model = |id: &str, name: &str, default_effort: Effort, fast: bool| Model {
+            id: id.into(),
+            name: name.into(),
+            description: String::new(),
+            is_default: id == "opus",
+            efforts: vec![
+                Effort::Low,
+                Effort::Medium,
+                Effort::High,
+                Effort::ExtraHigh,
+                Effort::Max,
+            ],
+            default_effort: Some(default_effort),
+            toggles: std::iter::once(toggle("ultracode", "Ultracode"))
+                .chain(fast.then(|| toggle("fast", "Fast")))
+                .collect(),
         };
         Ok(vec![
-            model(
-                "default",
-                "Default (recommended)",
-                "Opus 5.5 \u{b7} For complex work",
-            ),
-            model(
-                "fable",
-                "Fable",
-                "Fable 5.2 \u{b7} For your toughest challenges",
-            ),
-            model(
-                "sonnet",
-                "Sonnet",
-                "Sonnet 5.5 \u{b7} Most efficient for simpler tasks",
-            ),
-            model(
-                "haiku",
-                "Haiku",
-                "Haiku 5.5 \u{b7} Fastest for quick answers",
-            ),
+            model("opus", "Opus 5.5", Effort::High, true),
+            model("fable", "Fable 5.2", Effort::Medium, true),
+            model("sonnet", "Sonnet 5.5", Effort::Medium, false),
+            model("haiku", "Haiku 5.5", Effort::Medium, false),
         ])
     }
 
@@ -517,17 +510,10 @@ fn the_home_screen_offers_each_harness_its_models_and_reasoning_levels() {
     let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});
     let home = app.home();
     app.wait_until("the models are listed", |cx| {
-        home.read(cx).model_id().as_deref() == Some("default")
+        home.read(cx).model_id().as_deref() == Some("opus")
     });
     app.cx.update(|cx| {
         home.update(cx, |home, cx| {
-            home.choose(
-                &HarnessId::new("claude"),
-                Some("fable"),
-                Some(Effort::High),
-                cx,
-            );
-            assert_eq!(home.model_id().as_deref(), Some("fable"));
             home.open(Some(HomeMenu::Harness), cx);
         });
     });
@@ -535,6 +521,13 @@ fn the_home_screen_offers_each_harness_its_models_and_reasoning_levels() {
 
     app.cx.update(|cx| {
         home.update(cx, |home, cx| {
+            home.choose(
+                &HarnessId::new("claude"),
+                Some("fable"),
+                Some(Effort::Max),
+                cx,
+            );
+            assert_eq!(home.model_id().as_deref(), Some("fable"));
             home.choose(&HarnessId::new(ReplayHarness::ID), None, None, cx);
             assert_eq!(home.harness_id(), Some(HarnessId::new(ReplayHarness::ID)));
             assert_eq!(home.model_id(), None, "the replay harness lists no models");

@@ -175,6 +175,7 @@ impl ThreadRuntime {
             working_dir: self.meta.working_dir.clone(),
             model: self.meta.model.clone(),
             effort: self.meta.effort,
+            toggles: self.meta.toggles.clone(),
             resume,
             permission_mode: self.permission_mode(),
         })?;

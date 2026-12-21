@@ -132,7 +132,7 @@ impl SettingsView {
             Some((id, name)) => (harness_logo(id.as_str()), name.clone()),
             None => (None, LAST_USED.into()),
         };
-        let trigger = composer::picker("default-harness", logo, label, theme::text())
+        let trigger = composer::picker("default-harness", logo, label, None, theme::text())
             .border_1()
             .border_color(theme::border())
             .on_click(cx.listener(|this, _, _, cx| {

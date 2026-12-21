@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::event::PermissionMode;
 use crate::harness::{Harness, HarnessId, HarnessRegistry};
-use crate::model::{Effort, Model};
+use crate::model::{Effort, Model, Toggle};
 use crate::thread::{DEFAULT_TITLE, ThreadId, ThreadMeta};
 
 pub struct Draft {
@@ -13,6 +13,7 @@ pub struct Draft {
     models: BTreeMap<HarnessId, Vec<Model>>,
     wanted_model: Option<String>,
     wanted_effort: Option<Effort>,
+    wanted_toggles: BTreeSet<String>,
     wanted_mode: PermissionMode,
 }
 
@@ -39,6 +40,7 @@ impl Draft {
             models: BTreeMap::new(),
             wanted_model: last_chat.and_then(|meta| meta.model.clone()),
             wanted_effort: last_chat.and_then(|meta| meta.effort),
+            wanted_toggles: BTreeSet::new(),
             wanted_mode: permission_mode,
         }
     }
@@ -68,6 +70,7 @@ impl Draft {
         models
             .iter()
             .find(|model| Some(&model.id) == self.wanted_model.as_ref())
+            .or_else(|| models.iter().find(|model| model.is_default))
             .or_else(|| models.first())
     }
 
@@ -86,18 +89,33 @@ impl Draft {
     }
 
     pub fn effort(&self) -> Option<Effort> {
-        let known = self
-            .harness
-            .as_ref()
-            .is_some_and(|id| self.models.contains_key(id));
+        let Some(model) = self.model() else {
+            return self.wanted_effort;
+        };
         self.wanted_effort
-            .filter(|effort| !known || self.effort_choices().contains(effort))
+            .filter(|effort| model.efforts.contains(effort))
+            .or(model.default_effort)
     }
 
-    pub fn select_effort(&mut self, effort: Option<Effort>) {
-        if effort.is_none_or(|effort| self.effort_choices().contains(&effort)) {
-            self.wanted_effort = effort;
+    pub fn select_effort(&mut self, effort: Effort) {
+        if self.effort_choices().contains(&effort) {
+            self.wanted_effort = Some(effort);
         }
+    }
+
+    pub fn toggles(&self) -> &[Toggle] {
+        self.model().map_or(&[], |model| model.toggles.as_slice())
+    }
+
+    pub fn is_on(&self, toggle: &str) -> bool {
+        self.wanted_toggles.contains(toggle) && self.toggles().iter().any(|t| t.id == toggle)
+    }
+
+    pub fn set_toggle(&mut self, toggle: &str, on: bool) {
+        match on {
+            true => self.wanted_toggles.insert(toggle.to_owned()),
+            false => self.wanted_toggles.remove(toggle),
+        };
     }
 
     fn supported_modes(&self) -> &'static [PermissionMode] {
@@ -134,6 +152,12 @@ impl Draft {
             None => self.wanted_model.clone(),
         };
         meta.effort = self.effort();
+        meta.toggles = self
+            .toggles()
+            .iter()
+            .filter(|toggle| self.is_on(&toggle.id))
+            .map(|toggle| toggle.id.clone())
+            .collect();
         Some(meta)
     }
 }
@@ -284,23 +308,41 @@ mod tests {
         assert_eq!(draft.permission_mode(), Ask);
     }
 
-    fn model(id: &str, efforts: &[Effort]) -> Model {
+    fn model(id: &str, efforts: &[Effort], default_effort: Option<Effort>) -> Model {
         Model {
             id: id.into(),
             name: id.to_uppercase(),
             description: String::new(),
+            is_default: false,
             efforts: efforts.to_vec(),
+            default_effort,
+            toggles: Vec::new(),
+        }
+    }
+
+    fn toggle(id: &str) -> Toggle {
+        Toggle {
+            id: id.into(),
+            name: id.to_uppercase(),
+            description: String::new(),
         }
     }
 
     fn with_models() -> Draft {
         let mut draft = Draft::new(registry(), &[], None, Ask);
+        let mut big = model(
+            "big",
+            &[Effort::Low, Effort::High, Effort::Max],
+            Some(Effort::High),
+        );
+        big.is_default = true;
+        big.toggles = vec![toggle("fast"), toggle("swarm")];
         draft.set_models(
             &HarnessId::new("alpha"),
             vec![
-                model("default", &[Effort::Low, Effort::High]),
-                model("big", &[Effort::Low, Effort::High, Effort::Max]),
-                model("small", &[]),
+                model("light", &[Effort::Low, Effort::High], Some(Effort::Low)),
+                big,
+                model("plain", &[], None),
             ],
         );
         draft
@@ -311,70 +353,103 @@ mod tests {
     }
 
     #[test]
-    fn the_first_model_is_used_until_another_is_selected() {
+    fn the_default_model_is_used_until_another_is_selected() {
         let mut draft = with_models();
         let alpha = HarnessId::new("alpha");
-        assert_eq!(model_id(&draft), Some("default"));
-        draft.select_model(&alpha, Some("big"));
-        assert_eq!(model_id(&draft), Some("big"));
+        assert_eq!(model_id(&draft), Some("big"), "the one marked default");
+        draft.select_model(&alpha, Some("light"));
+        assert_eq!(model_id(&draft), Some("light"));
         draft.select_model(&alpha, Some("gone"));
-        assert_eq!(model_id(&draft), Some("default"), "an unknown model");
+        assert_eq!(model_id(&draft), Some("big"), "an unknown model");
 
-        draft.select_model(&alpha, Some("big"));
+        draft.select_model(&alpha, Some("light"));
         draft.select_model(&HarnessId::new("missing"), Some("x"));
         assert_eq!(harness_id(&draft), "alpha");
         assert_eq!(
             model_id(&draft),
-            Some("big"),
+            Some("light"),
             "an unknown harness changes nothing"
+        );
+
+        let mut unmarked = Draft::new(registry(), &[], None, Ask);
+        unmarked.set_models(&alpha, vec![model("a", &[], None), model("b", &[], None)]);
+        assert_eq!(
+            model_id(&unmarked),
+            Some("a"),
+            "with none marked, the first"
         );
     }
 
     #[test]
     fn selecting_a_model_selects_its_harness() {
         let mut draft = with_models();
-        draft.select_model(&HarnessId::new("alpha"), Some("big"));
+        draft.select_model(&HarnessId::new("alpha"), Some("light"));
         draft.select_model(&HarnessId::new("beta"), None);
         assert_eq!(harness_id(&draft), "beta");
         assert_eq!(model_id(&draft), None, "beta lists no models");
 
         draft.select_harness(&HarnessId::new("alpha"));
-        assert_eq!(
-            model_id(&draft),
-            Some("default"),
-            "the old pick is not kept"
-        );
-        draft.select_model(&HarnessId::new("alpha"), Some("big"));
+        assert_eq!(model_id(&draft), Some("big"), "the old pick is not kept");
+        draft.select_model(&HarnessId::new("alpha"), Some("light"));
         draft.select_harness(&HarnessId::new("alpha"));
         assert_eq!(
             model_id(&draft),
-            Some("big"),
+            Some("light"),
             "the same harness keeps its model"
         );
     }
 
     #[test]
-    fn an_effort_applies_only_to_a_model_that_has_it() {
+    fn the_effort_is_the_models_own_default_until_one_is_selected() {
         let mut draft = with_models();
         let alpha = HarnessId::new("alpha");
-        assert_eq!(draft.effort(), None);
-        assert_eq!(draft.effort_choices(), [Effort::Low, Effort::High]);
+        assert_eq!(draft.effort(), Some(Effort::High));
+        assert_eq!(
+            draft.effort_choices(),
+            [Effort::Low, Effort::High, Effort::Max]
+        );
 
-        draft.select_effort(Some(Effort::Max));
-        assert_eq!(draft.effort(), None, "the default model has no max");
-        draft.select_model(&alpha, Some("big"));
-        draft.select_effort(Some(Effort::Max));
+        draft.select_effort(Effort::Max);
         assert_eq!(draft.effort(), Some(Effort::Max));
+        draft.select_effort(Effort::Medium);
+        assert_eq!(draft.effort(), Some(Effort::Max), "big has no medium");
 
-        draft.select_model(&alpha, Some("default"));
-        assert_eq!(draft.effort(), None);
-        draft.select_model(&alpha, Some("small"));
-        assert!(draft.effort_choices().is_empty());
+        draft.select_model(&alpha, Some("light"));
+        assert_eq!(
+            draft.effort(),
+            Some(Effort::Low),
+            "light has no max, so its default"
+        );
+        draft.select_model(&alpha, Some("plain"));
+        assert_eq!(draft.effort(), None, "plain has no levels at all");
         draft.select_model(&alpha, Some("big"));
-        assert_eq!(draft.effort(), Some(Effort::Max), "back where it applies");
+        assert_eq!(
+            draft.effort(),
+            Some(Effort::Max),
+            "back where the pick applies"
+        );
+    }
 
-        draft.select_effort(None);
-        assert_eq!(draft.effort(), None);
+    #[test]
+    fn a_toggle_is_off_until_switched_on_and_only_where_the_model_has_it() {
+        let mut draft = with_models();
+        let alpha = HarnessId::new("alpha");
+        let offered: Vec<&str> = draft.toggles().iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(offered, ["fast", "swarm"]);
+        assert!(!draft.is_on("fast"));
+
+        draft.set_toggle("fast", true);
+        draft.set_toggle("unknown", true);
+        assert!(draft.is_on("fast") && !draft.is_on("unknown"));
+        assert_eq!(draft.start("/work".into()).unwrap().toggles, ["fast"]);
+
+        draft.select_model(&alpha, Some("light"));
+        assert!(!draft.is_on("fast"), "light has no such toggle");
+        assert!(draft.start("/work".into()).unwrap().toggles.is_empty());
+
+        draft.select_model(&alpha, Some("big"));
+        draft.set_toggle("fast", false);
+        assert!(!draft.is_on("fast"));
     }
 
     #[test]
@@ -382,41 +457,47 @@ mod tests {
         let mut newest = chat("beta", 300);
         newest.model = Some("other".into());
         let mut last_alpha = chat("alpha", 200);
-        last_alpha.model = Some("big".into());
+        last_alpha.model = Some("light".into());
         last_alpha.effort = Some(Effort::Max);
+        last_alpha.toggles = vec!["fast".into()];
         let mut older_alpha = chat("alpha", 100);
-        older_alpha.model = Some("small".into());
+        older_alpha.model = Some("plain".into());
         let threads = [older_alpha, newest, last_alpha];
 
         let mut draft = Draft::new(registry(), &threads, Some(HarnessId::new("alpha")), Ask);
         let meta = draft.start("/work".into()).unwrap();
-        assert_eq!(meta.model.as_deref(), Some("big"));
+        assert_eq!(meta.model.as_deref(), Some("light"));
         assert_eq!(
             meta.effort,
             Some(Effort::Max),
             "kept before the models are known"
         );
+        assert!(meta.toggles.is_empty(), "toggles are never carried over");
 
-        draft.set_models(&HarnessId::new("alpha"), vec![model("big", &[Effort::Low])]);
+        draft.set_models(
+            &HarnessId::new("alpha"),
+            vec![model("light", &[Effort::Low], Some(Effort::Low))],
+        );
         let meta = draft.start("/work".into()).unwrap();
-        assert_eq!(meta.model.as_deref(), Some("big"));
+        assert_eq!(meta.model.as_deref(), Some("light"));
         assert_eq!(
-            meta.effort, None,
-            "dropped once the model is known not to have it"
+            meta.effort,
+            Some(Effort::Low),
+            "light has no max, so its default"
         );
     }
 
     #[test]
-    fn starting_produces_a_thread_with_the_model_and_effort_chosen() {
+    fn starting_produces_a_thread_with_the_model_and_effort_in_effect() {
         let mut draft = with_models();
         let meta = draft.start("/work".into()).unwrap();
-        assert_eq!(meta.model.as_deref(), Some("default"));
-        assert_eq!(meta.effort, None);
-
-        draft.select_model(&HarnessId::new("alpha"), Some("big"));
-        draft.select_effort(Some(Effort::High));
-        let meta = draft.start("/work".into()).unwrap();
         assert_eq!(meta.model.as_deref(), Some("big"));
+        assert_eq!(meta.effort, Some(Effort::High), "the defaults, spelled out");
+
+        draft.select_model(&HarnessId::new("alpha"), Some("light"));
+        draft.select_effort(Effort::High);
+        let meta = draft.start("/work".into()).unwrap();
+        assert_eq!(meta.model.as_deref(), Some("light"));
         assert_eq!(meta.effort, Some(Effort::High));
 
         let plain = Draft::new(registry(), &[], None, Ask);

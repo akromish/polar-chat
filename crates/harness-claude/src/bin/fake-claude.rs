@@ -1,3 +1,4 @@
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
@@ -11,7 +12,7 @@ struct Entry {
 }
 
 struct Fake {
-    initialize_response: Value,
+    recorded_answers: HashMap<String, VecDeque<Value>>,
     stdin: Receiver<Value>,
     delay: Duration,
     exit_after_lines: Option<usize>,
@@ -32,7 +33,6 @@ fn main() {
     }
 
     let turns = split_into_turns(&transcript);
-    assert!(!turns.is_empty(), "{path} contains no turns");
 
     let (stdin_tx, stdin_rx) = mpsc::channel();
     thread::spawn(move || {
@@ -46,7 +46,7 @@ fn main() {
     });
 
     let mut fake = Fake {
-        initialize_response: recorded_initialize_response(&transcript),
+        recorded_answers: recorded_answers(&transcript),
         stdin: stdin_rx,
         delay: env_number("FAKE_CLAUDE_DELAY_MS").map_or(Duration::ZERO, Duration::from_millis),
         exit_after_lines: env_number("FAKE_CLAUDE_EXIT_AFTER_LINES").map(|lines| lines as usize),
@@ -57,6 +57,7 @@ fn main() {
         match message["type"].as_str() {
             Some("control_request") => fake.acknowledge(&message),
             Some("user") => {
+                assert!(!turns.is_empty(), "{path} contains no turns");
                 let turn = &turns[played % turns.len()];
                 let cycle = played / turns.len();
                 played += 1;
@@ -93,15 +94,33 @@ fn split_into_turns(transcript: &str) -> Vec<Vec<Entry>> {
     turns
 }
 
-fn recorded_initialize_response(transcript: &str) -> Value {
-    transcript
+fn recorded_answers(transcript: &str) -> HashMap<String, VecDeque<Value>> {
+    let mut asked: HashMap<String, String> = HashMap::new();
+    let mut answers: HashMap<String, VecDeque<Value>> = HashMap::new();
+    for mut entry in transcript
         .lines()
         .filter_map(|raw| serde_json::from_str::<Value>(raw).ok())
-        .find(|entry| entry["dir"] == "out" && entry["line"]["response"]["request_id"] == "init-1")
-        .map_or_else(
-            || json!({}),
-            |mut entry| entry["line"]["response"]["response"].take(),
-        )
+    {
+        let line = &mut entry["line"];
+        if line["type"] == "control_request" {
+            if let (Some(id), Some(subtype)) = (
+                line["request_id"].as_str(),
+                line["request"]["subtype"].as_str(),
+            ) {
+                asked.insert(id.to_owned(), subtype.to_owned());
+            }
+        } else if line["type"] == "control_response"
+            && let Some(subtype) = line["response"]["request_id"]
+                .as_str()
+                .and_then(|id| asked.get(id))
+        {
+            answers
+                .entry(subtype.clone())
+                .or_default()
+                .push_back(line["response"]["response"].take());
+        }
+    }
+    answers
 }
 
 fn is_interrupt(message: &Value) -> bool {
@@ -131,10 +150,13 @@ impl Fake {
     fn acknowledge(&mut self, request: &Value) {
         let response = if is_interrupt(request) {
             json!({ "still_queued": [] })
-        } else if request["request"]["subtype"] == "initialize" {
-            self.initialize_response.clone()
         } else {
-            json!({})
+            let subtype = request["request"]["subtype"].as_str().unwrap_or_default();
+            match self.recorded_answers.get_mut(subtype) {
+                Some(answers) if answers.len() > 1 => answers.pop_front().unwrap_or_default(),
+                Some(answers) => answers.front().cloned().unwrap_or_default(),
+                None => json!({}),
+            }
         };
         self.print(&json!({
             "type": "control_response",

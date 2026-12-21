@@ -42,6 +42,7 @@ pub struct SessionOptions {
     pub working_dir: PathBuf,
     pub model: Option<String>,
     pub effort: Option<Effort>,
+    pub toggles: Vec<String>,
     pub resume: Option<SessionRef>,
     pub permission_mode: PermissionMode,
 }

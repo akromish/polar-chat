@@ -316,6 +316,7 @@ mod tests {
             working_dir: "/tmp".into(),
             model: None,
             effort: None,
+            toggles: Vec::new(),
             resume: None,
             permission_mode: PermissionMode::Ask,
         }

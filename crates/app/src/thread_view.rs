@@ -272,6 +272,7 @@ impl Render for ThreadView {
                 .effort
                 .map(|effort| composer::effort_label(effort).to_owned()),
         );
+        running_on.extend(runtime.meta().toggles.iter().cloned());
         let running_on = SharedString::from(running_on.join(" \u{b7} "));
         let can_interrupt = runtime.capabilities().interrupt;
         let turn_active = runtime.transcript().is_turn_active();

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use polar_core::{
     Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind, Model, PermissionMode,
-    Request, RequestKind, Response, SessionRef, ToolStatus, TurnOutcome,
+    Request, RequestKind, Response, SessionRef, Toggle, ToolStatus, TurnOutcome,
 };
 use serde_json::{Value, json};
 
@@ -50,26 +50,97 @@ fn effort_from_cli(name: &str) -> Option<Effort> {
     .find(|effort| cli_effort(*effort) == name)
 }
 
-pub fn models_from_initialize(response: &Value) -> Vec<Model> {
-    let listed = response["models"].as_array().map_or(&[][..], Vec::as_slice);
-    listed
+pub const TOGGLE_ULTRACODE: &str = "ultracode";
+pub const TOGGLE_FAST: &str = "fast";
+const DEFAULT_ENTRY: &str = "default";
+
+pub fn listed_model_ids(initialize: &Value) -> Vec<String> {
+    listed(initialize)
+        .filter_map(|model| model["value"].as_str())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn listed(initialize: &Value) -> impl Iterator<Item = &Value> {
+    initialize["models"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
         .iter()
-        .filter_map(|model| {
-            let id = model["value"].as_str()?;
-            let efforts = model["supportedEffortLevels"]
+        .filter(|model| model["value"].is_string() && model["value"] != DEFAULT_ENTRY)
+}
+
+pub fn models(initialize: &Value, settings: &Value, settings_per_model: &[Value]) -> Vec<Model> {
+    let applied = &settings["applied"];
+    let ultracode = applied["ultracodeAvailable"] == true;
+    let mut default_claimed = false;
+    listed(initialize)
+        .enumerate()
+        .map(|(index, model)| {
+            let id = model["value"].as_str().unwrap_or_default();
+            let efforts: Vec<Effort> = model["supportedEffortLevels"]
                 .as_array()
                 .map_or(&[][..], Vec::as_slice)
                 .iter()
                 .filter_map(|level| effort_from_cli(level.as_str()?))
                 .collect();
-            Some(Model {
+            let default_effort = settings_per_model
+                .get(index)
+                .and_then(|settings| settings["applied"]["effort"].as_str())
+                .and_then(effort_from_cli)
+                .filter(|effort| efforts.contains(effort));
+            let is_default = !default_claimed
+                && applied["model"].is_string()
+                && applied["model"] == model["resolvedModel"];
+            default_claimed |= is_default;
+
+            let mut toggles = Vec::new();
+            if ultracode {
+                toggles.push(Toggle {
+                    id: TOGGLE_ULTRACODE.into(),
+                    name: "Ultracode".into(),
+                    description: "Lets Claude Code put many agents on one task.".into(),
+                });
+            }
+            if model["supportsFastMode"] == true {
+                toggles.push(Toggle {
+                    id: TOGGLE_FAST.into(),
+                    name: "Fast".into(),
+                    description: "Faster replies. May use paid credits.".into(),
+                });
+            }
+
+            let blurb = model["description"].as_str().unwrap_or_default();
+            let (name, description) = match blurb.split_once(" \u{b7} ") {
+                Some((name, description)) => (name, description),
+                None => (model["displayName"].as_str().unwrap_or(id), blurb),
+            };
+            Model {
                 id: id.to_owned(),
-                name: model["displayName"].as_str().unwrap_or(id).to_owned(),
-                description: model["description"].as_str().unwrap_or_default().to_owned(),
+                name: name.to_owned(),
+                description: description.to_owned(),
+                is_default,
                 efforts,
-            })
+                default_effort,
+                toggles,
+            }
         })
         .collect()
+}
+
+pub fn settings_flag(toggles: &[String]) -> Option<String> {
+    let mut settings = serde_json::Map::new();
+    for toggle in toggles {
+        match toggle.as_str() {
+            TOGGLE_ULTRACODE => settings.insert("ultracode".into(), Value::Bool(true)),
+            TOGGLE_FAST => settings.insert("fastMode".into(), Value::Bool(true)),
+            _ => None,
+        };
+    }
+    (!settings.is_empty()).then(|| Value::Object(settings).to_string())
+}
+
+pub fn control_request(request_id: &str, request: Value) -> Value {
+    json!({ "type": "control_request", "request_id": request_id, "request": request })
 }
 
 pub fn cli_mode(mode: PermissionMode) -> &'static str {

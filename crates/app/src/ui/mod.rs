@@ -11,7 +11,7 @@ use gpui_component::theme::{Theme, ThemeMode};
 
 pub use assets::Assets;
 pub use markdown::markdown;
-pub use menu::{Choice, Placement, choice_row, menu, popup};
+pub use menu::{Choice, Placement, menu, popup};
 pub use text_input::{TextInput, TextInputEvent};
 
 use crate::theme;

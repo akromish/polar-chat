@@ -44,6 +44,8 @@ pub struct ThreadMeta {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<Effort>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub toggles: Vec<String>,
     pub working_dir: PathBuf,
     #[serde(default)]
     pub session: Option<SessionRef>,
@@ -72,6 +74,7 @@ impl ThreadMeta {
             harness,
             model: None,
             effort: None,
+            toggles: Vec::new(),
             working_dir,
             session: None,
             permission_mode: PermissionMode::default(),

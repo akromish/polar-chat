@@ -12,6 +12,11 @@ MCP servers, hooks, plugins and account details of whoever made it.
 `--seed DIR` copies the files in DIR into the session's working folder
 first, for prompts that need something to read or edit.
     record.py --sanitize RAW.jsonl OUT.jsonl
+    record.py --models OUT.jsonl
+
+`--models` records what the adapter asks when it lists models: which models
+there are, and which model and effort apply for each when nothing is chosen.
+It calls no model.
 
 Each line of the transcript is {"dir": "in" | "out" | "exit", "line": {...}}.
 "out" is what the CLI printed; "in" is what was sent to it.
@@ -89,6 +94,47 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model):
     note("exit", {"code": proc.returncode})
     log.close()
 
+def record_models(raw_path, work_dir):
+    cmd = ["claude", "--print", "--output-format", "stream-json", "--input-format", "stream-json",
+           "--verbose", "--permission-prompt-tool", "stdio"]
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "MCP_"))}
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            cwd=work_dir, env=env, text=True, bufsize=1)
+    log = open(raw_path, "w")
+    asked = 0
+
+    def ask(request, request_id=None):
+        nonlocal asked
+        asked += 1
+        request_id = request_id or f"models-{asked}"
+        message = {"type": "control_request", "request_id": request_id, "request": request}
+        log.write(json.dumps({"dir": "in", "line": message}) + "\n")
+        proc.stdin.write(json.dumps(message) + "\n")
+        proc.stdin.flush()
+        for raw in proc.stdout:
+            try:
+                msg = json.loads(raw)
+            except ValueError:
+                continue
+            if msg.get("type") == "control_response" and msg["response"].get("request_id") == request_id:
+                log.write(json.dumps({"dir": "out", "line": msg}) + "\n")
+                return msg["response"].get("response", {})
+        sys.exit("the CLI stopped before answering")
+
+    listed = ask({"subtype": "initialize", "hooks": None}, "init-1")
+    ask({"subtype": "get_settings"})
+    for model in listed.get("models", []):
+        if model.get("value") != "default":
+            ask({"subtype": "set_model", "model": model["value"]})
+            ask({"subtype": "get_settings"})
+    proc.stdin.close()
+    try:
+        proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    log.close()
+
+
 def keep(obj, *keys):
     return {key: obj[key] for key in keys if key in obj}
 
@@ -149,6 +195,10 @@ def sanitize_line(direction, msg):
         if response.get("request_id") == "init-1":
             kept = keep(response.get("response", {}), "models")
             response = {"subtype": response.get("subtype"), "request_id": "init-1", "response": kept}
+        elif isinstance(response.get("response"), dict) and "applied" in response["response"]:
+            applied = keep(response["response"]["applied"], "model", "effort", "ultracode",
+                           "ultracodeRequested", "ultracodeAvailable")
+            response = dict(response, response={"applied": applied})
         return {"type": kind, "response": response}
     if kind == "control_cancel_request":
         return msg
@@ -184,6 +234,14 @@ def main():
         raw_path, out_path = args[1], args[2]
         work_dir = args[3] if len(args) > 3 else os.getcwd()
         sanitize(raw_path, out_path, work_dir)
+        return
+    if args and args[0] == "--models":
+        with tempfile.TemporaryDirectory() as scratch:
+            work_dir = os.path.join(scratch, "work")
+            os.mkdir(work_dir)
+            raw_path = os.path.join(scratch, "raw.jsonl")
+            record_models(raw_path, work_dir)
+            sanitize(raw_path, args[1], work_dir)
         return
     out_path = args.pop(0)
     resume, deny, interrupt_after, model, seed = None, False, None, "haiku", None

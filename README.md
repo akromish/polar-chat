@@ -46,11 +46,17 @@ Set `POLAR_CHAT_DATA_DIR` to use a different folder.
 
 The app opens on its home screen, and "New chat" in the sidebar returns to
 it. Type there to start a chat. Under the composer are two menus. The first
-chooses what the chat runs on: the harness, one of the models that harness
-offers, and how hard the model should reason. The second is the permission
-mode. A new chat starts on the model and reasoning level of your last chat
-on that harness. A chat is created, and appears in the sidebar, when its
-first message is sent; its model and reasoning level are fixed from then on.
+chooses what the chat runs on: the harness, one of its models, how hard the
+model should reason, and any switches the model has (for Claude Code,
+Ultracode and Fast). It always shows the model and level that will really
+be used, and marks which of each the harness uses when you choose nothing.
+The second menu is the permission mode.
+
+A new chat starts on the model and reasoning level of your last chat on
+that harness. Switches always start off: Fast may use paid credits and
+Ultracode runs many agents, so neither is carried over. A chat is created,
+and appears in the sidebar, when its first message is sent; what it runs on
+is fixed from then on.
 
 ## Where chats work
 

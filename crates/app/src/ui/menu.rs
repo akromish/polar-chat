@@ -48,7 +48,7 @@ impl Choice {
     }
 }
 
-pub fn choice_row(id: impl Into<ElementId>, choice: Choice) -> Stateful<Div> {
+fn choice_row(id: impl Into<ElementId>, choice: Choice) -> Stateful<Div> {
     let label_color = match choice.danger {
         true => theme::danger(),
         false => theme::text(),
@@ -58,10 +58,11 @@ pub fn choice_row(id: impl Into<ElementId>, choice: Choice) -> Stateful<Div> {
         .flex()
         .items_center()
         .gap_3()
-        .px_3()
-        .py_1p5()
+        .px_2p5()
+        .py_1()
         .rounded_md()
         .cursor_pointer()
+        .text_sm()
         .hover(|style| style.bg(theme::button()))
         .child(
             div()
@@ -80,7 +81,7 @@ pub fn choice_row(id: impl Into<ElementId>, choice: Choice) -> Stateful<Div> {
                 )
                 .children(choice.description.map(|description| {
                     div()
-                        .text_sm()
+                        .text_xs()
                         .text_color(theme::muted())
                         .child(description)
                 })),
@@ -105,8 +106,8 @@ pub fn menu(
     div()
         .flex()
         .flex_col()
-        .min_w(px(220.))
-        .max_w(px(340.))
+        .min_w(px(200.))
+        .max_w(px(300.))
         .p_1()
         .rounded_lg()
         .border_1()
@@ -116,10 +117,10 @@ pub fn menu(
         .text_color(theme::text())
         .children(title.map(|title| {
             div()
-                .px_3()
+                .px_2p5()
                 .pt_1p5()
                 .pb_1()
-                .text_sm()
+                .text_xs()
                 .text_color(theme::muted())
                 .child(title)
         }))

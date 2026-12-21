@@ -52,6 +52,7 @@ impl Fake {
             working_dir,
             model: None,
             effort: None,
+            toggles: Vec::new(),
             resume: None,
             permission_mode: PermissionMode::Ask,
         }
@@ -139,6 +140,7 @@ fn starts_the_cli_with_the_streaming_and_permission_options() {
         .start(SessionOptions {
             model: Some("opus".into()),
             effort: Some(Effort::ExtraHigh),
+            toggles: Vec::new(),
             resume: Some(SessionRef {
                 native_id: "earlier-session".into(),
                 resume_cursor: None,
@@ -170,20 +172,57 @@ fn without_a_model_or_effort_the_cli_is_left_to_choose() {
     let _handle = fake.start();
     let args = fake.args().join(" ");
     assert!(
-        !args.contains("--model") && !args.contains("--effort"),
+        !args.contains("--model") && !args.contains("--effort") && !args.contains("--settings"),
         "{args}"
     );
 }
 
 #[test]
-fn asks_the_cli_which_models_it_has() {
-    let fake = fake("text-two-turns", &[]);
+fn asks_the_cli_which_models_it_has_and_what_each_defaults_to() {
+    let fake = fake("models", &[]);
     let models = fake.harness.models().unwrap();
-    let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
-    assert_eq!(ids, ["default", "opus", "fable", "sonnet", "haiku"]);
+    let summary: Vec<(&str, &str, bool, Option<Effort>)> = models
+        .iter()
+        .map(|model| {
+            (
+                model.id.as_str(),
+                model.name.as_str(),
+                model.is_default,
+                model.default_effort,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("opus", "Opus 5.5", true, Some(Effort::High)),
+            ("fable", "Fable 5.2", false, Some(Effort::Medium)),
+            ("sonnet", "Sonnet 5.5", false, Some(Effort::Medium)),
+            ("haiku", "Haiku 5.5", false, Some(Effort::Medium)),
+        ]
+    );
 
     let missing = ClaudeHarness::new(None);
     assert_eq!(missing.models().unwrap(), []);
+}
+
+#[test]
+fn switches_reach_the_cli_as_settings() {
+    let fake = fake("text-two-turns", &[]);
+    let _handle = fake
+        .harness
+        .start(SessionOptions {
+            toggles: vec!["fast".into(), "ultracode".into(), "unknown".into()],
+            ..fake.options()
+        })
+        .unwrap();
+    let args = fake.args();
+    let position = args.iter().position(|arg| arg == "--settings").unwrap();
+    let settings: serde_json::Value = serde_json::from_str(&args[position + 1]).unwrap();
+    assert_eq!(
+        settings,
+        serde_json::json!({ "fastMode": true, "ultracode": true })
+    );
 }
 
 #[test]
@@ -311,6 +350,7 @@ fn a_missing_cli_is_explained() {
             working_dir: PathBuf::from("/tmp"),
             model: None,
             effort: None,
+            toggles: Vec::new(),
             resume: None,
             permission_mode: PermissionMode::Ask,
         })
@@ -323,6 +363,7 @@ fn a_missing_cli_is_explained() {
             working_dir: PathBuf::from("/tmp"),
             model: None,
             effort: None,
+            toggles: Vec::new(),
             resume: None,
             permission_mode: PermissionMode::Ask,
         })
@@ -349,6 +390,7 @@ fn live_claude_follows_the_contract() {
             working_dir: dir.path().to_owned(),
             model: Some("haiku".into()),
             effort: None,
+            toggles: Vec::new(),
             resume: None,
             permission_mode: PermissionMode::Ask,
         },

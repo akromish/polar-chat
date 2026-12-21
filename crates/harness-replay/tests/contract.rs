@@ -15,6 +15,7 @@ fn replay_harness_follows_the_contract() {
             working_dir: working_dir.clone(),
             model: None,
             effort: None,
+            toggles: Vec::new(),
             resume: None,
             permission_mode: PermissionMode::Ask,
         },

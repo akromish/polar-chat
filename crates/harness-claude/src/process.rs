@@ -10,9 +10,11 @@ use async_channel::Sender;
 use polar_core::{
     HarnessEvent, Model, PermissionMode, Response, Session, SessionHandle, SessionOptions,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::translate::{Translator, cli_effort, cli_mode, models_from_initialize};
+use crate::translate::{
+    Translator, cli_effort, cli_mode, control_request, listed_model_ids, models, settings_flag,
+};
 
 const STDERR_TAIL_BYTES: usize = 2000;
 const MODELS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -37,33 +39,72 @@ pub(crate) fn list_models(binary: &Path) -> Result<Vec<Model>> {
         .stderr(Stdio::null())
         .spawn()
         .with_context(|| format!("starting Claude Code at {}", binary.display()))?;
-    let mut stdin = child.stdin.take().context("Claude Code has no stdin")?;
+    let stdin = child.stdin.take().context("Claude Code has no stdin")?;
     let stdout = child.stdout.take().context("Claude Code has no stdout")?;
 
-    let (answer_tx, answer_rx) = mpsc::channel();
+    let (answers_tx, answers) = mpsc::channel();
     thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let Ok(message) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
-            if message["type"] == "control_response"
-                && message["response"]["request_id"] == Translator::INITIALIZE_ID
+            if let Ok(message) = serde_json::from_str::<Value>(&line)
+                && message["type"] == "control_response"
+                && answers_tx.send(message).is_err()
             {
-                let _ = answer_tx.send(message);
                 return;
             }
         }
     });
-    let asked = writeln!(stdin, "{}", Translator::initialize()).and_then(|()| stdin.flush());
-    let answer = asked.context("writing to Claude Code").and_then(|()| {
-        answer_rx
-            .recv_timeout(MODELS_TIMEOUT)
-            .context("Claude Code did not say which models it has")
-    });
-    drop(stdin);
+    let mut questions = Questions {
+        stdin,
+        answers,
+        asked: 0,
+    };
+    let listing = questions.list_models();
+    drop(questions);
     let _ = child.kill();
     let _ = child.wait();
-    Ok(models_from_initialize(&answer?["response"]["response"]))
+    listing
+}
+
+struct Questions {
+    stdin: ChildStdin,
+    answers: mpsc::Receiver<Value>,
+    asked: usize,
+}
+
+impl Questions {
+    fn ask(&mut self, request: Value) -> Result<Value> {
+        self.asked += 1;
+        let id = format!("polar-models-{}", self.asked);
+        writeln!(self.stdin, "{}", control_request(&id, request))
+            .and_then(|()| self.stdin.flush())
+            .context("writing to Claude Code")?;
+        loop {
+            let mut answer = self
+                .answers
+                .recv_timeout(MODELS_TIMEOUT)
+                .context("Claude Code did not answer when asked about its models")?;
+            if answer["response"]["request_id"] == id.as_str() {
+                if answer["response"]["subtype"] != "success" {
+                    bail!(
+                        "Claude Code refused a question about its models: {}",
+                        answer["response"]["error"]
+                    );
+                }
+                return Ok(answer["response"]["response"].take());
+            }
+        }
+    }
+
+    fn list_models(&mut self) -> Result<Vec<Model>> {
+        let initialize = self.ask(json!({ "subtype": "initialize", "hooks": null }))?;
+        let settings = self.ask(json!({ "subtype": "get_settings" }))?;
+        let mut settings_per_model = Vec::new();
+        for model in listed_model_ids(&initialize) {
+            self.ask(json!({ "subtype": "set_model", "model": model }))?;
+            settings_per_model.push(self.ask(json!({ "subtype": "get_settings" }))?);
+        }
+        Ok(models(&initialize, &settings, &settings_per_model))
+    }
 }
 
 struct Shared {
@@ -123,6 +164,9 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
     }
     if let Some(effort) = options.effort {
         command.args(["--effort", cli_effort(effort)]);
+    }
+    if let Some(settings) = settings_flag(&options.toggles) {
+        command.args(["--settings", &settings]);
     }
     if let Some(session) = &options.resume {
         command.args(["--resume", &session.native_id]);

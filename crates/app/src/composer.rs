@@ -39,6 +39,7 @@ pub fn picker(
     id: impl Into<ElementId>,
     lead: Option<impl IntoElement>,
     label: impl Into<SharedString>,
+    detail: Option<SharedString>,
     color: Rgba,
 ) -> Stateful<Div> {
     div()
@@ -56,6 +57,7 @@ pub fn picker(
         .hover(|style| style.bg(theme::button()))
         .children(lead.map(IntoElement::into_any_element))
         .child(label.into())
+        .children(detail.map(|detail| div().text_color(theme::muted()).child(detail)))
         .child(icon(Icon::ChevronDown).size_3().text_color(theme::muted()))
 }
 
@@ -104,6 +106,7 @@ pub fn permission_picker(
         "permission-mode",
         None::<Div>,
         permission_label(current),
+        None,
         color,
     )
     .on_click(on_toggle);
