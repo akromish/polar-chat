@@ -1489,7 +1489,7 @@ fn a_long_title_is_cut_in_the_middle() {
 #[test]
 fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     const SIZE: (f32, f32) = (1100., 720.);
-    const ROW_TOP: f32 = 100.;
+    const ROW_TOP: f32 = 134.;
     const ROW_PITCH: f32 = 59.;
     let mut ids = Vec::new();
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |store| {
@@ -1628,6 +1628,184 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     hover(&mut app, at(100., 0));
     hover(&mut app, at(215., 0));
     app.save_snapshot("sidebar-complete-hover-light.png", SIZE);
+}
+
+fn search_store(store: &ThreadStore) {
+    let message = |id: usize, text: String| Item {
+        id: format!("m{id}"),
+        kind: match id % 2 {
+            0 => ItemKind::UserMessage {
+                text,
+                attachments: Vec::new(),
+            },
+            _ => ItemKind::AssistantMessage { text },
+        },
+    };
+    for (title, age, completed, mention) in [
+        ("Plan the lantern festival", 4, false, None),
+        ("Weekend in the mountains", 3, false, Some(6)),
+        ("Groceries", 2, false, None),
+        ("Fix the lantern wiring", 1, true, None),
+    ] {
+        let mut meta = ThreadMeta::new(
+            ThreadId::generate(),
+            title,
+            HarnessId::new(ReplayHarness::ID),
+            "/tmp/polar-search".into(),
+        );
+        meta.updated_at = age;
+        meta.set_completed(completed);
+        store.save_meta(&meta).unwrap();
+        for id in 0..40 {
+            let text = match mention == Some(id) {
+                true => "And remember to pack the lantern for the cabin, it has no power",
+                false => "Nothing to see in this one",
+            };
+            store
+                .append_item(&meta.id, &message(id, text.into()))
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn chats_are_searched_by_title_and_by_what_was_said() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, search_store);
+    with_app_keys(&mut app);
+    let window = app.window;
+    let found = |app: &mut Harnessed| -> Option<Vec<String>> {
+        app.cx.update(|cx| {
+            let found = window.read(cx).unwrap().found()?;
+            Some(found.into_iter().map(|(title, _)| title).collect())
+        })
+    };
+    let settle = |app: &mut Harnessed| {
+        app.cx.advance_clock(Duration::from_millis(100));
+        app.wait_until("the messages are read", |cx| {
+            !window.read(cx).unwrap().is_reading_messages()
+        });
+    };
+    let title = |app: &mut Harnessed| {
+        let (thread, _) = app.active().expect("a chat is open");
+        app.cx
+            .update(|cx| thread.read(cx).runtime().meta().title.clone())
+    };
+    app.save_snapshot("search-rest.png", SIZE);
+
+    app.press("cmd-k");
+    app.save_snapshot("search-focused.png", SIZE);
+    app.press("L a n t e r n");
+    assert_eq!(
+        found(&mut app).unwrap(),
+        ["Plan the lantern festival", "Fix the lantern wiring"],
+        "titles answer at once"
+    );
+    settle(&mut app);
+    assert_eq!(
+        found(&mut app).unwrap(),
+        [
+            "Plan the lantern festival",
+            "Weekend in the mountains",
+            "Fix the lantern wiring"
+        ]
+    );
+    app.press("down");
+    app.save_snapshot("search-results.png", SIZE);
+
+    app.press("enter");
+    assert_eq!(title(&mut app), "Weekend in the mountains");
+    app.save_snapshot("search-opened.png", SIZE);
+    let (_, view) = app.active().unwrap();
+    app.cx.update(|cx| {
+        assert_eq!(view.read(cx).top_row(), 6, "it opens on the message");
+    });
+    app.press("o k");
+    app.cx.update(|cx| {
+        assert_eq!(view.read(cx).input_text(cx), "ok", "the composer has focus");
+    });
+    assert!(found(&mut app).is_some(), "the results stay to try another");
+
+    app.press("cmd-k down down down down enter");
+    assert_eq!(title(&mut app), "Fix the lantern wiring");
+    assert_eq!(
+        found(&mut app).map(|found| found.len()),
+        Some(3),
+        "opening another result keeps them too"
+    );
+    app.cx
+        .update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Light, cx));
+    app.cx.capture_screenshot(window.into()).unwrap();
+    app.save_snapshot("search-opened-light.png", SIZE);
+
+    app.press("cmd-k z z z");
+    settle(&mut app);
+    assert!(found(&mut app).unwrap().is_empty());
+    app.save_snapshot("search-nothing-light.png", SIZE);
+    app.press("escape");
+    assert_eq!(found(&mut app), None, "Escape brings the list back");
+
+    app.press("cmd-k f e s t cmd-n h i enter");
+    assert_eq!(found(&mut app), None, "a chat just started is in the list");
+}
+
+#[test]
+fn searching_with_the_sidebar_hidden_slides_it_out() {
+    use crate::workspace::Peek;
+
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, search_store);
+    with_app_keys(&mut app);
+    let window = app.window;
+    let peek = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).unwrap().peek());
+    let focused = |app: &mut Harnessed| {
+        window
+            .update(&mut app.cx, |workspace, window, cx| {
+                workspace.search_focused(window, cx)
+            })
+            .unwrap()
+    };
+    let point = |x: f32| MouseMoveEvent {
+        position: gpui::point(px(x), px(300.)),
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    };
+    let wait = |app: &mut Harnessed| {
+        app.cx.advance_clock(Duration::from_millis(160));
+        app.cx.run_until_parked();
+        app.cx.advance_clock(Duration::from_millis(160));
+        app.cx.run_until_parked();
+        app.cx.capture_screenshot(window.into()).unwrap();
+        app.cx.run_until_parked();
+    };
+
+    app.press("cmd-s");
+    app.mouse(point(700.));
+    app.press("cmd-k");
+    assert_eq!(peek(&mut app), Peek::Open);
+    assert!(focused(&mut app));
+    app.press("f e s t");
+    app.mouse(point(720.));
+    wait(&mut app);
+    assert_eq!(peek(&mut app), Peek::Open, "it stays while searching");
+    app.cx.update(|cx| cx.refresh_windows());
+    app.save_snapshot("search-peek.png", SIZE);
+
+    app.press("enter");
+    app.cx.capture_screenshot(window.into()).unwrap();
+    wait(&mut app);
+    assert_eq!(peek(&mut app), Peek::Closed, "opening a chat puts it away");
+    assert!(app.active().is_some());
+
+    app.press("cmd-k");
+    app.cx.capture_screenshot(window.into()).unwrap();
+    app.press("cmd-s cmd-s");
+    app.cx.capture_screenshot(window.into()).unwrap();
+    app.cx.run_until_parked();
+    assert!(
+        !focused(&mut app),
+        "a hidden field does not keep the keyboard"
+    );
 }
 
 fn with_app_keys(app: &mut Harnessed) {

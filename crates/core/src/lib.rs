@@ -6,6 +6,7 @@ pub mod message;
 pub mod model;
 pub mod paths;
 pub mod runtime;
+pub mod search;
 pub mod settings;
 pub mod store;
 pub mod thread;
@@ -25,6 +26,7 @@ pub use harness::{
 pub use message::{ImageUpload, Message, Upload};
 pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Toggle};
 pub use runtime::{Sent, ThreadRuntime, Update};
+pub use search::{Excerpt, Matches, MessageSearch, Query};
 pub use settings::{PermissionChoice, Settings, ThemeChoice, TitleChoice};
 pub use store::ThreadStore;
 pub use thread::{DEFAULT_TITLE, ThreadId, ThreadMeta, age_label, now_millis, split_completed};

@@ -129,6 +129,12 @@ The default for new chats is set in `settings.json`:
 
 The values are `ask` (the default), `accept_edits`, `auto` and `full_access`.
 
+## Search
+
+"Search chats" under "New chat" (Cmd+K) finds chats by their title and by
+what was said in them, completed ones included. Up, Down and Return open a
+result; Escape brings the list back.
+
 ## Settings
 
 "Settings" at the bottom of the sidebar opens the settings screen. A change

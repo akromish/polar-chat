@@ -18,7 +18,7 @@ use gpui_component::theme::{Theme, ThemeMode};
 
 pub use assets::Assets;
 pub use fitted_image::fitted_image;
-pub use line_input::{LineInput, LineInputEvent};
+pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent};
 pub use markdown::markdown;
 pub use menu::{Choice, Placement, menu, popup};
 #[cfg(test)]
@@ -75,6 +75,7 @@ pub enum Icon {
     Paperclip,
     Plus,
     Reload,
+    Search,
     Settings,
     Sidebar,
     Stop,
@@ -96,6 +97,7 @@ pub fn icon(icon: Icon) -> Svg {
         Icon::Paperclip => "paperclip",
         Icon::Plus => "plus",
         Icon::Reload => "reload",
+        Icon::Search => "search",
         Icon::Settings => "settings",
         Icon::Sidebar => "sidebar",
         Icon::Stop => "stop",

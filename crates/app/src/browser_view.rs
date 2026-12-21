@@ -55,8 +55,9 @@ impl BrowserView {
             &address,
             window,
             |this, _, event: &LineInputEvent, window, cx| {
-                let LineInputEvent::Submitted(text) = event;
-                this.open(text, window, cx);
+                if let LineInputEvent::Submitted(text) = event {
+                    this.open(text, window, cx);
+                }
             },
         );
         let (sender, events) = async_channel::unbounded();
@@ -66,6 +67,7 @@ impl BrowserView {
                     native.reserve_action::<crate::TogglePanel>();
                     native.reserve_action::<crate::ToggleSidebar>();
                     native.reserve_action::<crate::NewChat>();
+                    native.reserve_action::<crate::SearchChats>();
                     native.reserve_action::<FocusAddress>();
                     native.reserve_action::<crate::panel::AddToChat>();
                     native.set_background(theme::background(), cx);

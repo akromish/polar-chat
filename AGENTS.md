@@ -246,6 +246,12 @@ turns and validates what it emits.
   The rules: the answer is the turn's last assistant message, everything
   before it is work, the running turn is never folded, and an error is
   never hidden. Every step is closed until clicked.
+- Searching chats is `core`'s `search` module: `Query` says what matches,
+  `Matches` puts the results in order, and `MessageSearch` reads the logs.
+  It covers titles and what the user and the assistant said, not reasoning
+  or tool calls. Titles are matched while drawing; messages are read off the
+  main thread and kept only while there is a search. A log is read again
+  when its length changes, which relies on it being append-only.
 - The list in `thread_view.rs` has one entry per transcript item, so an
   index means the same thing everywhere. A hidden item draws as nothing.
   After changing what is hidden, remeasure the entries that changed.

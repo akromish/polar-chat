@@ -88,6 +88,10 @@ impl ThreadStore {
         Ok(items)
     }
 
+    pub fn log_len(&self, id: &ThreadId) -> u64 {
+        fs::metadata(self.thread_dir(id).join(LOG_FILE)).map_or(0, |log| log.len())
+    }
+
     pub fn delete(&self, id: &ThreadId) -> Result<()> {
         let mut parts = Path::new(id.as_str()).components();
         if !matches!(

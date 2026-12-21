@@ -493,6 +493,23 @@ it. The sidebar's right edge can be dragged; a 2 px `muted` line shows
 under the pointer and while dragging, and a double click puts the width
 back to 260.
 
+**Search.** Under "New chat", a 32 px field with its icon and text in line
+with that button's, reading "Search chats". At rest it is as quiet as the
+button: no fill, no border, `hover` under the pointer. With the keyboard, or
+with text in it, it is a `surface` box with radius 6 and a border, which is
+`accent` while it has the keyboard; with text it also has a close button. Cmd+K goes to
+it, and slides a hidden sidebar out for as long as the field has the
+keyboard. While there is text, what it finds takes the place of the chats
+and of the completed section, in the same rows: first the chats whose title
+has every word, then the ones where a message does, each by latest activity,
+then completed chats in the same order under a 12 px `muted` "Completed".
+A chat found by a message shows it in place of its status line, cut to
+start just before the match, in `muted` with the found words in `text`; it
+opens at that message. Up and Down move a `hover` fill along the rows and
+Return opens that chat, leaving the results to try another. Escape or the
+close button brings the list back. With nothing to show it says "No chats
+found".
+
 **Sidebar row.** A 14 px title cut short with an ellipsis two thirds of the way along (`ui::title_text`, as in the chat's header), so its start and end both show, with the chat's
 age at its right in 12 px `muted`: "now", then minutes, hours and days
 ("9m", "3h", "2d"). Below, a 12 px status line that is empty unless the

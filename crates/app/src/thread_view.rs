@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FollowMode, FontWeight, ListAlignment, ListState,
-    SharedString, Subscription, Window, div, img, list, prelude::*, px, relative,
+    AnyElement, ClickEvent, Context, Entity, FollowMode, FontWeight, ListAlignment, ListOffset,
+    ListState, SharedString, Subscription, Window, div, img, list, prelude::*, px, relative,
 };
 use polar_core::{
     Attachment, Decision, FileChange, Image, ItemKind, Layout, Message, Model, ModelPick,
@@ -193,6 +193,28 @@ impl ThreadView {
 
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    pub fn reveal(&mut self, item_id: &str, cx: &mut Context<Self>) {
+        let items = self.thread.read(cx).runtime().transcript().items();
+        let Some(index) = items.iter().position(|item| item.id == item_id) else {
+            return;
+        };
+        if let Place::Work(turn) = self.layout.place(index)
+            && !self.open_turns.contains(&turn)
+        {
+            self.toggle_turn(turn, cx);
+        }
+        self.list_state.scroll_to(ListOffset {
+            item_ix: index,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn top_row(&self) -> usize {
+        self.list_state.logical_scroll_top().item_ix
     }
 
     pub fn add_to_composer(&mut self, block: &str, window: &mut Window, cx: &mut Context<Self>) {

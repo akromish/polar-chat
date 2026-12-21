@@ -1,17 +1,19 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, DispatchPhase, Div, ElementId,
-    Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, SharedString, Stateful, Subscription, Task,
-    Window, canvas, div, ease_in_out, prelude::*, px, relative,
+    Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, ScrollHandle, SharedString,
+    Stateful, StyledText, Subscription, Task, Window, canvas, div, ease_in_out, prelude::*, px,
+    relative,
 };
 use polar_core::{
-    Draft, HarnessId, HarnessRegistry, Message, Model, PermissionChoice, Settings, ThemeChoice,
-    ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, age_label, now_millis,
-    split_completed, title,
+    Draft, Excerpt, HarnessId, HarnessRegistry, Matches, Message, MessageSearch, Model,
+    PermissionChoice, Query, Settings, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime,
+    ThreadStore, TitleChoice, age_label, now_millis, split_completed, title,
 };
 use polar_mcp::{BrowserTool, Call, ToolOutput};
 use polar_terminal::Command;
@@ -24,8 +26,8 @@ use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::thread_view::{self, ThreadView};
 use crate::ui::{
-    self, Choice, Icon, Placement, button, danger_button, disclosure, icon, icon_button, menu,
-    popup, problem_banner, quiet_icon_button, title_bar,
+    self, Choice, Icon, LineInput, LineInputEvent, Placement, button, danger_button, disclosure,
+    icon, icon_button, menu, popup, problem_banner, quiet_icon_button, title_bar,
 };
 
 const SIDEBAR_WIDTH: f32 = 260.;
@@ -77,9 +79,32 @@ enum Edge {
 
 const AGE_REFRESH: Duration = Duration::from_secs(20);
 
+const SEARCH_PAUSE: Duration = Duration::from_millis(80);
+
 const DELETE_PROMPT_WIDTH: f32 = 380.;
 
 const COMPLETED_MAX_SHARE: f32 = 0.5;
+
+const SEARCH_FIELD_HEIGHT: f32 = 32.;
+
+fn search_note(text: &'static str) -> Div {
+    div()
+        .flex_none()
+        .px_3()
+        .py_1()
+        .text_xs()
+        .text_color(theme::muted())
+        .child(text)
+}
+
+fn excerpt_text(excerpt: &Excerpt) -> StyledText {
+    let found = HighlightStyle {
+        color: Some(theme::text().into()),
+        ..HighlightStyle::default()
+    };
+    StyledText::new(excerpt.text.clone())
+        .with_highlights(excerpt.marks.iter().cloned().map(|mark| (mark, found)))
+}
 
 pub struct WorkspaceOptions {
     pub store: ThreadStore,
@@ -129,7 +154,19 @@ pub struct Workspace {
     deleting: Option<ThreadId>,
     delete_focus: FocusHandle,
     completed_open: bool,
-    _subscriptions: [Subscription; 3],
+    search_input: Entity<LineInput>,
+    search_focused: bool,
+    search: Option<Search>,
+    search_scroll: ScrollHandle,
+    _subscriptions: [Subscription; 4],
+}
+
+struct Search {
+    query: Query,
+    messages: Arc<Mutex<MessageSearch>>,
+    excerpts: HashMap<ThreadId, Excerpt>,
+    cursor: usize,
+    reading: Option<Task<()>>,
 }
 
 #[derive(Clone)]
@@ -219,6 +256,12 @@ impl Workspace {
             window,
             |this, _, event: &SettingsEvent, window, cx| this.handle_settings(event, window, cx),
         );
+        let search_input = cx.new(|cx| LineInput::new("Search chats", window, cx));
+        let search_events = cx.subscribe_in(
+            &search_input,
+            window,
+            |this, _, event: &LineInputEvent, window, cx| this.handle_search(event, window, cx),
+        );
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             this.apply_theme(window, cx);
         });
@@ -284,7 +327,11 @@ impl Workspace {
             deleting: None,
             delete_focus: cx.focus_handle(),
             completed_open: false,
-            _subscriptions: [_home_events, settings_events, appearance],
+            search_input,
+            search_focused: false,
+            search: None,
+            search_scroll: ScrollHandle::new(),
+            _subscriptions: [_home_events, settings_events, appearance, search_events],
         };
         workspace.apply_theme(window, cx);
         workspace.focus_home(window, cx);
@@ -307,12 +354,12 @@ impl Workspace {
         cx.notify();
     }
 
-    fn pointer_moved(&mut self, event: &MouseMoveEvent, window_width: f32, cx: &mut Context<Self>) {
+    fn pointer_moved(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
         if !self.sidebar_hidden || self.settings_open {
             return;
         }
         let x = f32::from(event.position.x);
-        let reach = PEEK_INSET + sidebar_width_within(self.sidebar_width, window_width);
+        let reach = self.peek_reach(window);
         if x > PEEK_EDGE {
             self.peek_armed = true;
         }
@@ -321,22 +368,34 @@ impl Workspace {
                 self.open_peek(cx)
             }
             Peek::Closed => {}
-            Peek::Open if x <= reach || self.holds_peek_open() => self.peek_timer = None,
+            Peek::Open if x <= reach || self.holds_peek_open(window, cx) => self.peek_timer = None,
             Peek::Open => self.linger_then_close(cx),
             Peek::Leaving if x <= reach => self.open_peek(cx),
             Peek::Leaving => {}
         }
     }
 
-    fn pointer_left_window(&mut self, event: &MouseExitEvent, cx: &mut Context<Self>) {
+    fn peek_reach(&self, window: &Window) -> f32 {
+        let window_width = f32::from(window.viewport_size().width);
+        PEEK_INSET + sidebar_width_within(self.sidebar_width, window_width)
+    }
+
+    fn pointer_left_window(
+        &mut self,
+        event: &MouseExitEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let through_left_edge = f32::from(event.position.x) <= PEEK_EDGE;
-        if self.peek == Peek::Open && !through_left_edge && !self.holds_peek_open() {
+        if self.peek == Peek::Open && !through_left_edge && !self.holds_peek_open(window, cx) {
             self.linger_then_close(cx);
         }
     }
 
-    fn holds_peek_open(&self) -> bool {
-        self.row_menu.is_some() || self.deleting.is_some()
+    fn holds_peek_open(&self, window: &Window, cx: &App) -> bool {
+        self.row_menu.is_some()
+            || self.deleting.is_some()
+            || self.search_input.read(cx).is_focused(window, cx)
     }
 
     fn open_peek(&mut self, cx: &mut Context<Self>) {
@@ -685,6 +744,7 @@ impl Workspace {
             return;
         }
         self.name_chat(&open.thread, &described, cx);
+        self.clear_search(window, cx);
         self.home.update(cx, |home, cx| home.started(window, cx));
         self.threads
             .insert(0, open.thread.read(cx).runtime().meta().clone());
@@ -767,6 +827,184 @@ impl Workspace {
         }
         self.active = Some(id);
         cx.notify();
+    }
+
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_open || self.deleting.is_some() {
+            return;
+        }
+        if self.sidebar_hidden && self.peek != Peek::Open {
+            self.open_peek(cx);
+        }
+        self.search_input
+            .update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
+    fn follow_search_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.search_input.read(cx).is_focused(window, cx);
+        let left = std::mem::replace(&mut self.search_focused, focused) && !focused;
+        let pointer_away = f32::from(window.mouse_position().x) > self.peek_reach(window);
+        match self.peek {
+            Peek::Open if left && pointer_away => self.linger_then_close(cx),
+            Peek::Closed if focused && self.sidebar_hidden => {
+                cx.defer_in(window, |this, window, cx| this.focus_current(window, cx));
+            }
+            _ => {}
+        }
+    }
+
+    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search = None;
+        self.search_input
+            .update(cx, |input, cx| input.set_text("", window, cx));
+        cx.notify();
+    }
+
+    fn handle_search(
+        &mut self,
+        event: &LineInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            LineInputEvent::Changed(text) => self.search_for(text, cx),
+            LineInputEvent::Stepped(step) => self.step_search(*step, cx),
+            LineInputEvent::Submitted(_) => self.open_found(window, cx),
+            LineInputEvent::Cancelled => {
+                self.clear_search(window, cx);
+                self.focus_current(window, cx);
+            }
+        }
+    }
+
+    fn search_for(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(query) = Query::parse(text) else {
+            self.search = None;
+            cx.notify();
+            return;
+        };
+        let (messages, excerpts) = match self.search.take() {
+            Some(search) if search.query == query => {
+                self.search = Some(search);
+                return;
+            }
+            Some(search) => (search.messages, search.excerpts),
+            None => (
+                Arc::new(Mutex::new(MessageSearch::new(self.store.clone()))),
+                HashMap::new(),
+            ),
+        };
+        let reading = cx.spawn({
+            let chats: Vec<ThreadId> = self.threads.iter().map(|meta| meta.id.clone()).collect();
+            let (messages, query) = (messages.clone(), query.clone());
+            async move |this, cx| {
+                cx.background_executor().timer(SEARCH_PAUSE).await;
+                let excerpts = cx
+                    .background_executor()
+                    .spawn(async move {
+                        messages
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .find(&chats, &query)
+                    })
+                    .await;
+                this.update(cx, |this, cx| {
+                    if let Some(search) = &mut this.search {
+                        search.excerpts = excerpts;
+                        search.reading = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }
+        });
+        self.search = Some(Search {
+            query,
+            messages,
+            excerpts,
+            cursor: 0,
+            reading: Some(reading),
+        });
+        self.search_scroll.scroll_to_item(0);
+        cx.notify();
+    }
+
+    fn matches<'a>(&'a self, search: &'a Search) -> Matches<'a> {
+        Matches::of(&self.threads, &search.query, &search.excerpts)
+    }
+
+    fn step_search(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some(search) = &self.search else {
+            return;
+        };
+        let matches = self.matches(search);
+        let last = matches.len().saturating_sub(1);
+        let cursor = search
+            .cursor
+            .min(last)
+            .saturating_add_signed(step)
+            .min(last);
+        let headings = usize::from(cursor >= matches.open.len());
+        self.search_scroll.scroll_to_item(cursor + headings);
+        if let Some(search) = &mut self.search {
+            search.cursor = cursor;
+        }
+        cx.notify();
+    }
+
+    fn open_found(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(search) = &self.search else {
+            return;
+        };
+        let matches = self.matches(search);
+        let cursor = search.cursor.min(matches.len().saturating_sub(1));
+        let Some(found) = matches.get(cursor) else {
+            return;
+        };
+        let id = found.meta.id.clone();
+        let item = found.excerpt.map(|excerpt| excerpt.item_id.clone());
+        self.open_at(id, item, window, cx);
+    }
+
+    fn open_at(
+        &mut self,
+        id: ThreadId,
+        item: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select(id.clone(), window, cx);
+        if let (Some(open), Some(item)) = (self.open.get(&id), item) {
+            open.view.update(cx, |view, cx| view.reveal(&item, cx));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn found(&self) -> Option<Vec<(String, Option<String>)>> {
+        let search = self.search.as_ref()?;
+        let matches = self.matches(search);
+        Some(
+            (0..matches.len())
+                .filter_map(|index| matches.get(index))
+                .map(|found| {
+                    let excerpt = found.excerpt.map(|excerpt| excerpt.text.clone());
+                    (found.meta.title.clone(), excerpt)
+                })
+                .collect(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_reading_messages(&self) -> bool {
+        self.search
+            .as_ref()
+            .is_some_and(|search| search.reading.is_some())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn search_focused(&self, window: &Window, cx: &App) -> bool {
+        self.search_input.read(cx).is_focused(window, cx)
     }
 
     fn focus_current(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -955,7 +1193,87 @@ impl Workspace {
         }
     }
 
-    fn sidebar_panel(&self, top_bar: Div, cx: &mut Context<Self>) -> Div {
+    fn render_search_field(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.search_input.read(cx).is_focused(window, cx);
+        let in_use = focused || self.search.is_some();
+        div()
+            .id("search-chats")
+            .h(px(SEARCH_FIELD_HEIGHT))
+            .flex()
+            .items_center()
+            .gap_2()
+            .pl(px(11.))
+            .pr_1()
+            .rounded_md()
+            .border_1()
+            .border_color(match (focused, in_use) {
+                (true, _) => theme::accent(),
+                (false, true) => theme::border(),
+                (false, false) => gpui::transparent_black().into(),
+            })
+            .when(in_use, |field| field.bg(theme::surface()))
+            .when(!in_use, |field| {
+                field.hover(|style| style.bg(theme::hover()))
+            })
+            .cursor_text()
+            .text_sm()
+            .on_click(cx.listener(|this, _, window, cx| {
+                if !this.search_input.read(cx).is_focused(window, cx) {
+                    this.focus_search(window, cx);
+                }
+            }))
+            .child(icon(Icon::Search).text_color(theme::muted()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .ml(px(-ui::LINE_INPUT_PADDING))
+                    .child(self.search_input.clone()),
+            )
+            .when(self.search.is_some(), |field| {
+                field.child(icon_button("clear-search", Icon::Close).size_5().on_click(
+                    cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.clear_search(window, cx);
+                        this.focus_current(window, cx);
+                    }),
+                ))
+            })
+    }
+
+    fn render_found(
+        &self,
+        search: &Search,
+        now: u64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let matches = self.matches(search);
+        let cursor = self
+            .search_input
+            .read(cx)
+            .is_focused(window, cx)
+            .then(|| search.cursor.min(matches.len().saturating_sub(1)));
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (index, found) in matches.open.iter().chain(&matches.completed).enumerate() {
+            if index == matches.open.len() {
+                rows.push(search_note("Completed").into_any_element());
+            }
+            rows.push(
+                self.render_thread_row(found.meta, now, found.excerpt, cursor == Some(index), cx)
+                    .into_any_element(),
+            );
+        }
+        if matches.is_empty() && search.reading.is_none() {
+            rows.push(search_note("No chats found").into_any_element());
+        }
+        div()
+            .id("search-results")
+            .track_scroll(&self.search_scroll)
+            .children(rows)
+    }
+
+    fn sidebar_panel(&self, top_bar: Div, window: &Window, cx: &mut Context<Self>) -> Div {
         let new_chat = quiet_icon_button("new-chat", Icon::Plus, "New chat")
             .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)));
         let settings = quiet_icon_button("settings", Icon::Settings, "Settings")
@@ -963,11 +1281,18 @@ impl Workspace {
 
         let now = now_millis();
         let (open_threads, completed) = split_completed(&self.threads);
-        let rows: Vec<_> = open_threads
-            .iter()
-            .map(|meta| self.render_thread_row(meta, now, cx))
-            .collect();
-        let completed_section = (!completed.is_empty()).then(|| {
+        let list = match &self.search {
+            Some(search) => self.render_found(search, now, window, cx),
+            None => {
+                let rows: Vec<_> = open_threads
+                    .iter()
+                    .map(|meta| self.render_thread_row(meta, now, None, false, cx))
+                    .collect();
+                div().id("thread-list").children(rows)
+            }
+        };
+        let show_completed = self.search.is_none() && !completed.is_empty();
+        let completed_section = show_completed.then(|| {
             let heading = disclosure("completed", self.completed_open)
                 .px_3()
                 .text_sm()
@@ -980,7 +1305,7 @@ impl Workspace {
             let rows: Vec<_> = match self.completed_open {
                 true => completed
                     .iter()
-                    .map(|meta| self.render_thread_row(meta, now, cx))
+                    .map(|meta| self.render_thread_row(meta, now, None, false, cx))
                     .collect(),
                 false => Vec::new(),
             };
@@ -1010,20 +1335,27 @@ impl Workspace {
             .flex_col()
             .overflow_hidden()
             .child(top_bar)
-            .child(div().flex_none().px_2().pb_2().child(new_chat))
-            .child(div().flex_none().mx_2().h_px().bg(theme::border()))
             .child(
                 div()
-                    .id("thread-list")
-                    .flex_1()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .px_2()
+                    .pb_2()
+                    .child(new_chat)
+                    .child(self.render_search_field(window, cx)),
+            )
+            .child(div().flex_none().mx_2().h_px().bg(theme::border()))
+            .child(
+                list.flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap_0p5()
                     .px_2()
-                    .py_2()
-                    .children(rows),
+                    .py_2(),
             )
             .children(completed_section)
             .child(div().flex_none().px_2().py_2().child(settings))
@@ -1033,12 +1365,18 @@ impl Workspace {
         &self,
         meta: &ThreadMeta,
         now: u64,
+        excerpt: Option<&Excerpt>,
+        under_cursor: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = meta.id.clone();
+        let found_item = excerpt.map(|excerpt| excerpt.item_id.clone());
         let is_active = self.active.as_ref() == Some(&meta.id);
         let offer_complete = !meta.is_completed() && self.hovered_row.as_ref() == Some(&meta.id);
-        let status = self.row_status(meta, cx);
+        let status = match excerpt {
+            Some(_) => None,
+            None => self.row_status(meta, cx),
+        };
         let corner = match offer_complete {
             true => {
                 let id = id.clone();
@@ -1082,7 +1420,8 @@ impl Workspace {
             .cursor_pointer()
             .when(is_active, |row| row.bg(theme::selected()))
             .when(!is_active, |row| {
-                row.hover(|style| style.bg(theme::hover()))
+                row.when(under_cursor, |row| row.bg(theme::hover()))
+                    .hover(|style| style.bg(theme::hover()))
             })
             .on_hover({
                 let id = id.clone();
@@ -1102,7 +1441,9 @@ impl Workspace {
                     this.open_row_menu(id.clone(), event.position, cx);
                 })
             })
-            .on_click(cx.listener(move |this, _, window, cx| this.select(id.clone(), window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_at(id.clone(), found_item.clone(), window, cx)
+            }))
             .child(
                 div()
                     .flex()
@@ -1129,7 +1470,14 @@ impl Workspace {
                             })
                             .child(status.label)
                     }))
-                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme::muted())
+                            .children(excerpt.map(excerpt_text)),
+                    )
                     .child(self.harness_badge(&meta.harness)),
             )
     }
@@ -1271,7 +1619,7 @@ impl Workspace {
             );
 
         let top_bar = self.sidebar_title(title_bar().pl(ui::after_sidebar_toggle(window)));
-        self.sidebar_panel(top_bar, cx)
+        self.sidebar_panel(top_bar, window, cx)
             .relative()
             .w(px(width))
             .h_full()
@@ -1297,7 +1645,7 @@ impl Workspace {
                 .pl(ui::after_sidebar_toggle(window) - px(PEEK_INSET)),
         );
         let card = self
-            .sidebar_panel(top_bar, cx)
+            .sidebar_panel(top_bar, window, cx)
             .id("sidebar-peek")
             .absolute()
             .top(px(PEEK_INSET))
@@ -1340,18 +1688,17 @@ impl Workspace {
                         if phase != DispatchPhase::Capture {
                             return;
                         }
-                        let window_width = f32::from(window.viewport_size().width);
                         workspace
-                            .update(cx, |this, cx| this.pointer_moved(event, window_width, cx))
+                            .update(cx, |this, cx| this.pointer_moved(event, window, cx))
                             .ok();
                     }
                 });
-                window.on_mouse_event(move |event: &MouseExitEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseExitEvent, phase, window, cx| {
                     if phase != DispatchPhase::Capture {
                         return;
                     }
                     workspace
-                        .update(cx, |this, cx| this.pointer_left_window(event, cx))
+                        .update(cx, |this, cx| this.pointer_left_window(event, window, cx))
                         .ok();
                 });
             },
@@ -1478,6 +1825,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_search_focus(window, cx);
         let main = div().relative().flex_1().min_w_0().h_full();
         let main = match self.active_open() {
             Some(open) => main.child(open.view.clone()),

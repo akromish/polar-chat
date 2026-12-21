@@ -32,7 +32,10 @@ use polar_harness_replay::ReplayHarness;
 
 use crate::workspace::{WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, Workspace, WorkspaceOptions};
 
-actions!(polar_chat, [Quit, NewChat, ToggleSidebar, TogglePanel]);
+actions!(
+    polar_chat,
+    [Quit, NewChat, SearchChats, ToggleSidebar, TogglePanel]
+);
 
 const REPLAY_DELAY: Duration = Duration::from_millis(45);
 
@@ -157,7 +160,10 @@ fn start(cx: &mut App) -> Result<()> {
     bind_keys(cx);
     cx.set_menus([
         Menu::new("Polar Chat").items([MenuItem::action("Quit Polar Chat", Quit)]),
-        Menu::new("File").items([MenuItem::action("New Chat", NewChat)]),
+        Menu::new("File").items([
+            MenuItem::action("New Chat", NewChat),
+            MenuItem::action("Search Chats", SearchChats),
+        ]),
         Menu::new("View").items([
             MenuItem::action("Toggle Sidebar", ToggleSidebar),
             MenuItem::action("Toggle Panel", TogglePanel),
@@ -179,6 +185,7 @@ fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-n", NewChat, None),
+        KeyBinding::new("cmd-k", SearchChats, None),
         KeyBinding::new("cmd-s", ToggleSidebar, None),
         KeyBinding::new("cmd-j", TogglePanel, None),
         KeyBinding::new("cmd-c", terminal_view::Copy, Some(terminal_view::CONTEXT)),
@@ -224,6 +231,21 @@ fn handle_workspace_actions(
                     .update(cx, |_, window, cx| {
                         workspace
                             .update(cx, |workspace, cx| workspace.new_chat(window, cx))
+                            .ok();
+                    })
+                    .ok();
+            });
+        }
+    });
+    cx.on_action({
+        let workspace = workspace.clone();
+        move |_: &SearchChats, cx| {
+            let workspace = workspace.clone();
+            cx.defer(move |cx| {
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        workspace
+                            .update(cx, |workspace, cx| workspace.focus_search(window, cx))
                             .ok();
                     })
                     .ok();

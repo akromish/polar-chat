@@ -1,11 +1,16 @@
 use gpui::{
-    App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div,
-    prelude::*,
+    App, Context, Entity, EventEmitter, Focusable, KeyDownEvent, SharedString, Subscription,
+    Window, div, prelude::*,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 
+pub const LINE_INPUT_PADDING: f32 = 10.;
+
 pub enum LineInputEvent {
     Submitted(String),
+    Changed(String),
+    Stepped(isize),
+    Cancelled,
 }
 
 pub struct LineInput {
@@ -32,7 +37,11 @@ impl LineInput {
                     this.state
                         .update(cx, |state, cx| state.select_all(window, cx));
                 }
-                InputEvent::Change | InputEvent::Blur => {}
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    cx.emit(LineInputEvent::Changed(text));
+                }
+                InputEvent::Blur => {}
             }
             cx.notify();
         });
@@ -58,9 +67,18 @@ impl LineInput {
 }
 
 impl Render for LineInput {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .w_full()
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    "enter" => cx.stop_propagation(),
+                    "up" => cx.emit(LineInputEvent::Stepped(-1)),
+                    "down" => cx.emit(LineInputEvent::Stepped(1)),
+                    "escape" => cx.emit(LineInputEvent::Cancelled),
+                    _ => {}
+                }
+            }))
             .child(Input::new(&self.state).appearance(false).bordered(false))
     }
 }
