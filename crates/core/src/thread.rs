@@ -1,5 +1,3 @@
-//! A thread is one conversation with one harness.
-
 use std::fmt;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -9,10 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::event::{PermissionMode, SessionRef};
 use crate::harness::HarnessId;
 
-/// The title a thread has until its first message names it.
 pub const DEFAULT_TITLE: &str = "New chat";
 
-/// The newest `meta.json` layout this build reads and the one it writes.
 pub const META_VERSION: u32 = 1;
 
 const MAX_TITLE_CHARS: usize = 60;
@@ -22,7 +18,6 @@ const MAX_TITLE_CHARS: usize = 60;
 pub struct ThreadId(String);
 
 impl ThreadId {
-    /// A new id that sorts by creation time.
     pub fn generate() -> Self {
         Self(uuid::Uuid::now_v7().to_string())
     }
@@ -38,25 +33,19 @@ impl fmt::Display for ThreadId {
     }
 }
 
-/// Everything about a thread except its transcript. Stored as `meta.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadMeta {
-    /// Files written before versions existed have none and are version 1.
     #[serde(default = "first_meta_version")]
     pub version: u32,
     pub id: ThreadId,
     pub title: String,
-    /// Fixed for the life of the thread: a session cannot move between harnesses.
     pub harness: HarnessId,
     pub model: Option<String>,
     pub working_dir: PathBuf,
-    /// The harness's reference for its session, once it has reported one.
     #[serde(default)]
     pub session: Option<SessionRef>,
-    /// How much the agent may do without asking in this thread.
     #[serde(default)]
     pub permission_mode: PermissionMode,
-    /// Milliseconds since the Unix epoch.
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -99,8 +88,6 @@ pub fn now_millis() -> u64 {
         .unwrap_or(0)
 }
 
-/// A title from a thread's first message: its first line, cut to a
-/// reasonable length.
 pub fn title_from(text: &str) -> String {
     let first_line = text.lines().next().unwrap_or_default().trim();
     if first_line.is_empty() {

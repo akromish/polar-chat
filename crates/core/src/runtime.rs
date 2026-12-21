@@ -1,9 +1,3 @@
-//! One thread at work: its transcript, its harness session, and saving.
-//!
-//! This has no UI and no async runtime. Whoever owns a [`ThreadRuntime`]
-//! reads the session's event channel and feeds each event to
-//! [`ThreadRuntime::handle_event`].
-
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,44 +16,32 @@ use crate::transcript::{Change, Transcript};
 pub struct ThreadRuntime {
     meta: ThreadMeta,
     store: ThreadStore,
-    /// `None` when the thread was made with a harness this build lacks.
     harness: Option<Arc<dyn Harness>>,
     transcript: Transcript,
     session: Option<Box<dyn Session>>,
-    /// Counts sessions started, so events from an old one can be told apart.
     generation: u64,
 }
 
-/// What changed, for whoever is displaying the thread.
 #[derive(Debug, Default)]
 pub struct Update {
     pub change: Change,
-    /// The title, session reference or timestamps changed.
     pub meta_changed: bool,
-    /// Saving to disk failed. What is in memory is still right.
     pub save_error: Option<anyhow::Error>,
 }
 
-/// The result of sending a message.
 #[derive(Debug)]
 pub struct Sent {
     pub update: Update,
-    /// Set when this message started a new session. The caller must pass
-    /// every event to `handle_event` and call `session_closed` when the
-    /// channel closes.
     pub events: Option<SessionEvents>,
 }
 
 #[derive(Debug)]
 pub struct SessionEvents {
-    /// Identifies the session these events belong to.
     pub generation: u64,
     pub receiver: Receiver<HarnessEvent>,
 }
 
 impl ThreadRuntime {
-    /// Opens a thread, loading whatever it has saved. Fails if the saved
-    /// transcript cannot be read, so that a damaged log is never appended to.
     pub fn open(
         meta: ThreadMeta,
         store: ThreadStore,
@@ -84,14 +66,10 @@ impl ThreadRuntime {
         &self.transcript
     }
 
-    /// Where one of this thread's saved images is, for an
-    /// [`Image::Saved`]. `None` if the name is not one the thread could
-    /// have given.
     pub fn image_path(&self, file: &str) -> Option<PathBuf> {
         self.store.image_path(&self.meta.id, file)
     }
 
-    /// The harness's display name, or its id if this build lacks it.
     pub fn harness_name(&self) -> String {
         match &self.harness {
             Some(harness) => harness.name().to_owned(),
@@ -106,16 +84,12 @@ impl ThreadRuntime {
             .unwrap_or_default()
     }
 
-    /// The mode this thread runs in: the one it was given if its harness
-    /// supports that, and otherwise the first the harness does support.
     pub fn permission_mode(&self) -> PermissionMode {
         self.meta
             .permission_mode
             .resolve_in(self.capabilities().permission_modes)
     }
 
-    /// Changes the thread's permission mode, now if a session is running and
-    /// from the next session otherwise.
     pub fn set_permission_mode(&mut self, mode: PermissionMode) -> Result<Update> {
         if !self.capabilities().permission_modes.contains(&mode) {
             bail!(
@@ -134,8 +108,6 @@ impl ThreadRuntime {
         })
     }
 
-    /// A thread that has never been sent a message is not on disk yet, and
-    /// changing a setting on it should not put it there.
     fn save_meta_if_saved(&self) -> Result<()> {
         if self.transcript.items().is_empty() {
             return Ok(());
@@ -143,8 +115,6 @@ impl ThreadRuntime {
         self.store.save_meta(&self.meta)
     }
 
-    /// Starts a turn with the user's message, starting a session first if
-    /// none is running.
     pub fn send(&mut self, text: &str) -> Result<Sent> {
         if self.transcript.is_turn_active() {
             bail!("A turn is already in progress.");
@@ -157,7 +127,6 @@ impl ThreadRuntime {
             bail!("The session did not start.");
         };
         if let Err(error) = session.send(text) {
-            // A session that cannot take a message is not worth keeping.
             self.session = None;
             return Err(error);
         }
@@ -168,8 +137,6 @@ impl ThreadRuntime {
             self.meta.title = title_from(text);
         }
         self.meta.touch();
-        // The meta goes first because saving it is what creates the thread's
-        // folder the first time.
         let save_error = self
             .store
             .save_meta(&self.meta)
@@ -218,8 +185,6 @@ impl ThreadRuntime {
         })
     }
 
-    /// Applies one event from the session with this generation. Events from
-    /// a session that is no longer current are ignored.
     pub fn handle_event(&mut self, generation: u64, event: HarnessEvent) -> Update {
         if generation != self.generation || self.session.is_none() {
             return Update::default();
@@ -227,8 +192,6 @@ impl ThreadRuntime {
         self.apply(event)
     }
 
-    /// Call when a session's event channel closes. If a turn was still
-    /// running, it is ended as failed.
     pub fn session_closed(&mut self, generation: u64) -> Update {
         if generation != self.generation || self.session.is_none() {
             return Update::default();
@@ -276,9 +239,6 @@ impl ThreadRuntime {
         }
     }
 
-    /// Moves each image a harness sent inline into a file in the thread's
-    /// folder, leaving its name in the item. An image that cannot be kept
-    /// stays inline and the reason is returned; the rest are still moved.
     fn keep_images(&self, event: &mut HarnessEvent) -> Result<()> {
         let (HarnessEvent::ItemStarted { item } | HarnessEvent::ItemCompleted { item }) = event
         else {
@@ -319,7 +279,6 @@ impl ThreadRuntime {
         Ok(())
     }
 
-    /// Stops the turn in progress. The turn ends when the harness says so.
     pub fn interrupt(&mut self) -> Result<()> {
         if !self.capabilities().interrupt {
             bail!("{} cannot stop a turn.", self.harness_name());
@@ -330,7 +289,6 @@ impl ThreadRuntime {
         }
     }
 
-    /// Answers a request the harness is waiting on.
     pub fn respond(&mut self, request_id: &str, response: Response) -> Result<()> {
         let Some(session) = self.session.as_mut() else {
             bail!("This chat has no running session to answer.");

@@ -1,12 +1,3 @@
-//! Draws Markdown, as an agent writes it: headings, lists, tables, code
-//! blocks, links. The text can be selected and copied.
-//!
-//! The text comes from a model, so it is treated as untrusted. It cannot
-//! make the app fetch anything: HTML in it is shown as written, not
-//! rendered, and an image is drawn only if it is a file on this machine.
-//! A remote image would be a request sent, without a click, to an address
-//! the text chose.
-
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -16,9 +7,6 @@ use gpui_component::text::{MarkdownExtensions, TextView};
 static EXTENSIONS: LazyLock<MarkdownExtensions> =
     LazyLock::new(|| MarkdownExtensions::default().raw_html(false));
 
-/// `text` as Markdown. `base_dir` is the folder that relative image paths
-/// are read from. The `id` must be unique among its siblings and the same
-/// from frame to frame: the parsed text and the selection are kept under it.
 pub fn markdown(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
@@ -35,8 +23,6 @@ pub fn markdown(
         .into_any_element()
 }
 
-/// The file an image address names, if it names one on this machine.
-/// Anything with a scheme other than `file` is not a local file.
 fn local_image(uri: &SharedUri, base_dir: &Path) -> Option<PathBuf> {
     let uri: &str = uri.as_ref();
     let path = match uri.strip_prefix("file://") {

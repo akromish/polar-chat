@@ -1,6 +1,3 @@
-//! The adapter end to end against a real child process: the fake CLI,
-//! replaying sessions recorded from the real one.
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -18,9 +15,6 @@ struct Fake {
     harness: ClaudeHarness,
 }
 
-/// A harness whose "CLI" is the fake, replaying `fixture`. The settings are
-/// passed through a small launcher script, since the adapter itself decides
-/// the arguments.
 fn fake(fixture: &str, settings: &[(&str, &str)]) -> Fake {
     let dir = tempfile::tempdir().unwrap();
     let transcript = format!(
@@ -85,7 +79,6 @@ fn wait_for(mut condition: impl FnMut() -> bool) {
     }
 }
 
-/// Reads events until `stop` accepts one, and returns everything read.
 fn read_until(
     handle: &SessionHandle,
     mut stop: impl FnMut(&HarnessEvent) -> bool,
@@ -133,7 +126,6 @@ fn tool_status(events: &[HarnessEvent]) -> Option<ToolStatus> {
 
 #[test]
 fn follows_the_harness_contract() {
-    // The pause lets the contract's interrupt land while the turn is playing.
     let fake = fake("text-two-turns", &[("FAKE_CLAUDE_DELAY_MS", "3")]);
     assert_harness_contract(&fake.harness, fake.options());
 }
@@ -280,7 +272,6 @@ fn the_mode_can_be_changed_on_a_running_session() {
         "full access needs a new session"
     );
 
-    // The session still works afterwards.
     handle.session.send("hello").unwrap();
     assert_eq!(
         outcome(&read_until(&handle, turn_ended)),
@@ -316,10 +307,6 @@ fn a_missing_cli_is_explained() {
     );
 }
 
-/// Runs the contract against the real CLI. It calls a real model, so it only
-/// runs when asked for:
-///
-///     cargo test -p polar-harness-claude -- --ignored live
 #[test]
 #[ignore = "calls the real Claude Code CLI and uses real quota"]
 fn live_claude_follows_the_contract() {
@@ -333,7 +320,6 @@ fn live_claude_follows_the_contract() {
         &harness,
         SessionOptions {
             working_dir: dir.path().to_owned(),
-            // The smallest model keeps this cheap.
             model: Some("haiku".into()),
             resume: None,
             permission_mode: PermissionMode::Ask,

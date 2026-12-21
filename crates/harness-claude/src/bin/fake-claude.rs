@@ -1,22 +1,3 @@
-//! A stand-in for the `claude` CLI that replays a recorded session.
-//!
-//! It exists for the adapter's tests, which need a real child process to
-//! talk to but must not call a model. It reads the transcript named by
-//! `FAKE_CLAUDE_TRANSCRIPT` (see `tools/record.py` for the format) and, for
-//! each user message it receives, prints the next recorded turn.
-//!
-//! - Where the recording shows a permission answer being sent, it waits for
-//!   one before continuing.
-//! - Where the recording shows an interrupt being sent, it waits for one and
-//!   then plays what the real CLI printed afterwards.
-//! - An interrupt at any other time ends the turn the way the real CLI does.
-//! - When the recorded turns run out it starts over, changing ids so they
-//!   stay unique.
-//!
-//! Other settings: `FAKE_CLAUDE_DELAY_MS` pauses between lines,
-//! `FAKE_CLAUDE_EXIT_AFTER_LINES` simulates a crash mid-turn, and
-//! `FAKE_CLAUDE_ARGS_FILE` saves the arguments it was started with.
-
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
@@ -25,7 +6,6 @@ use std::{env, fs, process, thread};
 use serde_json::{Value, json};
 
 struct Entry {
-    /// "in" for what was sent to the CLI, "out" for what it printed.
     direction: String,
     line: Value,
 }
@@ -39,7 +19,6 @@ struct Fake {
 
 enum TurnEnd {
     Finished,
-    /// Standard input closed: the session is over.
     InputClosed,
 }
 
@@ -92,7 +71,6 @@ fn env_number(name: &str) -> Option<u64> {
     env::var(name).ok()?.parse().ok()
 }
 
-/// A turn is everything recorded after one user message, up to the next.
 fn split_into_turns(transcript: &str) -> Vec<Vec<Entry>> {
     let mut turns: Vec<Vec<Entry>> = Vec::new();
     for raw in transcript.lines().filter(|line| !line.trim().is_empty()) {
@@ -120,7 +98,6 @@ fn is_interrupt(message: &Value) -> bool {
 impl Fake {
     fn print(&mut self, line: &Value) {
         let mut stdout = std::io::stdout().lock();
-        // If nobody is reading any more there is nothing useful left to do.
         if writeln!(stdout, "{line}")
             .and_then(|()| stdout.flush())
             .is_err()
@@ -138,7 +115,6 @@ impl Fake {
         }
     }
 
-    /// Answers a control request that needs nothing more than a yes.
     fn acknowledge(&mut self, request: &Value) {
         let response = match is_interrupt(request) {
             true => json!({ "still_queued": [] }),
@@ -154,7 +130,6 @@ impl Fake {
         }));
     }
 
-    /// Ends the turn the way the real CLI does when interrupted.
     fn end_interrupted(&mut self, request: &Value) {
         self.acknowledge(request);
         self.print(&json!({
@@ -174,21 +149,17 @@ impl Fake {
     }
 
     fn play(&mut self, turn: &[Entry], cycle: usize) -> TurnEnd {
-        // Set once the recorded interrupt has been matched by a real one.
         let mut recorded_interrupt: Option<Value> = None;
 
         for entry in turn {
             let line = unique_for_cycle(&entry.line, cycle);
             if entry.direction == "out" {
-                // An interrupt the recording did not have ends the turn here.
                 while let Ok(message) = self.stdin.try_recv() {
                     if is_interrupt(&message) {
                         self.end_interrupted(&message);
                         return TurnEnd::Finished;
                     }
                 }
-                // The recorded reply to the recorded interrupt goes out
-                // under the id of the interrupt that actually arrived.
                 if line["type"] == "control_response"
                     && let Some(request) = recorded_interrupt.take()
                 {
@@ -199,7 +170,6 @@ impl Fake {
                 continue;
             }
 
-            // The recording sent something here; wait for its counterpart.
             let awaiting_interrupt = is_interrupt(&line);
             loop {
                 let Ok(message) = self.stdin.recv() else {
@@ -222,7 +192,6 @@ impl Fake {
     }
 }
 
-/// When the transcript is replayed a second time, its ids must not repeat.
 fn unique_for_cycle(line: &Value, cycle: usize) -> Value {
     let mut line = line.clone();
     if cycle > 0 {

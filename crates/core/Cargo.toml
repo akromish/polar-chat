@@ -15,6 +15,5 @@ serde_json.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-# Used by the integration tests in tests/, which need a working harness.
 polar-harness-replay.workspace = true
 tempfile.workspace = true

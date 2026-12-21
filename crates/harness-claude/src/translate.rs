@@ -1,21 +1,3 @@
-//! Turns the Claude Code CLI's streaming JSON into harness events.
-//!
-//! This is the whole of the protocol knowledge, with no process handling: it
-//! takes lines the CLI printed and says which events they amount to and what
-//! to write back. That keeps it testable against recorded sessions.
-//!
-//! What the CLI sends, one JSON object per line:
-//!
-//! - `system` / `init` at the start of every turn, carrying the session id.
-//! - `stream_event`, wrapping the model API's streaming events: a message
-//!   starts, each of its content blocks starts, receives deltas and stops.
-//! - `assistant`, one per finished content block, carrying the block in full.
-//!   A message with a thinking block and a text block arrives as two of
-//!   these with the same message id.
-//! - `user`, carrying tool results (the CLI ran the tool and reports back).
-//! - `control_request` / `can_use_tool` when it needs permission.
-//! - `result` when the turn is over.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -26,8 +8,6 @@ use polar_core::{
 };
 use serde_json::{Value, json};
 
-/// Input keys worth showing as a tool call's one-line summary, in order of
-/// preference.
 const SUMMARY_KEYS: [&str; 10] = [
     "command",
     "file_path",
@@ -38,11 +18,9 @@ const SUMMARY_KEYS: [&str; 10] = [
     "query",
     "prompt",
     "description",
-    // What the CLI asks approval for when it leaves plan mode.
     "plan",
 ];
 
-/// The permission modes this adapter maps, and what the CLI calls them.
 pub const PERMISSION_MODES: [PermissionMode; 4] = [
     PermissionMode::Ask,
     PermissionMode::AcceptEdits,
@@ -59,11 +37,8 @@ pub fn cli_mode(mode: PermissionMode) -> &'static str {
     }
 }
 
-/// The CLI has modes this app has no equivalent for (`auto`, `dontAsk`);
-/// those map to nothing.
 fn mode_from_cli(name: &str) -> Option<PermissionMode> {
     match name {
-        // Newer CLIs call the default mode "manual".
         "default" | "manual" => Some(PermissionMode::Ask),
         "acceptEdits" => Some(PermissionMode::AcceptEdits),
         "plan" => Some(PermissionMode::Plan),
@@ -74,38 +49,25 @@ fn mode_from_cli(name: &str) -> Option<PermissionMode> {
 
 const DECLINED_MESSAGE: &str = "The user declined this action.";
 
-/// What handling one line produced.
 #[derive(Debug, Default, PartialEq)]
 pub struct Output {
     pub events: Vec<HarnessEvent>,
-    /// Lines to write back to the CLI.
     pub replies: Vec<Value>,
 }
 
 #[derive(Debug)]
 pub struct Translator {
-    /// Stripped from the front of paths shown in tool summaries.
     working_dir: PathBuf,
-    /// The permission mode the CLI is believed to be in.
     mode: PermissionMode,
     mode_changes_sent: u32,
     turn_active: bool,
     interrupt_requested: bool,
     interrupts_sent: u32,
-    /// The message currently streaming, from its `message_start`.
     streaming_message: Option<String>,
-    /// For each message, how many of its blocks have arrived in full. This
-    /// is the index of the next `assistant` block, which does not carry one.
     blocks_finished: HashMap<String, usize>,
-    /// Items that have started and not completed, as they currently stand.
     open: Vec<Item>,
-    /// Thinking blocks that have started streaming but have produced no text
-    /// yet, by item id. They are only announced once they have text, since
-    /// the CLI often sends thinking with its text withheld.
     silent_thinking: HashSet<String>,
-    /// Approvals the CLI is waiting on, by request id.
     requests: HashMap<String, PendingApproval>,
-    /// Tool calls the user declined, so their results read as denied.
     declined: HashSet<String>,
 }
 
@@ -113,12 +75,10 @@ pub struct Translator {
 struct PendingApproval {
     tool_use_id: String,
     input: Value,
-    /// Permission changes the CLI offered to make this allowed from now on.
     suggestions: Vec<Value>,
 }
 
 impl Translator {
-    /// `mode` is the permission mode the CLI was started in.
     pub fn new(working_dir: impl Into<PathBuf>, mode: PermissionMode) -> Self {
         Self {
             working_dir: working_dir.into(),
@@ -140,8 +100,6 @@ impl Translator {
         self.turn_active
     }
 
-    /// The first line to send: it switches on the control protocol that
-    /// permission requests and interrupts travel over.
     pub fn initialize() -> Value {
         json!({
             "type": "control_request",
@@ -150,7 +108,6 @@ impl Translator {
         })
     }
 
-    /// The line that sends a user message.
     pub fn user_message(text: &str) -> Value {
         json!({
             "type": "user",
@@ -160,7 +117,6 @@ impl Translator {
         })
     }
 
-    /// Call when a user message has been sent.
     pub fn begin_turn(&mut self) -> Vec<HarnessEvent> {
         self.interrupt_requested = false;
         self.start_turn_if_needed()
@@ -174,7 +130,6 @@ impl Translator {
         vec![HarnessEvent::TurnStarted]
     }
 
-    /// The line that asks the CLI to stop the turn, if one is running.
     pub fn interrupt(&mut self) -> Option<Value> {
         if !self.turn_active {
             return None;
@@ -188,9 +143,6 @@ impl Translator {
         }))
     }
 
-    /// The line that switches the running CLI to another permission mode.
-    /// The CLI only enters its bypass mode at launch, so full access cannot
-    /// be switched to here.
     pub fn set_permission_mode(&mut self, mode: PermissionMode) -> Result<Value> {
         if mode == PermissionMode::FullAccess {
             bail!("Claude Code can only be given full access when a chat's session starts.");
@@ -204,9 +156,6 @@ impl Translator {
         }))
     }
 
-    /// Answers an approval. Returns the line to send and the events that
-    /// follow from it; the CLI does not confirm an answer, so the request is
-    /// resolved here.
     pub fn respond(
         &mut self,
         request_id: &str,
@@ -247,7 +196,6 @@ impl Translator {
         Ok((line, vec![resolved]))
     }
 
-    /// Call when the CLI process has gone. Ends a turn that was running.
     pub fn process_exited(&mut self, detail: &str) -> Vec<HarnessEvent> {
         if !self.turn_active {
             return Vec::new();
@@ -261,15 +209,11 @@ impl Translator {
         self.end_turn(outcome)
     }
 
-    /// Handles one line the CLI printed. A line that is not JSON, or is a
-    /// kind this adapter has no use for, produces nothing.
     pub fn handle_line(&mut self, line: &str) -> Output {
         let mut output = Output::default();
         let Ok(message) = serde_json::from_str::<Value>(line) else {
             return output;
         };
-        // Messages from inside a subagent carry the id of the tool call that
-        // spawned it. Only the top-level conversation is shown for now.
         let from_subagent = message
             .get("parent_tool_use_id")
             .is_some_and(|id| !id.is_null());
@@ -307,9 +251,6 @@ impl Translator {
                     resume_cursor: None,
                 },
             });
-            // The CLI changes mode by itself, e.g. when the user allows edits
-            // for the rest of the session, and it can refuse a change we
-            // asked for. What it reports each turn is the truth.
             if let Some(mode) = message["permissionMode"].as_str().and_then(mode_from_cli)
                 && mode != self.mode
             {
@@ -325,8 +266,6 @@ impl Translator {
         match event["type"].as_str() {
             Some("message_start") => {
                 self.streaming_message = event["message"]["id"].as_str().map(str::to_owned);
-                // The CLI can start a turn unprompted, e.g. when a background
-                // task finishes.
                 output.events.extend(self.start_turn_if_needed());
             }
             Some("content_block_start") => {
@@ -347,8 +286,6 @@ impl Translator {
                     Some("thinking") => {
                         self.silent_thinking.insert(id);
                     }
-                    // A tool call is announced when its input has arrived in
-                    // full, with the `assistant` message.
                     _ => {}
                 }
             }
@@ -390,8 +327,6 @@ impl Translator {
         }
     }
 
-    /// The id of the item a streaming event is about: its message and the
-    /// block's position in it.
     fn streaming_item_id(&self, event: &Value) -> Option<String> {
         let message_id = self.streaming_message.as_ref()?;
         let index = event["index"].as_u64()?;
@@ -449,9 +384,6 @@ impl Translator {
         }
     }
 
-    /// Completes a text or thinking block. If it streamed, what streamed is
-    /// kept whenever the final text is empty, since thinking arrives in full
-    /// with its text withheld.
     fn complete_text(&mut self, id: String, text: &str, thinking: bool, output: &mut Output) {
         let streamed = self.take_open(&id);
         let text = match &streamed {
@@ -502,15 +434,10 @@ impl Translator {
                 } else {
                     ToolStatus::Succeeded
                 };
-                // A denied call's "result" is only the refusal message.
                 if *status != ToolStatus::Denied && !result_text.is_empty() {
                     *output = Some(result_text);
                 }
                 *images = result_images(&block["content"]);
-                // The structured result describes the message's one tool
-                // result. For an edit that went through, it holds the patch
-                // as applied, with line numbers and context, which replaces
-                // the diff that was guessed from the request.
                 if *status == ToolStatus::Succeeded
                     && blocks.len() == 1
                     && let [change] = changes.as_mut_slice()
@@ -529,7 +456,6 @@ impl Translator {
         };
         let request = &message["request"];
         if request["subtype"] != "can_use_tool" {
-            // Anything left unanswered would hang the CLI.
             output.replies.push(json!({
                 "type": "control_response",
                 "response": {
@@ -564,7 +490,6 @@ impl Translator {
         output.events.push(HarnessEvent::RequestOpened {
             request: Request {
                 id: request_id.to_owned(),
-                // A tool call made inside a subagent has no item to point at.
                 item_id: self
                     .open
                     .iter()
@@ -605,8 +530,6 @@ impl Translator {
         output.events.extend(self.end_turn(outcome));
     }
 
-    /// Ends the turn. A turn may only complete with nothing left open, so
-    /// anything the CLI never finished is closed first.
     fn end_turn(&mut self, outcome: TurnOutcome) -> Vec<HarnessEvent> {
         let mut events = Vec::new();
         if outcome == TurnOutcome::Completed {
@@ -637,7 +560,6 @@ impl Translator {
         Some(self.open.remove(position))
     }
 
-    /// One line describing what a tool was asked to do.
     fn summarize_input(&self, input: &Value) -> String {
         for key in SUMMARY_KEYS {
             if let Some(value) = input[key].as_str() {
@@ -650,10 +572,6 @@ impl Translator {
         }
     }
 
-    /// What a file-editing tool is about to do, worked out from what it was
-    /// asked. This is available before the tool runs, so it can be shown
-    /// while the call waits for approval. It has no line numbers or
-    /// surrounding lines; see `patch_diff` for what replaces it afterwards.
     fn changes_from_input(&self, name: &str, input: &Value) -> Vec<FileChange> {
         let text = |key: &str| input[key].as_str();
         let diff = match name {
@@ -680,7 +598,6 @@ impl Translator {
         }
     }
 
-    /// Shows a path inside the working folder relative to it.
     fn shorten_path<'a>(&self, value: &'a str) -> &'a str {
         Path::new(value)
             .strip_prefix(&self.working_dir)
@@ -695,13 +612,10 @@ fn block_item_id(message_id: &str, index: usize) -> String {
     format!("{message_id}/{index}")
 }
 
-/// Each line of `text` with `prefix` in front, as a diff marks lines.
 fn prefixed(prefix: char, text: &str) -> Vec<String> {
     text.lines().map(|line| format!("{prefix}{line}")).collect()
 }
 
-/// The CLI's structured patch for an edit, as the body of a unified diff.
-/// `None` if there is no patch, as when a file is created.
 fn patch_diff(patch: &Value) -> Option<String> {
     let hunks = patch.as_array().filter(|hunks| !hunks.is_empty())?;
     let mut lines = Vec::new();
@@ -716,7 +630,6 @@ fn patch_diff(patch: &Value) -> Option<String> {
         ));
         for line in hunk["lines"].as_array()? {
             let line = line.as_str()?;
-            // Notes such as "\ No newline at end of file" are not changes.
             if line.starts_with([' ', '+', '-']) {
                 lines.push(line.to_owned());
             }
@@ -725,8 +638,6 @@ fn patch_diff(patch: &Value) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-/// A tool result's content is either a string or a list of content blocks.
-/// Images are left out of the text; `result_images` carries them.
 fn result_text(content: &Value) -> String {
     match content {
         Value::String(text) => text.clone(),
@@ -743,7 +654,6 @@ fn result_text(content: &Value) -> String {
     }
 }
 
-/// The images among a tool result's content blocks.
 fn result_images(content: &Value) -> Vec<Image> {
     let Some(blocks) = content.as_array() else {
         return Vec::new();

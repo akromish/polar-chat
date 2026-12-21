@@ -1,10 +1,3 @@
-//! Threads on disk. Each thread is a folder:
-//!
-//! ```text
-//! threads/<thread-id>/meta.json   the ThreadMeta
-//! threads/<thread-id>/log.jsonl   finished items, one per line, append-only
-//! ```
-
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -24,7 +17,6 @@ pub struct ThreadStore {
 }
 
 impl ThreadStore {
-    /// Opens the store under `data_dir`, creating it if needed.
     pub fn open(data_dir: &Path) -> Result<Self> {
         let threads_dir = data_dir.join("threads");
         fs::create_dir_all(&threads_dir)
@@ -32,11 +24,6 @@ impl ThreadStore {
         Ok(Self { threads_dir })
     }
 
-    /// All threads, most recently updated first.
-    ///
-    /// A folder whose `meta.json` is missing, unreadable, or written by a
-    /// newer version of the app is left out, so one thread this build cannot
-    /// handle does not empty the whole list.
     pub fn list(&self) -> Result<Vec<ThreadMeta>> {
         let mut threads = Vec::new();
         for entry in fs::read_dir(&self.threads_dir)
@@ -56,7 +43,6 @@ impl ThreadStore {
         Ok(threads)
     }
 
-    /// Writes `meta.json`, creating the thread's folder if this is a new thread.
     pub fn save_meta(&self, meta: &ThreadMeta) -> Result<()> {
         let path = self.thread_dir(&meta.id).join(META_FILE);
         write_atomically(&path, &serde_json::to_vec_pretty(meta)?)
@@ -76,7 +62,6 @@ impl ThreadStore {
         Ok(())
     }
 
-    /// The thread's saved items in order. A thread with no log yet has none.
     pub fn load_items(&self, id: &ThreadId) -> Result<Vec<Item>> {
         let path = self.thread_dir(id).join(LOG_FILE);
         if !path.exists() {
@@ -93,8 +78,6 @@ impl ThreadStore {
         for (index, line) in lines.iter().enumerate() {
             match serde_json::from_str::<Item>(line) {
                 Ok(item) => items.push(item),
-                // A crash mid-append can cut the last line short. Drop it and
-                // keep everything before it.
                 Err(_) if index == lines.len() - 1 => {}
                 Err(error) => {
                     return Err(error)
@@ -105,9 +88,6 @@ impl ThreadStore {
         Ok(items)
     }
 
-    /// Writes an image into the thread's folder and returns the name it
-    /// was given, for [`ThreadStore::image_path`]. Fails for a type of image
-    /// the app does not draw.
     pub fn save_image(&self, id: &ThreadId, media_type: &str, bytes: &[u8]) -> Result<String> {
         let extension = match media_type {
             "image/png" => "png",
@@ -123,9 +103,6 @@ impl ThreadStore {
         Ok(file)
     }
 
-    /// Where a saved image is. `None` for a name that is not a plain file
-    /// name: names come from the transcript on disk, and one that climbed
-    /// out of the thread's folder must not be followed.
     pub fn image_path(&self, id: &ThreadId, file: &str) -> Option<PathBuf> {
         let mut parts = Path::new(file).components();
         match (parts.next(), parts.next()) {
@@ -141,8 +118,6 @@ impl ThreadStore {
     }
 }
 
-/// Writes `bytes` to `path` through a temporary file and a rename, so a crash
-/// never leaves a half-written file. Creates the parent folder if needed.
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;

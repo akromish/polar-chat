@@ -17,9 +17,6 @@ gpui-component.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 
-# The snapshot test draws the window off-screen. test-support brings GPUI's
-# headless renderer; the Apple crate supplies real text shaping without
-# needing the main thread.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }

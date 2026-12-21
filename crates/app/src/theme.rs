@@ -1,5 +1,3 @@
-//! The app's colors and fonts. One dark palette for now.
-
 use gpui::{Rgba, rgb};
 
 pub const MONO_FONT: &str = "Menlo";
@@ -56,12 +54,10 @@ pub fn success() -> Rgba {
     rgb(0x6cc48a)
 }
 
-/// Behind an added line of a diff.
 pub fn added() -> Rgba {
     rgb(0x15271d)
 }
 
-/// Behind a removed line of a diff.
 pub fn removed() -> Rgba {
     rgb(0x2c1a1d)
 }

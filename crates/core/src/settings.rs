@@ -1,5 +1,3 @@
-//! User preferences, stored as a hand-editable `settings.json`.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
@@ -13,27 +11,16 @@ use crate::harness::HarnessId;
 use crate::paths;
 use crate::store::write_atomically;
 
-/// Every field has a default, so an older or partial file still loads.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// The one folder every new chat works in, e.g. `"~/git"`. There are no
-    /// projects to pick: agents are told where to go in the conversation.
-    /// When unset, chats share an empty folder of the app's own.
     pub working_dir: Option<PathBuf>,
-    /// The permission mode a new chat starts in: `"ask"`, `"accept_edits"`,
-    /// `"plan"` or `"full_access"`. A chat's mode can be changed afterwards,
-    /// but this is the only way into full access.
     pub permission_mode: PermissionMode,
-    /// The harness a new chat starts with.
     pub default_harness: Option<HarnessId>,
-    /// Where to find a harness's CLI, for harnesses that are not found
-    /// automatically, e.g. `{"claude": "/opt/tools/claude"}`.
     pub harness_paths: BTreeMap<HarnessId, PathBuf>,
 }
 
 impl Settings {
-    /// Loads settings from `path`. A missing file means default settings.
     pub fn load(path: &Path) -> Result<Self> {
         match fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
@@ -43,7 +30,6 @@ impl Settings {
         }
     }
 
-    /// The folder new chats work in: the configured one, or the app's own.
     pub fn resolve_working_dir(&self, data_dir: &Path) -> PathBuf {
         match &self.working_dir {
             Some(configured) => paths::expand_home(configured),

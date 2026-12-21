@@ -1,16 +1,10 @@
-//! What the home screen's composer and a thread's composer share: the frame
-//! around the text field, and the small text controls in and under it.
-
 use gpui::{Div, ElementId, Rgba, SharedString, Stateful, div, prelude::*};
 use polar_core::PermissionMode;
 
 use crate::theme;
 
-/// The widest the composer and the column of messages above it get.
 pub const CONTENT_WIDTH: f32 = 760.;
 
-/// The box around a composer: the text field on top, and under it a row of
-/// controls, pushed to the right.
 pub fn frame<C: IntoElement>(
     input: impl IntoElement,
     controls: impl IntoIterator<Item = C>,
@@ -35,8 +29,6 @@ pub fn frame<C: IntoElement>(
         )
 }
 
-/// A setting shown as plain text, which a click changes. Attach the change
-/// with `.on_click(...)`.
 pub fn option(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -55,7 +47,6 @@ pub fn option(
         .child(label.into())
 }
 
-/// A setting with nothing to change it to: the same text, not clickable.
 pub fn fixed_option(label: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
@@ -66,7 +57,6 @@ pub fn fixed_option(label: impl Into<SharedString>) -> Div {
         .child(label.into())
 }
 
-/// The permission mode, as an [`option`]. Full access is drawn as a warning.
 pub fn permission_mode_option(mode: PermissionMode) -> Stateful<Div> {
     let (label, color) = match mode {
         PermissionMode::Ask => ("Ask first", theme::muted()),

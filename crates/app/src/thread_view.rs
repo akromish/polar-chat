@@ -1,6 +1,3 @@
-//! Draws one thread: its transcript, any requests waiting on the user, and
-//! the composer. All state lives in the [`Thread`] it observes.
-
 use gpui::{
     AnyElement, App, Context, Entity, FollowMode, FontWeight, ListAlignment, ListState, Rgba,
     SharedString, Subscription, Window, div, img, list, prelude::*, px, relative,
@@ -56,8 +53,6 @@ impl ThreadView {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    /// Hands submitted text to the thread, and clears the field if the
-    /// thread took it. Text it did not take stays for another try.
     fn submit(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let taken = self.thread.update(cx, |thread, cx| thread.submit(text, cx));
         if taken {
@@ -83,8 +78,6 @@ impl ThreadView {
         self.input.read(cx).text(cx)
     }
 
-    /// Tells the list which rows were added and which changed height, so it
-    /// keeps its scroll position instead of starting over.
     fn sync_list(&mut self, updated: &[usize], cx: &mut Context<Self>) {
         let item_count = self.thread.read(cx).runtime().transcript().items().len();
         let known = self.list_state.item_count();
@@ -118,8 +111,6 @@ impl ThreadView {
             .into_any_element()
     }
 
-    /// The requests the harness is waiting on, docked above the composer so
-    /// they stay in view wherever the transcript is scrolled.
     fn render_requests(&self, requests: &[Request], cx: &mut Context<Self>) -> Option<AnyElement> {
         if requests.is_empty() {
             return None;
@@ -206,9 +197,6 @@ impl ThreadView {
         )
     }
 
-    /// The text field and its one button, with the permission mode under
-    /// them. The button answers a typed question if one is open, stops a
-    /// running turn, or sends.
     fn render_composer(
         &self,
         turn_active: bool,
@@ -217,8 +205,6 @@ impl ThreadView {
         permission_mode: Option<PermissionMode>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        // Shown only when the harness has modes to choose between. Clicking
-        // steps through them, but never into full access.
         let mode_control = permission_mode.map(|mode| {
             composer::permission_mode_option(mode).on_click(cx.listener(|this, _, _, cx| {
                 this.thread
@@ -254,8 +240,6 @@ impl ThreadView {
 
 impl Render for ThreadView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Copy out what the frame needs, so the thread is not borrowed while
-        // building elements that capture `cx`.
         let thread = self.thread.read(cx);
         let runtime = thread.runtime();
         let title = SharedString::from(runtime.meta().title.clone());
@@ -321,7 +305,6 @@ impl Render for ThreadView {
             .child(header)
             .child(transcript)
             .children(problem.map(problem_banner))
-            // The same column as the messages above, so everything lines up.
             .child(
                 div().flex_none().flex().justify_center().child(
                     div()
@@ -368,13 +351,10 @@ fn tool_status(status: ToolStatus, awaiting_approval: bool) -> (&'static str, Rg
     }
 }
 
-/// The most lines of one file's diff a tool call shows.
 const MAX_DIFF_LINES: usize = 40;
 
-/// The largest a tool's image is drawn.
 const MAX_IMAGE_SIZE: (f32, f32) = (480., 320.);
 
-/// One file's diff, a line to a row, colored by what the line does.
 fn render_change(change: &FileChange) -> impl IntoElement {
     let total = change.diff.lines().count();
     let rows = change.diff.lines().take(MAX_DIFF_LINES).map(|line| {
@@ -404,11 +384,9 @@ fn render_change(change: &FileChange) -> impl IntoElement {
         })
 }
 
-/// An image a tool returned, drawn from the file the thread saved it to.
 fn render_image(image: &Image, runtime: &ThreadRuntime) -> AnyElement {
     let path = match image {
         Image::Saved { file, .. } => runtime.image_path(file),
-        // Only an image that could not be saved is still inline.
         Image::Inline { .. } => None,
     };
     let frame = div()
@@ -486,9 +464,6 @@ fn render_item_body(
             images,
         } => {
             let (status_label, status_color) = tool_status(*status, awaiting_approval);
-            // An edit's diff says what its output would ("file updated"),
-            // so the output is shown only when there is something else to
-            // learn from it: there is no diff, or the call failed.
             let output = output
                 .clone()
                 .filter(|_| changes.is_empty() || *status == ToolStatus::Failed);

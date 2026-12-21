@@ -23,15 +23,12 @@ import json, os, shutil, subprocess, sys, tempfile, threading
 FAKE_SESSION = "00000000-0000-4000-8000-000000000001"
 WORK = "/work"
 
-
 def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model):
     cmd = ["claude", "--print", "--output-format", "stream-json", "--input-format", "stream-json",
            "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio",
            "--model", model]
     if resume:
         cmd += ["--resume", resume]
-    # A recording made from inside another Claude Code session must not
-    # inherit that session's environment.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "MCP_"))}
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             cwd=work_dir, env=env, text=True, bufsize=1)
@@ -92,13 +89,10 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model):
     note("exit", {"code": proc.returncode})
     log.close()
 
-
 def keep(obj, *keys):
     return {key: obj[key] for key in keys if key in obj}
 
-
 def scrub_blocks(content):
-    """Drops thinking signatures, which are large opaque blobs."""
     if not isinstance(content, list):
         return content
     blocks = []
@@ -109,9 +103,7 @@ def scrub_blocks(content):
         blocks.append(block)
     return blocks
 
-
 def sanitize_line(direction, msg):
-    """Returns the fields worth keeping, or None to drop the line."""
     kind = msg.get("type")
     if direction == "exit":
         return msg
@@ -143,7 +135,6 @@ def sanitize_line(direction, msg):
     if kind == "user":
         out = {"type": kind, "message": keep(msg["message"], "role", "content"),
                "parent_tool_use_id": msg.get("parent_tool_use_id"), "session_id": msg.get("session_id")}
-        # What a tool did, in structured form: for an edit, the patch.
         if "tool_use_result" in msg:
             out["tool_use_result"] = msg["tool_use_result"]
         return out
@@ -156,13 +147,11 @@ def sanitize_line(direction, msg):
     if kind == "control_response":
         response = msg["response"]
         if response.get("request_id") == "init-1":
-            # The real reply lists every command, skill and plugin installed.
             response = {"subtype": response.get("subtype"), "request_id": "init-1", "response": {}}
         return {"type": kind, "response": response}
     if kind == "control_cancel_request":
         return msg
     return None
-
 
 def sanitize(raw_path, out_path, work_dir):
     home = os.path.expanduser("~")
@@ -177,8 +166,6 @@ def sanitize(raw_path, out_path, work_dir):
         if cleaned is not None:
             lines.append(json.dumps({"dir": entry["dir"], "line": cleaned}))
     text = "\n".join(lines) + "\n"
-    # Longest first, so the working folder is replaced before the home
-    # folder it lives under.
     for path in sorted({work_dir, os.path.realpath(work_dir)}, key=len, reverse=True):
         text = text.replace(path, WORK)
     text = text.replace(home, "/home/user")
@@ -189,7 +176,6 @@ def sanitize(raw_path, out_path, work_dir):
         sys.exit(f"refusing to write {out_path}: it still contains the user name {user!r}")
     with open(out_path, "w") as out:
         out.write(text)
-
 
 def main():
     args = sys.argv[1:]
@@ -225,7 +211,6 @@ def main():
         raw_path = os.path.join(scratch, "raw.jsonl")
         record(raw_path, work_dir, args, resume, deny, interrupt_after, model)
         sanitize(raw_path, out_path, work_dir)
-
 
 if __name__ == "__main__":
     main()

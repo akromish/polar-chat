@@ -1,6 +1,3 @@
-//! The replay harness, and every bundled script, must follow the contract
-//! real adapters are held to.
-
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -24,7 +21,6 @@ fn replay_harness_follows_the_contract() {
     let _ = fs::remove_dir_all(working_dir);
 }
 
-/// A script that ends mid-turn is fine; one that breaks a rule is not.
 #[test]
 fn every_bundled_script_is_a_valid_event_stream() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");

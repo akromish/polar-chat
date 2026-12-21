@@ -1,30 +1,3 @@
-//! Checks that a harness adapter follows the event contract.
-//!
-//! [`Validator`] checks a stream of events against the rules. [`check_harness`]
-//! drives a real harness through a few turns and validates what it emits.
-//! Every adapter crate should run [`assert_harness_contract`] in its tests.
-//!
-//! The rules:
-//!
-//! 1. Turns do not overlap, and every turn ends with exactly one `TurnEnded`.
-//! 2. Items and requests only appear inside a turn.
-//! 3. An item id is used for one item only, across the whole session.
-//! 4. `TextDelta` targets an item that has started, has not completed, and
-//!    is an assistant message or reasoning.
-//! 5. `ItemCompleted` keeps the item's kind, and for streamed text the
-//!    completed text equals what was streamed.
-//! 6. Harnesses never emit user messages or error items. A failure is
-//!    reported through `TurnEnded`.
-//! 7. A request id is used once. A request about an item names one that is
-//!    still open. An approval offers at least one option.
-//! 8. `RequestResolved` names a request that is open.
-//! 9. A turn that ends `Completed` leaves no item or request open.
-//! 10. A harness that declares `resume` reports its session before its first
-//!     turn ends.
-//! 11. A harness only reports a permission mode it declares.
-//! 12. A tool call's file changes are well-formed diffs, and its images are
-//!     sent inline with an image media type. Only a thread saves images.
-
 use std::collections::{HashMap, HashSet};
 use std::mem::discriminant;
 use std::thread;
@@ -35,10 +8,8 @@ use polar_core::{
     SessionHandle, SessionOptions, TurnOutcome,
 };
 
-/// How long [`check_harness`] waits for a turn to end.
 const TURN_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Checks events one at a time, in the order a session emitted them.
 #[derive(Debug, Default)]
 pub struct Validator {
     capabilities: Capabilities,
@@ -53,7 +24,6 @@ pub struct Validator {
 #[derive(Debug)]
 struct ItemState {
     kind: ItemKind,
-    /// Text seen so far, for items that were started and stream.
     streamed: Option<String>,
     open: bool,
 }
@@ -66,7 +36,6 @@ impl Validator {
         }
     }
 
-    /// Checks the next event. The error says which rule it broke.
     pub fn observe(&mut self, event: &HarnessEvent) -> Result<(), String> {
         self.seen += 1;
         self.check(event)
@@ -123,7 +92,6 @@ impl Validator {
                 needs_turn()?;
                 check_kind(item)?;
                 match self.items.get_mut(&item.id) {
-                    // An item may arrive complete without having been started.
                     None => {
                         self.items.insert(
                             item.id.clone(),
@@ -193,7 +161,6 @@ impl Validator {
                         ));
                     }
                 }
-                // An interrupted or failed turn may leave things unfinished.
                 for state in self.items.values_mut() {
                     state.open = false;
                 }
@@ -274,15 +241,11 @@ fn name(event: &HarnessEvent) -> &'static str {
     }
 }
 
-/// Validates a whole recorded stream.
 pub fn validate(events: &[HarnessEvent], capabilities: Capabilities) -> Result<(), String> {
     let mut validator = Validator::new(capabilities);
     events.iter().try_for_each(|event| validator.observe(event))
 }
 
-/// Drives `harness` through two full turns, and an interrupted one if it
-/// declares `interrupt`, validating every event. Requests are answered with
-/// the first option offered.
 pub fn check_harness(harness: &dyn Harness, options: SessionOptions) -> Result<(), String> {
     let capabilities = harness.capabilities();
     let mut validator = Validator::new(capabilities);
@@ -305,15 +268,12 @@ pub fn check_harness(harness: &dyn Harness, options: SessionOptions) -> Result<(
             .session
             .interrupt()
             .map_err(|error| format!("interrupt failed: {error:#}"))?;
-        // The turn may finish before the interrupt lands, so any outcome is
-        // acceptable; what matters is that it ends.
         run_turn(&mut handle, &mut validator)
             .map_err(|problem| format!("interrupted turn: {problem}"))?;
     }
     Ok(())
 }
 
-/// [`check_harness`], panicking with the violation. For use in tests.
 pub fn assert_harness_contract(harness: &dyn Harness, options: SessionOptions) {
     if let Err(violation) = check_harness(harness, options) {
         panic!(
@@ -330,7 +290,6 @@ fn send(handle: &mut SessionHandle, turn: usize) -> Result<(), String> {
         .map_err(|error| format!("turn {turn}: send failed: {error:#}"))
 }
 
-/// Reads and validates events until the turn ends.
 fn run_turn(handle: &mut SessionHandle, validator: &mut Validator) -> Result<TurnOutcome, String> {
     let deadline = Instant::now() + TURN_TIMEOUT;
     loop {
@@ -363,7 +322,6 @@ fn run_turn(handle: &mut SessionHandle, validator: &mut Validator) -> Result<Tur
 
 fn first_answer(request: &Request) -> Response {
     match &request.kind {
-        // The validator has already rejected an approval with no options.
         RequestKind::Approval { options, .. } => Response::Decision(options[0]),
         RequestKind::Question { choices, .. } => {
             Response::Answer(choices.first().cloned().unwrap_or_else(|| "ok".into()))
@@ -439,7 +397,6 @@ mod tests {
     use HarnessEvent::TurnStarted;
     use TurnOutcome::{Completed, Interrupted};
 
-    /// Asserts the stream is rejected at its last event, for the given reason.
     #[track_caller]
     fn rejects(events: Vec<HarnessEvent>, reason: &str) {
         let (last, before) = events.split_last().unwrap();
@@ -471,14 +428,12 @@ mod tests {
             approval("r1", Some("t1"), vec![Decision::Accept, Decision::Decline]),
             resolved("r1"),
             completed(tool("t1", ToolStatus::Succeeded)),
-            // An item may arrive already complete.
             completed(message("m2", "Done")),
             ended(Completed),
             TurnStarted,
             started(message("m3", "")),
             started(tool("t2", ToolStatus::Running)),
             approval("r2", Some("t2"), vec![Decision::Accept]),
-            // An interrupted turn may leave items and requests open.
             ended(Interrupted),
         ];
         let capabilities = Capabilities {
@@ -713,7 +668,6 @@ mod tests {
             permission_modes: &[PermissionMode::Ask, PermissionMode::AcceptEdits],
             ..Capabilities::default()
         };
-        // Allowed between turns as well as inside one.
         assert_eq!(
             validate(std::slice::from_ref(&changed), declares_it),
             Ok(())

@@ -1,9 +1,3 @@
-//! The Claude Code harness adapter.
-//!
-//! It drives the real `claude` CLI over its streaming JSON protocol, the
-//! same one Anthropic's Agent SDK uses. [`translate`] holds the protocol;
-//! `process` runs the CLI and feeds it.
-
 mod process;
 pub mod translate;
 
@@ -22,13 +16,10 @@ pub struct ClaudeHarness {
 impl ClaudeHarness {
     pub const ID: &str = "claude";
 
-    /// A harness that runs the CLI at `binary`. With `None`, the harness
-    /// exists but cannot start a session, and says why when asked to.
     pub fn new(binary: Option<PathBuf>) -> Self {
         Self { binary }
     }
 
-    /// Uses `configured` if given, and otherwise looks for the CLI.
     pub fn discover(configured: Option<PathBuf>) -> Self {
         Self::new(configured.or_else(find_binary))
     }
@@ -66,8 +57,6 @@ impl Harness for ClaudeHarness {
     }
 }
 
-/// Looks on the `PATH`, then in the places the CLI's installers use. An app
-/// started from the Finder gets a minimal `PATH`, so the second part matters.
 fn find_binary() -> Option<PathBuf> {
     let on_path = env::var_os("PATH")
         .map(|path| env::split_paths(&path).collect::<Vec<_>>())

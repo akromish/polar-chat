@@ -1,6 +1,3 @@
-//! The main window: a sidebar listing threads, and beside it either the
-//! selected thread or the home screen, where a new chat begins.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -20,30 +17,20 @@ use crate::ui::{WINDOW_BUTTONS_WIDTH, problem_banner, quiet_button, title_bar};
 
 const SIDEBAR_WIDTH: f32 = 260.;
 
-/// What a workspace is opened with.
 pub struct WorkspaceOptions {
     pub store: ThreadStore,
     pub harnesses: HarnessRegistry,
-    /// The harness a new chat is offered before any chat has been started.
-    /// After that it is the one last used to start a chat.
     pub default_harness: Option<HarnessId>,
-    /// The one folder every new chat works in.
     pub working_dir: PathBuf,
-    /// The permission mode new chats start in.
     pub permission_mode: PermissionMode,
-    /// Something that went wrong before the window opened, to show in it.
     pub startup_problem: Option<SharedString>,
 }
 
 pub struct Workspace {
     store: ThreadStore,
     harnesses: HarnessRegistry,
-    /// Newest first.
     threads: Vec<ThreadMeta>,
-    /// Threads opened this run. They stay alive when not selected, so a turn
-    /// keeps running while another thread is on screen.
     open: HashMap<ThreadId, OpenThread>,
-    /// The thread on screen. `None` shows the home screen.
     active: Option<ThreadId>,
     home: Entity<HomeView>,
     problem: Option<SharedString>,
@@ -100,7 +87,6 @@ impl Workspace {
         workspace
     }
 
-    /// Shows the home screen, where the next message starts a new chat.
     pub fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active = None;
         self.focus_home(window, cx);
@@ -112,9 +98,6 @@ impl Workspace {
             .update(cx, |home, cx| home.focus_input(window, cx));
     }
 
-    /// Turns the home screen's first message into a thread and shows it.
-    /// If the message cannot be sent, no thread is made: the home screen
-    /// stays, says why, and keeps the text.
     fn start_chat(
         &mut self,
         meta: ThreadMeta,
@@ -138,7 +121,6 @@ impl Workspace {
             return;
         }
         self.home.update(cx, |home, cx| home.started(window, cx));
-        // Sending gave the thread its title, so list it as the runtime has it.
         self.threads
             .insert(0, open.thread.read(cx).runtime().meta().clone());
         self.open.insert(id.clone(), open);
@@ -155,8 +137,6 @@ impl Workspace {
         let runtime = ThreadRuntime::open(meta, self.store.clone(), harness)?;
         let thread = cx.new(|_| Thread::new(runtime));
         let view = cx.new(|cx| ThreadView::new(thread.clone(), window, cx));
-        // Any change can alter the sidebar: the title, the order, or
-        // whether the thread is running or waiting on the user.
         let _events = cx.subscribe(&thread, |this, thread, event: &ThreadEvent, cx| {
             if let ThreadEvent::MetaChanged = event {
                 let meta = thread.read(cx).runtime().meta().clone();
@@ -237,8 +217,6 @@ impl Workspace {
         }
     }
 
-    /// The second line of a sidebar row: what the thread is doing if it is
-    /// doing something, otherwise which harness it uses.
     fn row_status(&self, meta: &ThreadMeta, cx: &App) -> (SharedString, Rgba) {
         if let Some(open) = self.open.get(&meta.id) {
             let transcript = open.thread.read(cx).runtime().transcript();
@@ -291,8 +269,6 @@ impl Workspace {
             .bg(theme::sidebar())
             .border_r_1()
             .border_color(theme::border())
-            // The window's buttons sit at the left of this strip, except in
-            // full screen, where the system hides them.
             .child(
                 title_bar()
                     .pl(match window.is_fullscreen() {

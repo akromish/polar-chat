@@ -1,24 +1,17 @@
-//! The in-memory state of one conversation, built by applying harness events.
-
 use crate::event::{HarnessEvent, Item, ItemKind, Request, RequestKind, ToolStatus, TurnOutcome};
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Transcript {
     items: Vec<Item>,
-    /// Ids of items that have started and not completed, in start order.
     open: Vec<String>,
     turn_active: bool,
     requests: Vec<Request>,
 }
 
-/// What one event did to a transcript.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Change {
-    /// Items whose final form is now known, in order. These are what to save.
     pub finished: Vec<Item>,
-    /// How many items there were before. Items at or past this index are new.
     pub len_before: usize,
-    /// Indexes of earlier items whose content changed.
     pub updated: Vec<usize>,
 }
 
@@ -31,7 +24,6 @@ impl Change {
 }
 
 impl Transcript {
-    /// Rebuilds a transcript from items loaded from disk.
     pub fn from_items(items: Vec<Item>) -> Self {
         Self {
             items,
@@ -47,29 +39,22 @@ impl Transcript {
         self.turn_active
     }
 
-    /// Requests the harness is waiting on, oldest first.
     pub fn requests(&self) -> &[Request] {
         &self.requests
     }
 
-    /// The open request about this item, if there is one.
     pub fn request_for_item(&self, item_id: &str) -> Option<&Request> {
         self.requests
             .iter()
             .find(|request| request.item_id.as_deref() == Some(item_id))
     }
 
-    /// The oldest open question that takes any text as its answer.
     pub fn text_question(&self) -> Option<&Request> {
         self.requests.iter().find(|request| {
             matches!(&request.kind, RequestKind::Question { choices, .. } if choices.is_empty())
         })
     }
 
-    /// Records what the user sent and marks the turn as running. Harnesses do
-    /// not echo the message back, and the turn counts as running from here,
-    /// not from the harness's `TurnStarted`, so there is no gap in which a
-    /// second message could be sent.
     pub fn push_user_message(&mut self, text: impl Into<String>) -> Item {
         let item = Item {
             id: new_item_id(),
@@ -119,8 +104,6 @@ impl Transcript {
         change
     }
 
-    /// Closes everything the turn left unfinished, so that what the user saw
-    /// is what gets saved.
     fn end_turn(&mut self, outcome: TurnOutcome, change: &mut Change) {
         self.turn_active = false;
         for request in std::mem::take(&mut self.requests) {
@@ -137,7 +120,6 @@ impl Transcript {
                 *status = ToolStatus::Cancelled;
             }
             change.touch(index);
-            // A message that never received any text is not worth keeping.
             if item.kind.streaming_text() != Some("") {
                 change.finished.push(item.clone());
             }
@@ -162,7 +144,6 @@ impl Transcript {
         self.items.iter().rposition(|item| item.id == id)
     }
 
-    /// Replaces the item with this id, or adds it. Returns its index.
     fn upsert(&mut self, item: Item) -> usize {
         match self.index_of(&item.id) {
             Some(index) => {
@@ -176,18 +157,13 @@ impl Transcript {
         }
     }
 
-    /// Returns the index of the item the text went to.
     fn append_text(&mut self, item_id: String, delta: &str) -> Option<usize> {
         match self.index_of(&item_id) {
             Some(index) => {
-                // A delta for a kind that does not stream has nowhere to go;
-                // that item's final form arrives with ItemCompleted.
                 let text = self.items[index].kind.streaming_text_mut()?;
                 text.push_str(delta);
                 Some(index)
             }
-            // Tolerate a harness that streams text without announcing the
-            // item first, so the text is not lost.
             None => {
                 self.open.push(item_id.clone());
                 self.items.push(Item {
@@ -407,7 +383,6 @@ mod tests {
         assert_eq!(resolved.updated, [0]);
         assert!(transcript.requests().is_empty());
 
-        // Resolving something that is not open changes nothing.
         let again = transcript.apply(HarnessEvent::RequestResolved {
             request_id: "r1".into(),
         });

@@ -1,24 +1,15 @@
-//! A thread as a GPUI entity. It wraps the headless [`ThreadRuntime`], reads
-//! its session's events, and announces what changed. It draws nothing; see
-//! `thread_view` for that.
-
 use gpui::{Context, EventEmitter, SharedString, Task};
 use polar_core::runtime::SessionEvents;
 use polar_core::{Response, ThreadRuntime, Update};
 
 pub enum ThreadEvent {
-    /// Items were added or changed. `updated` lists earlier items whose
-    /// content changed; anything past the count a view already knows is new.
     TranscriptChanged { updated: Vec<usize> },
-    /// The title, session reference or timestamps changed.
     MetaChanged,
 }
 
 pub struct Thread {
     runtime: ThreadRuntime,
-    /// The most recent thing that went wrong, for display.
     problem: Option<SharedString>,
-    /// Reads the current session's events. Replacing it stops the old one.
     _pump: Option<Task<()>>,
 }
 
@@ -41,10 +32,6 @@ impl Thread {
         self.problem.clone()
     }
 
-    /// Handles text the user submitted from the composer. If the harness is
-    /// waiting on a typed answer, the text answers it; otherwise it starts a
-    /// turn. Returns whether the text was taken, so the composer knows to
-    /// clear itself. Text submitted while a turn is running is not taken.
     pub fn submit(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         let transcript = self.runtime.transcript();
         if let Some(question) = transcript.text_question() {
@@ -57,7 +44,6 @@ impl Thread {
         self.send(text, cx)
     }
 
-    /// Starts a turn. Returns whether the message was sent.
     pub fn send(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         self.problem = None;
         match self.runtime.send(text) {
@@ -81,8 +67,6 @@ impl Thread {
         }
     }
 
-    /// Steps to the next permission mode, as a click on the mode control
-    /// does. The change applies at once if a session is running.
     pub fn cycle_permission_mode(&mut self, cx: &mut Context<Self>) {
         let supported = self.runtime.capabilities().permission_modes;
         let next = self.runtime.permission_mode().next_in(supported);
@@ -95,7 +79,6 @@ impl Thread {
         }
     }
 
-    /// Answers a request. Returns whether the answer was delivered.
     pub fn respond(
         &mut self,
         request_id: &str,
@@ -111,7 +94,6 @@ impl Thread {
         }
     }
 
-    /// Feeds a session's events to the runtime for as long as it lives.
     fn pump(&mut self, events: SessionEvents, cx: &mut Context<Self>) {
         let SessionEvents {
             generation,

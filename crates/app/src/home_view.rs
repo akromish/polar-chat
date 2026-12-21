@@ -1,7 +1,3 @@
-//! The home screen: where a chat begins. It shows a composer and the choices
-//! for the chat about to start. Nothing becomes a thread until the first
-//! message is sent, so looking at this screen leaves no trace.
-
 use std::path::PathBuf;
 
 use gpui::{
@@ -14,17 +10,13 @@ use crate::theme;
 use crate::ui::{TextInput, TextInputEvent, button};
 
 pub enum HomeEvent {
-    /// The user sent the first message of a new chat. `meta` describes the
-    /// thread to create for it.
     Started { meta: ThreadMeta, text: String },
 }
 
 pub struct HomeView {
     draft: Draft,
-    /// The one folder every chat works in.
     working_dir: PathBuf,
     input: Entity<TextInput>,
-    /// Why the last message could not start a chat, if it could not.
     problem: Option<SharedString>,
     _submitted: Subscription,
 }
@@ -56,8 +48,6 @@ impl HomeView {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    /// Announces the chat to start. The text stays in the field until
-    /// [`HomeView::started`] says the chat took it.
     fn start(&mut self, text: &str, cx: &mut Context<Self>) {
         match self.draft.start(self.working_dir.clone()) {
             Some(meta) => cx.emit(HomeEvent::Started {
@@ -68,15 +58,12 @@ impl HomeView {
         }
     }
 
-    /// The chat started: empties the field for the next one. The choices
-    /// stay as they are.
     pub fn started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.problem = None;
         self.input.update(cx, |input, cx| input.clear(window, cx));
         cx.notify();
     }
 
-    /// The chat could not start. The text stays in the field for another try.
     pub fn failed(&mut self, problem: SharedString, cx: &mut Context<Self>) {
         self.problem = Some(problem);
         cx.notify();
@@ -108,8 +95,6 @@ impl HomeView {
 
 impl Render for HomeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Which harness the chat will use. A click moves to the next one,
-        // when there is a next one.
         let harness = self.draft.harness().map(|harness| {
             let name = SharedString::from(harness.name().to_owned());
             match self.draft.can_switch_harness() {
@@ -157,15 +142,12 @@ impl Render for HomeView {
             .flex_col()
             .items_center()
             .justify_center()
-            // Sits a little above the middle, where the eye expects it.
             .pb(px(72.))
             .bg(theme::background())
             .child(
                 div()
                     .w_full()
                     .max_w(px(CONTENT_WIDTH))
-                    // Padded inside the width, as a thread's column is, so
-                    // the composer does not change size when a chat starts.
                     .px_6()
                     .flex()
                     .flex_col()

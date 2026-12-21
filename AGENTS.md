@@ -15,6 +15,14 @@ draws; the choices on the home screen are `core`'s `Draft`, and
 `home_view.rs` only draws them. The UI decides what to offer from `Capabilities`, never from a
 harness's name.
 
+## Code comments
+
+Write no comments, in any language: no line comments, no doc comments, no
+docstrings. Names, types and tests carry the meaning. Do not add comments
+when editing existing code either. Knowledge that code cannot express goes
+in this file or in `DECISIONS.md`. The one exception is text the program
+itself uses, such as the module docstring `record.py` prints as its usage.
+
 ## Before handing off
 
 ```sh
@@ -25,10 +33,32 @@ cargo test --workspace
 
 ## The harness contract
 
-The rules are listed at the top of `crates/harness-testkit/src/lib.rs`.
+`crates/harness-testkit` enforces these rules. `Validator` checks a stream of
+events against them; `check_harness` drives a real harness through a few
+turns and validates what it emits.
+
+1. Turns do not overlap, and every turn ends with exactly one `TurnEnded`.
+2. Items and requests only appear inside a turn.
+3. An item id is used for one item only, across the whole session.
+4. `TextDelta` targets an item that has started, has not completed, and
+   is an assistant message or reasoning.
+5. `ItemCompleted` keeps the item's kind, and for streamed text the
+   completed text equals what was streamed.
+6. Harnesses never emit user messages or error items. A failure is
+   reported through `TurnEnded`.
+7. A request id is used once. A request about an item names one that is
+   still open. An approval offers at least one option.
+8. `RequestResolved` names a request that is open.
+9. A turn that ends `Completed` leaves no item or request open.
+10. A harness that declares `resume` reports its session before its first
+    turn ends.
+11. A harness only reports a permission mode it declares.
+12. A tool call's file changes are well-formed diffs, and its images are
+    sent inline with an image media type. Only a thread saves images.
 
 - Every adapter crate runs `assert_harness_contract` in its tests.
-- To change a rule, change the validator and its test in the same commit.
+- To change a rule, change the validator, its test and this list in the
+  same commit.
 - Scripts in `fixtures/` are checked against the contract automatically. A
   script may stop mid-turn but must not break a rule.
 

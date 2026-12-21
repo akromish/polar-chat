@@ -1,15 +1,3 @@
-//! Draws the real window off-screen and saves it as a PNG.
-//!
-//! This is how to look at the UI without launching the app: run
-//! `cargo test -p polar-chat snapshot` and open the files in
-//! `target/snapshots/`.
-//!
-//! - `home.png`: the home screen, where a new chat begins.
-//! - `workspace.png`: the window after one full replayed turn.
-//! - `gallery.png`: every kind of transcript row and every tool state at
-//!   once. When adding a row kind or state, add it to
-//!   `fixtures/gallery.jsonl` so it shows up here.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
@@ -36,8 +24,6 @@ struct Harnessed {
     _data: tempfile::TempDir,
 }
 
-/// Opens the workspace off-screen over an empty data folder that `seed` may
-/// fill first, with `harness` as the only harness.
 fn open_workspace(
     harness: impl Harness + 'static,
     window_size: (f32, f32),
@@ -86,8 +72,6 @@ fn open_workspace(
 }
 
 impl Harnessed {
-    /// Runs the app until `done` holds. The replay harness sends from its
-    /// own thread, so this has to wait in real time.
     fn wait_until(&mut self, what: &str, mut done: impl FnMut(&mut App) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -100,7 +84,6 @@ impl Harnessed {
         }
     }
 
-    /// Presses keys as a user would, e.g. `"h i shift-enter enter"`.
     fn press(&mut self, keystrokes: &'static str) {
         for keystroke in keystrokes.split(' ') {
             let keystroke = Keystroke::parse(keystroke).unwrap();
@@ -119,7 +102,6 @@ impl Harnessed {
             .unwrap()
     }
 
-    /// The thread on screen, if one is. `None` means the home screen is.
     fn active(&mut self) -> Option<(Entity<Thread>, Entity<ThreadView>)> {
         self.window
             .update(&mut self.cx, |workspace, _, _| {
@@ -128,7 +110,6 @@ impl Harnessed {
             .unwrap()
     }
 
-    /// Sends `text` from the home screen, as a user starting a chat does.
     fn start_chat(&mut self, text: &str) -> (Entity<Thread>, Entity<ThreadView>) {
         let home = self.home();
         self.window
@@ -167,12 +148,9 @@ fn workspace_with_a_replayed_chat() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
 
-    // The app opens on the home screen, with nothing listed.
     assert!(app.active().is_none());
     app.save_snapshot("home.png", SIZE);
 
-    // A chat that plays a full turn, started the way a user starts it:
-    // typed into the home screen's composer and submitted.
     let (thread, view) = app.start_chat("Show me the demo");
     let home = app.home();
     app.cx.update(|cx| {
@@ -180,7 +158,6 @@ fn workspace_with_a_replayed_chat() {
         assert_eq!(home.read(cx).problem(), None);
     });
 
-    // Text submitted while the turn runs is not sent, and is not lost.
     app.wait_until("the message is sent", |cx| {
         thread.read(cx).runtime().transcript().is_turn_active()
     });
@@ -202,14 +179,12 @@ fn workspace_with_a_replayed_chat() {
             .count();
         assert_eq!(user_messages, 1, "the second message was not sent");
     });
-    // Empty the field again so the picture shows its placeholder.
     app.window
         .update(&mut app.cx, |_, window, cx| {
             view.update(cx, |view, cx| view.type_and_submit("", window, cx));
         })
         .unwrap();
 
-    // The turn pauses to ask before its tool call; allow it.
     app.wait_until("the approval request opens", |cx| {
         !thread.read(cx).runtime().transcript().requests().is_empty()
     });
@@ -239,7 +214,6 @@ fn workspace_with_a_replayed_chat() {
         assert_eq!(tool_statuses(transcript.items()), [ToolStatus::Succeeded]);
     });
 
-    // The chat reached the disk with its whole transcript.
     let saved = app.store.list().unwrap();
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].title, "Show me the demo");
@@ -249,15 +223,11 @@ fn workspace_with_a_replayed_chat() {
     app.save_snapshot("workspace.png", SIZE);
 }
 
-/// The keyboard path, end to end: the app opens with the home screen's
-/// composer focused, typed characters land in it, Shift+Enter breaks the
-/// line, and Enter starts the chat and moves focus to its composer.
 #[test]
 fn typing_on_the_home_screen_and_pressing_enter_starts_a_chat() {
     const SIZE: (f32, f32) = (900., 600.);
     let mut app = open_workspace(ReplayHarness::demo(Duration::from_millis(50)), SIZE, |_| {});
     let home = app.home();
-    // Keys are routed by what the last frame drew, so draw one first.
     app.cx.run_until_parked();
     app.cx.capture_screenshot(app.window.into()).unwrap();
 
@@ -281,7 +251,6 @@ fn typing_on_the_home_screen_and_pressing_enter_starts_a_chat() {
         assert_eq!(home.read(cx).input_text(cx), "", "the field clears");
     });
 
-    // Focus followed into the chat: keys now land in its composer.
     app.cx.capture_screenshot(app.window.into()).unwrap();
     app.press("o k");
     app.cx.update(|cx| {
@@ -294,7 +263,6 @@ fn typing_on_the_home_screen_and_pressing_enter_starts_a_chat() {
         })
         .unwrap();
 
-    // Enter on an empty field sends nothing.
     app.press("enter");
     app.cx.update(|cx| {
         let user_messages = thread
@@ -309,7 +277,6 @@ fn typing_on_the_home_screen_and_pressing_enter_starts_a_chat() {
     });
 }
 
-/// A harness whose sessions never start, like a CLI that is not installed.
 struct Broken;
 
 impl Harness for Broken {
@@ -330,8 +297,6 @@ impl Harness for Broken {
     }
 }
 
-/// A first message that cannot be sent makes no thread: the home screen
-/// stays, says why, and still holds the text.
 #[test]
 fn a_chat_that_cannot_start_stays_on_the_home_screen() {
     let mut app = open_workspace(Broken, (900., 600.), |_| {});
@@ -359,8 +324,6 @@ fn a_chat_that_cannot_start_stays_on_the_home_screen() {
 fn gallery_of_every_transcript_state() {
     const SIZE: (f32, f32) = (1100., 2250.);
     let harness = ReplayHarness::from_jsonl(GALLERY_SCRIPT, Duration::ZERO).unwrap();
-    // A saved thread that already holds the two kinds of row a harness never
-    // sends: the user's message and an error.
     let mut app = open_workspace(harness, SIZE, |store| {
         let id = ThreadId::generate();
         let meta = ThreadMeta::new(
@@ -387,8 +350,6 @@ fn gallery_of_every_transcript_state() {
         }
     });
 
-    // Open the saved thread from the sidebar. The script stops mid-turn on
-    // purpose, leaving its running states and open requests on screen.
     app.window
         .update(&mut app.cx, |workspace, window, cx| {
             let id = workspace.threads()[0].id.clone();
@@ -403,7 +364,6 @@ fn gallery_of_every_transcript_state() {
         thread.read(cx).runtime().transcript().requests().len() == 2
     });
 
-    // Check that each state is really present before taking its picture.
     app.cx.update(|cx| {
         let thread = thread.read(cx);
         assert_eq!(thread.problem(), None);

@@ -1,5 +1,3 @@
-//! ThreadRuntime driven end to end against the replay harness, with no UI.
-
 use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,7 +33,6 @@ fn open(fixture: &Fixture, harness: Option<Arc<dyn Harness>>) -> ThreadRuntime {
     ThreadRuntime::open(fixture.meta.clone(), fixture.store.clone(), harness).unwrap()
 }
 
-/// Feeds events to the runtime until the turn ends, answering requests.
 fn pump(runtime: &mut ThreadRuntime, events: &SessionEvents, answer: Decision) -> TurnOutcome {
     loop {
         let event = events.receiver.recv_blocking().expect("session is alive");
@@ -95,7 +92,6 @@ fn a_full_turn_is_saved_and_can_be_reopened() {
         })
     );
 
-    // Everything on screen is on disk, and a fresh runtime loads the same.
     let saved = fixture.store.list().unwrap();
     assert_eq!(saved, [runtime.meta().clone()]);
     let reopened = ThreadRuntime::open(saved[0].clone(), fixture.store.clone(), None).unwrap();
@@ -159,7 +155,6 @@ fn a_declined_tool_call_is_saved_as_denied() {
     )));
 }
 
-/// A session that returns one image from a tool, as `data` in base64.
 fn image_script(data: &str) -> Option<Arc<dyn Harness>> {
     let tool = serde_json::json!({
         "type": "item_completed",
@@ -193,7 +188,6 @@ fn images(runtime: &ThreadRuntime) -> Vec<Image> {
 #[test]
 fn an_image_from_a_tool_is_kept_as_a_file() {
     let fixture = fixture();
-    // "polar" in base64. The runtime does not care that it is not a picture.
     let mut runtime = open(&fixture, image_script("cG9sYXI="));
     let events = runtime.send("go").unwrap().events.unwrap();
     assert_eq!(
@@ -210,7 +204,6 @@ fn an_image_from_a_tool_is_kept_as_a_file() {
     assert!(path.starts_with(fixture.dir.path()));
     assert_eq!(fs::read(path).unwrap(), b"polar");
 
-    // The transcript on disk holds the file's name, not the bytes.
     let log = fs::read_to_string(
         fixture
             .dir
@@ -222,7 +215,6 @@ fn an_image_from_a_tool_is_kept_as_a_file() {
     .unwrap();
     assert!(log.contains(file.as_str()) && !log.contains("cG9sYXI="));
 
-    // Reopened, the thread still finds it.
     let reopened = open(&fixture, None);
     assert_eq!(images(&reopened), images(&runtime));
 }
@@ -258,7 +250,6 @@ fn interrupting_saves_what_was_streamed() {
     let mut runtime = open(&fixture, replay(Duration::from_millis(5)));
     let events = runtime.send("go").unwrap().events.unwrap();
 
-    // Let some text stream, then stop.
     loop {
         let event = events.receiver.recv_blocking().unwrap();
         let is_delta = matches!(event, HarnessEvent::TextDelta { .. });
@@ -289,7 +280,6 @@ fn a_session_that_dies_mid_turn_fails_the_turn_and_the_next_message_resumes() {
     let fixture = fixture();
     let mut runtime = open(&fixture, replay(Duration::from_millis(20)));
     let first = runtime.send("one").unwrap().events.unwrap();
-    // The session reference arrives first.
     let event = first.receiver.recv_blocking().unwrap();
     runtime.handle_event(first.generation, event);
 
@@ -300,11 +290,9 @@ fn a_session_that_dies_mid_turn_fails_the_turn_and_the_next_message_resumes() {
     let last = runtime.transcript().items().last().unwrap();
     assert!(matches!(last.kind, ItemKind::Error { .. }), "{last:?}");
 
-    // Anything still arriving from the dead session is ignored.
     let stale = runtime.handle_event(first.generation, HarnessEvent::TurnStarted);
     assert!(!stale.meta_changed && !runtime.transcript().is_turn_active());
 
-    // The next message starts a new session, continuing the old reference.
     let second = runtime.send("two").unwrap().events.expect("a new session");
     assert_ne!(second.generation, first.generation);
     assert_eq!(
@@ -316,7 +304,6 @@ fn a_session_that_dies_mid_turn_fails_the_turn_and_the_next_message_resumes() {
             }
         }
     );
-    // A late close from the first session must not end the second.
     runtime.session_closed(first.generation);
     assert!(runtime.transcript().is_turn_active());
 }
@@ -338,7 +325,6 @@ fn a_thread_whose_harness_is_missing_cannot_send_and_saves_nothing() {
 #[test]
 fn a_failed_save_is_reported_without_losing_the_message() {
     let fixture = fixture();
-    // A file where the thread's folder should go makes saving fail.
     let blocked = fixture
         .dir
         .path()
@@ -381,8 +367,6 @@ fn a_threads_permission_mode_reaches_the_harness() {
     assert_eq!(runtime.permission_mode(), PermissionMode::FullAccess);
 
     let events = runtime.send("go").unwrap().events.unwrap();
-    // In full access the replay harness asks nothing, so the turn finishes
-    // without anything here answering a request.
     loop {
         let event = events.receiver.recv_blocking().unwrap();
         assert!(
@@ -414,7 +398,6 @@ fn changing_the_mode_applies_to_the_running_session_and_is_saved() {
         PermissionMode::FullAccess
     );
 
-    // The same session, with no restart, now asks nothing.
     assert!(runtime.send("two").unwrap().events.is_none());
     loop {
         let event = events.receiver.recv_blocking().unwrap();
@@ -430,7 +413,6 @@ fn changing_the_mode_applies_to_the_running_session_and_is_saved() {
 #[test]
 fn a_mode_the_harness_lacks_is_refused_and_falls_back() {
     let mut fixture = fixture();
-    // The replay harness has no plan mode.
     fixture.meta.permission_mode = PermissionMode::Plan;
     let mut runtime = open(&fixture, replay(Duration::ZERO));
     assert_eq!(

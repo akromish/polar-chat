@@ -25,7 +25,6 @@ use crate::workspace::{Workspace, WorkspaceOptions};
 
 actions!(polar_chat, [Quit, NewChat]);
 
-/// The pause between replayed events, slow enough to watch text stream in.
 const REPLAY_DELAY: Duration = Duration::from_millis(45);
 
 fn main() {
@@ -43,8 +42,6 @@ fn start(cx: &mut App) -> Result<()> {
     let data_dir = paths::data_dir()?;
     let store = ThreadStore::open(&data_dir)?;
 
-    // Broken settings should not keep the app from opening: fall back to
-    // defaults and say so in the window.
     let (settings, startup_problem) = match Settings::load(&paths::settings_file(&data_dir)) {
         Ok(settings) => (settings, None),
         Err(error) => (
@@ -55,8 +52,6 @@ fn start(cx: &mut App) -> Result<()> {
         ),
     };
 
-    // A configured folder that does not exist is more likely a typo than a
-    // wish, so it is reported, not created.
     let mut working_dir = settings.resolve_working_dir(&data_dir);
     let mut startup_problem = startup_problem;
     if settings.working_dir.is_some() && !working_dir.is_dir() {
@@ -74,7 +69,6 @@ fn start(cx: &mut App) -> Result<()> {
         .get(&HarnessId::new(ClaudeHarness::ID))
         .cloned();
     harnesses.register(Arc::new(ClaudeHarness::discover(claude_path)));
-    // The replay harness is a development aid, so release builds leave it out.
     if cfg!(debug_assertions) {
         harnesses.register(Arc::new(ReplayHarness::demo(REPLAY_DELAY)));
     }
@@ -83,9 +77,6 @@ fn start(cx: &mut App) -> Result<()> {
     let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            // No separate title bar: the app draws to the top of the window,
-            // in its own colors, under the window's buttons. The title is
-            // still what the Window menu and Mission Control show.
             titlebar: Some(TitlebarOptions {
                 title: Some("Polar Chat".into()),
                 appears_transparent: true,
@@ -140,7 +131,6 @@ fn start(cx: &mut App) -> Result<()> {
         Menu::new("File").items([MenuItem::action("New Chat", NewChat)]),
     ]);
 
-    // This is a one-window app, so closing the window quits it.
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();

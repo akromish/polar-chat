@@ -1,5 +1,3 @@
-//! The translator, replayed against sessions recorded from the real CLI.
-
 use polar_core::{
     Capabilities, Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode,
     RequestKind, Response, SessionRef, ToolStatus, TurnOutcome,
@@ -19,9 +17,6 @@ fn fixture(name: &str) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
-/// Feeds a recorded session through a translator, doing at each point what
-/// the recording shows was done, and returns every event produced. The
-/// events must form a valid stream.
 fn replay(name: &str) -> Vec<HarnessEvent> {
     let mut translator = Translator::new("/work", PermissionMode::Ask);
     let mut events = Vec::new();
@@ -113,7 +108,6 @@ fn two_text_turns() {
         [&TurnOutcome::Completed, &TurnOutcome::Completed]
     );
     assert_eq!(messages(&events), ["Hello from Claude.", "Second turn."]);
-    // The session is reported before anything else in the turn.
     assert_eq!(events[0], HarnessEvent::TurnStarted);
     assert_eq!(
         events[1],
@@ -124,7 +118,6 @@ fn two_text_turns() {
             }
         }
     );
-    // The text streamed before it completed.
     let first = completed(&events)[0];
     assert_eq!(streamed(&events, &first.id), "Hello from Claude.");
 }
@@ -146,7 +139,6 @@ fn a_tool_that_needs_no_permission() {
             images: Vec::new(),
         }
     );
-    // The call was announced as running, with its input, before it finished.
     assert!(events.iter().any(|event| matches!(
         event,
         HarnessEvent::ItemStarted { item }
@@ -179,9 +171,7 @@ fn a_write_that_is_allowed() {
         request.kind,
         RequestKind::Approval {
             title: "Write".into(),
-            // Paths inside the working folder are shown relative to it.
             detail: "hello.txt".into(),
-            // The CLI offered a session-wide rule, so that option is given.
             options: vec![
                 Decision::Accept,
                 Decision::AcceptForSession,
@@ -208,7 +198,6 @@ fn an_image_from_a_tool_and_an_edit() {
         panic!("expected two tool calls, got {tools:?}");
     };
 
-    // Reading an image returns the image and no text.
     let ItemKind::ToolCall {
         name,
         output,
@@ -227,8 +216,6 @@ fn an_image_from_a_tool_and_an_edit() {
             if media_type == "image/png" && data.starts_with("iVBORw0KGgo")
     ));
 
-    // The edit is announced with what it was asked to change, which is all
-    // that is known while it waits for approval.
     let announced = events
         .iter()
         .find_map(|event| match event {
@@ -241,7 +228,6 @@ fn an_image_from_a_tool_and_an_edit() {
         ItemKind::ToolCall { changes, .. }
             if changes == &[FileChange { path: "notes.txt".into(), diff: "-two\n+TWO".into() }]
     ));
-    // Once applied, it carries the real patch: line numbers and context.
     assert!(matches!(
         &edit.kind,
         ItemKind::ToolCall { status: ToolStatus::Succeeded, changes, images, .. }
@@ -265,7 +251,6 @@ fn a_write_that_is_declined() {
             input: "hello.txt".into(),
             output: None,
             status: ToolStatus::Denied,
-            // What was declined stays on show.
             changes: vec![FileChange {
                 path: "hello.txt".into(),
                 diff: "+hi".into(),
@@ -273,8 +258,6 @@ fn a_write_that_is_declined() {
             images: Vec::new(),
         }
     );
-    // This session included a thinking block whose text the CLI withheld.
-    // It must not show up as an empty item.
     assert!(
         !events.iter().any(|event| matches!(
             event,
@@ -305,7 +288,6 @@ fn a_session_carries_on_after_an_interrupt() {
     let texts = messages(&events);
     assert!(texts[0].starts_with("1\n2\n3") && texts[0].ends_with("28"));
     assert_eq!(texts[1], "after interrupt.\nHello from Claude.");
-    // Text that arrived after the interrupt was requested still counts.
     let first = completed(&events)[0];
     assert_eq!(streamed(&events, &first.id), texts[0]);
 }
@@ -358,7 +340,6 @@ fn approval_answers_map_to_cli_permission_results() {
 
     let mut translator = Translator::new("/work", PermissionMode::Ask);
     let opened = ask(&mut translator, "r1");
-    // The tool call was never announced, so the request stands alone.
     assert!(matches!(
         &opened.events[..],
         [HarnessEvent::RequestOpened { request }] if request.item_id.is_none()
@@ -456,7 +437,6 @@ fn a_cancelled_request_is_resolved() {
 #[test]
 fn failures_and_noise() {
     let mut translator = Translator::new("/work", PermissionMode::Ask);
-    // Lines that are not JSON, or not a known kind, are ignored.
     assert_eq!(translator.handle_line("not json").events, []);
     assert_eq!(
         translator
@@ -464,7 +444,6 @@ fn failures_and_noise() {
             .events,
         []
     );
-    // A result with no turn running is ignored.
     assert_eq!(
         translator
             .handle_line(r#"{"type":"result","subtype":"success","is_error":false}"#)
@@ -472,7 +451,6 @@ fn failures_and_noise() {
         []
     );
 
-    // An error result fails the turn with the CLI's own explanation.
     translator.begin_turn();
     let failed = translator.handle_line(&line(json!({
         "type": "result",
@@ -489,7 +467,6 @@ fn failures_and_noise() {
         }]
     );
 
-    // The process dying mid-turn fails the turn; dying between turns is quiet.
     translator.begin_turn();
     assert_eq!(
         translator.process_exited("Claude Code exited with status 1."),
@@ -572,7 +549,6 @@ fn a_mode_the_cli_moves_to_by_itself_is_reported_once() {
     let mut translator = Translator::new("/work", PermissionMode::Ask);
     translator.begin_turn();
 
-    // Nothing to report while the CLI agrees, under either of its names.
     assert_eq!(
         mode_changes(&translator.handle_line(&init("default")).events),
         []
@@ -582,7 +558,6 @@ fn a_mode_the_cli_moves_to_by_itself_is_reported_once() {
         []
     );
 
-    // The user allowed edits for the session, and the CLI switched.
     assert_eq!(
         mode_changes(&translator.handle_line(&init("acceptEdits")).events),
         [PermissionMode::AcceptEdits]
@@ -592,7 +567,6 @@ fn a_mode_the_cli_moves_to_by_itself_is_reported_once() {
         []
     );
 
-    // A CLI mode this app has no word for is not reported as something else.
     assert_eq!(
         mode_changes(&translator.handle_line(&init("dontAsk")).events),
         []
@@ -609,14 +583,12 @@ fn changing_mode_sends_the_clis_name_for_it() {
         request["request"],
         json!({ "subtype": "set_permission_mode", "mode": "plan" })
     );
-    // Having asked for plan, the CLI confirming it is not news.
     translator.begin_turn();
     assert_eq!(
         mode_changes(&translator.handle_line(&init("plan")).events),
         []
     );
 
-    // If the CLI did not go along with it, what it says wins.
     assert_eq!(
         mode_changes(&translator.handle_line(&init("default")).events),
         [PermissionMode::Ask]
@@ -634,7 +606,6 @@ fn full_access_cannot_be_switched_to_mid_session() {
         "{error}"
     );
 
-    // It can be left, though.
     let mut translator = Translator::new("/work", PermissionMode::FullAccess);
     assert!(translator.set_permission_mode(PermissionMode::Ask).is_ok());
 }

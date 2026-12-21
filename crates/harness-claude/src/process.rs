@@ -1,9 +1,3 @@
-//! Runs the Claude Code CLI as a child process and connects it to a
-//! [`Translator`].
-//!
-//! One process serves a whole session: it stays alive between turns and
-//! takes each user message on its stdin.
-
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
@@ -17,21 +11,16 @@ use serde_json::Value;
 
 use crate::translate::{Translator, cli_mode};
 
-/// How much of the CLI's error output is kept to explain a failure.
 const STDERR_TAIL_BYTES: usize = 2000;
 
 struct Shared {
-    /// Holding this lock while emitting keeps events in the order the
-    /// translator produced them, across the reader thread and commands.
     translator: Mutex<Translator>,
-    /// `None` once the process has gone or the session was dropped.
     stdin: Mutex<Option<ChildStdin>>,
     events: Sender<HarnessEvent>,
     child: Mutex<Child>,
     stderr_tail: Mutex<String>,
 }
 
-/// A panic on another thread must not take the session down with it.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -49,7 +38,6 @@ impl Shared {
 
     fn emit(&self, events: Vec<HarnessEvent>) {
         for event in events {
-            // A closed channel means nobody is listening any more.
             let _ = self.events.send_blocking(event);
         }
     }
@@ -66,15 +54,12 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
             "stream-json",
             "--verbose",
             "--include-partial-messages",
-            // Routes permission prompts to us over the same pipes.
             "--permission-prompt-tool",
             "stdio",
             "--permission-mode",
             cli_mode(options.permission_mode),
         ])
         .current_dir(&options.working_dir)
-        // When this app is itself started from a Claude Code session, the
-        // CLI must not think it is nested inside that one.
         .env_remove("CLAUDECODE")
         .env_remove("CLAUDE_CODE_ENTRYPOINT")
         .stdin(Stdio::piped())
@@ -140,7 +125,6 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
                 }
             }
 
-            // The output ended, so the process is gone or going.
             let status = lock(&shared.child).wait();
             let detail = exit_detail(status.ok(), &lock(&shared.stderr_tail));
             let events = lock(&shared.translator).process_exited(&detail);
@@ -173,8 +157,6 @@ struct ClaudeSession {
 
 impl Session for ClaudeSession {
     fn send(&mut self, text: &str) -> Result<()> {
-        // The lock is held across the write so that the CLI's reply cannot
-        // be translated before the turn has been marked as started.
         let mut translator = lock(&self.shared.translator);
         self.shared.write(&Translator::user_message(text))?;
         let events = translator.begin_turn();
@@ -208,8 +190,6 @@ impl Session for ClaudeSession {
 impl Drop for ClaudeSession {
     fn drop(&mut self) {
         lock(&self.shared.stdin).take();
-        // If the reader thread already holds the child, it is reaping a
-        // process that has exited, and there is nothing left to stop.
         if let Ok(mut child) = self.shared.child.try_lock() {
             let _ = child.kill();
         }

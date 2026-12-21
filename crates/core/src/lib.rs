@@ -1,6 +1,3 @@
-//! Everything Polar Chat knows that is not UI and not specific to one harness:
-//! the shared event vocabulary, the harness interface, threads, and storage.
-
 pub mod draft;
 pub mod event;
 pub mod harness;

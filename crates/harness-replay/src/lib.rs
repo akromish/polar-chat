@@ -1,18 +1,3 @@
-//! A harness that plays back a recorded stream of events.
-//!
-//! It stands in for a real agent during UI work and in tests: every message
-//! sent to it gets the same scripted turn, with no model call.
-//!
-//! A script is one JSON [`HarnessEvent`] per line and is itself a valid event
-//! stream. Playback pauses at each `request_resolved` event until that
-//! request has been answered, so several requests can be open at once.
-//! Declining an approval marks its tool call denied and skips the rest of
-//! that tool call's scripted events. A script may stop mid-turn, which
-//! leaves the turn running: useful for showing states that are in progress.
-//!
-//! It has two permission modes. In `Ask` it plays requests as scripted. In
-//! `FullAccess` it leaves them out and carries on as if each was accepted.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +15,6 @@ use polar_core::{
 
 const DEMO_SCRIPT: &str = include_str!("../../../fixtures/demo.jsonl");
 
-/// How often a paused turn checks whether it was interrupted.
 const RESPONSE_POLL: Duration = Duration::from_millis(5);
 
 pub struct ReplayHarness {
@@ -41,8 +25,6 @@ pub struct ReplayHarness {
 impl ReplayHarness {
     pub const ID: &str = "replay";
 
-    /// Parses a script. `delay` is the pause before each event; zero plays
-    /// the script as fast as possible.
     pub fn from_jsonl(script: &str, delay: Duration) -> Result<Self> {
         let events = script
             .lines()
@@ -59,7 +41,6 @@ impl ReplayHarness {
         })
     }
 
-    /// The built-in demo script from `fixtures/demo.jsonl`.
     pub fn demo(delay: Duration) -> Self {
         Self::from_jsonl(DEMO_SCRIPT, delay).expect("the bundled demo script is valid")
     }
@@ -88,7 +69,6 @@ impl Harness for ReplayHarness {
             native_id: "replay-session".to_owned(),
             resume_cursor: None,
         });
-        // The receiver is held by the handle returned below, so this cannot fail.
         let _ = events_tx.send_blocking(HarnessEvent::SessionUpdated { session });
 
         Ok(SessionHandle {
@@ -110,9 +90,7 @@ struct ReplaySession {
     delay: Duration,
     events_tx: Sender<HarnessEvent>,
     turn: u32,
-    /// The handles into the turn being played, replaced on each send.
     control: Option<TurnControl>,
-    /// Shared with the turn being played, so a change applies at once.
     mode: Arc<Mutex<PermissionMode>>,
 }
 
@@ -148,7 +126,6 @@ impl Session for ReplaySession {
         let Some(control) = &self.control else {
             bail!("no turn is running");
         };
-        // A send that fails means the turn already finished; nothing to answer.
         let _ = control.responses.send((request_id.to_owned(), response));
         Ok(())
     }
@@ -166,7 +143,6 @@ impl Session for ReplaySession {
     }
 }
 
-/// One turn being played on its own thread.
 struct Playback {
     script: Arc<[HarnessEvent]>,
     turn: u32,
@@ -186,14 +162,10 @@ enum Waited {
 impl Playback {
     fn run(self) {
         let mut turn_started = false;
-        // Items that have started, kept so a declined one can be completed.
         let mut started: HashMap<String, Item> = HashMap::new();
-        // Requests that are open, and answers that arrived for them.
         let mut requests: HashMap<String, Request> = HashMap::new();
         let mut answers: HashMap<String, Response> = HashMap::new();
-        // Items whose remaining scripted events are skipped.
         let mut skipped: HashSet<String> = HashSet::new();
-        // Requests left out because nothing needs asking in full access.
         let mut unasked: HashSet<String> = HashSet::new();
 
         for event in self.script.iter() {
@@ -226,8 +198,6 @@ impl Playback {
                     continue;
                 }
                 HarnessEvent::RequestResolved { request_id } => {
-                    // The script resolves this request here, so this is
-                    // where playback waits for the user's answer.
                     let response = match self.wait_for_response(request_id, &mut answers) {
                         Waited::Answered(response) => response,
                         Waited::Interrupted => {
@@ -245,7 +215,6 @@ impl Playback {
                 _ => {}
             }
 
-            // A closed channel means the session was dropped; stop playing.
             if !self.emit(event) {
                 return;
             }
@@ -256,8 +225,6 @@ impl Playback {
         }
     }
 
-    /// Ends the turn as interrupted. A turn always starts before it ends,
-    /// even when the interrupt arrives before anything was played.
     fn end_interrupted(&self, turn_started: bool) {
         if !turn_started {
             self.emit(HarnessEvent::TurnStarted);
@@ -275,7 +242,6 @@ impl Playback {
         *self.mode.lock().unwrap_or_else(PoisonError::into_inner) == PermissionMode::FullAccess
     }
 
-    /// Waits for the answer to one request, keeping answers to others.
     fn wait_for_response(
         &self,
         request_id: &str,
@@ -300,7 +266,6 @@ impl Playback {
     }
 }
 
-/// The tool call a declined approval was about, marked denied.
 fn declined_item(request: &Request, started: &mut HashMap<String, Item>) -> Option<Item> {
     let mut item = started.remove(request.item_id.as_deref()?)?;
     if let ItemKind::ToolCall { status, .. } = &mut item.kind {
@@ -309,7 +274,6 @@ fn declined_item(request: &Request, started: &mut HashMap<String, Item>) -> Opti
     Some(item)
 }
 
-/// The item an event is about, if it is about one.
 fn item_id_of(event: &HarnessEvent) -> Option<&str> {
     match event {
         HarnessEvent::ItemStarted { item } | HarnessEvent::ItemCompleted { item } => Some(&item.id),
@@ -319,8 +283,6 @@ fn item_id_of(event: &HarnessEvent) -> Option<&str> {
     }
 }
 
-/// Gives the script's ids a suffix unique to one turn, as a real harness's
-/// are. Without this a second turn would overwrite the first.
 fn for_turn(event: &HarnessEvent, turn: u32) -> HarnessEvent {
     let suffix = |id: &mut String| *id = format!("{id}-turn{turn}");
     let mut event = event.clone();
@@ -358,7 +320,6 @@ mod tests {
         }
     }
 
-    /// Starts a session and consumes its opening `SessionUpdated`.
     fn start(harness: &ReplayHarness) -> SessionHandle {
         let handle = harness.start(options()).unwrap();
         assert!(matches!(
@@ -368,8 +329,6 @@ mod tests {
         handle
     }
 
-    /// Reads events into a transcript until the turn ends, answering every
-    /// request with `answer`. Returns the outcome.
     fn play_turn(
         handle: &mut SessionHandle,
         transcript: &mut Transcript,
@@ -517,7 +476,6 @@ mod tests {
         handle.events.recv_blocking().unwrap();
         handle.session.send("hello").unwrap();
 
-        // Nothing here answers a request, so this only ends if none is asked.
         let mut transcript = Transcript::default();
         loop {
             let event = handle.events.recv_blocking().unwrap();
