@@ -369,6 +369,12 @@ The pickers under the composer sit outside its frame, right-aligned. The
 model picker opens a wider panel, 400, built like a menu: models in a
 list, and under a hairline the reasoning slider and the model's switches.
 
+**Slider** (`ui::slider`). A 150 by 20 `button` track, filled with `text`
+up to a 16 px knob, with a 4 px dot at each stop. The model's default level
+is an 8 px `aurora` dot. When the knob rests on it, the knob itself is
+filled with `aurora` inside a 2 px `background` ring; anywhere else the
+knob is `background` with a 2 px `text` ring.
+
 **Switch.** A small bordered chip with 12 px text and no fill, for an
 option a harness declares that is on or off. Off, the border is `border`
 and the text `muted`. On, both are `accent`.

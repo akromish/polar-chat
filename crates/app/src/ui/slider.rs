@@ -11,6 +11,7 @@ pub const SLIDER_WIDTH: f32 = 150.;
 const HEIGHT: f32 = 20.;
 const KNOB: f32 = 16.;
 const DOT: f32 = 4.;
+const MARK: f32 = 8.;
 const INSET: f32 = HEIGHT / 2.;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -64,6 +65,10 @@ pub fn slider(
         marked.is_some_and(|stop| (offset(stop_position(stop, stops)) - knob_at).abs() < 0.5);
     let dots = (0..stops).map(|stop| {
         let at = offset(stop_position(stop, stops));
+        let size = match marked == Some(stop) {
+            true => MARK,
+            false => DOT,
+        };
         let color = if marked == Some(stop) && at <= knob_at {
             theme::aurora_on_text()
         } else if marked == Some(stop) {
@@ -75,9 +80,9 @@ pub fn slider(
         };
         div()
             .absolute()
-            .left(px(at - DOT / 2.))
-            .top(px((HEIGHT - DOT) / 2.))
-            .size(px(DOT))
+            .left(px(at - size / 2.))
+            .top(px((HEIGHT - size) / 2.))
+            .size(px(size))
             .rounded_full()
             .bg(color)
     });
@@ -154,11 +159,12 @@ pub fn slider(
                 .top(px((HEIGHT - KNOB) / 2.))
                 .size(px(KNOB))
                 .rounded_full()
-                .bg(theme::background())
                 .border_2()
-                .border_color(match on_marked {
-                    true => theme::aurora(),
-                    false => theme::text(),
+                .when(on_marked, |knob| {
+                    knob.bg(theme::aurora()).border_color(theme::background())
+                })
+                .when(!on_marked, |knob| {
+                    knob.bg(theme::background()).border_color(theme::text())
                 }),
         )
         .child(mouse)
