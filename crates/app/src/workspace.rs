@@ -1431,7 +1431,7 @@ impl Workspace {
             }
             if transcript.is_turn_active() {
                 return Some(RowStatus {
-                    label: thread_view::RESPONDING,
+                    label: thread_view::DIVING,
                     color: theme::muted(),
                     working: true,
                 });

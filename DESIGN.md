@@ -359,7 +359,7 @@ larger. Use a dot where a quantity has a few fixed steps.
 - A menu opens and closes at once.
 - **Work is shown under the water.** The one looping animation is the mark
   with its lines dimming to a quarter and back, every 1.8 seconds, eased at
-  both ends. The tip stays still. It appears beside the word "Responding…"
+  both ends. The tip stays still. It appears beside the word "Diving…"
   while a harness is working: at the end of the transcript and on the
   chat's row in the sidebar. It also takes the place of a browser tab's
   icon while the agent is using that page. It is in `muted`, like the word.
@@ -460,8 +460,8 @@ returns to the composer, under anything already typed there.
 **Assistant message.** Prose on the page with no box, at the full width of
 the column, drawn by `ui::markdown`.
 
-**Responding.** While a harness works, the transcript ends with the
-working mark at 16 and "Responding…" in 14 px `muted`, at the left of the column,
+**Diving.** While a harness works, the transcript ends with the
+working mark at 16 and "Diving…" in 14 px `muted`, at the left of the column,
 under whatever arrived last. It is there from the moment a message is sent
 until the turn ends, and not while a request is open.
 
@@ -665,12 +665,15 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 - A step's status is one lower-case word or two: "running", "done",
   "failed", "denied", "cancelled", "needs approval", "needs your answer". A chat's status, in
   the sidebar or at the end of the transcript, is a short phrase in
-  sentence case: "Responding…", "Needs your answer", "New reply".
+  sentence case: "Diving…", "Needs your answer", "New reply".
 - An error says what happened, then what to do if there is something to
   do: "The harness stopped before finishing the turn." No apology, no
   "oops", no exclamation mark, no error code alone.
 - The app says "you" to the user. It says "we" once, on the home screen.
-- The home screen's greeting is the one place with a little play in it. It
+- "Diving…" is the one status that is not literal. It names what the mark
+  beside it shows: the work going on under the water. The other statuses
+  stay plain, because they ask for something or report a result.
+- The home screen's greeting is the other place with a little play in it. It
   is picked by the local hour from a few lines for each part of the day
   (`greeting.rs`), and the next one comes round each time a new chat is
   opened. Each is at most 39 characters so it stays on one line, ends in a

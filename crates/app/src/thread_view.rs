@@ -1029,7 +1029,7 @@ impl Render for ThreadView {
     }
 }
 
-pub const RESPONDING: &str = "Responding\u{2026}";
+pub const DIVING: &str = "Diving\u{2026}";
 
 fn is_responding(transcript: &Transcript) -> bool {
     transcript.is_turn_active() && transcript.requests().is_empty()
@@ -1045,7 +1045,7 @@ fn responding_row() -> impl IntoElement {
                 .py_2()
                 .text_color(theme::muted())
                 .child(working(px(16.), theme::muted()))
-                .child(RESPONDING),
+                .child(DIVING),
         ),
     )
 }
