@@ -137,6 +137,12 @@ The default for new chats is set in `settings.json`:
 
 The values are `ask` (the default), `accept_edits`, `auto` and `full_access`.
 
+## Sidebar
+
+Chats are listed as "Ready" (your turn: finished, failed, stopped or waiting
+for your answer), "Running" and "Completed". In each, the chat whose status
+changed last is on top.
+
 ## Search
 
 "Search chats" under "New chat" (Cmd+K) finds chats by their title and by

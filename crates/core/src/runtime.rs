@@ -94,6 +94,10 @@ impl ThreadRuntime {
         &self.transcript
     }
 
+    pub fn is_working(&self) -> bool {
+        self.transcript.is_turn_active() && self.transcript.requests().is_empty()
+    }
+
     pub fn image_path(&self, file: &str) -> Option<PathBuf> {
         self.store.image_path(&self.meta.id, file)
     }
@@ -245,6 +249,7 @@ impl ThreadRuntime {
         self.meta.set_completed(false);
         self.meta.unseen = None;
         self.meta.touch();
+        self.meta.status_changed();
         let save_error = self
             .store
             .save_meta(&self.meta)
@@ -476,7 +481,12 @@ impl ThreadRuntime {
         }
 
         let turn_ended = matches!(event, HarnessEvent::TurnEnded { .. });
+        let was_working = self.is_working();
         let mut change = self.transcript.apply(event);
+        if turn_ended || was_working != self.is_working() {
+            self.meta.status_changed();
+            meta_changed = true;
+        }
         if turn_ended && let Some(started) = self.turn_started.take() {
             let millis = started.elapsed().as_millis() as u64;
             change.finished.push(self.transcript.push_turn_time(millis));

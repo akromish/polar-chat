@@ -163,7 +163,7 @@ turns and validates what it emits.
   title. A harness only runs the prompt, through `Harness::complete`.
   The first line of the first message is the title until the reply comes;
   a title is only replaced if it is still that first line, and naming does
-  not count as activity in the sidebar's order. A failed naming is silent.
+  not move the chat in the sidebar. A failed naming is silent.
 - `complete` must not look like a chat to the user's own setup. For Claude
   Code it runs with no tools, no MCP servers, no slash commands, hooks
   switched off and no saved session (`translate::complete_args`). Not
@@ -443,6 +443,14 @@ turns and validates what it emits.
   turn the user stopped sets nothing). The runtime does not know what is on
   screen, so the workspace clears it with `mark_seen`: at once for the open
   chat, else when the chat is opened. Seeing is not activity either.
+- `status_changed_at` in `meta.json` is when a chat last started working,
+  stopped working, asked, was answered, or was completed or reopened. The
+  sidebar's sections (`core`'s `Sections`) are ordered by it through
+  `ThreadMeta::in_status_since`, which falls back to `updated_at` for files
+  from before it. Do not order the sidebar by `updated_at`, which is
+  activity: only a message sent and a turn ended move it. Whether a chat is
+  running is asked of its runtime (`is_working`) and never saved, so nothing
+  is running after a restart.
 - Deleting removes the chat's folder (`ThreadStore::delete`, which refuses
   an id that is not a single folder name). An open chat is deleted through
   `ThreadRuntime::delete`, which stops the session first and saves nothing

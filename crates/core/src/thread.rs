@@ -73,6 +73,8 @@ pub struct ThreadMeta {
     pub created_at: u64,
     pub updated_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_changed_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unseen: Option<Unseen>,
@@ -104,6 +106,7 @@ impl ThreadMeta {
             permission_mode: PermissionMode::default(),
             created_at: now,
             updated_at: now,
+            status_changed_at: None,
             completed_at: None,
             unseen: None,
         }
@@ -111,6 +114,16 @@ impl ThreadMeta {
 
     pub fn touch(&mut self) {
         self.updated_at = now_millis();
+    }
+
+    pub fn status_changed(&mut self) {
+        self.status_changed_at = Some(now_millis());
+    }
+
+    pub fn in_status_since(&self) -> u64 {
+        self.completed_at
+            .or(self.status_changed_at)
+            .unwrap_or(self.updated_at)
     }
 
     pub fn is_completed(&self) -> bool {
@@ -121,17 +134,39 @@ impl ThreadMeta {
         if completed == self.is_completed() {
             return false;
         }
-        self.completed_at = completed.then(now_millis);
+        self.status_changed();
+        self.completed_at = self.status_changed_at.filter(|_| completed);
         self.unseen = None;
         true
     }
 }
 
 pub fn split_completed(threads: &[ThreadMeta]) -> (Vec<&ThreadMeta>, Vec<&ThreadMeta>) {
-    let (mut completed, open): (Vec<&ThreadMeta>, Vec<&ThreadMeta>) =
-        threads.iter().partition(|meta| meta.is_completed());
-    completed.sort_by_key(|meta| std::cmp::Reverse(meta.completed_at));
+    let mut latest_first: Vec<&ThreadMeta> = threads.iter().collect();
+    latest_first.sort_by_key(|meta| std::cmp::Reverse(meta.in_status_since()));
+    let (completed, open) = latest_first
+        .into_iter()
+        .partition(|meta| meta.is_completed());
     (open, completed)
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Sections<'a> {
+    pub ready: Vec<&'a ThreadMeta>,
+    pub running: Vec<&'a ThreadMeta>,
+    pub completed: Vec<&'a ThreadMeta>,
+}
+
+impl<'a> Sections<'a> {
+    pub fn of(threads: &'a [ThreadMeta], is_working: impl Fn(&ThreadId) -> bool) -> Self {
+        let (open, completed) = split_completed(threads);
+        let (running, ready) = open.into_iter().partition(|meta| is_working(&meta.id));
+        Self {
+            ready,
+            running,
+            completed,
+        }
+    }
 }
 
 const MINUTE_MILLIS: u64 = 60_000;
@@ -231,6 +266,7 @@ mod tests {
         assert_eq!(meta.title, "Show me the demo");
         assert!(!meta.is_completed());
         assert_eq!(meta.unseen, None);
+        assert_eq!(meta.in_status_since(), 2);
     }
 
     #[test]
@@ -272,6 +308,38 @@ mod tests {
     }
 
     #[test]
+    fn each_section_puts_the_latest_status_change_first() {
+        let meta = |title: &str, updated_at: u64, status_changed_at: Option<u64>| ThreadMeta {
+            updated_at,
+            status_changed_at,
+            ..ThreadMeta::new(
+                ThreadId::generate(),
+                title,
+                HarnessId::new("replay"),
+                "/tmp/x".into(),
+            )
+        };
+        let mut threads = [
+            meta("ready, from before status times", 5, None),
+            meta("running longest", 9, Some(2)),
+            meta("ready last", 1, Some(8)),
+            meta("running last", 1, Some(4)),
+            meta("completed while working", 1, Some(9)),
+        ];
+        threads[4].completed_at = Some(3);
+        let working = [&threads[1].id, &threads[3].id, &threads[4].id];
+        let sections = Sections::of(&threads, |id| working.contains(&id));
+        assert_eq!(
+            sections,
+            Sections {
+                ready: vec![&threads[2], &threads[0]],
+                running: vec![&threads[3], &threads[1]],
+                completed: vec![&threads[4]],
+            }
+        );
+    }
+
+    #[test]
     fn completing_twice_changes_nothing_the_second_time() {
         let mut meta = ThreadMeta::new(
             ThreadId::generate(),
@@ -283,7 +351,12 @@ mod tests {
         let completed_at = meta.completed_at;
         assert!(!meta.set_completed(true));
         assert_eq!(meta.completed_at, completed_at);
+        meta.updated_at = 1;
         assert!(meta.set_completed(false));
         assert_eq!(meta.completed_at, None);
+        assert!(
+            meta.in_status_since() >= completed_at.unwrap(),
+            "reopening is a status change"
+        );
     }
 }

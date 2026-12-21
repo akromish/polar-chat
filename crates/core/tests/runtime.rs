@@ -639,6 +639,46 @@ fn completing_is_saved_without_counting_as_activity_and_a_new_message_reopens() 
 }
 
 #[test]
+fn asking_and_answering_are_status_changes_but_not_activity() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    assert!(!runtime.is_working());
+    let events = runtime.send("one").unwrap().events.unwrap();
+    assert!(runtime.is_working());
+    let mut seen = Vec::new();
+    loop {
+        let event = events.receiver.recv_blocking().unwrap();
+        let was_working = runtime.is_working();
+        let activity = runtime.meta().updated_at;
+        let request = match &event {
+            HarnessEvent::RequestOpened { request } => Some(request.id.clone()),
+            _ => None,
+        };
+        let ended = matches!(event, HarnessEvent::TurnEnded { .. });
+        std::thread::sleep(Duration::from_millis(2));
+        let before = runtime.meta().in_status_since();
+        let update = runtime.handle_event(events.generation, event);
+        let after = runtime.meta().in_status_since();
+        assert_eq!(after > before, was_working != runtime.is_working());
+        if after > before {
+            assert!(update.meta_changed);
+            assert_eq!(fixture.store.list().unwrap(), [runtime.meta().clone()]);
+            seen.push(runtime.is_working());
+        }
+        if ended {
+            break;
+        }
+        assert_eq!(runtime.meta().updated_at, activity);
+        if let Some(id) = request {
+            runtime
+                .respond(&id, Response::Decision(Decision::Accept))
+                .unwrap();
+        }
+    }
+    assert_eq!(seen, [false, true, false], "asked, answered, finished");
+}
+
+#[test]
 fn a_finished_turn_is_unseen_until_marked_seen() {
     let fixture = fixture();
     let mut runtime = open(&fixture, replay(Duration::ZERO));
