@@ -294,6 +294,7 @@ impl ThreadView {
                     .w_full()
                     .max_w(px(CONTENT_WIDTH))
                     .px_6()
+                    .when(index == 0, |first| first.pt(px(TRANSCRIPT_START)))
                     .children(fold)
                     .children(body),
             )
@@ -730,6 +731,8 @@ fn tool_status(status: ToolStatus, awaiting_approval: bool) -> Option<AnyElement
             .into_any_element(),
     )
 }
+
+const TRANSCRIPT_START: f32 = 16.;
 
 const DETAIL_INDENT: f32 = 18.;
 

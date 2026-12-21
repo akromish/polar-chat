@@ -424,7 +424,8 @@ pointer, `selected` when open. Rows are ordered by latest activity.
 
 **Chat header.** The title in Medium, then the harness's logo and what the
 chat runs on in 14 px `muted`, over a hairline. The transcript scrolls
-under the hairline with no fade.
+under the hairline with no fade. Its first message sits 24 below the
+hairline (16 above the row's own 8); the gap scrolls away with it.
 
 **Problem banner** (`ui::problem_banner`). One line of `danger` text over a
 hairline. No fill and no icon.
