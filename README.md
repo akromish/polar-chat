@@ -74,6 +74,10 @@ and images that are files on this machine. Text can be selected and copied.
 A reply cannot make the app fetch anything: HTML in it is shown as written,
 and remote images are not loaded.
 
+A tool call that edits a file shows the edit as a diff, before it runs (so
+you can see what you are approving) and after. An image a tool returns, such
+as a screenshot, is shown under the call and saved in the thread's folder.
+
 ## Permissions
 
 Each chat has a permission mode, shown under the composer. Clicking it

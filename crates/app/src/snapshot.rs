@@ -357,7 +357,7 @@ fn a_chat_that_cannot_start_stays_on_the_home_screen() {
 
 #[test]
 fn gallery_of_every_transcript_state() {
-    const SIZE: (f32, f32) = (1100., 1900.);
+    const SIZE: (f32, f32) = (1100., 2250.);
     let harness = ReplayHarness::from_jsonl(GALLERY_SCRIPT, Duration::ZERO).unwrap();
     // A saved thread that already holds the two kinds of row a harness never
     // sends: the user's message and an error.
@@ -412,6 +412,8 @@ fn gallery_of_every_transcript_state() {
         assert_eq!(
             tool_statuses(transcript.items()),
             [
+                ToolStatus::Succeeded,
+                ToolStatus::Succeeded,
                 ToolStatus::Succeeded,
                 ToolStatus::Failed,
                 ToolStatus::Denied,

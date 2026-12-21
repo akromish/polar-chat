@@ -22,6 +22,8 @@
 //! 10. A harness that declares `resume` reports its session before its first
 //!     turn ends.
 //! 11. A harness only reports a permission mode it declares.
+//! 12. A tool call's file changes are well-formed diffs, and its images are
+//!     sent inline with an image media type. Only a thread saves images.
 
 use std::collections::{HashMap, HashSet};
 use std::mem::discriminant;
@@ -29,7 +31,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use polar_core::{
-    Capabilities, Harness, HarnessEvent, Item, ItemKind, Request, RequestKind, Response,
+    Capabilities, Harness, HarnessEvent, Image, Item, ItemKind, Request, RequestKind, Response,
     SessionHandle, SessionOptions, TurnOutcome,
 };
 
@@ -226,10 +228,33 @@ impl Validator {
 }
 
 fn check_kind(item: &Item) -> Result<(), String> {
-    match item.kind {
+    match &item.kind {
         ItemKind::UserMessage { .. } => Err("harnesses must not emit user messages".into()),
         ItemKind::Error { .. } => {
             Err("harnesses report failure through TurnEnded, not error items".into())
+        }
+        ItemKind::ToolCall {
+            changes, images, ..
+        } => {
+            if let Some(change) = changes.iter().find(|change| !change.is_well_formed()) {
+                return Err(format!(
+                    "the diff for \"{}\" has a line that is not part of a diff",
+                    change.path
+                ));
+            }
+            for image in images {
+                match image {
+                    Image::Inline { media_type, data }
+                        if media_type.starts_with("image/") && !data.is_empty() => {}
+                    Image::Inline { .. } => {
+                        return Err("an image needs an image media type and data".into());
+                    }
+                    Image::Saved { .. } => {
+                        return Err("harnesses send images inline; only a thread saves them".into());
+                    }
+                }
+            }
+            Ok(())
         }
         _ => Ok(()),
     }
@@ -349,7 +374,7 @@ fn first_answer(request: &Request) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use polar_core::{Decision, PermissionMode, SessionRef, ToolStatus};
+    use polar_core::{Decision, FileChange, PermissionMode, SessionRef, ToolStatus};
 
     fn message(id: &str, text: &str) -> Item {
         Item {
@@ -366,6 +391,8 @@ mod tests {
                 input: "file".into(),
                 output: None,
                 status,
+                changes: Vec::new(),
+                images: Vec::new(),
             },
         }
     }
@@ -564,6 +591,62 @@ mod tests {
         };
         rejects(vec![TurnStarted, started(user)], "user messages");
         rejects(vec![TurnStarted, completed(error)], "through TurnEnded");
+    }
+
+    #[test]
+    fn a_tool_call_carries_well_formed_diffs_and_inline_images() {
+        let with = |changes: Vec<FileChange>, images: Vec<Image>| {
+            let mut item = tool("t1", ToolStatus::Succeeded);
+            if let ItemKind::ToolCall {
+                changes: item_changes,
+                images: item_images,
+                ..
+            } = &mut item.kind
+            {
+                *item_changes = changes;
+                *item_images = images;
+            }
+            completed(item)
+        };
+        let diff = |diff: &str| FileChange {
+            path: "a.txt".into(),
+            diff: diff.into(),
+        };
+        let png = |data: &str| Image::Inline {
+            media_type: "image/png".into(),
+            data: data.into(),
+        };
+
+        let mut validator = Validator::default();
+        validator.observe(&TurnStarted).unwrap();
+        validator
+            .observe(&with(vec![diff(" one\n-two\n+TWO")], vec![png("aGk=")]))
+            .unwrap();
+
+        rejects(
+            vec![TurnStarted, with(vec![diff("not a diff")], vec![])],
+            "not part of a diff",
+        );
+        rejects(
+            vec![TurnStarted, with(vec![], vec![png("")])],
+            "media type and data",
+        );
+        let text = Image::Inline {
+            media_type: "text/plain".into(),
+            data: "aGk=".into(),
+        };
+        rejects(
+            vec![TurnStarted, with(vec![], vec![text])],
+            "media type and data",
+        );
+        let saved = Image::Saved {
+            media_type: "image/png".into(),
+            file: "a.png".into(),
+        };
+        rejects(
+            vec![TurnStarted, with(vec![], vec![saved])],
+            "only a thread saves",
+        );
     }
 
     #[test]

@@ -5,12 +5,15 @@
 //! [`ThreadRuntime::handle_event`].
 
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use async_channel::Receiver;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 
-use crate::event::{HarnessEvent, PermissionMode, Response, TurnOutcome};
+use crate::event::{HarnessEvent, Image, ItemKind, PermissionMode, Response, TurnOutcome};
 use crate::harness::{Capabilities, Harness, Session, SessionHandle, SessionOptions};
 use crate::store::ThreadStore;
 use crate::thread::{DEFAULT_TITLE, ThreadMeta, title_from};
@@ -79,6 +82,13 @@ impl ThreadRuntime {
 
     pub fn transcript(&self) -> &Transcript {
         &self.transcript
+    }
+
+    /// Where one of this thread's saved images is, for an
+    /// [`Image::Saved`]. `None` if the name is not one the thread could
+    /// have given.
+    pub fn image_path(&self, file: &str) -> Option<PathBuf> {
+        self.store.image_path(&self.meta.id, file)
     }
 
     /// The harness's display name, or its id if this build lacks it.
@@ -234,7 +244,8 @@ impl ThreadRuntime {
         })
     }
 
-    fn apply(&mut self, event: HarnessEvent) -> Update {
+    fn apply(&mut self, mut event: HarnessEvent) -> Update {
+        let image_error = self.keep_images(&mut event).err();
         let mut meta_changed = false;
         match &event {
             HarnessEvent::SessionUpdated { session } => {
@@ -257,12 +268,45 @@ impl ThreadRuntime {
         }
 
         let change = self.transcript.apply(event);
-        let save_error = self.save(&change, meta_changed).err();
+        let save_error = self.save(&change, meta_changed).err().or(image_error);
         Update {
             change,
             meta_changed,
             save_error,
         }
+    }
+
+    /// Moves each image a harness sent inline into a file in the thread's
+    /// folder, leaving its name in the item. An image that cannot be kept
+    /// stays inline and the reason is returned; the rest are still moved.
+    fn keep_images(&self, event: &mut HarnessEvent) -> Result<()> {
+        let (HarnessEvent::ItemStarted { item } | HarnessEvent::ItemCompleted { item }) = event
+        else {
+            return Ok(());
+        };
+        let ItemKind::ToolCall { images, .. } = &mut item.kind else {
+            return Ok(());
+        };
+        let mut first_error = None;
+        for image in images {
+            let Image::Inline { media_type, data } = image else {
+                continue;
+            };
+            let saved = BASE64
+                .decode(data.as_bytes())
+                .context("an image from the harness was not valid base64")
+                .and_then(|bytes| self.store.save_image(&self.meta.id, media_type, &bytes));
+            match saved {
+                Ok(file) => {
+                    *image = Image::Saved {
+                        media_type: std::mem::take(media_type),
+                        file,
+                    }
+                }
+                Err(error) => first_error = first_error.or(Some(error)),
+            }
+        }
+        first_error.map_or(Ok(()), Err)
     }
 
     fn save(&self, change: &Change, meta_changed: bool) -> Result<()> {

@@ -226,6 +226,8 @@ mod tests {
                 input: "Cargo.toml".into(),
                 output: None,
                 status,
+                changes: Vec::new(),
+                images: Vec::new(),
             },
         }
     }

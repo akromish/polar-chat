@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use polar_core::runtime::SessionEvents;
 use polar_core::{
-    DEFAULT_TITLE, Decision, Harness, HarnessEvent, HarnessId, ItemKind, PermissionMode, Response,
-    SessionRef, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, ToolStatus, TurnOutcome,
+    DEFAULT_TITLE, Decision, Harness, HarnessEvent, HarnessId, Image, ItemKind, PermissionMode,
+    Response, SessionRef, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, ToolStatus,
+    TurnOutcome,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -156,6 +157,99 @@ fn a_declined_tool_call_is_saved_as_denied() {
             ..
         }
     )));
+}
+
+/// A session that returns one image from a tool, as `data` in base64.
+fn image_script(data: &str) -> Option<Arc<dyn Harness>> {
+    let tool = serde_json::json!({
+        "type": "item_completed",
+        "item": {
+            "id": "shot", "kind": "tool_call", "name": "Screenshot", "input": "",
+            "output": null, "status": "succeeded",
+            "images": [{ "source": "inline", "media_type": "image/png", "data": data }],
+        },
+    });
+    let script = format!(
+        "{}\n{tool}\n{}\n",
+        r#"{"type":"turn_started"}"#, r#"{"type":"turn_ended","outcome":{"status":"completed"}}"#,
+    );
+    Some(Arc::new(
+        ReplayHarness::from_jsonl(&script, Duration::ZERO).unwrap(),
+    ))
+}
+
+fn images(runtime: &ThreadRuntime) -> Vec<Image> {
+    runtime
+        .transcript()
+        .items()
+        .iter()
+        .flat_map(|item| match &item.kind {
+            ItemKind::ToolCall { images, .. } => images.clone(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+#[test]
+fn an_image_from_a_tool_is_kept_as_a_file() {
+    let fixture = fixture();
+    // "polar" in base64. The runtime does not care that it is not a picture.
+    let mut runtime = open(&fixture, image_script("cG9sYXI="));
+    let events = runtime.send("go").unwrap().events.unwrap();
+    assert_eq!(
+        pump(&mut runtime, &events, Decision::Accept),
+        TurnOutcome::Completed
+    );
+
+    let kept = images(&runtime);
+    let [Image::Saved { media_type, file }] = kept.as_slice() else {
+        panic!("expected one saved image, got {kept:?}");
+    };
+    assert_eq!(media_type, "image/png");
+    let path = runtime.image_path(file).unwrap();
+    assert!(path.starts_with(fixture.dir.path()));
+    assert_eq!(fs::read(path).unwrap(), b"polar");
+
+    // The transcript on disk holds the file's name, not the bytes.
+    let log = fs::read_to_string(
+        fixture
+            .dir
+            .path()
+            .join("threads")
+            .join(fixture.meta.id.as_str())
+            .join("log.jsonl"),
+    )
+    .unwrap();
+    assert!(log.contains(file.as_str()) && !log.contains("cG9sYXI="));
+
+    // Reopened, the thread still finds it.
+    let reopened = open(&fixture, None);
+    assert_eq!(images(&reopened), images(&runtime));
+}
+
+#[test]
+fn an_image_that_cannot_be_kept_is_reported_and_the_turn_goes_on() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, image_script("not base64!"));
+    let events = runtime.send("go").unwrap().events.unwrap();
+
+    let mut problems = Vec::new();
+    loop {
+        let event = events.receiver.recv_blocking().unwrap();
+        let ended = matches!(event, HarnessEvent::TurnEnded { .. });
+        let update = runtime.handle_event(events.generation, event);
+        problems.extend(update.save_error.map(|error| format!("{error:#}")));
+        if ended {
+            break;
+        }
+    }
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("base64"), "{problems:?}");
+    assert!(matches!(
+        images(&runtime).as_slice(),
+        [Image::Inline { .. }]
+    ));
+    assert!(!runtime.transcript().is_turn_active());
 }
 
 #[test]

@@ -1,14 +1,13 @@
 //! Draws one thread: its transcript, any requests waiting on the user, and
 //! the composer. All state lives in the [`Thread`] it observes.
 
-use std::path::Path;
-
 use gpui::{
     AnyElement, App, Context, Entity, FollowMode, FontWeight, ListAlignment, ListState, Rgba,
-    SharedString, Subscription, Window, div, list, prelude::*, px, relative,
+    SharedString, Subscription, Window, div, img, list, prelude::*, px, relative,
 };
 use polar_core::{
-    Decision, Item, ItemKind, PermissionMode, Request, RequestKind, Response, ToolStatus,
+    Decision, FileChange, Image, Item, ItemKind, PermissionMode, Request, RequestKind, Response,
+    ThreadRuntime, ToolStatus,
 };
 
 use crate::composer::{self, CONTENT_WIDTH};
@@ -99,7 +98,6 @@ impl ThreadView {
 
     fn render_item(&self, index: usize, cx: &App) -> AnyElement {
         let runtime = self.thread.read(cx).runtime();
-        let working_dir = &runtime.meta().working_dir;
         let transcript = runtime.transcript();
         let Some(item) = transcript.items().get(index) else {
             return div().into_any_element();
@@ -115,12 +113,7 @@ impl ThreadView {
                     .max_w(px(CONTENT_WIDTH))
                     .px_6()
                     .py_2()
-                    .child(render_item_body(
-                        index,
-                        item,
-                        awaiting_approval,
-                        working_dir,
-                    )),
+                    .child(render_item_body(index, item, awaiting_approval, runtime)),
             )
             .into_any_element()
     }
@@ -375,12 +368,78 @@ fn tool_status(status: ToolStatus, awaiting_approval: bool) -> (&'static str, Rg
     }
 }
 
+/// The most lines of one file's diff a tool call shows.
+const MAX_DIFF_LINES: usize = 40;
+
+/// The largest a tool's image is drawn.
+const MAX_IMAGE_SIZE: (f32, f32) = (480., 320.);
+
+/// One file's diff, a line to a row, colored by what the line does.
+fn render_change(change: &FileChange) -> impl IntoElement {
+    let total = change.diff.lines().count();
+    let rows = change.diff.lines().take(MAX_DIFF_LINES).map(|line| {
+        let row = div().px_3().child(SharedString::from(line.to_owned()));
+        match line.chars().next() {
+            Some('+') => row.bg(theme::added()).text_color(theme::success()),
+            Some('-') => row.bg(theme::removed()).text_color(theme::danger()),
+            _ => row.text_color(theme::muted()),
+        }
+    });
+    let hidden = total.saturating_sub(MAX_DIFF_LINES);
+    div()
+        .py_1p5()
+        .border_t_1()
+        .border_color(theme::border())
+        .font_family(theme::MONO_FONT)
+        .text_xs()
+        .children(rows)
+        .when(hidden > 0, |diff| {
+            diff.child(
+                div()
+                    .px_3()
+                    .pt_1()
+                    .text_color(theme::muted())
+                    .child(SharedString::from(format!("… {hidden} more lines"))),
+            )
+        })
+}
+
+/// An image a tool returned, drawn from the file the thread saved it to.
+fn render_image(image: &Image, runtime: &ThreadRuntime) -> AnyElement {
+    let path = match image {
+        Image::Saved { file, .. } => runtime.image_path(file),
+        // Only an image that could not be saved is still inline.
+        Image::Inline { .. } => None,
+    };
+    let frame = div()
+        .px_3()
+        .py_2()
+        .border_t_1()
+        .border_color(theme::border());
+    match path {
+        Some(path) => frame
+            .child(
+                img(path)
+                    .max_w(px(MAX_IMAGE_SIZE.0))
+                    .max_h(px(MAX_IMAGE_SIZE.1))
+                    .rounded_md(),
+            )
+            .into_any_element(),
+        None => frame
+            .text_xs()
+            .text_color(theme::muted())
+            .child("An image came back that could not be saved, so it is not shown.")
+            .into_any_element(),
+    }
+}
+
 fn render_item_body(
     index: usize,
     item: &Item,
     awaiting_approval: bool,
-    working_dir: &Path,
+    runtime: &ThreadRuntime,
 ) -> AnyElement {
+    let working_dir = &runtime.meta().working_dir;
     match &item.kind {
         ItemKind::UserMessage { text } => div()
             .flex()
@@ -423,8 +482,16 @@ fn render_item_body(
             input,
             output,
             status,
+            changes,
+            images,
         } => {
             let (status_label, status_color) = tool_status(*status, awaiting_approval);
+            // An edit's diff says what its output would ("file updated"),
+            // so the output is shown only when there is something else to
+            // learn from it: there is no diff, or the call failed.
+            let output = output
+                .clone()
+                .filter(|_| changes.is_empty() || *status == ToolStatus::Failed);
             div()
                 .rounded_md()
                 .border_1()
@@ -460,7 +527,8 @@ fn render_item_body(
                                 .child(status_label),
                         ),
                 )
-                .when_some(output.clone(), |card, output| {
+                .children(changes.iter().map(render_change))
+                .when_some(output, |card, output| {
                     card.child(
                         div()
                             .px_3()
@@ -473,6 +541,7 @@ fn render_item_body(
                             .child(SharedString::from(output)),
                     )
                 })
+                .children(images.iter().map(|image| render_image(image, runtime)))
                 .into_any_element()
         }
 

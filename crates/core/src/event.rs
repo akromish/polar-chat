@@ -32,10 +32,49 @@ pub enum ItemKind {
         input: String,
         output: Option<String>,
         status: ToolStatus,
+        /// The files the call changes, for a call that edits files. Known
+        /// from the start, so a call awaiting approval shows what it would do.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<FileChange>,
+        /// Images the call returned, such as a screenshot.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<Image>,
     },
     Error {
         message: String,
     },
+}
+
+/// What a tool call does to one file, as a diff.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileChange {
+    /// The file, as the harness names it.
+    pub path: String,
+    /// The body of a unified diff, without the file header. Every line
+    /// starts with a space (unchanged), `+` (added) or `-` (removed), or is
+    /// a `@@` line introducing a hunk.
+    pub diff: String,
+}
+
+impl FileChange {
+    /// Whether `diff` is in the form described above.
+    pub fn is_well_formed(&self) -> bool {
+        self.diff
+            .lines()
+            .all(|line| line.starts_with([' ', '+', '-']) || line.starts_with("@@"))
+    }
+}
+
+/// An image attached to an item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "source", rename_all = "snake_case")]
+pub enum Image {
+    /// The image itself, base64-encoded. This is how a harness sends one.
+    Inline { media_type: String, data: String },
+    /// A file in the thread's own folder. This is how a thread keeps one:
+    /// the runtime moves each inline image to a file as it arrives, so the
+    /// transcript on disk and in memory holds a name and not the bytes.
+    Saved { media_type: String, file: String },
 }
 
 impl ItemKind {
@@ -227,6 +266,7 @@ pub enum HarnessEvent {
 #[cfg(test)]
 mod tests {
     use super::PermissionMode::{self, AcceptEdits, Ask, FullAccess, Plan};
+    use super::{FileChange, Item, ItemKind};
 
     #[test]
     fn a_mode_the_harness_lacks_resolves_to_its_first() {
@@ -264,6 +304,32 @@ mod tests {
         assert_eq!(FullAccess.next_in(&[FullAccess]), FullAccess);
         // A mode the harness lacks moves to one it has.
         assert_eq!(Plan.next_in(&[Ask]), Ask);
+    }
+
+    /// Tool calls saved before they could carry diffs and images.
+    #[test]
+    fn a_tool_call_saved_without_changes_or_images_still_loads() {
+        let old = r#"{"id":"t1","kind":"tool_call","name":"Read","input":"a.txt","output":"hi","status":"succeeded"}"#;
+        let item: Item = serde_json::from_str(old).unwrap();
+        assert!(matches!(
+            &item.kind,
+            ItemKind::ToolCall { changes, images, .. } if changes.is_empty() && images.is_empty()
+        ));
+        // And one with neither is written the way it always was.
+        assert_eq!(serde_json::to_string(&item).unwrap(), old);
+    }
+
+    #[test]
+    fn a_diff_is_lines_marked_as_kept_added_or_removed() {
+        let change = |diff: &str| FileChange {
+            path: "a.txt".into(),
+            diff: diff.into(),
+        };
+        assert!(change("@@ -1,2 +1,2 @@\n one\n-two\n+TWO").is_well_formed());
+        assert!(change("+a new file").is_well_formed());
+        assert!(change("").is_well_formed());
+        assert!(!change("one\n+two").is_well_formed());
+        assert!(!change("+one\n\n+three").is_well_formed(), "a blank line");
     }
 
     #[test]

@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use polar_core::{
-    Decision, HarnessEvent, Item, ItemKind, PermissionMode, Request, RequestKind, Response,
-    SessionRef, ToolStatus, TurnOutcome,
+    Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode, Request,
+    RequestKind, Response, SessionRef, ToolStatus, TurnOutcome,
 };
 use serde_json::{Value, json};
 
@@ -429,13 +429,16 @@ impl Translator {
                     let Some(tool_use_id) = block["id"].as_str() else {
                         continue;
                     };
+                    let name = block["name"].as_str().unwrap_or("Tool");
                     let item = Item {
                         id: tool_use_id.to_owned(),
                         kind: ItemKind::ToolCall {
-                            name: block["name"].as_str().unwrap_or("Tool").to_owned(),
+                            name: name.to_owned(),
                             input: self.summarize_input(&block["input"]),
                             output: None,
                             status: ToolStatus::Running,
+                            changes: self.changes_from_input(name, &block["input"]),
+                            images: Vec::new(),
                         },
                     };
                     self.open.push(item.clone());
@@ -484,7 +487,14 @@ impl Translator {
             };
             let failed = block["is_error"].as_bool().unwrap_or(false);
             let result_text = result_text(&block["content"]);
-            if let ItemKind::ToolCall { output, status, .. } = &mut item.kind {
+            if let ItemKind::ToolCall {
+                output,
+                status,
+                changes,
+                images,
+                ..
+            } = &mut item.kind
+            {
                 *status = if self.declined.remove(tool_use_id) {
                     ToolStatus::Denied
                 } else if failed {
@@ -495,6 +505,18 @@ impl Translator {
                 // A denied call's "result" is only the refusal message.
                 if *status != ToolStatus::Denied && !result_text.is_empty() {
                     *output = Some(result_text);
+                }
+                *images = result_images(&block["content"]);
+                // The structured result describes the message's one tool
+                // result. For an edit that went through, it holds the patch
+                // as applied, with line numbers and context, which replaces
+                // the diff that was guessed from the request.
+                if *status == ToolStatus::Succeeded
+                    && blocks.len() == 1
+                    && let [change] = changes.as_mut_slice()
+                    && let Some(diff) = patch_diff(&message["tool_use_result"]["structuredPatch"])
+                {
+                    change.diff = diff;
                 }
             }
             output.events.push(HarnessEvent::ItemCompleted { item });
@@ -628,6 +650,36 @@ impl Translator {
         }
     }
 
+    /// What a file-editing tool is about to do, worked out from what it was
+    /// asked. This is available before the tool runs, so it can be shown
+    /// while the call waits for approval. It has no line numbers or
+    /// surrounding lines; see `patch_diff` for what replaces it afterwards.
+    fn changes_from_input(&self, name: &str, input: &Value) -> Vec<FileChange> {
+        let text = |key: &str| input[key].as_str();
+        let diff = match name {
+            "Edit" => match (text("old_string"), text("new_string")) {
+                (Some(old), Some(new)) => {
+                    let mut lines = prefixed('-', old);
+                    lines.extend(prefixed('+', new));
+                    lines
+                }
+                _ => return Vec::new(),
+            },
+            "Write" => match text("content") {
+                Some(content) => prefixed('+', content),
+                None => return Vec::new(),
+            },
+            _ => return Vec::new(),
+        };
+        match text("file_path") {
+            Some(path) => vec![FileChange {
+                path: self.shorten_path(path).to_owned(),
+                diff: diff.join("\n"),
+            }],
+            None => Vec::new(),
+        }
+    }
+
     /// Shows a path inside the working folder relative to it.
     fn shorten_path<'a>(&self, value: &'a str) -> &'a str {
         Path::new(value)
@@ -643,21 +695,69 @@ fn block_item_id(message_id: &str, index: usize) -> String {
     format!("{message_id}/{index}")
 }
 
+/// Each line of `text` with `prefix` in front, as a diff marks lines.
+fn prefixed(prefix: char, text: &str) -> Vec<String> {
+    text.lines().map(|line| format!("{prefix}{line}")).collect()
+}
+
+/// The CLI's structured patch for an edit, as the body of a unified diff.
+/// `None` if there is no patch, as when a file is created.
+fn patch_diff(patch: &Value) -> Option<String> {
+    let hunks = patch.as_array().filter(|hunks| !hunks.is_empty())?;
+    let mut lines = Vec::new();
+    for hunk in hunks {
+        let number = |key: &str| hunk[key].as_u64().unwrap_or(0);
+        lines.push(format!(
+            "@@ -{},{} +{},{} @@",
+            number("oldStart"),
+            number("oldLines"),
+            number("newStart"),
+            number("newLines"),
+        ));
+        for line in hunk["lines"].as_array()? {
+            let line = line.as_str()?;
+            // Notes such as "\ No newline at end of file" are not changes.
+            if line.starts_with([' ', '+', '-']) {
+                lines.push(line.to_owned());
+            }
+        }
+    }
+    Some(lines.join("\n"))
+}
+
 /// A tool result's content is either a string or a list of content blocks.
+/// Images are left out of the text; `result_images` carries them.
 fn result_text(content: &Value) -> String {
     match content {
         Value::String(text) => text.clone(),
         Value::Array(blocks) => blocks
             .iter()
-            .map(|block| match block["type"].as_str() {
-                Some("text") => block["text"].as_str().unwrap_or_default().to_owned(),
-                Some(other) => format!("[{other}]"),
-                None => String::new(),
+            .filter_map(|block| match block["type"].as_str() {
+                Some("text") => Some(block["text"].as_str().unwrap_or_default().to_owned()),
+                Some("image") | None => None,
+                Some(other) => Some(format!("[{other}]")),
             })
             .collect::<Vec<_>>()
             .join("\n"),
         _ => String::new(),
     }
+}
+
+/// The images among a tool result's content blocks.
+fn result_images(content: &Value) -> Vec<Image> {
+    let Some(blocks) = content.as_array() else {
+        return Vec::new();
+    };
+    blocks
+        .iter()
+        .filter(|block| block["type"] == "image" && block["source"]["type"] == "base64")
+        .filter_map(|block| {
+            Some(Image::Inline {
+                media_type: block["source"]["media_type"].as_str()?.to_owned(),
+                data: block["source"]["data"].as_str()?.to_owned(),
+            })
+        })
+        .collect()
 }
 
 fn failure_message(result: &Value) -> String {

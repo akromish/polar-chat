@@ -7,7 +7,10 @@ sanitized before it is written: a recording otherwise contains the paths,
 MCP servers, hooks, plugins and account details of whoever made it.
 
     record.py OUT.jsonl [--resume ID] [--deny] [--interrupt-after N]
-              [--model NAME] PROMPT [PROMPT...]
+              [--model NAME] [--seed DIR] PROMPT [PROMPT...]
+
+`--seed DIR` copies the files in DIR into the session's working folder
+first, for prompts that need something to read or edit.
     record.py --sanitize RAW.jsonl OUT.jsonl
 
 Each line of the transcript is {"dir": "in" | "out" | "exit", "line": {...}}.
@@ -15,7 +18,7 @@ Each line of the transcript is {"dir": "in" | "out" | "exit", "line": {...}}.
 
 This calls a real model and uses real quota. Keep prompts tiny.
 """
-import json, os, subprocess, sys, tempfile, threading
+import json, os, shutil, subprocess, sys, tempfile, threading
 
 FAKE_SESSION = "00000000-0000-4000-8000-000000000001"
 WORK = "/work"
@@ -138,8 +141,12 @@ def sanitize_line(direction, msg):
         return {"type": kind, "message": message, "parent_tool_use_id": msg.get("parent_tool_use_id"),
                 "session_id": msg.get("session_id")}
     if kind == "user":
-        return {"type": kind, "message": keep(msg["message"], "role", "content"),
-                "parent_tool_use_id": msg.get("parent_tool_use_id"), "session_id": msg.get("session_id")}
+        out = {"type": kind, "message": keep(msg["message"], "role", "content"),
+               "parent_tool_use_id": msg.get("parent_tool_use_id"), "session_id": msg.get("session_id")}
+        # What a tool did, in structured form: for an edit, the patch.
+        if "tool_use_result" in msg:
+            out["tool_use_result"] = msg["tool_use_result"]
+        return out
     if kind == "result":
         out = keep(msg, "type", "subtype", "is_error", "result", "stop_reason", "num_turns", "errors", "session_id")
         out["permission_denials"] = []
@@ -192,7 +199,7 @@ def main():
         sanitize(raw_path, out_path, work_dir)
         return
     out_path = args.pop(0)
-    resume, deny, interrupt_after, model = None, False, None, "haiku"
+    resume, deny, interrupt_after, model, seed = None, False, None, "haiku", None
     while args and args[0].startswith("--"):
         flag = args.pop(0)
         if flag == "--resume":
@@ -203,13 +210,18 @@ def main():
             interrupt_after = int(args.pop(0))
         elif flag == "--model":
             model = args.pop(0)
+        elif flag == "--seed":
+            seed = args.pop(0)
         else:
             sys.exit(f"unknown option {flag}")
     if not args:
         sys.exit(__doc__)
     with tempfile.TemporaryDirectory() as scratch:
         work_dir = os.path.join(scratch, "work")
-        os.mkdir(work_dir)
+        if seed:
+            shutil.copytree(seed, work_dir)
+        else:
+            os.mkdir(work_dir)
         raw_path = os.path.join(scratch, "raw.jsonl")
         record(raw_path, work_dir, args, resume, deny, interrupt_after, model)
         sanitize(raw_path, out_path, work_dir)

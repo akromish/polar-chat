@@ -1,8 +1,8 @@
 //! The translator, replayed against sessions recorded from the real CLI.
 
 use polar_core::{
-    Capabilities, Decision, HarnessEvent, Item, ItemKind, PermissionMode, RequestKind, Response,
-    SessionRef, ToolStatus, TurnOutcome,
+    Capabilities, Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode,
+    RequestKind, Response, SessionRef, ToolStatus, TurnOutcome,
 };
 use polar_harness_claude::translate::{PERMISSION_MODES, Translator};
 use polar_harness_testkit::validate;
@@ -142,6 +142,8 @@ fn a_tool_that_needs_no_permission() {
             input: "echo polar-chat-test".into(),
             output: Some("polar-chat-test".into()),
             status: ToolStatus::Succeeded,
+            changes: Vec::new(),
+            images: Vec::new(),
         }
     );
     // The call was announced as running, with its input, before it finished.
@@ -195,6 +197,62 @@ fn a_write_that_is_allowed() {
 }
 
 #[test]
+fn an_image_from_a_tool_and_an_edit() {
+    let events = replay("image-and-edit");
+    assert_eq!(outcomes(&events), [&TurnOutcome::Completed]);
+    let tools: Vec<&Item> = completed(&events)
+        .into_iter()
+        .filter(|item| matches!(item.kind, ItemKind::ToolCall { .. }))
+        .collect();
+    let [read, edit] = tools.as_slice() else {
+        panic!("expected two tool calls, got {tools:?}");
+    };
+
+    // Reading an image returns the image and no text.
+    let ItemKind::ToolCall {
+        name,
+        output,
+        images,
+        changes,
+        ..
+    } = &read.kind
+    else {
+        unreachable!()
+    };
+    assert_eq!((name.as_str(), output), ("Read", &None));
+    assert!(changes.is_empty());
+    assert!(matches!(
+        images.as_slice(),
+        [Image::Inline { media_type, data }]
+            if media_type == "image/png" && data.starts_with("iVBORw0KGgo")
+    ));
+
+    // The edit is announced with what it was asked to change, which is all
+    // that is known while it waits for approval.
+    let announced = events
+        .iter()
+        .find_map(|event| match event {
+            HarnessEvent::ItemStarted { item } if item.id == edit.id => Some(&item.kind),
+            _ => None,
+        })
+        .expect("the edit is announced before it runs");
+    assert!(matches!(
+        announced,
+        ItemKind::ToolCall { changes, .. }
+            if changes == &[FileChange { path: "notes.txt".into(), diff: "-two\n+TWO".into() }]
+    ));
+    // Once applied, it carries the real patch: line numbers and context.
+    assert!(matches!(
+        &edit.kind,
+        ItemKind::ToolCall { status: ToolStatus::Succeeded, changes, images, .. }
+            if images.is_empty() && changes == &[FileChange {
+                path: "notes.txt".into(),
+                diff: "@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three".into(),
+            }]
+    ));
+}
+
+#[test]
 fn a_write_that_is_declined() {
     let events = replay("write-denied");
 
@@ -207,6 +265,12 @@ fn a_write_that_is_declined() {
             input: "hello.txt".into(),
             output: None,
             status: ToolStatus::Denied,
+            // What was declined stays on show.
+            changes: vec![FileChange {
+                path: "hello.txt".into(),
+                diff: "+hi".into(),
+            }],
+            images: Vec::new(),
         }
     );
     // This session included a thinking block whose text the CLI withheld.

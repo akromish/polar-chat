@@ -13,8 +13,8 @@ pub mod transcript;
 
 pub use draft::Draft;
 pub use event::{
-    Decision, HarnessEvent, Item, ItemKind, PermissionMode, Request, RequestKind, Response,
-    SessionRef, ToolStatus, TurnOutcome,
+    Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode, Request,
+    RequestKind, Response, SessionRef, ToolStatus, TurnOutcome,
 };
 pub use harness::{
     Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle, SessionOptions,

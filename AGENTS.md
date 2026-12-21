@@ -45,6 +45,9 @@ The rules are listed at the top of `crates/harness-testkit/src/lib.rs`.
   hand-write what you think the CLI sends.
 - The `live` test is the only thing that may call a real model, and only
   when someone asks for it. It uses real quota.
+- A tool call can carry file changes (as a diff) and images. An adapter
+  sends images inline; the runtime moves them to files in the thread's
+  folder, so the transcript never holds image bytes.
 - Permission modes are this app's own four terms (`PermissionMode`). An
   adapter maps them to its harness's names and declares only the ones the
   harness really enforces. Never imitate a mode the harness lacks by

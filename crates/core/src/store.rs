@@ -7,15 +7,16 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 use crate::event::Item;
 use crate::thread::{META_VERSION, ThreadId, ThreadMeta};
 
 const META_FILE: &str = "meta.json";
 const LOG_FILE: &str = "log.jsonl";
+const IMAGES_DIR: &str = "images";
 
 #[derive(Debug, Clone)]
 pub struct ThreadStore {
@@ -102,6 +103,37 @@ impl ThreadStore {
             }
         }
         Ok(items)
+    }
+
+    /// Writes an image into the thread's folder and returns the name it
+    /// was given, for [`ThreadStore::image_path`]. Fails for a type of image
+    /// the app does not draw.
+    pub fn save_image(&self, id: &ThreadId, media_type: &str, bytes: &[u8]) -> Result<String> {
+        let extension = match media_type {
+            "image/png" => "png",
+            "image/jpeg" => "jpg",
+            "image/gif" => "gif",
+            "image/webp" => "webp",
+            other => bail!("cannot keep an image of type {other}"),
+        };
+        let dir = self.thread_dir(id).join(IMAGES_DIR);
+        fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        let file = format!("{}.{extension}", ThreadId::generate().as_str());
+        write_atomically(&dir.join(&file), bytes)?;
+        Ok(file)
+    }
+
+    /// Where a saved image is. `None` for a name that is not a plain file
+    /// name: names come from the transcript on disk, and one that climbed
+    /// out of the thread's folder must not be followed.
+    pub fn image_path(&self, id: &ThreadId, file: &str) -> Option<PathBuf> {
+        let mut parts = Path::new(file).components();
+        match (parts.next(), parts.next()) {
+            (Some(Component::Normal(_)), None) => {
+                Some(self.thread_dir(id).join(IMAGES_DIR).join(file))
+            }
+            _ => None,
+        }
     }
 
     fn thread_dir(&self, id: &ThreadId) -> PathBuf {
@@ -194,6 +226,32 @@ mod tests {
             store.append_item(&thread.id, item).unwrap();
         }
         assert_eq!(store.load_items(&thread.id).unwrap(), items);
+    }
+
+    #[test]
+    fn an_image_is_saved_under_a_name_that_finds_it_again() {
+        let (_dir, store) = store();
+        let id = ThreadId::generate();
+        let file = store
+            .save_image(&id, "image/png", b"not really a png")
+            .unwrap();
+        assert!(file.ends_with(".png"));
+        let path = store.image_path(&id, &file).unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"not really a png");
+
+        let other = store.save_image(&id, "image/png", b"another").unwrap();
+        assert_ne!(file, other, "each image gets its own file");
+        assert!(store.save_image(&id, "image/tiff", b"x").is_err());
+    }
+
+    #[test]
+    fn an_image_name_cannot_leave_the_thread_folder() {
+        let (_dir, store) = store();
+        let id = ThreadId::generate();
+        assert!(store.image_path(&id, "a.png").is_some());
+        for name in ["../a.png", "/etc/passwd", "sub/a.png", "..", ""] {
+            assert!(store.image_path(&id, name).is_none(), "{name:?}");
+        }
     }
 
     #[test]
