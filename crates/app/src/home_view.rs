@@ -8,7 +8,8 @@ use polar_core::{Draft, HarnessId, Model, PermissionMode, ThreadMeta, paths};
 use crate::composer::{self, HOME_WIDTH};
 use crate::theme;
 use crate::ui::{
-    Icon, Placement, TextInput, TextInputEvent, harness_logo, icon, popup, round_button,
+    Icon, Placement, SliderEvent, TextInput, TextInputEvent, harness_logo, icon, nearest_stop,
+    popup, round_button, slider, stop_position,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +29,7 @@ pub struct HomeView {
     problem: Option<SharedString>,
     open_menu: Option<HomeMenu>,
     browsing: Option<HarnessId>,
+    effort_drag: Option<f32>,
     _submitted: Subscription,
 }
 
@@ -52,6 +54,7 @@ impl HomeView {
             problem: None,
             open_menu: None,
             browsing: None,
+            effort_drag: None,
             _submitted,
         }
     }
@@ -97,6 +100,7 @@ impl HomeView {
     fn close_menu(&mut self, cx: &mut Context<Self>) {
         self.open_menu = None;
         self.browsing = None;
+        self.effort_drag = None;
         cx.notify();
     }
 
@@ -251,69 +255,56 @@ impl HomeView {
             .children(self.render_run_options(cx))
     }
 
+    fn effort_slid(&mut self, event: &SliderEvent, cx: &mut Context<Self>) {
+        match *event {
+            SliderEvent::Moved(position) => self.effort_drag = Some(position),
+            SliderEvent::Released(position) => {
+                self.effort_drag = None;
+                let levels = self.draft.effort_choices();
+                if let Some(level) = levels.get(nearest_stop(position, levels.len())).copied() {
+                    self.draft.select_effort(level);
+                }
+            }
+        }
+        cx.notify();
+    }
+
     fn render_run_options(&self, cx: &mut Context<Self>) -> Option<Div> {
         let model = self.draft.model()?;
         if model.efforts.is_empty() && model.toggles.is_empty() {
             return None;
         }
-        let effort = self.draft.effort();
-        let default_effort = model.default_effort;
-
-        let stops = model.efforts.iter().enumerate().map(|(index, level)| {
-            let level = *level;
-            let dot = match Some(level) == effort {
-                true => div().size_3p5().rounded_full().bg(theme::text()),
-                false => div()
-                    .size_1()
-                    .rounded_full()
-                    .bg(match Some(level) == default_effort {
-                        true => theme::accent(),
-                        false => theme::muted(),
-                    }),
-            };
+        let levels = model.efforts.as_slice();
+        let effort_control = self.draft.effort().map(|effort| {
+            let selected = levels.iter().position(|level| *level == effort);
+            let position = self
+                .effort_drag
+                .unwrap_or_else(|| stop_position(selected.unwrap_or(0), levels.len()));
+            let shown = levels
+                .get(nearest_stop(position, levels.len()))
+                .copied()
+                .unwrap_or(effort);
+            let marked = model
+                .default_effort
+                .and_then(|default| levels.iter().position(|level| *level == default));
             div()
-                .id(("effort", index))
-                .flex_1()
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.draft.select_effort(level);
-                    cx.notify();
-                }))
-                .child(dot)
-        });
-        let effort_control = effort.map(|effort| {
-            div()
-                .flex_1()
-                .min_w_0()
+                .flex_none()
                 .flex()
                 .items_center()
                 .gap_2()
                 .child(
                     div()
                         .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .child(composer::effort_label(effort))
-                        .when(Some(effort) == default_effort, |label| {
-                            label.child(default_badge())
-                        }),
+                        .w(px(EFFORT_LABEL_WIDTH))
+                        .child(composer::effort_label(shown)),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(96.))
-                        .h_5()
-                        .flex()
-                        .items_center()
-                        .rounded_full()
-                        .bg(theme::button())
-                        .children(stops),
-                )
+                .child(slider(
+                    levels.len(),
+                    position,
+                    marked,
+                    self.effort_drag.is_some(),
+                    cx.listener(|this, event: &SliderEvent, _, cx| this.effort_slid(event, cx)),
+                ))
         });
 
         let toggles = model.toggles.iter().enumerate().map(|(index, toggle)| {
@@ -350,13 +341,13 @@ impl HomeView {
             div()
                 .flex()
                 .items_center()
-                .justify_end()
                 .gap_2()
                 .px_2p5()
                 .py_2()
                 .border_t_1()
                 .border_color(theme::border())
                 .children(effort_control)
+                .child(div().flex_1())
                 .children(toggles),
         )
     }
@@ -380,6 +371,16 @@ impl HomeView {
             self.draft.select_effort(effort);
         }
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn effort(&self) -> Option<polar_core::Effort> {
+        self.draft.effort()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn effort_drag(&self) -> Option<f32> {
+        self.effort_drag
     }
 
     #[cfg(test)]
@@ -416,14 +417,13 @@ impl HomeView {
     }
 }
 
+const EFFORT_LABEL_WIDTH: f32 = 40.;
+
 fn default_badge() -> Div {
     div()
         .flex_none()
-        .px_1p5()
-        .rounded_sm()
-        .bg(theme::button())
         .text_xs()
-        .text_color(theme::muted())
+        .text_color(theme::aurora())
         .child("Default")
 }
 

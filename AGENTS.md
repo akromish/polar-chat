@@ -125,6 +125,15 @@ turns and validates what it emits.
   must be a child of a `.relative()` element wrapping the control it opens
   from, added only while open. It catches every press outside the menu, so
   a press on the control that opened it closes it and does not reopen it.
+- `theme::aurora()` marks what a harness does by default: the badge on the
+  default model, and the default stop of a slider. Do not use it for
+  anything else, or the mark stops meaning something.
+- `ui::slider` follows the pointer while it is held and reports a position
+  from 0 to 1; the owner keeps the position while dragging and picks the
+  nearest stop on release. It listens for the mouse across the whole
+  window while held, so a drag that leaves the track still ends cleanly.
+  Its tests press, drag and release with real mouse events in the
+  off-screen window, finding the track with `ui::last_painted_slider`.
 - Icons are SVG files in `crates/app/assets/icons/`, listed in
   `ui/assets.rs`. An icon missing from that list does not draw. One-color
   icons go through `ui::icon` and take their color from `.text_color`. A

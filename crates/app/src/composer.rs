@@ -64,9 +64,9 @@ pub fn picker(
 pub fn effort_label(effort: Effort) -> &'static str {
     match effort {
         Effort::Low => "Low",
-        Effort::Medium => "Medium",
+        Effort::Medium => "Med",
         Effort::High => "High",
-        Effort::ExtraHigh => "Extra high",
+        Effort::ExtraHigh => "Xhigh",
         Effort::Max => "Max",
     }
 }

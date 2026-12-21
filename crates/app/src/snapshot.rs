@@ -3,7 +3,10 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, Entity, HeadlessAppContext, Keystroke, WindowHandle, px, size};
+use gpui::{
+    App, AppContext as _, Entity, HeadlessAppContext, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, WindowHandle, px, size,
+};
 use polar_core::{
     Capabilities, Decision, Effort, Harness, HarnessId, HarnessRegistry, Item, ItemKind, Model,
     PermissionMode, Response, SessionHandle, SessionOptions, ThemeChoice, ThreadId, ThreadMeta,
@@ -136,6 +139,17 @@ impl Harnessed {
             .unwrap();
         self.cx.run_until_parked();
         self.active().expect("the new chat is on screen")
+    }
+
+    fn mouse(&mut self, event: impl gpui::InputEvent) {
+        let event = event.to_platform_input();
+        self.cx
+            .update_window(self.window.into(), |_, window, cx| {
+                window.dispatch_event(event, cx);
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+        self.cx.capture_screenshot(self.window.into()).unwrap();
     }
 
     fn save_snapshot(&mut self, name: &str, window_size: (f32, f32)) {
@@ -533,6 +547,85 @@ fn the_home_screen_offers_each_harness_its_models_and_reasoning_levels() {
             assert_eq!(home.model_id(), None, "the replay harness lists no models");
         });
     });
+}
+
+#[test]
+fn the_reasoning_slider_follows_the_pointer_and_lands_on_the_nearest_level() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});
+    let home = app.home();
+    app.wait_until("the models are listed", |cx| {
+        home.read(cx).model_id().as_deref() == Some("opus")
+    });
+    app.cx
+        .update(|cx| home.update(cx, |home, cx| home.open(Some(HomeMenu::Harness), cx)));
+    app.cx.run_until_parked();
+    app.cx.capture_screenshot(app.window.into()).unwrap();
+    app.cx
+        .update(|cx| assert_eq!(home.read(cx).effort(), Some(Effort::High)));
+
+    let track = crate::ui::last_painted_slider().expect("the slider was drawn");
+    let end = track.size.height / 2.;
+    let at = |position: f32| {
+        gpui::point(
+            track.left() + end + (track.size.width - end * 2.) * position,
+            track.center().y,
+        )
+    };
+    let down = |position: f32| MouseDownEvent {
+        button: MouseButton::Left,
+        position: at(position),
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    };
+    let up = |position: f32| MouseUpEvent {
+        button: MouseButton::Left,
+        position: at(position),
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    };
+    let drag = |position: f32| MouseMoveEvent {
+        position: at(position),
+        pressed_button: Some(MouseButton::Left),
+        modifiers: Modifiers::default(),
+    };
+
+    app.mouse(down(0.5));
+    app.mouse(drag(0.62));
+    app.cx.update(|cx| {
+        let home = home.read(cx);
+        let dragged_to = home.effort_drag().expect("the knob is held");
+        assert!((dragged_to - 0.62).abs() < 0.01, "{dragged_to}");
+        assert_eq!(
+            home.effort(),
+            Some(Effort::High),
+            "nothing changes until release"
+        );
+    });
+    app.mouse(drag(0.8));
+    app.save_snapshot("home-slider.png", SIZE);
+    app.mouse(up(0.8));
+    app.cx.update(|cx| {
+        let home = home.read(cx);
+        assert_eq!(home.effort_drag(), None);
+        assert_eq!(
+            home.effort(),
+            Some(Effort::ExtraHigh),
+            "0.8 is nearest 0.75"
+        );
+    });
+
+    app.mouse(down(0.));
+    app.mouse(up(0.));
+    app.cx
+        .update(|cx| assert_eq!(home.read(cx).effort(), Some(Effort::Low), "a plain click"));
+
+    app.mouse(down(1.));
+    app.mouse(drag(3.));
+    app.mouse(up(3.));
+    app.cx
+        .update(|cx| assert_eq!(home.read(cx).effort(), Some(Effort::Max), "past the end"));
 }
 
 #[test]

@@ -49,6 +49,7 @@ struct Palette {
     button_hover: u32,
     user_bubble: u32,
     accent: u32,
+    aurora: u32,
     success: u32,
     danger: u32,
     added: u32,
@@ -68,6 +69,7 @@ const DARK: Palette = Palette {
     button_hover: 0x293a4f,
     user_bubble: 0x1b3450,
     accent: 0x7cc7f8,
+    aurora: 0xa9b8ff,
     success: 0x6fcf97,
     danger: 0xf2777a,
     added: 0x12291f,
@@ -87,6 +89,7 @@ const LIGHT: Palette = Palette {
     button_hover: 0xd3e0ec,
     user_bubble: 0xd9ebf9,
     accent: 0x1675b8,
+    aurora: 0x4a5bbf,
     success: 0x1d8348,
     danger: 0xc0392b,
     added: 0xe2f4e8,
@@ -146,6 +149,17 @@ pub fn user_bubble() -> Rgba {
 
 pub fn accent() -> Rgba {
     rgb(palette().accent)
+}
+
+pub fn aurora() -> Rgba {
+    rgb(palette().aurora)
+}
+
+pub fn aurora_on_text() -> Rgba {
+    rgb(match scheme() {
+        Scheme::Dark => LIGHT.aurora,
+        Scheme::Light => DARK.aurora,
+    })
 }
 
 pub fn success() -> Rgba {

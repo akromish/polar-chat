@@ -1,6 +1,7 @@
 mod assets;
 mod markdown;
 mod menu;
+mod slider;
 mod text_input;
 
 use gpui::{
@@ -12,6 +13,9 @@ use gpui_component::theme::{Theme, ThemeMode};
 pub use assets::Assets;
 pub use markdown::markdown;
 pub use menu::{Choice, Placement, menu, popup};
+#[cfg(test)]
+pub use slider::last_painted_slider;
+pub use slider::{SliderEvent, nearest_stop, slider, stop_position};
 pub use text_input::{TextInput, TextInputEvent};
 
 use crate::theme;
