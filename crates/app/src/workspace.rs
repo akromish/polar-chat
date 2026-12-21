@@ -12,8 +12,8 @@ use gpui::{
 };
 use polar_core::{
     Draft, Excerpt, HarnessId, HarnessRegistry, Matches, Message, MessageSearch, Model,
-    PermissionChoice, Query, Settings, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime,
-    ThreadStore, TitleChoice, Unseen, age_label, now_millis, split_completed, title,
+    PermissionChoice, Query, Sections, Settings, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime,
+    ThreadStore, TitleChoice, Unseen, age_label, now_millis, title,
 };
 use polar_mcp::{BrowserTool, Call, ToolOutput};
 use polar_terminal::Command;
@@ -85,6 +85,8 @@ const DELETE_PROMPT_WIDTH: f32 = 380.;
 
 const COMPLETED_MAX_SHARE: f32 = 0.5;
 
+const RUNNING_MAX_SHARE: f32 = 0.55;
+
 const SEARCH_FIELD_HEIGHT: f32 = 32.;
 
 fn search_note(text: &'static str) -> Div {
@@ -95,6 +97,19 @@ fn search_note(text: &'static str) -> Div {
         .text_xs()
         .text_color(theme::muted())
         .child(text)
+}
+
+fn section_heading(label: &'static str, count: usize) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .gap_1p5()
+        .px_3()
+        .py_1()
+        .text_sm()
+        .text_color(theme::muted())
+        .child(label)
+        .child(SharedString::from(count.to_string()))
 }
 
 fn excerpt_text(excerpt: &Excerpt) -> StyledText {
@@ -1168,6 +1183,63 @@ impl Workspace {
         }
     }
 
+    fn sections(&self, cx: &App) -> Sections<'_> {
+        Sections::of(&self.threads, |id| {
+            self.open
+                .get(id)
+                .is_some_and(|open| open.thread.read(cx).runtime().is_working())
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn section_titles(&self, cx: &App) -> [Vec<String>; 3] {
+        let Sections {
+            ready,
+            running,
+            completed,
+        } = self.sections(cx);
+        [ready, running, completed]
+            .map(|metas| metas.into_iter().map(|meta| meta.title.clone()).collect())
+    }
+
+    fn render_section(
+        &self,
+        label: &'static str,
+        chats: &[&ThreadMeta],
+        now: u64,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let rows: Vec<_> = chats
+            .iter()
+            .map(|meta| self.render_thread_row(meta, now, None, false, cx))
+            .collect();
+        (!rows.is_empty()).then(|| {
+            div()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .pt_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .px_2()
+                        .child(section_heading(label, rows.len())),
+                )
+                .child(
+                    div()
+                        .id(label)
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .px_2()
+                        .pt_0p5()
+                        .children(rows),
+                )
+        })
+    }
+
     fn row_status(&self, meta: &ThreadMeta, cx: &App) -> Option<RowStatus> {
         if let Some(open) = self.open.get(&meta.id) {
             let transcript = open.thread.read(cx).runtime().transcript();
@@ -1299,16 +1371,35 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)));
 
         let now = now_millis();
-        let (open_threads, completed) = split_completed(&self.threads);
+        let Sections {
+            ready,
+            running,
+            completed,
+        } = self.sections(cx);
         let list = match &self.search {
-            Some(search) => self.render_found(search, now, window, cx),
-            None => {
-                let rows: Vec<_> = open_threads
-                    .iter()
-                    .map(|meta| self.render_thread_row(meta, now, None, false, cx))
-                    .collect();
-                div().id("thread-list").children(rows)
-            }
+            Some(search) => self
+                .render_found(search, now, window, cx)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .px_2()
+                .py_2()
+                .into_any_element(),
+            None => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .pb_2()
+                .children(self.render_section("Ready", &ready, now, cx))
+                .children(
+                    self.render_section("Running", &running, now, cx)
+                        .map(|section| section.flex_none().max_h(relative(RUNNING_MAX_SHARE))),
+                )
+                .into_any_element(),
         };
         let show_completed = self.search.is_none() && !completed.is_empty();
         let completed_section = show_completed.then(|| {
@@ -1366,16 +1457,7 @@ impl Workspace {
                     .child(self.render_search_field(window, cx)),
             )
             .child(div().flex_none().mx_2().h_px().bg(theme::border()))
-            .child(
-                list.flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .px_2()
-                    .py_2(),
-            )
+            .child(list)
             .children(completed_section)
             .child(div().flex_none().px_2().py_2().child(settings))
     }
@@ -1428,7 +1510,7 @@ impl Workspace {
                 .flex_none()
                 .text_xs()
                 .text_color(theme::muted())
-                .child(SharedString::from(age_label(meta.updated_at, now)))
+                .child(SharedString::from(age_label(meta.in_status_since(), now)))
                 .into_any_element(),
         };
         div()

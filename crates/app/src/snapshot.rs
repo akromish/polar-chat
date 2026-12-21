@@ -1702,10 +1702,169 @@ fn a_double_click_on_the_title_bar_leaves_settings_open() {
     assert!(!is_open(&mut app), "the backdrop closes the dialog");
 }
 
+const WORKS_UNTIL_STOPPED: &str = r#"
+{"type":"turn_started"}
+{"type":"request_resolved","request_id":"never-asked"}
+"#;
+
+#[test]
+fn chats_move_between_sections_with_the_latest_change_on_top() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let harness = ReplayHarness::from_jsonl(WORKS_UNTIL_STOPPED, Duration::ZERO).unwrap();
+    let mut app = open_workspace(harness, SIZE, |store| {
+        for (index, completed) in [(1, false), (2, false), (3, true)] {
+            let mut meta = ThreadMeta::new(
+                ThreadId::generate(),
+                format!("Earlier {index}"),
+                HarnessId::new(ReplayHarness::ID),
+                "/tmp/polar-sections".into(),
+            );
+            meta.updated_at = index;
+            meta.set_completed(completed);
+            store.save_meta(&meta).unwrap();
+        }
+    });
+    let window = app.window;
+    let sections = |app: &mut Harnessed| {
+        app.cx
+            .update(|cx| window.read(cx).unwrap().section_titles(cx))
+    };
+    let tick = || thread::sleep(Duration::from_millis(3));
+    let start = |app: &mut Harnessed, title: &str| {
+        tick();
+        app.window
+            .update(&mut app.cx, |workspace, window, cx| {
+                workspace.new_chat(window, cx)
+            })
+            .unwrap();
+        app.start_chat(title).0
+    };
+    let first = start(&mut app, "Started first");
+    let second = start(&mut app, "Started second");
+    start(&mut app, "Started third");
+    assert_eq!(
+        sections(&mut app),
+        [
+            vec!["Earlier 2", "Earlier 1"],
+            vec!["Started third", "Started second", "Started first"],
+            vec!["Earlier 3"],
+        ]
+    );
+    app.save_snapshot("sidebar-sections.png", SIZE);
+
+    let stop = |app: &mut Harnessed, thread: &Entity<Thread>| {
+        tick();
+        app.cx
+            .update(|cx| thread.update(cx, |thread, cx| thread.interrupt(cx)));
+        app.wait_until("the turn stops", |cx| {
+            !thread.read(cx).runtime().transcript().is_turn_active()
+        });
+    };
+    stop(&mut app, &second);
+    stop(&mut app, &first);
+    assert_eq!(
+        sections(&mut app),
+        [
+            vec!["Started first", "Started second", "Earlier 2", "Earlier 1"],
+            vec!["Started third"],
+            vec!["Earlier 3"],
+        ],
+        "the last to finish is on top, though it started before the other"
+    );
+
+    let earlier = app.store.list().unwrap();
+    let earlier = |title: &str| {
+        let meta = earlier.iter().find(|meta| meta.title == title);
+        meta.unwrap().id.clone()
+    };
+    for (title, completed) in [("Earlier 1", true), ("Earlier 3", false)] {
+        tick();
+        window
+            .update(&mut app.cx, |workspace, _, cx| {
+                workspace.set_completed(&earlier(title), completed, cx)
+            })
+            .unwrap();
+    }
+    assert_eq!(
+        sections(&mut app),
+        [
+            vec!["Earlier 3", "Started first", "Started second", "Earlier 2"],
+            vec!["Started third"],
+            vec!["Earlier 1"],
+        ],
+        "a reopened chat is on top too"
+    );
+}
+
+#[test]
+fn a_chat_that_asks_is_ready_until_it_is_answered() {
+    let mut app = open_workspace(
+        ReplayHarness::demo(Duration::from_millis(20)),
+        (900., 600.),
+        |_| {},
+    );
+    let window = app.window;
+    let (thread, _) = app.start_chat("Asks");
+    let running = [vec![], vec!["Asks".to_owned()], vec![]];
+    let ready = [vec!["Asks".to_owned()], vec![], vec![]];
+    let sections = move |cx: &mut App| window.read(cx).unwrap().section_titles(cx);
+    assert_eq!(app.cx.update(sections), running);
+    app.wait_until("it asks", |cx| {
+        !thread.read(cx).runtime().transcript().requests().is_empty()
+    });
+    assert_eq!(app.cx.update(sections), ready);
+    app.cx.update(|cx| {
+        thread.update(cx, |thread, cx| {
+            let request = thread.runtime().transcript().requests()[0].id.clone();
+            thread.respond(&request, Response::Decision(Decision::Accept), cx);
+        })
+    });
+    app.wait_until("it works again", |cx| {
+        thread.read(cx).runtime().is_working()
+    });
+    assert_eq!(app.cx.update(sections), running);
+    app.wait_until("it finishes", |cx| {
+        !thread.read(cx).runtime().transcript().is_turn_active()
+    });
+    assert_eq!(app.cx.update(sections), ready);
+}
+
+#[test]
+fn running_chats_stay_in_view_under_a_long_ready_list() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let harness = ReplayHarness::from_jsonl(WORKS_UNTIL_STOPPED, Duration::ZERO).unwrap();
+    let mut app = open_workspace(harness, SIZE, |store| {
+        for index in 1..=30 {
+            let mut meta = ThreadMeta::new(
+                ThreadId::generate(),
+                format!("Earlier {index}"),
+                HarnessId::new(ReplayHarness::ID),
+                "/tmp/polar-sections".into(),
+            );
+            meta.updated_at = index;
+            meta.set_completed(index % 2 == 0);
+            store.save_meta(&meta).unwrap();
+        }
+    });
+    app.start_chat("Working");
+    app.save_snapshot("sidebar-sections-long.png", SIZE);
+    app.click(80., SIZE.1 - 64.);
+    app.save_snapshot("sidebar-sections-long-open.png", SIZE);
+    for index in 0..8 {
+        app.window
+            .update(&mut app.cx, |workspace, window, cx| {
+                workspace.new_chat(window, cx)
+            })
+            .unwrap();
+        app.start_chat(&format!("Working {index}"));
+    }
+    app.save_snapshot("sidebar-sections-many-running.png", SIZE);
+}
+
 #[test]
 fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     const SIZE: (f32, f32) = (1100., 720.);
-    const ROW_TOP: f32 = 134.;
+    const ROW_TOP: f32 = 166.;
     const ROW_PITCH: f32 = 59.;
     let mut ids = Vec::new();
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |store| {

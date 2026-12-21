@@ -30,6 +30,6 @@ pub use search::{Excerpt, Matches, MessageSearch, Query};
 pub use settings::{PermissionChoice, Settings, ThemeChoice, TitleChoice};
 pub use store::ThreadStore;
 pub use thread::{
-    DEFAULT_TITLE, ThreadId, ThreadMeta, Unseen, age_label, now_millis, split_completed,
+    DEFAULT_TITLE, Sections, ThreadId, ThreadMeta, Unseen, age_label, now_millis, split_completed,
 };
 pub use transcript::{Change, Transcript};

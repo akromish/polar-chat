@@ -509,8 +509,9 @@ with text in it, it is a `surface` box with radius 6 and a border, which is
 it, and slides a hidden sidebar out for as long as the field has the
 keyboard. While there is text, what it finds takes the place of the chats
 and of the completed section, in the same rows: first the chats whose title
-has every word, then the ones where a message does, each by latest activity,
-then completed chats in the same order under a 12 px `muted` "Completed".
+has every word, then the ones where a message does, each by latest change of
+status, then completed chats in the same order under a 12 px `muted`
+"Completed".
 A chat found by a message shows it in place of its status line, cut to
 start just before the match, in `muted` with the found words in `text`; it
 opens at that message. Up and Down move a `hover` fill along the rows and
@@ -518,13 +519,23 @@ Return opens that chat, leaving the results to try another. Escape or the
 close button brings the list back. With nothing to show it says "No chats
 found".
 
-**Sidebar row.** A 14 px title cut short with an ellipsis two thirds of the way along (`ui::title_text`, as in the chat's header), so its start and end both show, with the chat's
-age at its right in 12 px `muted`: "now", then minutes, hours and days
+**Sidebar sections.** The chats stand in three sections: "Ready", "Running"
+and "Completed". A chat is running while its harness works. It is ready when
+it is your turn: the harness finished, failed, was stopped, or needs your
+answer. Each heading is 14 px `muted` with how many chats it has, and a
+section with no chats is not drawn. In each, the chat whose status changed
+last is on top, so one that just finished tops "Ready" whenever it was
+started. "Running" follows right under "Ready" and never scrolls away: a long
+"Ready" scrolls on its own above it, and "Running" scrolls on its own past
+about half of the space the two share.
+
+**Sidebar row.** A 14 px title cut short with an ellipsis two thirds of the way along (`ui::title_text`, as in the chat's header), so its start and end both show, with the time
+since its status last changed at its right in 12 px `muted`: "now", then minutes, hours and days
 ("9m", "3h", "2d"). Below, a 12 px status line with the harness's logo at
 its right. It is empty unless the chat is working, is waiting on an answer,
 or finished a turn while it was not the open chat: then it says "New reply"
 in `success`, or "Failed" in `danger`, until the chat is opened. A harness with no logo shows its name there. `hover` under the
-pointer, `selected` when open. Rows are ordered by latest activity.
+pointer, `selected` when open.
 Under the pointer, an open chat's age gives way to "Complete" with a check,
 in 12 px `muted`. Under the pointer the button takes the `button_hover`
 fill, and its word and check turn `text`: the row under it is already
@@ -533,13 +544,13 @@ needs the darker step to stand apart. A right click opens a menu with
 "Complete" ("Reopen" for a completed chat) and "Delete" in `danger`, which
 asks for confirmation.
 
-**Completed chats.** They leave the list for a section pinned to the
+**Completed chats.** They leave "Ready" or "Running" for a section pinned to the
 bottom of the sidebar, above Settings, under a hairline like the one under
 "New chat": a disclosure, "Completed" and how many, closed when the app
 starts. Open, it grows upward and lists them with the most recently
 completed first, in the same rows; past half the sidebar's height it
 scrolls on its own. A new message in a completed chat brings it back to
-the list.
+"Running", and "Reopen" to the top of "Ready".
 
 **Chat header.** The title in Medium, then the harness's logo and what the
 chat runs on in 14 px `muted`, over a hairline. The transcript scrolls
