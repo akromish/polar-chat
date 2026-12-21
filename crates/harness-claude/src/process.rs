@@ -9,8 +9,8 @@ use std::{env, thread};
 use anyhow::{Context, Result, bail};
 use async_channel::Sender;
 use polar_core::{
-    HarnessEvent, Model, PermissionMode, Prompt, Response, RunSettings, Session, SessionHandle,
-    SessionOptions,
+    HarnessEvent, Message, Model, PermissionMode, Prompt, Response, RunSettings, Session,
+    SessionHandle, SessionOptions,
 };
 use serde_json::{Value, json};
 
@@ -43,7 +43,7 @@ pub(crate) fn complete(binary: &Path, prompt: &Prompt) -> Result<String> {
 fn answer_once(child: &mut Child, text: &str) -> Result<String> {
     let mut stdin = child.stdin.take().context("Claude Code has no stdin")?;
     let stdout = child.stdout.take().context("Claude Code has no stdout")?;
-    writeln!(stdin, "{}", Translator::user_message(text))
+    writeln!(stdin, "{}", Translator::user_message(&text.into()))
         .and_then(|()| stdin.flush())
         .context("writing to Claude Code")?;
 
@@ -156,7 +156,7 @@ impl Questions {
 
 struct Shared {
     translator: Mutex<Translator>,
-    stdin: Mutex<Option<ChildStdin>>,
+    lines: Mutex<Option<mpsc::Sender<Value>>>,
     events: Sender<HarnessEvent>,
     child: Mutex<Child>,
     stderr_tail: Mutex<String>,
@@ -167,14 +167,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
-    fn write(&self, line: &Value) -> Result<()> {
-        let mut stdin = lock(&self.stdin);
-        let Some(pipe) = stdin.as_mut() else {
+    fn write(&self, line: Value) -> Result<()> {
+        let queued = lock(&self.lines)
+            .as_ref()
+            .is_some_and(|lines| lines.send(line).is_ok());
+        if !queued {
             bail!("Claude Code is no longer running.");
-        };
-        writeln!(pipe, "{line}")
-            .and_then(|()| pipe.flush())
-            .context("writing to Claude Code")
+        }
+        Ok(())
     }
 
     fn emit(&self, events: Vec<HarnessEvent>) {
@@ -182,6 +182,22 @@ impl Shared {
             let _ = self.events.send_blocking(event);
         }
     }
+}
+
+fn write_in_background(mut stdin: ChildStdin) -> mpsc::Sender<Value> {
+    let (sender, lines) = mpsc::channel::<Value>();
+    thread::spawn(move || {
+        for line in lines {
+            let text = format!("{line}\n");
+            let written = stdin
+                .write_all(text.as_bytes())
+                .and_then(|()| stdin.flush());
+            if written.is_err() {
+                return;
+            }
+        }
+    });
+    sender
 }
 
 pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHandle> {
@@ -236,12 +252,12 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
             &options.working_dir,
             options.permission_mode,
         )),
-        stdin: Mutex::new(Some(stdin)),
+        lines: Mutex::new(Some(write_in_background(stdin))),
         events: events_tx,
         child: Mutex::new(child),
         stderr_tail: Mutex::new(String::new()),
     });
-    shared.write(&Translator::initialize())?;
+    shared.write(Translator::initialize())?;
 
     thread::spawn({
         let shared = shared.clone();
@@ -272,7 +288,7 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
                     output.replies
                 };
                 for reply in replies {
-                    let _ = shared.write(&reply);
+                    let _ = shared.write(reply);
                 }
             }
 
@@ -280,7 +296,7 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
             let detail = exit_detail(status.ok(), &lock(&shared.stderr_tail));
             let events = lock(&shared.translator).process_exited(&detail);
             shared.emit(events);
-            lock(&shared.stdin).take();
+            lock(&shared.lines).take();
             shared.events.close();
         }
     });
@@ -307,9 +323,10 @@ struct ClaudeSession {
 }
 
 impl Session for ClaudeSession {
-    fn send(&mut self, text: &str) -> Result<()> {
+    fn send(&mut self, message: &Message) -> Result<()> {
+        let line = Translator::user_message(message);
         let mut translator = lock(&self.shared.translator);
-        self.shared.write(&Translator::user_message(text))?;
+        self.shared.write(line)?;
         let events = translator.begin_turn();
         self.shared.emit(events);
         Ok(())
@@ -318,7 +335,7 @@ impl Session for ClaudeSession {
     fn respond(&mut self, request_id: &str, response: Response) -> Result<()> {
         let mut translator = lock(&self.shared.translator);
         let (line, events) = translator.respond(request_id, &response)?;
-        self.shared.write(&line)?;
+        self.shared.write(line)?;
         self.shared.emit(events);
         Ok(())
     }
@@ -326,7 +343,7 @@ impl Session for ClaudeSession {
     fn interrupt(&mut self) -> Result<()> {
         let mut translator = lock(&self.shared.translator);
         match translator.interrupt() {
-            Some(line) => self.shared.write(&line),
+            Some(line) => self.shared.write(line),
             None => Ok(()),
         }
     }
@@ -334,13 +351,13 @@ impl Session for ClaudeSession {
     fn set_permission_mode(&mut self, mode: PermissionMode) -> Result<()> {
         let mut translator = lock(&self.shared.translator);
         let line = translator.set_permission_mode(mode)?;
-        self.shared.write(&line)
+        self.shared.write(line)
     }
 
     fn switch_model(&mut self, settings: &RunSettings) -> Result<()> {
         let mut translator = lock(&self.shared.translator);
         for line in translator.switch_model(settings) {
-            self.shared.write(&line)?;
+            self.shared.write(line)?;
         }
         Ok(())
     }
@@ -348,7 +365,7 @@ impl Session for ClaudeSession {
 
 impl Drop for ClaudeSession {
     fn drop(&mut self) {
-        lock(&self.shared.stdin).take();
+        lock(&self.shared.lines).take();
         if let Ok(mut child) = self.shared.child.try_lock() {
             let _ = child.kill();
         }

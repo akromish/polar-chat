@@ -2,10 +2,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use polar_core::{
-    APP_TOOL_SERVER, Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind, Model,
-    ModelChoice, PermissionMode, Prompt, Request, RequestKind, Response, RunSettings, SessionRef,
-    Toggle, ToolKind, ToolServer, ToolStatus, TurnOutcome,
+    APP_TOOL_SERVER, Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind, Message,
+    Model, ModelChoice, PermissionMode, Prompt, Request, RequestKind, Response, RunSettings,
+    SessionRef, Toggle, ToolKind, ToolServer, ToolStatus, TurnOutcome,
 };
 use serde_json::{Value, json};
 
@@ -259,6 +261,50 @@ fn mode_from_cli(name: &str) -> Option<PermissionMode> {
     }
 }
 
+fn message_content(message: &Message) -> Value {
+    let text = text_with_paths(message);
+    let mut blocks: Vec<Value> = message
+        .images()
+        .map(|image| {
+            json!({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": image.media_type,
+                    "data": BASE64.encode(&image.bytes),
+                },
+            })
+        })
+        .collect();
+    if blocks.is_empty() {
+        return Value::String(text);
+    }
+    if !text.is_empty() {
+        blocks.push(json!({ "type": "text", "text": text }));
+    }
+    Value::Array(blocks)
+}
+
+fn text_with_paths(message: &Message) -> String {
+    let originals = message.images().enumerate().filter_map(|(index, image)| {
+        let path = image.original.as_ref()?;
+        Some(format!(
+            "Attached image {} is {}",
+            index + 1,
+            path.display()
+        ))
+    });
+    let mentions = message
+        .files()
+        .map(|path| format!("@\"{}\"", path.display()));
+    let paths: Vec<String> = originals.chain(mentions).collect();
+    match (message.text.trim().is_empty(), paths.is_empty()) {
+        (_, true) => message.text.clone(),
+        (true, false) => paths.join("\n"),
+        (false, false) => format!("{}\n\n{}", message.text, paths.join("\n")),
+    }
+}
+
 const DECLINED_MESSAGE: &str = "The user declined this action.";
 
 #[derive(Debug, Default, PartialEq)]
@@ -324,10 +370,10 @@ impl Translator {
         })
     }
 
-    pub fn user_message(text: &str) -> Value {
+    pub fn user_message(message: &Message) -> Value {
         json!({
             "type": "user",
-            "message": { "role": "user", "content": text },
+            "message": { "role": "user", "content": message_content(message) },
             "parent_tool_use_id": null,
             "session_id": "",
         })

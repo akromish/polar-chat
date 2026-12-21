@@ -2,6 +2,7 @@ pub mod draft;
 pub mod event;
 pub mod fold;
 pub mod harness;
+pub mod message;
 pub mod model;
 pub mod paths;
 pub mod runtime;
@@ -13,7 +14,7 @@ pub mod transcript;
 
 pub use draft::Draft;
 pub use event::{
-    Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode, Request,
+    Attachment, Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode, Request,
     RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,
 };
 pub use fold::{Layout, Place, Turn, duration_label};
@@ -21,6 +22,7 @@ pub use harness::{
     APP_TOOL_SERVER, Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle,
     SessionOptions, ToolServer,
 };
+pub use message::{ImageUpload, Message, Upload};
 pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Toggle};
 pub use runtime::{Sent, ThreadRuntime, Update};
 pub use settings::{PermissionChoice, Settings, ThemeChoice, TitleChoice};

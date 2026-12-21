@@ -17,6 +17,7 @@ async-channel.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 gpui-component.workspace = true
+image.workspace = true
 jiff.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

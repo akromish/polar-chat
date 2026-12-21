@@ -5,24 +5,26 @@ use gpui::{
     SharedString, Subscription, Window, div, img, list, prelude::*, px, relative,
 };
 use polar_core::{
-    Decision, FileChange, Image, ItemKind, Layout, Model, ModelPick, PermissionMode, Place,
-    Request, RequestKind, Response, ThreadRuntime, ToolStatus, Transcript, Turn,
+    Attachment, Decision, FileChange, Image, ItemKind, Layout, Message, Model, ModelPick,
+    PermissionMode, Place, Request, RequestKind, Response, ThreadRuntime, ToolStatus, Transcript,
+    Turn, paths,
 };
 
 use crate::composer;
+use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
 use crate::panel;
 use crate::theme;
-use crate::thread::{Thread, ThreadEvent};
+use crate::thread::{Taken, Thread, ThreadEvent};
 use crate::ui::{
-    self, Icon, Placement, SliderEvent, TextInput, TextInputEvent, button, disclosure,
-    harness_logo, markdown, popup, problem_banner, round_button, title_bar, working,
+    self, Icon, Placement, SliderEvent, attachment_chip, button, disclosure, harness_logo,
+    markdown, popup, problem_banner, round_button, title_bar, working,
 };
 
 pub struct ThreadView {
     thread: Entity<Thread>,
     list_state: ListState,
-    input: Entity<TextInput>,
+    input: Entity<MessageInput>,
     mode_menu_open: bool,
     model_menu_open: bool,
     sidebar_hidden: bool,
@@ -41,7 +43,7 @@ impl ThreadView {
         let item_count = thread.read(cx).runtime().transcript().items().len();
         let list_state = ListState::new(item_count, ListAlignment::Top, px(1000.));
         list_state.set_follow_mode(FollowMode::Tail);
-        let input = cx.new(|cx| TextInput::new("Message", 1, window, cx));
+        let input = cx.new(|cx| MessageInput::new("Message", 1, window, cx));
 
         let transcript_changes = cx.subscribe(&thread, |this, _, event: &ThreadEvent, cx| {
             if let ThreadEvent::TranscriptChanged { updated } = event {
@@ -52,9 +54,9 @@ impl ThreadView {
         let submitted = cx.subscribe_in(
             &input,
             window,
-            |this, _, event: &TextInputEvent, window, cx| {
-                let TextInputEvent::Submitted(text) = event;
-                this.submit(text, window, cx);
+            |this, _, event: &MessageInputEvent, window, cx| {
+                let MessageInputEvent::Submitted(message) = event;
+                this.submit(message.clone(), window, cx);
             },
         );
 
@@ -206,11 +208,15 @@ impl ThreadView {
         });
     }
 
-    fn submit(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let taken = self.thread.update(cx, |thread, cx| thread.submit(text, cx));
-        if taken {
-            self.input.update(cx, |input, cx| input.clear(window, cx));
-        }
+    fn submit(&mut self, message: Message, window: &mut Window, cx: &mut Context<Self>) {
+        let taken = self
+            .thread
+            .update(cx, |thread, cx| thread.submit(message, cx));
+        self.input.update(cx, |input, cx| match taken {
+            Taken::Nothing => {}
+            Taken::Answer => input.clear_text(window, cx),
+            Taken::Message => input.clear(window, cx),
+        });
     }
 
     #[cfg(test)]
@@ -224,6 +230,11 @@ impl ThreadView {
             input.set_text(text, window, cx);
             input.submit(cx);
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn input(&self) -> Entity<MessageInput> {
+        self.input.clone()
     }
 
     #[cfg(test)]
@@ -384,15 +395,26 @@ impl ThreadView {
         let body = match &item.kind {
             ItemKind::TurnTime { .. } => return None,
 
-            ItemKind::UserMessage { text } => div().py_2().flex().justify_end().child(
-                div()
-                    .max_w(relative(0.8))
-                    .px_3()
-                    .py_2()
-                    .rounded_lg()
-                    .bg(theme::user_bubble())
-                    .child(SharedString::from(text.clone())),
-            ),
+            ItemKind::UserMessage { text, attachments } => div()
+                .py_2()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap_2()
+                .when(!attachments.is_empty(), |message| {
+                    message.child(render_attachments(attachments, runtime))
+                })
+                .when(!text.trim().is_empty(), |message| {
+                    message.child(
+                        div()
+                            .max_w(relative(0.8))
+                            .px_3()
+                            .py_2()
+                            .rounded_lg()
+                            .bg(theme::user_bubble())
+                            .child(SharedString::from(text.clone())),
+                    )
+                }),
 
             ItemKind::AssistantMessage { text } => div()
                 .py_2()
@@ -610,7 +632,7 @@ impl ThreadView {
             .flex()
             .flex_col()
             .gap_1()
-            .child(composer::frame(self.input.clone(), action))
+            .child(composer::frame(&self.input, action))
             .child(
                 div()
                     .flex()
@@ -695,7 +717,7 @@ impl Render for ThreadView {
             .into_any_element()
         };
 
-        div()
+        composer::drop_zone(div(), &self.input)
             .flex()
             .flex_col()
             .size_full()
@@ -800,6 +822,8 @@ const MAX_OUTPUT_HEIGHT: f32 = 240.;
 
 const MAX_IMAGE_SIZE: (f32, f32) = (480., 320.);
 
+const MAX_ATTACHED_IMAGE_SIZE: (f32, f32) = (320., 240.);
+
 fn first_line(text: &str) -> String {
     text.lines().next().unwrap_or_default().to_owned()
 }
@@ -889,6 +913,35 @@ fn render_change(change: &FileChange) -> impl IntoElement {
                     .text_color(theme::muted())
                     .child(SharedString::from(format!("\u{2026} {hidden} more lines"))),
             )
+        })
+}
+
+fn render_attachments(attachments: &[Attachment], runtime: &ThreadRuntime) -> impl IntoElement {
+    let mut images = Vec::new();
+    let mut chips = Vec::new();
+    for attachment in attachments {
+        match attachment {
+            Attachment::Image { name, file, .. } => match runtime.image_path(file) {
+                Some(path) => images.push(ui::fitted_image(path, MAX_ATTACHED_IMAGE_SIZE)),
+                None => chips.push(attachment_chip(None, name.clone(), None)),
+            },
+            Attachment::File { path } => {
+                let folder = path.parent().map(paths::abbreviate_home);
+                chips.push(attachment_chip(None, attachment.name(), folder));
+            }
+        }
+    }
+    let row = || div().flex().flex_wrap().justify_end().gap_2();
+    div()
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap_2()
+        .when(!images.is_empty(), |shown| {
+            shown.child(row().children(images))
+        })
+        .when(!chips.is_empty(), |shown| {
+            shown.child(row().children(chips))
         })
 }
 

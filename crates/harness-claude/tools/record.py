@@ -7,10 +7,15 @@ sanitized before it is written: a recording otherwise contains the paths,
 MCP servers, hooks, plugins and account details of whoever made it.
 
     record.py OUT.jsonl [--resume ID] [--deny] [--interrupt-after N]
-              [--model NAME] [--seed DIR] [--mcp-config JSON] PROMPT [PROMPT...]
+              [--model NAME] [--seed DIR] [--attach NAME]... [--mcp-config JSON]
+              PROMPT [PROMPT...]
 
 `--seed DIR` copies the files in DIR into the session's working folder
 first, for prompts that need something to read or edit.
+
+`--attach NAME` attaches a file from the working folder to the first prompt,
+the way the adapter does: an image inline, anything else as a mention at the
+end of the text. Repeat it for more files.
 
 `--mcp-config JSON` offers the session the MCP servers in JSON and no
 others, the way the adapter offers the app's browser tools. The polar-mcp
@@ -33,12 +38,27 @@ Each line of the transcript is {"dir": "in" | "out" | "exit", "line": {...}}.
 
 This calls a real model and uses real quota. Keep prompts tiny.
 """
-import json, os, shutil, subprocess, sys, tempfile, threading
+import base64, json, os, shutil, subprocess, sys, tempfile, threading
 
 FAKE_SESSION = "00000000-0000-4000-8000-000000000001"
 WORK = "/work"
 
-def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mcp_config=None):
+def with_attachments(prompt, work_dir, names):
+    if not names:
+        return prompt
+    blocks, originals, mentions = [], [], []
+    for name in names:
+        path = os.path.join(work_dir, name)
+        if name.endswith(".png"):
+            data = base64.b64encode(open(path, "rb").read()).decode()
+            blocks.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}})
+            originals.append(f"Attached image {len(blocks)} is {path}")
+        else:
+            mentions.append(f'@"{path}"')
+    text = prompt + "\n\n" + "\n".join(originals + mentions)
+    return blocks + [{"type": "text", "text": text}] if blocks else text
+
+def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mcp_config=None, attach=()):
     cmd = ["claude", "--print", "--output-format", "stream-json", "--input-format", "stream-json",
            "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio",
            "--model", model]
@@ -62,7 +82,7 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
         proc.stdin.write(json.dumps(obj) + "\n")
         proc.stdin.flush()
 
-    pending = list(prompts)
+    pending = [with_attachments(prompts[0], work_dir, attach), *prompts[1:]]
 
     def send_next():
         send({"type": "user", "message": {"role": "user", "content": pending.pop(0)},
@@ -298,6 +318,7 @@ def main():
         return
     out_path = args.pop(0)
     resume, deny, interrupt_after, model, seed, mcp_config = None, False, None, "haiku", None, None
+    attach = []
     while args and args[0].startswith("--"):
         flag = args.pop(0)
         if flag == "--resume":
@@ -310,6 +331,8 @@ def main():
             model = args.pop(0)
         elif flag == "--seed":
             seed = args.pop(0)
+        elif flag == "--attach":
+            attach.append(args.pop(0))
         elif flag == "--mcp-config":
             mcp_config = args.pop(0)
         else:
@@ -323,7 +346,7 @@ def main():
         else:
             os.mkdir(work_dir)
         raw_path = os.path.join(scratch, "raw.jsonl")
-        record(raw_path, work_dir, args, resume, deny, interrupt_after, model, mcp_config)
+        record(raw_path, work_dir, args, resume, deny, interrupt_after, model, mcp_config, attach)
         sanitize(raw_path, out_path, work_dir)
 
 if __name__ == "__main__":

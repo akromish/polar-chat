@@ -1,0 +1,279 @@
+use std::env;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::Result;
+
+use crate::event::Attachment;
+use crate::paths::file_name;
+
+pub const MAX_IMAGE_BYTES: u64 = 30 * 1024 * 1024;
+
+const IMAGE_HEAD_BYTES: u64 = 12;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Message {
+    pub text: String,
+    pub uploads: Vec<Upload>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Upload {
+    Image(ImageUpload),
+    File { path: PathBuf },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageUpload {
+    pub name: String,
+    pub media_type: &'static str,
+    pub bytes: Arc<[u8]>,
+    pub original: Option<PathBuf>,
+}
+
+impl From<&str> for Message {
+    fn from(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            uploads: Vec::new(),
+        }
+    }
+}
+
+impl Message {
+    pub fn is_blank(&self) -> bool {
+        self.text.trim().is_empty() && self.uploads.is_empty()
+    }
+
+    pub fn images(&self) -> impl Iterator<Item = &ImageUpload> {
+        self.uploads.iter().filter_map(|upload| match upload {
+            Upload::Image(image) => Some(image),
+            Upload::File { .. } => None,
+        })
+    }
+
+    pub fn files(&self) -> impl Iterator<Item = &Path> {
+        self.uploads.iter().filter_map(|upload| match upload {
+            Upload::Image(_) => None,
+            Upload::File { path } => Some(path.as_path()),
+        })
+    }
+
+    pub fn headline(&self) -> String {
+        match (self.text.trim().is_empty(), self.uploads.first()) {
+            (true, Some(upload)) => upload.name(),
+            _ => self.text.clone(),
+        }
+    }
+
+    pub fn described(&self) -> String {
+        if self.uploads.is_empty() {
+            return self.text.clone();
+        }
+        let names: Vec<String> = self.uploads.iter().map(Upload::name).collect();
+        format!("{}\n\nAttached: {}", self.text, names.join(", "))
+            .trim()
+            .to_owned()
+    }
+}
+
+impl Upload {
+    pub fn from_path(path: &Path) -> Result<Self> {
+        let path = std::path::absolute(path)?;
+        let details = fs::metadata(&path)?;
+        if !details.is_file() {
+            return Ok(Self::File { path });
+        }
+        let mut file = File::open(&path)?;
+        let mut bytes = Vec::new();
+        file.by_ref()
+            .take(IMAGE_HEAD_BYTES)
+            .read_to_end(&mut bytes)?;
+        match image_media_type(&bytes) {
+            Some(media_type) if details.len() <= MAX_IMAGE_BYTES => {
+                file.read_to_end(&mut bytes)?;
+                Ok(Self::Image(ImageUpload {
+                    name: file_name(&path),
+                    media_type,
+                    bytes: bytes.into(),
+                    original: lasting(&path, &env::temp_dir()),
+                }))
+            }
+            _ => Ok(Self::File { path }),
+        }
+    }
+
+    pub fn from_image(name: impl Into<String>, bytes: Vec<u8>) -> Option<Self> {
+        Some(Self::Image(ImageUpload {
+            name: name.into(),
+            media_type: image_media_type(&bytes)?,
+            bytes: bytes.into(),
+            original: None,
+        }))
+    }
+
+    pub fn name(&self) -> String {
+        match self {
+            Self::Image(image) => image.name.clone(),
+            Self::File { path } => file_name(path),
+        }
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Self::Image(image) => image.original.as_deref(),
+            Self::File { path } => Some(path),
+        }
+    }
+}
+
+impl Attachment {
+    pub fn name(&self) -> String {
+        match self {
+            Self::Image { name, .. } => name.clone(),
+            Self::File { path } => file_name(path),
+        }
+    }
+}
+
+fn lasting(path: &Path, temp_dir: &Path) -> Option<PathBuf> {
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    (!real(path).starts_with(real(temp_dir))).then(|| path.to_owned())
+}
+
+fn image_media_type(head: &[u8]) -> Option<&'static str> {
+    match head {
+        [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some("image/png"),
+        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some("image/gif"),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some("image/webp"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n and the rest";
+
+    fn write(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = dir.path().join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn an_image_is_known_by_its_bytes_and_not_by_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let Upload::Image(image) = Upload::from_path(&write(&dir, "photo.jpg", PNG)).unwrap()
+        else {
+            panic!("a PNG is an image whatever it is called");
+        };
+        assert_eq!(image.name, "photo.jpg");
+        assert_eq!(image.media_type, "image/png");
+        assert_eq!(&image.bytes[..], PNG);
+
+        let named_like_one = write(&dir, "notes.png", b"just text");
+        assert_eq!(
+            Upload::from_path(&named_like_one).unwrap(),
+            Upload::File {
+                path: named_like_one
+            }
+        );
+    }
+
+    #[test]
+    fn the_image_types_harnesses_take_are_recognized() {
+        assert_eq!(image_media_type(PNG), Some("image/png"));
+        assert_eq!(image_media_type(b"\xff\xd8\xff\xe0"), Some("image/jpeg"));
+        assert_eq!(image_media_type(b"GIF89a"), Some("image/gif"));
+        assert_eq!(image_media_type(b"GIF87a"), Some("image/gif"));
+        assert_eq!(
+            image_media_type(b"RIFF\0\0\0\0WEBPVP8 "),
+            Some("image/webp")
+        );
+        assert_eq!(image_media_type(b"RIFF\0\0\0\0WAVEfmt "), None);
+        assert_eq!(image_media_type(b"II*\0"), None, "TIFF is not one");
+        assert_eq!(image_media_type(b""), None);
+    }
+
+    #[test]
+    fn folders_and_oversized_images_are_attached_by_path() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            Upload::from_path(dir.path()).unwrap(),
+            Upload::File {
+                path: dir.path().to_owned()
+            }
+        );
+
+        let huge = write(&dir, "huge.png", PNG);
+        File::options()
+            .write(true)
+            .open(&huge)
+            .unwrap()
+            .set_len(MAX_IMAGE_BYTES + 1)
+            .unwrap();
+        assert_eq!(
+            Upload::from_path(&huge).unwrap(),
+            Upload::File { path: huge }
+        );
+        assert!(Upload::from_path(&dir.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn only_a_path_outside_the_temporary_folder_is_worth_keeping() {
+        let dir = tempfile::tempdir().unwrap();
+        let temp = dir.path().join("temp");
+        fs::create_dir(&temp).unwrap();
+        let kept = write(&dir, "kept.png", PNG);
+        let passing = temp.join("screenshot.png");
+        fs::write(&passing, PNG).unwrap();
+
+        assert_eq!(lasting(&kept, &temp), Some(kept.clone()));
+        assert_eq!(lasting(&passing, &temp), None);
+    }
+
+    #[test]
+    fn a_message_with_no_words_is_known_by_what_is_attached() {
+        let file = |path: &str| Upload::File { path: path.into() };
+        let mut message = Message::from("  ");
+        assert!(message.is_blank());
+
+        message.uploads = vec![file("/work/build.log"), file("/work/src")];
+        assert!(!message.is_blank());
+        assert_eq!(message.headline(), "build.log");
+        assert_eq!(message.described(), "Attached: build.log, src");
+
+        message.text = "Why does this fail?".into();
+        assert_eq!(message.headline(), "Why does this fail?");
+        assert_eq!(
+            message.described(),
+            "Why does this fail?\n\nAttached: build.log, src"
+        );
+        assert_eq!(Message::from("hi").described(), "hi");
+    }
+
+    #[test]
+    fn a_pasted_image_must_be_one_a_harness_takes() {
+        assert!(Upload::from_image("Pasted image", PNG.to_vec()).is_some());
+        assert!(Upload::from_image("Pasted image", b"II*\0".to_vec()).is_none());
+    }
+}

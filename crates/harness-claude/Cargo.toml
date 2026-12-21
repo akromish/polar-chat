@@ -9,6 +9,7 @@ publish.workspace = true
 polar-core.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
+base64.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

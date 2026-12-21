@@ -63,6 +63,19 @@ Ultracode runs many agents, so neither is carried over. A chat is created,
 and appears in the sidebar, when its first message is sent; what it runs on
 is fixed from then on.
 
+## Images and files
+
+Drag images, files or folders from Finder onto a new or existing chat; they
+can be dropped anywhere on the page beside the sidebar. You can also paste
+a screenshot or a file copied in Finder, or pick files with the paperclip.
+They go with your next message, which needs no text of its own.
+
+- **Images** (PNG, JPEG, GIF, WebP) are shown to the model and copied into
+  the chat's folder, so the chat still shows them if the original goes.
+- **Files and folders** are given to the agent by path, not copied, so it
+  reads and edits the original. Attaching a file lets the agent read it
+  without asking, wherever it is.
+
 ## Where chats work
 
 There are no projects or folders to pick. Every chat works in one folder, and

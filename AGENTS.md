@@ -71,6 +71,7 @@ turns and validates what it emits.
 11. A harness only reports a permission mode it declares.
 12. A tool call's file changes are well-formed diffs, and its images are
     sent inline with an image media type. Only a thread saves images.
+13. A harness takes a message that carries images, files and folders.
 
 - Every adapter crate runs `assert_harness_contract` in its tests.
 - To change a rule, change the validator, its test and this list in the
@@ -94,6 +95,28 @@ turns and validates what it emits.
 - A tool call can carry file changes (as a diff) and images. An adapter
   sends images inline; the runtime moves them to files in the thread's
   folder, so the transcript never holds image bytes.
+- A message (`core`'s `Message`) carries its text and its uploads: an image
+  with its bytes, or a file or folder by path. An image is known by its
+  bytes, never by its name, and only PNG, JPEG, GIF and WebP up to 30 MB
+  count as one; anything else goes by path. The composer always offers
+  attachments, so every adapter must deliver them (rule 13).
+- Claude Code gets an image as a base64 block and a file or folder as an
+  `@"path"` mention, which it reads without asking permission, also outside
+  the working folder. Mentions are only read from the last block, so the
+  text goes after the images. A mentioned image over a few megabytes is
+  dropped without a word, which is why images go inline; the CLI shrinks
+  those itself. It does not read a mention whose name holds `#` or `"`, or
+  a very long file; the path is still in the text for the model to open.
+- The text also names the original of an attached image, so the agent can
+  work on the real file. An original in the temporary folder is left out:
+  a dragged screenshot thumbnail is gone moments later.
+- Never write to a CLI's stdin on the caller's thread. An image makes a line
+  of megabytes, and the write would hold the window until the CLI reads it;
+  `process.rs` has a thread that writes.
+- What the CLI makes of a message can be seen without a model: point it at
+  a local server that answers like the API (`ANTHROPIC_BASE_URL`, a made-up
+  key and an empty `CLAUDE_CONFIG_DIR`) and read the request it sends.
+  `record.py --attach` records a message with attachments.
 - A harness lists its models in `Harness::models`: for each, the reasoning
   levels it supports in this app's own terms (`Effort`), which level it
   uses by default, whether it is the default model, and its on/off
@@ -178,6 +201,19 @@ turns and validates what it emits.
   switches it affects no other test. Switch with `ui::apply_theme`, which
   also recolors the library's widgets; `theme::set_scheme` alone does not.
 - Wrappers draw their own border and background and turn the library's off.
+- Both screens write in a `MessageInput` (`message_input.rs`): the text
+  field, what is attached, and why something could not be. It turns drops,
+  pasted files and pasted images into uploads. Pasted text wins over a
+  pasted image. A refused message keeps its text and its attachments.
+- `composer::drop_zone` makes a whole screen take dropped files, and
+  `composer::frame` lights up while they are over it. GPUI applies
+  `group_drag_over` only to an element with a hitbox, which `.group` gives
+  it. The off-screen tests drop files with `FileDropEvent`.
+- GPUI counts nothing as hovered while the last input was a key, and files
+  dragged in from another app do not end that, so a drop after typing would
+  be ignored. The drop zone sends itself a mouse move to end it.
+- `ui::fitted_image` sizes an image from its decoded pixels. GPUI's own
+  `max_w` with `max_h` limits each side alone and leaves empty bands.
 - Menus are this app's own (`ui/menu.rs`), not the library's. `ui::popup`
   must be a child of a `.relative()` element wrapping the control it opens
   from, added only while open. It catches every press outside the menu, so
@@ -330,6 +366,9 @@ turns and validates what it emits.
 - `meta.json` carries a `version`. Files written by older versions must keep
   loading; when the layout changes, add a test that parses the old shape.
 - `log.jsonl` is append-only. Never rewrite it in place.
+- An attached image is copied into the chat's `images` folder before the
+  message is sent, and removed again if it is not sent. An attached file or
+  folder is only a path: the agent works on the original.
 - A completed chat has `completed_at` in its `meta.json`. Completing is not
   activity, so it leaves `updated_at` alone; a new message reopens the
   chat. An open chat is completed through its runtime, never by saving

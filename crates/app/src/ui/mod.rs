@@ -1,4 +1,5 @@
 mod assets;
+mod fitted_image;
 mod line_input;
 mod markdown;
 mod menu;
@@ -9,13 +10,14 @@ use std::f32::consts::TAU;
 use std::time::Duration;
 
 use gpui::{
-    AnyView, App, AppContext as _, Div, ElementId, Entity, Img, MouseButton, Pixels, Point,
-    SharedString, Stateful, Svg, TextOverflow, TimedTransformation, Transformation, Window, div,
-    img, point, prelude::*, px, radians, svg,
+    AnyView, App, AppContext as _, Div, ElementId, Entity, ImageSource, Img, MouseButton,
+    ObjectFit, Pixels, Point, SharedString, Stateful, Svg, TextOverflow, TimedTransformation,
+    Transformation, Window, div, img, point, prelude::*, px, radians, svg,
 };
 use gpui_component::theme::{Theme, ThemeMode};
 
 pub use assets::Assets;
+pub use fitted_image::fitted_image;
 pub use line_input::{LineInput, LineInputEvent};
 pub use markdown::markdown;
 pub use menu::{Choice, Placement, menu, popup};
@@ -67,8 +69,10 @@ pub enum Icon {
     ChevronDown,
     ChevronRight,
     Close,
+    File,
     Globe,
     Panel,
+    Paperclip,
     Plus,
     Reload,
     Settings,
@@ -86,8 +90,10 @@ pub fn icon(icon: Icon) -> Svg {
         Icon::ChevronDown => "chevron-down",
         Icon::ChevronRight => "chevron-right",
         Icon::Close => "close",
+        Icon::File => "file",
         Icon::Globe => "globe",
         Icon::Panel => "panel",
+        Icon::Paperclip => "paperclip",
         Icon::Plus => "plus",
         Icon::Reload => "reload",
         Icon::Settings => "settings",
@@ -279,6 +285,59 @@ pub fn title_text(title: impl Into<SharedString>) -> Div {
     let mut text = div().min_w_0().overflow_hidden().whitespace_nowrap();
     text.text_style().text_overflow = Some(TextOverflow::TruncateMiddle("\u{2026}".into()));
     text.child(title.into())
+}
+
+const CHIP_HEIGHT: f32 = 48.;
+
+const CHIP_MAX_WIDTH: f32 = 240.;
+
+const CHIP_IMAGE_SIZE: f32 = 38.;
+
+pub fn chip_image(source: impl Into<ImageSource>) -> Img {
+    img(source)
+        .flex_none()
+        .size(px(CHIP_IMAGE_SIZE))
+        .rounded_md()
+        .object_fit(ObjectFit::Cover)
+}
+
+pub fn attachment_chip(
+    image: Option<Img>,
+    name: impl Into<SharedString>,
+    detail: Option<String>,
+) -> Div {
+    let lead = match image {
+        Some(image) => image.into_any_element(),
+        None => div()
+            .flex_none()
+            .pl_2()
+            .child(icon(Icon::File).text_color(theme::muted()))
+            .into_any_element(),
+    };
+    div()
+        .flex_none()
+        .h(px(CHIP_HEIGHT))
+        .max_w(px(CHIP_MAX_WIDTH))
+        .flex()
+        .items_center()
+        .gap_2()
+        .p_1()
+        .pr_2()
+        .rounded_md()
+        .border_1()
+        .border_color(theme::border())
+        .bg(theme::background())
+        .child(lead)
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(title_text(name).text_sm())
+                .children(
+                    detail.map(|detail| title_text(detail).text_xs().text_color(theme::muted())),
+                ),
+        )
 }
 
 pub fn problem_banner(message: SharedString) -> Div {

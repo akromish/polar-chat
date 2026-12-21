@@ -4,11 +4,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use polar_core::{
-    Capabilities, Harness, HarnessEvent, Image, Item, ItemKind, Request, RequestKind, Response,
-    SessionHandle, SessionOptions, TurnOutcome,
+    Capabilities, Harness, HarnessEvent, Image, Item, ItemKind, Message, Request, RequestKind,
+    Response, SessionHandle, SessionOptions, TurnOutcome, Upload,
 };
 
 const TURN_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub const PIXEL: &[u8] = include_bytes!("pixel.png");
 
 #[derive(Debug, Default)]
 pub struct Validator {
@@ -250,12 +252,22 @@ pub fn validate(events: &[HarnessEvent], capabilities: Capabilities) -> Result<(
 pub fn check_harness(harness: &dyn Harness, options: SessionOptions) -> Result<(), String> {
     let capabilities = harness.capabilities();
     let mut validator = Validator::new(capabilities);
+    let folder = options.working_dir.clone();
     let mut handle = harness
         .start(options)
         .map_err(|error| format!("the session did not start: {error:#}"))?;
 
     for turn in 1..=2 {
-        send(&mut handle, turn)?;
+        let uploads = match turn {
+            1 => Vec::new(),
+            _ => Upload::from_image("pixel.png", PIXEL.to_vec())
+                .into_iter()
+                .chain([Upload::File {
+                    path: folder.clone(),
+                }])
+                .collect(),
+        };
+        send(&mut handle, turn, uploads)?;
         let outcome = run_turn(&mut handle, &mut validator)
             .map_err(|problem| format!("turn {turn}: {problem}"))?;
         if outcome != TurnOutcome::Completed {
@@ -264,7 +276,7 @@ pub fn check_harness(harness: &dyn Harness, options: SessionOptions) -> Result<(
     }
 
     if capabilities.interrupt {
-        send(&mut handle, 3)?;
+        send(&mut handle, 3, Vec::new())?;
         handle
             .session
             .interrupt()
@@ -284,11 +296,19 @@ pub fn assert_harness_contract(harness: &dyn Harness, options: SessionOptions) {
     }
 }
 
-fn send(handle: &mut SessionHandle, turn: usize) -> Result<(), String> {
+fn send(handle: &mut SessionHandle, turn: usize, uploads: Vec<Upload>) -> Result<(), String> {
+    let with = match uploads.is_empty() {
+        true => "",
+        false => " with an image and a folder",
+    };
+    let message = Message {
+        text: "Contract check: reply briefly.".into(),
+        uploads,
+    };
     handle
         .session
-        .send("Contract check: reply briefly.")
-        .map_err(|error| format!("turn {turn}: send failed: {error:#}"))
+        .send(&message)
+        .map_err(|error| format!("turn {turn}: a message{with} was refused: {error:#}"))
 }
 
 fn run_turn(handle: &mut SessionHandle, validator: &mut Validator) -> Result<TurnOutcome, String> {
@@ -333,7 +353,9 @@ fn first_answer(request: &Request) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use polar_core::{Decision, FileChange, PermissionMode, SessionRef, ToolStatus};
+    use polar_core::{
+        Decision, FileChange, HarnessId, PermissionMode, Session, SessionRef, ToolStatus,
+    };
 
     fn message(id: &str, text: &str) -> Item {
         Item {
@@ -533,11 +555,79 @@ mod tests {
         );
     }
 
+    struct TextOnly;
+
+    struct TextOnlySession(async_channel::Sender<HarnessEvent>);
+
+    impl Harness for TextOnly {
+        fn id(&self) -> HarnessId {
+            HarnessId::new("text-only")
+        }
+
+        fn name(&self) -> &str {
+            "Text only"
+        }
+
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::default()
+        }
+
+        fn start(&self, _: SessionOptions) -> anyhow::Result<SessionHandle> {
+            let (sender, events) = async_channel::unbounded();
+            Ok(SessionHandle {
+                session: Box::new(TextOnlySession(sender)),
+                events,
+            })
+        }
+    }
+
+    impl Session for TextOnlySession {
+        fn send(&mut self, message: &Message) -> anyhow::Result<()> {
+            if !message.uploads.is_empty() {
+                anyhow::bail!("text only");
+            }
+            for event in [HarnessEvent::TurnStarted, ended(TurnOutcome::Completed)] {
+                self.0.send_blocking(event)?;
+            }
+            Ok(())
+        }
+
+        fn respond(&mut self, _: &str, _: Response) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn interrupt(&mut self) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn set_permission_mode(&mut self, _: PermissionMode) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_harness_must_take_images_and_files() {
+        let options = SessionOptions {
+            working_dir: "/work".into(),
+            model: None,
+            effort: None,
+            toggles: Vec::new(),
+            resume: None,
+            permission_mode: PermissionMode::Ask,
+            tools: None,
+        };
+        let refusal = check_harness(&TextOnly, options).unwrap_err();
+        assert!(refusal.contains("an image and a folder"), "{refusal}");
+    }
+
     #[test]
     fn harnesses_do_not_emit_user_messages_or_errors() {
         let user = Item {
             id: "u1".into(),
-            kind: ItemKind::UserMessage { text: "hi".into() },
+            kind: ItemKind::UserMessage {
+                text: "hi".into(),
+                attachments: Vec::new(),
+            },
         };
         let error = Item {
             id: "e1".into(),

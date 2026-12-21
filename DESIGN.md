@@ -304,6 +304,8 @@ Fixed measures:
 | Menu | 200 to 300 wide |
 | Modal panel | 80% of the window, 860 by 640 at most |
 | Confirmation | 380 wide |
+| Attachment | 48 high, 240 wide at most |
+| An attached image in the transcript | 320 by 240 at most, never enlarged |
 | Round button | 32 |
 | Icon | 16 |
 
@@ -436,10 +438,23 @@ four exclusive choices that fit on a line.
 
 **Composer** (`composer::frame`). `surface`, a border, radius 12. The input
 grows with its text up to eight rows. Its foot is one row, 32 high, with
+a paperclip (`Icon::Paperclip`) at the left that opens the file picker and
 the round button at the right. It shows no status: what the harness is
-doing is shown in the transcript.
+doing is shown in the transcript. What is attached sits above the text, in
+a row that wraps; why something could not be attached is a line of `danger`
+text under it. While files are dragged over the page, anywhere on it, the
+frame's border is `accent` and "Drop to attach" in `accent` stands beside
+the paperclip. Nothing else on the page changes.
 
-**User message.** Right-aligned in a `user_bubble` with radius 8.
+**Attachment** (`ui::attachment_chip`). A `background` box with a border and
+radius 6: a 38 px square of the image, cropped to fill it, or `Icon::File`
+in `muted`; then the name, and under it the folder it is in, in 12 px
+`muted`, both cut in the middle. A pasted image has no folder. In the
+composer a 12 px close button takes it out again.
+
+**User message.** Right-aligned in a `user_bubble` with radius 8. What was
+attached stands above the bubble, right-aligned: images first, shown whole
+with radius 8, then files as attachments. With no text there is no bubble.
 
 **Assistant message.** Prose on the page with no box, at the full width of
 the column, drawn by `ui::markdown`.

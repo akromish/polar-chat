@@ -4,17 +4,19 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, Entity, HeadlessAppContext, Keystroke, Modifiers, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, WindowHandle, px, size,
+    App, AppContext as _, ClipboardEntry, ClipboardItem, Entity, ExternalPaths, FileDropEvent,
+    HeadlessAppContext, Image, ImageFormat, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, WindowHandle, point, px, size,
 };
 use polar_core::{
-    Capabilities, Decision, Effort, Harness, HarnessId, HarnessRegistry, Item, ItemKind, Model,
-    PermissionChoice, PermissionMode, Response, SessionHandle, SessionOptions, ThemeChoice,
-    ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus,
+    Attachment, Capabilities, Decision, Effort, Harness, HarnessId, HarnessRegistry, Item,
+    ItemKind, Model, PermissionChoice, PermissionMode, Response, SessionHandle, SessionOptions,
+    ThemeChoice, ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus,
 };
 use polar_harness_replay::ReplayHarness;
 
 use crate::home_view::{HomeMenu, HomeView};
+use crate::message_input::MessageInput;
 use crate::thread::Thread;
 use crate::thread_view::ThreadView;
 use crate::workspace::{Workspace, WorkspaceOptions};
@@ -30,6 +32,8 @@ fn test_shell() -> polar_terminal::Command {
         ],
     }
 }
+
+const PICTURE: &[u8] = include_bytes!("../assets/brand/app-icon.png");
 
 struct Harnessed {
     cx: HeadlessAppContext,
@@ -178,6 +182,50 @@ impl Harnessed {
             .unwrap();
         self.cx.run_until_parked();
         self.cx.capture_screenshot(self.window.into()).unwrap();
+    }
+
+    fn click(&mut self, x: f32, y: f32) {
+        let position = point(px(x), px(y));
+        self.mouse(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        });
+        self.mouse(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        });
+    }
+
+    fn drag_files_over(&mut self, paths: &[PathBuf], x: f32, y: f32) {
+        self.mouse(FileDropEvent::Entered {
+            position: point(px(x), px(y)),
+            paths: ExternalPaths(paths.iter().cloned().collect()),
+        });
+    }
+
+    fn drop_files(&mut self, x: f32, y: f32) {
+        self.mouse(FileDropEvent::Submit {
+            position: point(px(x), px(y)),
+        });
+        self.mouse(FileDropEvent::Exited);
+    }
+
+    fn write_file(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = self._data.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn store_folder(&self) -> PathBuf {
+        self._data.path().join("threads")
+    }
+
+    fn attached(&mut self, input: &Entity<MessageInput>) -> Vec<String> {
+        self.cx.update(|cx| input.read(cx).attached())
     }
 
     fn save_snapshot(&mut self, name: &str, window_size: (f32, f32)) {
@@ -334,7 +382,8 @@ fn typing_on_the_home_screen_and_pressing_enter_starts_a_chat() {
         assert_eq!(
             transcript.items()[0].kind,
             ItemKind::UserMessage {
-                text: "hi\nyo".into()
+                text: "hi\nyo".into(),
+                attachments: Vec::new(),
             }
         );
         assert!(transcript.is_turn_active());
@@ -365,6 +414,193 @@ fn typing_on_the_home_screen_and_pressing_enter_starts_a_chat() {
             .count();
         assert_eq!(user_messages, 1);
     });
+}
+
+fn sent_attachments(app: &mut Harnessed, thread: &Entity<Thread>) -> Vec<Vec<Attachment>> {
+    app.cx.update(|cx| {
+        let items = thread.read(cx).runtime().transcript().items();
+        items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                ItemKind::UserMessage { attachments, .. } => Some(attachments.clone()),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn files_dropped_on_the_home_screen_start_a_chat_with_it() {
+    const SIZE: (f32, f32) = (900., 600.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::from_millis(50)), SIZE, |_| {});
+    let picture = app.write_file("polar bear.png", PICTURE);
+    let notes = app.write_file("notes.txt", b"walk north");
+    let home = app.home();
+    let input = app.cx.update(|cx| home.read(cx).input());
+    app.save_snapshot("home.png", SIZE);
+
+    let over_the_greeting = (580., 120.);
+    app.drag_files_over(
+        &[picture, notes.clone()],
+        over_the_greeting.0,
+        over_the_greeting.1,
+    );
+    app.save_snapshot("drop.png", SIZE);
+    assert!(app.attached(&input).is_empty(), "nothing is dropped yet");
+    app.drop_files(over_the_greeting.0, over_the_greeting.1);
+    assert_eq!(app.attached(&input), ["polar bear.png", "notes.txt"]);
+    app.press("w h y");
+    app.save_snapshot("attached.png", SIZE);
+
+    app.cx
+        .update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Light, cx));
+    app.drag_files_over(
+        std::slice::from_ref(&notes),
+        over_the_greeting.0,
+        over_the_greeting.1,
+    );
+    app.save_snapshot("attached-light.png", SIZE);
+    app.mouse(FileDropEvent::Exited);
+    app.cx
+        .update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Dark, cx));
+
+    app.press("backspace backspace backspace enter");
+    let (thread, _) = app.active().expect("attachments alone start a chat");
+    assert!(app.attached(&input).is_empty(), "the home screen clears");
+    let sent = sent_attachments(&mut app, &thread);
+    let [
+        Attachment::Image { name, file, .. },
+        Attachment::File { path },
+    ] = &sent[0][..]
+    else {
+        panic!("expected an image and a file, got {sent:?}");
+    };
+    assert_eq!((name.as_str(), path), ("polar bear.png", &notes));
+    app.cx.update(|cx| {
+        let runtime = thread.read(cx).runtime();
+        assert_eq!(runtime.meta().title, "polar bear.png");
+        let copy = runtime.image_path(file).unwrap();
+        assert_eq!(std::fs::read(copy).unwrap(), PICTURE);
+    });
+    app.save_snapshot("sent-attachments.png", SIZE);
+}
+
+#[test]
+fn files_dropped_on_the_sidebar_are_not_attached() {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (900., 600.), |_| {});
+    let notes = app.write_file("notes.txt", b"walk north");
+    let home = app.home();
+    let input = app.cx.update(|cx| home.read(cx).input());
+    app.save_snapshot("home.png", (900., 600.));
+    app.drag_files_over(&[notes], 100., 300.);
+    app.drop_files(100., 300.);
+    assert!(app.attached(&input).is_empty());
+}
+
+#[test]
+fn an_attachment_can_be_removed_and_a_missing_file_is_reported() {
+    const SIZE: (f32, f32) = (900., 600.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    let notes = app.write_file("notes.txt", b"walk north");
+    let home = app.home();
+    let input = app.cx.update(|cx| home.read(cx).input());
+    app.save_snapshot("home.png", SIZE);
+
+    app.drag_files_over(&[notes.with_file_name("gone.txt"), notes], 580., 300.);
+    app.drop_files(580., 300.);
+    assert_eq!(app.attached(&input), ["notes.txt"], "the rest are attached");
+    app.save_snapshot("attach-problem.png", SIZE);
+    app.cx.update(|cx| {
+        let problem = input.read(cx).problem().expect("the problem is shown");
+        assert!(
+            problem.starts_with("Could not attach gone.txt"),
+            "{problem}"
+        );
+    });
+
+    let remove_button = (525., 233.);
+    app.click(remove_button.0, remove_button.1);
+    assert!(app.attached(&input).is_empty());
+    app.cx
+        .update(|cx| assert_eq!(input.read(cx).problem(), None));
+}
+
+#[test]
+fn a_chat_takes_pasted_and_dropped_files_and_keeps_them_until_they_are_sent() {
+    const SIZE: (f32, f32) = (900., 600.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    let (thread, view) = app.start_chat("hi");
+    let input = app.cx.update(|cx| view.read(cx).input());
+    app.wait_until("the turn waits for an answer", |cx| {
+        !thread.read(cx).runtime().transcript().requests().is_empty()
+    });
+    app.save_snapshot("chat.png", SIZE);
+
+    let copy = |app: &mut Harnessed, entries| {
+        app.cx
+            .update(|cx| cx.write_to_clipboard(ClipboardItem { entries }));
+    };
+    let screenshot = Image::from_bytes(ImageFormat::Png, PICTURE.to_vec());
+    copy(&mut app, vec![ClipboardEntry::Image(screenshot)]);
+    app.press("cmd-v cmd-v");
+    assert_eq!(app.attached(&input), ["Pasted image"], "once is enough");
+
+    let log = app.write_file("build.log", b"error");
+    let paths = ExternalPaths([log.clone()].into_iter().collect());
+    copy(
+        &mut app,
+        vec![
+            ClipboardEntry::ExternalPaths(paths),
+            ClipboardEntry::String("build.log".to_owned().into()),
+        ],
+    );
+    app.press("cmd-v");
+    assert_eq!(app.attached(&input), ["Pasted image", "build.log"]);
+    let folder = app.store_folder();
+    app.drag_files_over(std::slice::from_ref(&folder), 580., 150.);
+    app.save_snapshot("drop-on-chat.png", SIZE);
+    app.drop_files(580., 150.);
+    assert_eq!(
+        app.attached(&input),
+        ["Pasted image", "build.log", "threads"]
+    );
+    app.cx
+        .update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("why?".into())));
+    app.press("cmd-v");
+    app.cx
+        .update(|cx| assert_eq!(view.read(cx).input_text(cx), "why?", "text is still text"));
+
+    app.press("enter");
+    assert_eq!(app.attached(&input).len(), 3, "the turn is still running");
+    app.cx.update(|cx| {
+        thread.update(cx, |thread, cx| {
+            let request_id = thread.runtime().transcript().requests()[0].id.clone();
+            thread.respond(&request_id, Response::Decision(Decision::Accept), cx);
+        });
+    });
+    app.wait_until("the first turn ends", |cx| {
+        !thread.read(cx).runtime().transcript().is_turn_active()
+    });
+    std::fs::remove_file(&log).unwrap();
+    app.press("enter");
+    assert_eq!(app.attached(&input).len(), 3, "a refused message is kept");
+    app.cx.update(|cx| {
+        let problem = thread.read(cx).problem().expect("the refusal is shown");
+        assert!(problem.contains("no longer there"), "{problem}");
+    });
+
+    std::fs::write(&log, "error").unwrap();
+    app.press("enter");
+    assert!(app.attached(&input).is_empty());
+    app.cx
+        .update(|cx| assert_eq!(view.read(cx).input_text(cx), ""));
+    assert_eq!(
+        sent_attachments(&mut app, &thread)
+            .iter()
+            .map(Vec::len)
+            .collect::<Vec<_>>(),
+        [0, 3]
+    );
 }
 
 struct Broken;
@@ -412,7 +648,7 @@ fn a_chat_that_cannot_start_stays_on_the_home_screen() {
 
 #[test]
 fn gallery_of_every_transcript_state() {
-    const SIZE: (f32, f32) = (1100., 2250.);
+    const SIZE: (f32, f32) = (1100., 2550.);
     let harness = ReplayHarness::from_jsonl(GALLERY_SCRIPT, Duration::ZERO).unwrap();
     let mut app = open_workspace(harness, SIZE, |store| {
         let id = ThreadId::generate();
@@ -426,6 +662,7 @@ fn gallery_of_every_transcript_state() {
         let saved = [
             ItemKind::UserMessage {
                 text: "An earlier turn, folded once it ended".into(),
+                attachments: Vec::new(),
             },
             ItemKind::Reasoning {
                 text: "I should look before answering.".into(),
@@ -451,7 +688,17 @@ fn gallery_of_every_transcript_state() {
             },
             ItemKind::TurnTime { millis: 68_000 },
             ItemKind::UserMessage {
-                text: "An earlier message, loaded from disk".into(),
+                text: "An earlier message with attachments, loaded from disk".into(),
+                attachments: vec![
+                    Attachment::Image {
+                        name: "polar bear.png".into(),
+                        media_type: "image/png".into(),
+                        file: store.save_image(&id, "image/png", PICTURE).unwrap(),
+                    },
+                    Attachment::File {
+                        path: "/srv/expedition/route.csv".into(),
+                    },
+                ],
             },
             ItemKind::Error {
                 message: "The harness stopped before finishing the turn.".into(),

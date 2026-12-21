@@ -173,7 +173,10 @@ mod tests {
     }
 
     fn user() -> ItemKind {
-        ItemKind::UserMessage { text: "hi".into() }
+        ItemKind::UserMessage {
+            text: "hi".into(),
+            attachments: Vec::new(),
+        }
     }
 
     fn says() -> ItemKind {

@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use polar_core::{
-    APP_TOOL_SERVER, Decision, Effort, Harness, HarnessEvent, ItemKind, ModelChoice,
+    APP_TOOL_SERVER, Decision, Effort, Harness, HarnessEvent, ItemKind, Message, ModelChoice,
     PermissionMode, Prompt, RequestKind, Response, RunSettings, SessionHandle, SessionOptions,
-    SessionRef, ToolServer, ToolStatus, TurnOutcome,
+    SessionRef, ToolServer, ToolStatus, TurnOutcome, Upload,
 };
 use polar_harness_claude::ClaudeHarness;
-use polar_harness_testkit::assert_harness_contract;
+use polar_harness_testkit::{PIXEL, assert_harness_contract};
 
 struct Fake {
     dir: tempfile::TempDir,
@@ -265,7 +265,7 @@ fn switches_reach_the_cli_as_settings() {
 fn allowing_a_request_lets_the_tool_run() {
     let fake = fake("write-allowed", &[]);
     let mut handle = fake.start();
-    handle.session.send("write the file").unwrap();
+    handle.session.send(&"write the file".into()).unwrap();
 
     let events = read_until(&handle, |event| {
         matches!(event, HarnessEvent::RequestOpened { .. })
@@ -292,7 +292,7 @@ fn allowing_a_request_lets_the_tool_run() {
 fn declining_a_request_denies_the_tool() {
     let fake = fake("write-denied", &[]);
     let mut handle = fake.start();
-    handle.session.send("write the file").unwrap();
+    handle.session.send(&"write the file".into()).unwrap();
 
     let events = read_until(&handle, |event| {
         matches!(event, HarnessEvent::RequestOpened { .. })
@@ -315,7 +315,7 @@ fn an_interrupted_turn_ends_and_the_session_carries_on() {
     let fake = fake("resume-interrupt-continue", &[]);
     let mut handle = fake.start();
 
-    handle.session.send("count").unwrap();
+    handle.session.send(&"count".into()).unwrap();
     read_until(&handle, |event| {
         matches!(event, HarnessEvent::TextDelta { .. })
     });
@@ -323,7 +323,7 @@ fn an_interrupted_turn_ends_and_the_session_carries_on() {
     let first = read_until(&handle, turn_ended);
     assert_eq!(outcome(&first), &TurnOutcome::Interrupted);
 
-    handle.session.send("carry on").unwrap();
+    handle.session.send(&"carry on".into()).unwrap();
     let second = read_until(&handle, turn_ended);
     assert_eq!(outcome(&second), &TurnOutcome::Completed);
     assert!(second.iter().any(|event| matches!(
@@ -337,7 +337,7 @@ fn an_interrupted_turn_ends_and_the_session_carries_on() {
 fn a_cli_that_dies_mid_turn_fails_the_turn_and_closes_the_session() {
     let fake = fake("text-two-turns", &[("FAKE_CLAUDE_EXIT_AFTER_LINES", "5")]);
     let mut handle = fake.start();
-    handle.session.send("hello").unwrap();
+    handle.session.send(&"hello".into()).unwrap();
 
     let events = read_until(&handle, turn_ended);
     let TurnOutcome::Failed { message } = outcome(&events) else {
@@ -351,8 +351,34 @@ fn a_cli_that_dies_mid_turn_fails_the_turn_and_closes_the_session() {
 
     wait_for(|| handle.events.is_closed());
     assert!(
-        handle.session.send("again").is_err(),
+        handle.session.send(&"again".into()).is_err(),
         "a dead session refuses messages"
+    );
+}
+
+#[test]
+fn sending_a_large_image_does_not_wait_for_the_cli_to_read_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = dir.path().join("claude");
+    fs::write(&launcher, "#!/bin/sh\nexec sleep 20\n").unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    let deaf = Fake {
+        harness: ClaudeHarness::new(Some(launcher)),
+        dir,
+    };
+    let mut handle = deaf.start();
+
+    let mut image = PIXEL.to_vec();
+    image.resize(4 * 1024 * 1024, 0);
+    let message = Message {
+        text: "look".into(),
+        uploads: vec![Upload::from_image("large.png", image).unwrap()],
+    };
+    let started = Instant::now();
+    handle.session.send(&message).unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "sending waited for the CLI"
     );
 }
 
@@ -376,7 +402,7 @@ fn the_mode_can_be_changed_on_a_running_session() {
         "plan mode is not offered"
     );
 
-    handle.session.send("hello").unwrap();
+    handle.session.send(&"hello".into()).unwrap();
     assert_eq!(
         outcome(&read_until(&handle, turn_ended)),
         &TurnOutcome::Completed
@@ -540,7 +566,7 @@ fn the_model_can_be_switched_on_a_running_session() {
             toggles: Vec::new(),
         })
         .unwrap();
-    handle.session.send("hello").unwrap();
+    handle.session.send(&"hello".into()).unwrap();
     assert_eq!(
         outcome(&read_until(&handle, turn_ended)),
         &TurnOutcome::Completed

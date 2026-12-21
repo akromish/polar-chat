@@ -3,13 +3,14 @@ use std::path::PathBuf;
 use gpui::{
     Context, Div, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px,
 };
-use polar_core::{Draft, HarnessId, Model, PermissionMode, ThreadMeta, paths};
+use polar_core::{Draft, HarnessId, Message, Model, PermissionMode, ThreadMeta, paths};
 
 use crate::composer::{self, HOME_WIDTH};
 use crate::greeting;
+use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
 use crate::theme;
-use crate::ui::{Icon, Placement, SliderEvent, TextInput, TextInputEvent, popup, round_button};
+use crate::ui::{Icon, Placement, SliderEvent, popup, round_button};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HomeMenu {
@@ -18,13 +19,13 @@ pub(crate) enum HomeMenu {
 }
 
 pub enum HomeEvent {
-    Started { meta: ThreadMeta, text: String },
+    Started { meta: ThreadMeta, message: Message },
 }
 
 pub struct HomeView {
     draft: Draft,
     working_dir: PathBuf,
-    input: Entity<TextInput>,
+    input: Entity<MessageInput>,
     problem: Option<SharedString>,
     open_menu: Option<HomeMenu>,
     browsing: Option<HarnessId>,
@@ -43,10 +44,10 @@ impl HomeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| TextInput::new("Ask anything", 2, window, cx));
-        let _submitted = cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| {
-            let TextInputEvent::Submitted(text) = event;
-            this.start(text, cx);
+        let input = cx.new(|cx| MessageInput::new("Ask anything", 2, window, cx));
+        let _submitted = cx.subscribe(&input, |this, _, event: &MessageInputEvent, cx| {
+            let MessageInputEvent::Submitted(message) = event;
+            this.start(message.clone(), cx);
         });
         Self {
             draft,
@@ -77,12 +78,9 @@ impl HomeView {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    fn start(&mut self, text: &str, cx: &mut Context<Self>) {
+    fn start(&mut self, message: Message, cx: &mut Context<Self>) {
         match self.draft.start(self.working_dir.clone()) {
-            Some(meta) => cx.emit(HomeEvent::Started {
-                meta,
-                text: text.to_owned(),
-            }),
+            Some(meta) => cx.emit(HomeEvent::Started { meta, message }),
             None => self.failed("No harness is available to chat with.".into(), cx),
         }
     }
@@ -268,6 +266,11 @@ impl HomeView {
     }
 
     #[cfg(test)]
+    pub(crate) fn input(&self) -> Entity<MessageInput> {
+        self.input.clone()
+    }
+
+    #[cfg(test)]
     pub(crate) fn input_text(&self, cx: &gpui::App) -> String {
         self.input.read(cx).text(cx)
     }
@@ -335,7 +338,7 @@ impl Render for HomeView {
             .children(harness)
             .children(permission_mode);
 
-        div()
+        composer::drop_zone(div(), &self.input)
             .size_full()
             .flex()
             .flex_col()
@@ -357,7 +360,7 @@ impl Render for HomeView {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(composer::frame(self.input.clone(), [send]))
+                            .child(composer::frame(&self.input, [send]))
                             .child(choices),
                     ),
             )

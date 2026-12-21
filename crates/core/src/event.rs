@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -12,6 +14,8 @@ pub struct Item {
 pub enum ItemKind {
     UserMessage {
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<Attachment>,
     },
     AssistantMessage {
         text: String,
@@ -66,6 +70,19 @@ impl FileChange {
 pub enum Image {
     Inline { media_type: String, data: String },
     Saved { media_type: String, file: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Attachment {
+    Image {
+        name: String,
+        media_type: String,
+        file: String,
+    },
+    File {
+        path: PathBuf,
+    },
 }
 
 impl ItemKind {
@@ -193,7 +210,7 @@ pub enum HarnessEvent {
 #[cfg(test)]
 mod tests {
     use super::PermissionMode::{self, AcceptEdits, Ask, FullAccess, Plan};
-    use super::{FileChange, Item, ItemKind};
+    use super::{Attachment, FileChange, Item, ItemKind};
 
     #[test]
     fn a_mode_the_harness_lacks_resolves_to_its_first() {
@@ -212,6 +229,22 @@ mod tests {
             ItemKind::ToolCall { changes, images, .. } if changes.is_empty() && images.is_empty()
         ));
         assert_eq!(serde_json::to_string(&item).unwrap(), old);
+    }
+
+    #[test]
+    fn a_user_message_saved_without_attachments_still_loads() {
+        let old = r#"{"id":"u1","kind":"user_message","text":"hi"}"#;
+        let mut item: Item = serde_json::from_str(old).unwrap();
+        assert_eq!(serde_json::to_string(&item).unwrap(), old);
+
+        let ItemKind::UserMessage { attachments, .. } = &mut item.kind else {
+            panic!("expected a user message, got {item:?}");
+        };
+        attachments.push(Attachment::File {
+            path: "/work/a.log".into(),
+        });
+        let saved = serde_json::to_string(&item).unwrap();
+        assert_eq!(serde_json::from_str::<Item>(&saved).unwrap(), item);
     }
 
     #[test]

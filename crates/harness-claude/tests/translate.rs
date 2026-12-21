@@ -1,11 +1,12 @@
 use polar_core::{
-    Capabilities, Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind, Model,
-    PermissionMode, RequestKind, Response, RunSettings, SessionRef, ToolStatus, TurnOutcome,
+    Capabilities, Decision, Effort, FileChange, HarnessEvent, Image, ImageUpload, Item, ItemKind,
+    Message, Model, PermissionMode, RequestKind, Response, RunSettings, SessionRef, ToolStatus,
+    TurnOutcome, Upload,
 };
 use polar_harness_claude::translate::{
     PERMISSION_MODES, Translator, cli_effort, completion, listed_model_ids, models, settings_flag,
 };
-use polar_harness_testkit::validate;
+use polar_harness_testkit::{PIXEL, validate};
 use serde_json::{Value, json};
 
 const CAPABILITIES: Capabilities = Capabilities {
@@ -388,6 +389,71 @@ fn a_session_carries_on_after_an_interrupt() {
     assert_eq!(streamed(&events, &first.id), texts[0]);
 }
 
+fn pixel(original: Option<&str>) -> Upload {
+    Upload::Image(ImageUpload {
+        name: "pixel.png".into(),
+        media_type: "image/png",
+        bytes: PIXEL.into(),
+        original: original.map(Into::into),
+    })
+}
+
+fn file(path: &str) -> Upload {
+    Upload::File { path: path.into() }
+}
+
+fn sent_text(message: &Message) -> String {
+    let line = Translator::user_message(message);
+    match &line["message"]["content"] {
+        Value::Array(blocks) => blocks.last().unwrap()["text"].as_str().unwrap().to_owned(),
+        text => text.as_str().unwrap().to_owned(),
+    }
+}
+
+#[test]
+fn an_image_and_a_file_reach_the_model_with_the_message() {
+    let recorded = fixture("attachments")
+        .lines()
+        .map(|raw| serde_json::from_str::<Value>(raw).unwrap())
+        .find(|entry| entry["dir"] == "in" && entry["line"]["type"] == "user")
+        .unwrap();
+    let message = Message {
+        text: "Reply with the image's color and the secret word from the notes, and nothing else."
+            .into(),
+        uploads: vec![pixel(Some("/work/pixel.png")), file("/work/notes.txt")],
+    };
+    assert_eq!(Translator::user_message(&message), recorded["line"]);
+
+    let events = replay("attachments");
+    assert_eq!(outcomes(&events), [&TurnOutcome::Completed]);
+    assert_eq!(messages(&events), ["Blue, aurora"]);
+}
+
+#[test]
+fn attachments_are_named_after_the_text_and_the_text_stays_last() {
+    let message = |text: &str, uploads| Message {
+        text: text.into(),
+        uploads,
+    };
+    let files = message("Compare", vec![file("/a b/one.txt"), file("/two")]);
+    assert_eq!(sent_text(&files), "Compare\n\n@\"/a b/one.txt\"\n@\"/two\"");
+    assert_eq!(sent_text(&message(" ", vec![file("/two")])), "@\"/two\"");
+
+    let mixed = message(
+        "Look",
+        vec![file("/two"), pixel(None), pixel(Some("/hero.png"))],
+    );
+    assert_eq!(
+        sent_text(&mixed),
+        "Look\n\nAttached image 2 is /hero.png\n@\"/two\""
+    );
+
+    let pasted = Translator::user_message(&message("", vec![pixel(None)]));
+    let blocks = pasted["message"]["content"].as_array().unwrap();
+    assert_eq!(blocks.len(), 1, "an image alone needs no text block");
+    assert_eq!(blocks[0]["type"], "image");
+}
+
 fn line(value: Value) -> String {
     value.to_string()
 }
@@ -395,7 +461,7 @@ fn line(value: Value) -> String {
 #[test]
 fn commands_produce_the_lines_the_cli_expects() {
     assert_eq!(
-        Translator::user_message("hi"),
+        Translator::user_message(&"hi".into()),
         json!({
             "type": "user",
             "message": { "role": "user", "content": "hi" },

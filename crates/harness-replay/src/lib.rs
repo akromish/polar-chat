@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use async_channel::Sender;
 use polar_core::{
-    Capabilities, Decision, Harness, HarnessEvent, HarnessId, Item, ItemKind, ModelChoice,
+    Capabilities, Decision, Harness, HarnessEvent, HarnessId, Item, ItemKind, Message, ModelChoice,
     PermissionMode, Prompt, Request, Response, RunSettings, Session, SessionHandle, SessionOptions,
     SessionRef, ToolKind, ToolStatus, TurnOutcome,
 };
@@ -134,7 +134,7 @@ struct TurnControl {
 }
 
 impl Session for ReplaySession {
-    fn send(&mut self, _text: &str) -> Result<()> {
+    fn send(&mut self, _message: &Message) -> Result<()> {
         self.turn += 1;
         let interrupted = Arc::new(AtomicBool::new(false));
         let (responses_tx, responses_rx) = mpsc::channel();
@@ -434,8 +434,8 @@ mod tests {
         let mut handle = start(&harness);
 
         let mut transcript = Transcript::default();
-        transcript.push_user_message("hello");
-        handle.session.send("hello").unwrap();
+        transcript.push_user_message("hello", Vec::new());
+        handle.session.send(&"hello".into()).unwrap();
         let outcome = play_turn(&mut handle, &mut transcript, Decision::Accept);
 
         assert_eq!(outcome, TurnOutcome::Completed);
@@ -459,7 +459,7 @@ mod tests {
     fn playback_waits_for_the_request_to_be_answered() {
         let harness = ReplayHarness::demo(Duration::ZERO);
         let mut handle = start(&harness);
-        handle.session.send("hello").unwrap();
+        handle.session.send(&"hello".into()).unwrap();
 
         let request = loop {
             if let HarnessEvent::RequestOpened { request } = handle.events.recv_blocking().unwrap()
@@ -491,7 +491,7 @@ mod tests {
         let mut handle = start(&harness);
 
         let mut transcript = Transcript::default();
-        handle.session.send("hello").unwrap();
+        handle.session.send(&"hello".into()).unwrap();
         let outcome = play_turn(&mut handle, &mut transcript, Decision::Decline);
 
         assert_eq!(outcome, TurnOutcome::Completed);
@@ -516,7 +516,7 @@ mod tests {
             })
             .unwrap();
         handle.events.recv_blocking().unwrap();
-        handle.session.send("hello").unwrap();
+        handle.session.send(&"hello".into()).unwrap();
 
         let mut transcript = Transcript::default();
         loop {
@@ -551,7 +551,7 @@ mod tests {
             .session
             .set_permission_mode(PermissionMode::FullAccess)
             .unwrap();
-        handle.session.send("hello").unwrap();
+        handle.session.send(&"hello".into()).unwrap();
         loop {
             match handle.events.recv_blocking().unwrap() {
                 HarnessEvent::RequestOpened { .. } => {
@@ -570,7 +570,7 @@ mod tests {
 
         let mut transcript = Transcript::default();
         for _ in 0..2 {
-            handle.session.send("again").unwrap();
+            handle.session.send(&"again".into()).unwrap();
             play_turn(&mut handle, &mut transcript, Decision::Accept);
         }
         assert_eq!(transcript.items().len(), 6);
@@ -583,7 +583,7 @@ mod tests {
         let mut handle = start(&harness);
 
         let mut transcript = Transcript::default();
-        handle.session.send("hello").unwrap();
+        handle.session.send(&"hello".into()).unwrap();
         handle.session.interrupt().unwrap();
         let outcome = play_turn(&mut handle, &mut transcript, Decision::Accept);
 
@@ -596,7 +596,7 @@ mod tests {
     fn a_turn_interrupted_before_anything_played_still_starts_and_ends() {
         let harness = ReplayHarness::demo(Duration::from_millis(20));
         let mut handle = start(&harness);
-        handle.session.send("hello").unwrap();
+        handle.session.send(&"hello".into()).unwrap();
         handle.session.interrupt().unwrap();
 
         assert_eq!(
@@ -615,7 +615,7 @@ mod tests {
     fn interrupt_ends_a_turn_that_is_waiting_on_a_request() {
         let harness = ReplayHarness::demo(Duration::ZERO);
         let mut handle = start(&harness);
-        handle.session.send("hello").unwrap();
+        handle.session.send(&"hello".into()).unwrap();
 
         loop {
             if let HarnessEvent::RequestOpened { .. } = handle.events.recv_blocking().unwrap() {

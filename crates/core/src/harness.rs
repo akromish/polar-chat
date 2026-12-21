@@ -8,6 +8,7 @@ use async_channel::Receiver;
 use serde::{Deserialize, Serialize};
 
 use crate::event::{HarnessEvent, PermissionMode, Response, SessionRef, ToolKind};
+use crate::message::Message;
 use crate::model::{Effort, Model, ModelChoice, Prompt, RunSettings};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -86,7 +87,7 @@ pub trait Harness: Send + Sync {
 }
 
 pub trait Session: Send {
-    fn send(&mut self, text: &str) -> Result<()>;
+    fn send(&mut self, message: &Message) -> Result<()>;
 
     fn respond(&mut self, request_id: &str, response: Response) -> Result<()>;
 

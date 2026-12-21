@@ -1,11 +1,12 @@
 use gpui::{
-    App, ClickEvent, Div, ElementId, MouseDownEvent, Rgba, SharedString, Stateful, Window, div,
-    prelude::*, px, relative,
+    App, ClickEvent, Div, DragMoveEvent, ElementId, Entity, ExternalPaths, InputEvent,
+    MouseDownEvent, Rgba, SharedString, Stateful, Window, div, prelude::*, px, relative,
 };
 use polar_core::{Effort, PermissionMode};
 
+use crate::message_input::MessageInput;
 use crate::theme;
-use crate::ui::{Choice, Icon, Placement, icon, menu, popup};
+use crate::ui::{Choice, Icon, Placement, icon, icon_button, menu, popup};
 
 pub const CONTENT_WIDTH: f32 = 760.;
 
@@ -20,11 +21,38 @@ pub fn column() -> Div {
 
 pub const HOME_WIDTH: f32 = 570.;
 
+const DROP_ZONE: &str = "drop-zone";
+
+const DROP_HINT: &str = "Drop to attach";
+
+pub fn drop_zone(area: Div, input: &Entity<MessageInput>) -> Div {
+    let input = input.clone();
+    area.group(DROP_ZONE)
+        .on_drag_move(|dragged: &DragMoveEvent<ExternalPaths>, window, cx| {
+            if window.last_input_was_keyboard() {
+                let pointer = dragged.event.clone();
+                window.defer(cx, move |window, cx| {
+                    window.dispatch_event(pointer.to_platform_input(), cx);
+                });
+            }
+        })
+        .on_drop(move |dropped: &ExternalPaths, window, cx| {
+            input.update(cx, |input, cx| {
+                input.attach_paths(dropped.paths(), window, cx)
+            });
+        })
+}
+
 pub fn frame<C: IntoElement>(
-    input: impl IntoElement,
+    input: &Entity<MessageInput>,
     controls: impl IntoIterator<Item = C>,
 ) -> Div {
+    let attach = icon_button("attach", Icon::Paperclip).on_click({
+        let input = input.clone();
+        move |_, window, cx| input.update(cx, |input, cx| input.choose_files(window, cx))
+    });
     div()
+        .group("composer")
         .flex()
         .flex_col()
         .gap_1()
@@ -33,14 +61,25 @@ pub fn frame<C: IntoElement>(
         .border_1()
         .border_color(theme::border())
         .bg(theme::surface())
-        .child(input)
+        .group_drag_over::<ExternalPaths>(DROP_ZONE, |frame| frame.border_color(theme::accent()))
+        .child(input.clone())
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_1()
                 .min_h_8()
-                .child(div().flex_1())
+                .child(attach)
+                .child(
+                    div()
+                        .group("drop-hint")
+                        .flex_1()
+                        .invisible()
+                        .text_sm()
+                        .text_color(theme::accent())
+                        .group_drag_over::<ExternalPaths>(DROP_ZONE, |hint| hint.visible())
+                        .child(DROP_HINT),
+                )
                 .children(controls),
         )
 }

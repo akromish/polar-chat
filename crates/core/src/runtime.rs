@@ -9,9 +9,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::event::{
-    HarnessEvent, Image, ItemKind, PermissionMode, Response, ToolKind, TurnOutcome,
+    Attachment, HarnessEvent, Image, ItemKind, PermissionMode, Response, ToolKind, TurnOutcome,
 };
 use crate::harness::{Capabilities, Harness, Session, SessionHandle, SessionOptions, ToolServer};
+use crate::message::{Message, Upload};
 use crate::model::RunSettings;
 use crate::store::ThreadStore;
 use crate::thread::{DEFAULT_TITLE, ThreadMeta, title_from};
@@ -190,30 +191,29 @@ impl ThreadRuntime {
         self.store.save_meta(&self.meta)
     }
 
-    pub fn send(&mut self, text: &str) -> Result<Sent> {
+    pub fn send(&mut self, message: impl Into<Message>) -> Result<Sent> {
+        let message = message.into();
         if self.deleted {
             bail!("This chat has been deleted.");
         }
         if self.transcript.is_turn_active() {
             bail!("A turn is already in progress.");
         }
-        let events = match self.session {
-            Some(_) => None,
-            None => Some(self.start_session()?),
+        let attachments = self.keep_uploads(&message.uploads)?;
+        let events = match self.deliver(&message) {
+            Ok(events) => events,
+            Err(error) => {
+                self.discard(&attachments);
+                return Err(error);
+            }
         };
-        let Some(session) = self.session.as_mut() else {
-            bail!("The session did not start.");
-        };
-        if let Err(error) = session.send(text) {
-            self.session = None;
-            return Err(error);
-        }
 
         let len_before = self.transcript.items().len();
-        let item = self.transcript.push_user_message(text);
+        let title = title_from(&message.headline());
+        let item = self.transcript.push_user_message(message.text, attachments);
         self.turn_started = Some(Instant::now());
         if self.meta.title == DEFAULT_TITLE {
-            self.meta.title = title_from(text);
+            self.meta.title = title;
         }
         self.meta.set_completed(false);
         self.meta.touch();
@@ -235,6 +235,62 @@ impl ThreadRuntime {
             },
             events,
         })
+    }
+
+    fn keep_uploads(&self, uploads: &[Upload]) -> Result<Vec<Attachment>> {
+        let mut kept = Vec::with_capacity(uploads.len());
+        for upload in uploads {
+            match self.keep_upload(upload) {
+                Ok(attachment) => kept.push(attachment),
+                Err(error) => {
+                    self.discard(&kept);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(kept)
+    }
+
+    fn keep_upload(&self, upload: &Upload) -> Result<Attachment> {
+        match upload {
+            Upload::Image(image) => Ok(Attachment::Image {
+                name: image.name.clone(),
+                media_type: image.media_type.to_owned(),
+                file: self
+                    .store
+                    .save_image(&self.meta.id, image.media_type, &image.bytes)?,
+            }),
+            Upload::File { path } if path.exists() => Ok(Attachment::File { path: path.clone() }),
+            Upload::File { path } => bail!(
+                "{} is no longer there. Remove it from the message, or attach it again.",
+                path.display()
+            ),
+        }
+    }
+
+    fn discard(&self, attachments: &[Attachment]) {
+        let images = attachments
+            .iter()
+            .filter_map(|attachment| match attachment {
+                Attachment::Image { file, .. } => Some(file.as_str()),
+                Attachment::File { .. } => None,
+            });
+        self.store.discard_images(&self.meta.id, images);
+    }
+
+    fn deliver(&mut self, message: &Message) -> Result<Option<SessionEvents>> {
+        let events = match self.session {
+            Some(_) => None,
+            None => Some(self.start_session()?),
+        };
+        let Some(session) = self.session.as_mut() else {
+            bail!("The session did not start.");
+        };
+        if let Err(error) = session.send(message) {
+            self.session = None;
+            return Err(error);
+        }
+        Ok(events)
     }
 
     fn start_session(&mut self) -> Result<SessionEvents> {

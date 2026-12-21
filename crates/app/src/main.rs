@@ -4,6 +4,7 @@ mod composer;
 mod dock_icon;
 mod greeting;
 mod home_view;
+mod message_input;
 mod model_menu;
 mod panel;
 mod settings_view;

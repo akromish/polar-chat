@@ -1,10 +1,17 @@
 use gpui::{Context, EventEmitter, SharedString, Task};
 use polar_core::runtime::SessionEvents;
-use polar_core::{PermissionMode, Response, RunSettings, ThreadRuntime, Update};
+use polar_core::{Message, PermissionMode, Response, RunSettings, ThreadRuntime, Update};
 
 pub enum ThreadEvent {
     TranscriptChanged { updated: Vec<usize> },
     MetaChanged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    Nothing,
+    Answer,
+    Message,
 }
 
 pub struct Thread {
@@ -32,21 +39,26 @@ impl Thread {
         self.problem.clone()
     }
 
-    pub fn submit(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+    pub fn submit(&mut self, message: Message, cx: &mut Context<Self>) -> Taken {
         let transcript = self.runtime.transcript();
         if let Some(question) = transcript.text_question() {
             let request_id = question.id.clone();
-            return self.respond(&request_id, Response::Answer(text.to_owned()), cx);
+            let answered = !message.text.trim().is_empty()
+                && self.respond(&request_id, Response::Answer(message.text), cx);
+            return match answered {
+                true => Taken::Answer,
+                false => Taken::Nothing,
+            };
         }
-        if transcript.is_turn_active() {
-            return false;
+        if transcript.is_turn_active() || !self.send(message, cx) {
+            return Taken::Nothing;
         }
-        self.send(text, cx)
+        Taken::Message
     }
 
-    pub fn send(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+    pub fn send(&mut self, message: impl Into<Message>, cx: &mut Context<Self>) -> bool {
         self.problem = None;
-        match self.runtime.send(text) {
+        match self.runtime.send(message) {
             Ok(sent) => {
                 if let Some(events) = sent.events {
                     self.pump(events, cx);

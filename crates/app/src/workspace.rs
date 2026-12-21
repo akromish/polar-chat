@@ -9,9 +9,9 @@ use gpui::{
     Window, canvas, div, ease_in_out, prelude::*, px, relative,
 };
 use polar_core::{
-    Draft, HarnessId, HarnessRegistry, Model, PermissionChoice, Settings, ThemeChoice, ThreadId,
-    ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, age_label, now_millis, split_completed,
-    title,
+    Draft, HarnessId, HarnessRegistry, Message, Model, PermissionChoice, Settings, ThemeChoice,
+    ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, age_label, now_millis,
+    split_completed, title,
 };
 use polar_mcp::{BrowserTool, Call, ToolOutput};
 use polar_terminal::Command;
@@ -200,8 +200,8 @@ impl Workspace {
         }
         let _home_events =
             cx.subscribe_in(&home, window, |this, _, event: &HomeEvent, window, cx| {
-                let HomeEvent::Started { meta, text } = event;
-                this.start_chat(meta.clone(), text, window, cx);
+                let HomeEvent::Started { meta, message } = event;
+                this.start_chat(meta.clone(), message.clone(), window, cx);
             });
 
         let settings = cx.new(|cx| {
@@ -661,11 +661,12 @@ impl Workspace {
     fn start_chat(
         &mut self,
         meta: ThreadMeta,
-        text: &str,
+        message: Message,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let id = meta.id.clone();
+        let described = message.described();
         let open = match self.open_thread(meta, window, cx) {
             Ok(open) => open,
             Err(error) => {
@@ -674,13 +675,16 @@ impl Workspace {
                 return;
             }
         };
-        if !open.thread.update(cx, |thread, cx| thread.send(text, cx)) {
+        if !open
+            .thread
+            .update(cx, |thread, cx| thread.send(message, cx))
+        {
             let problem = open.thread.read(cx).problem();
             let problem = problem.unwrap_or_else(|| "The message could not be sent.".into());
             self.home.update(cx, |home, cx| home.failed(problem, cx));
             return;
         }
-        self.name_chat(&open.thread, text, cx);
+        self.name_chat(&open.thread, &described, cx);
         self.home.update(cx, |home, cx| home.started(window, cx));
         self.threads
             .insert(0, open.thread.read(cx).runtime().meta().clone());

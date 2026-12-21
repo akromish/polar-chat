@@ -1,4 +1,6 @@
-use crate::event::{HarnessEvent, Item, ItemKind, Request, RequestKind, ToolStatus, TurnOutcome};
+use crate::event::{
+    Attachment, HarnessEvent, Item, ItemKind, Request, RequestKind, ToolStatus, TurnOutcome,
+};
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Transcript {
@@ -55,10 +57,17 @@ impl Transcript {
         })
     }
 
-    pub fn push_user_message(&mut self, text: impl Into<String>) -> Item {
+    pub fn push_user_message(
+        &mut self,
+        text: impl Into<String>,
+        attachments: Vec<Attachment>,
+    ) -> Item {
         let item = Item {
             id: new_item_id(),
-            kind: ItemKind::UserMessage { text: text.into() },
+            kind: ItemKind::UserMessage {
+                text: text.into(),
+                attachments,
+            },
         };
         self.items.push(item.clone());
         self.turn_active = true;
@@ -244,7 +253,7 @@ mod tests {
     fn streams_text_then_completes_the_item() {
         let mut transcript = Transcript::default();
         assert!(!transcript.is_turn_active());
-        transcript.push_user_message("hi");
+        transcript.push_user_message("hi", Vec::new());
         assert!(
             transcript.is_turn_active(),
             "running as soon as the user sends"

@@ -129,6 +129,18 @@ impl ThreadStore {
         }
     }
 
+    pub fn discard_images<'a>(&self, id: &ThreadId, files: impl IntoIterator<Item = &'a str>) {
+        for path in files
+            .into_iter()
+            .filter_map(|file| self.image_path(id, file))
+        {
+            let _ = fs::remove_file(path);
+        }
+        let dir = self.thread_dir(id);
+        let _ = fs::remove_dir(dir.join(IMAGES_DIR));
+        let _ = fs::remove_dir(dir);
+    }
+
     fn thread_dir(&self, id: &ThreadId) -> PathBuf {
         self.threads_dir.join(id.as_str())
     }
@@ -233,6 +245,26 @@ mod tests {
         let other = store.save_image(&id, "image/png", b"another").unwrap();
         assert_ne!(file, other, "each image gets its own file");
         assert!(store.save_image(&id, "image/tiff", b"x").is_err());
+    }
+
+    #[test]
+    fn discarding_images_removes_a_folder_only_if_nothing_else_is_in_it() {
+        let (dir, store) = store();
+        let folder = |id: &ThreadId| dir.path().join("threads").join(id.as_str());
+
+        let unsent = ThreadId::generate();
+        let file = store.save_image(&unsent, "image/png", b"x").unwrap();
+        store.discard_images(&unsent, [file.as_str()]);
+        assert!(!folder(&unsent).exists());
+
+        let saved = meta("saved", 1);
+        store.save_meta(&saved).unwrap();
+        let kept = store.save_image(&saved.id, "image/png", b"kept").unwrap();
+        let gone = store.save_image(&saved.id, "image/png", b"gone").unwrap();
+        store.discard_images(&saved.id, [gone.as_str(), "../meta.json"]);
+        assert!(store.image_path(&saved.id, &kept).unwrap().exists());
+        assert!(!store.image_path(&saved.id, &gone).unwrap().exists());
+        assert_eq!(store.list().unwrap(), [saved]);
     }
 
     #[test]

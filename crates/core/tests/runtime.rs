@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use polar_core::runtime::SessionEvents;
 use polar_core::{
-    DEFAULT_TITLE, Decision, Effort, Harness, HarnessEvent, HarnessId, Image, ItemKind,
-    PermissionMode, Response, RunSettings, SessionRef, ThreadId, ThreadMeta, ThreadRuntime,
-    ThreadStore, ToolStatus, TurnOutcome,
+    Attachment, DEFAULT_TITLE, Decision, Effort, Harness, HarnessEvent, HarnessId, Image, ItemKind,
+    Message, PermissionMode, Response, RunSettings, SessionRef, ThreadId, ThreadMeta,
+    ThreadRuntime, ThreadStore, ToolStatus, TurnOutcome, Upload,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -326,6 +326,74 @@ fn a_thread_whose_harness_is_missing_cannot_send_and_saves_nothing() {
     assert!(fixture.store.list().unwrap().is_empty());
     assert_eq!(runtime.harness_name(), "replay (not available)");
     assert!(!runtime.capabilities().interrupt);
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n and the rest";
+
+fn with_uploads(text: &str, uploads: Vec<Upload>) -> Message {
+    Message {
+        text: text.into(),
+        uploads,
+    }
+}
+
+#[test]
+fn an_attached_image_is_copied_into_the_chat_and_a_file_is_kept_by_path() {
+    let fixture = fixture();
+    let shot = fixture.dir.path().join("shot.png");
+    let log = fixture.dir.path().join("build.log");
+    fs::write(&shot, PNG).unwrap();
+    fs::write(&log, "error").unwrap();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+
+    let uploads = [&shot, &log].map(|path| Upload::from_path(path).unwrap());
+    let sent = runtime.send(with_uploads("", uploads.to_vec())).unwrap();
+    assert!(sent.update.save_error.is_none());
+    assert_eq!(runtime.meta().title, "shot.png");
+    fs::remove_file(&shot).unwrap();
+
+    let saved = fixture.store.load_items(&fixture.meta.id).unwrap();
+    let ItemKind::UserMessage { text, attachments } = &saved[0].kind else {
+        panic!("expected a user message, got {saved:?}");
+    };
+    assert_eq!(text, "");
+    let [
+        Attachment::Image { name, file, .. },
+        Attachment::File { path },
+    ] = &attachments[..]
+    else {
+        panic!("expected an image and a file, got {attachments:?}");
+    };
+    assert_eq!(name, "shot.png");
+    assert_eq!(fs::read(runtime.image_path(file).unwrap()).unwrap(), PNG);
+    assert_eq!(*path, log);
+}
+
+#[test]
+fn a_message_that_is_not_sent_leaves_no_images_behind() {
+    let fixture = fixture();
+    let folder = fixture
+        .dir
+        .path()
+        .join("threads")
+        .join(fixture.meta.id.as_str());
+    let image = || Upload::from_image("Pasted image", PNG.to_vec()).unwrap();
+
+    let mut runtime = open(&fixture, None);
+    assert!(runtime.send(with_uploads("look", vec![image()])).is_err());
+    assert!(!folder.exists());
+
+    let gone = Upload::File {
+        path: fixture.dir.path().join("gone.log"),
+    };
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let error = runtime
+        .send(with_uploads("look", vec![image(), gone]))
+        .unwrap_err();
+    assert!(error.to_string().contains("no longer there"), "{error}");
+    assert!(!folder.exists());
+    assert!(runtime.transcript().items().is_empty());
+    assert!(!runtime.transcript().is_turn_active());
 }
 
 #[test]

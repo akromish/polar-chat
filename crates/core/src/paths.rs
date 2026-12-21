@@ -33,6 +33,13 @@ pub fn expand_home(path: &Path) -> PathBuf {
     }
 }
 
+pub fn file_name(path: &Path) -> String {
+    match path.file_name() {
+        Some(name) => name.to_string_lossy().into_owned(),
+        None => path.display().to_string(),
+    }
+}
+
 pub fn abbreviate_home(path: &Path) -> String {
     let inside_home = dirs::home_dir().and_then(|home| {
         let rest = path.strip_prefix(home).ok()?;
