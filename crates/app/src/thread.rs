@@ -119,6 +119,13 @@ impl Thread {
         }
     }
 
+    pub fn mark_seen(&mut self, cx: &mut Context<Self>) {
+        let update = self.runtime.mark_seen();
+        if update.meta_changed {
+            self.publish(update, cx);
+        }
+    }
+
     pub fn delete(&mut self) -> anyhow::Result<()> {
         self._pump = None;
         self.runtime.delete()

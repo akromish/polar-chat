@@ -11,7 +11,7 @@ use gpui::{
 use polar_core::{
     Attachment, Capabilities, Decision, Effort, Harness, HarnessId, HarnessRegistry, Item,
     ItemKind, Model, PermissionChoice, PermissionMode, Response, SessionHandle, SessionOptions,
-    ThemeChoice, ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus,
+    ThemeChoice, ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus, Unseen,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -740,6 +740,8 @@ fn gallery_of_every_transcript_state() {
                 ToolStatus::Succeeded,
                 ToolStatus::Succeeded,
                 ToolStatus::Succeeded,
+                ToolStatus::Succeeded,
+                ToolStatus::Succeeded,
                 ToolStatus::Failed,
                 ToolStatus::Denied,
                 ToolStatus::Cancelled,
@@ -777,6 +779,124 @@ fn gallery_of_every_transcript_state() {
         .update(|cx| view.update(cx, |view, cx| view.open_everything(cx)));
     app.cx.run_until_parked();
     app.save_snapshot("gallery-open.png", SIZE);
+}
+
+fn solid_png(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(width, height, image::Rgba(color))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    png.into_inner()
+}
+
+#[test]
+fn a_tool_image_of_any_shape_stays_whole_and_clear_of_the_next_row() {
+    const SIZE: (f32, f32) = (1100., 1000.);
+    const TALL: [u8; 4] = [255, 0, 0, 255];
+    const WIDE: [u8; 4] = [0, 255, 0, 255];
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |store| {
+        let id = ThreadId::generate();
+        let harness = HarnessId::new(ReplayHarness::ID);
+        let meta = ThreadMeta::new(id.clone(), "Images", harness, "/tmp/images".into());
+        store.save_meta(&meta).unwrap();
+        let read = |input: &str, png: &[u8]| ItemKind::ToolCall {
+            name: "Read".into(),
+            input: input.into(),
+            output: None,
+            status: ToolStatus::Succeeded,
+            changes: Vec::new(),
+            images: vec![polar_core::Image::Saved {
+                media_type: "image/png".into(),
+                file: store.save_image(&id, "image/png", png).unwrap(),
+            }],
+        };
+        let saved = [
+            ItemKind::UserMessage {
+                text: "Look at both".into(),
+                attachments: Vec::new(),
+            },
+            read("tall.png", &solid_png(1100, 2550, TALL)),
+            read("wide.png", &solid_png(1200, 300, WIDE)),
+            ItemKind::AssistantMessage {
+                text: "Both are above.".into(),
+            },
+        ];
+        for (index, kind) in saved.into_iter().enumerate() {
+            let item = Item {
+                id: format!("saved-{index}"),
+                kind,
+            };
+            store.append_item(&id, &item).unwrap();
+        }
+    });
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            let id = workspace.threads()[0].id.clone();
+            workspace.select(id, window, cx);
+        })
+        .unwrap();
+    let (_, view) = app.active().expect("the saved thread is on screen");
+    app.cx
+        .update(|cx| view.update(cx, |view, cx| view.open_everything(cx)));
+    app.save_snapshot("tool-images.png", SIZE);
+
+    let shot = app.cx.capture_screenshot(app.window.into()).unwrap();
+    let scale = shot.width() as f32 / SIZE.0;
+    let bounds = |color: [u8; 4]| {
+        let painted = || shot.enumerate_pixels().filter(|pixel| pixel.2.0 == color);
+        let left = painted().map(|pixel| pixel.0).min().unwrap() as f32;
+        let right = painted().map(|pixel| pixel.0).max().unwrap() as f32;
+        let top = painted().map(|pixel| pixel.1).min().unwrap() as f32;
+        let bottom = painted().map(|pixel| pixel.1).max().unwrap() as f32;
+        (
+            ((right - left + 1.) / scale).round(),
+            ((bottom - top + 1.) / scale).round(),
+            top / scale,
+            bottom / scale,
+        )
+    };
+    let (tall_width, tall_height, _, tall_bottom) = bounds(TALL);
+    let (wide_width, wide_height, wide_top, _) = bounds(WIDE);
+    assert_eq!((tall_width, tall_height), (138., 320.));
+    assert_eq!((wide_width, wide_height), (480., 120.));
+    assert!(tall_bottom < wide_top, "the images overlap");
+}
+
+const RUNNING_STEPS_SCRIPT: &str = r#"
+{"type":"turn_started"}
+{"type":"item_completed","item":{"id":"say","kind":"assistant_message","text":"The new chat button points to polar-chat, so I'll start there."}}
+{"type":"item_completed","item":{"id":"a","kind":"tool_call","name":"Bash","input":"cat AGENTS.md","output":"rules","status":"succeeded"}}
+{"type":"item_completed","item":{"id":"b","kind":"tool_call","name":"Bash","input":"grep -rn new_chat crates","output":"","status":"succeeded"}}
+{"type":"item_completed","item":{"id":"say-2","kind":"assistant_message","text":"Found it. Now I'll run the app."}}
+{"type":"item_completed","item":{"id":"c","kind":"tool_call","name":"Read","input":"Cargo.toml","output":"[workspace]","status":"succeeded"}}
+{"type":"item_completed","item":{"id":"think","kind":"reasoning","text":"I'm going to launch the app with cargo run in the background, after first checking whether another instance is already running against the same data."}}
+{"type":"item_started","item":{"id":"d","kind":"tool_call","name":"Bash","input":"pgrep -fl polar-chat","output":null,"status":"running"}}
+"#;
+
+#[test]
+fn a_running_turn_keeps_each_stretch_of_steps_on_one_line() {
+    const SIZE: (f32, f32) = (1100., 620.);
+    let harness = ReplayHarness::from_jsonl(RUNNING_STEPS_SCRIPT, Duration::ZERO).unwrap();
+    let mut app = open_workspace(harness, SIZE, |_| {});
+    let (thread, view) = app.start_chat("Launch it");
+    app.wait_until("the last command is running", |cx| {
+        let thread = thread.read(cx);
+        tool_statuses(thread.runtime().transcript().items()).contains(&ToolStatus::Running)
+    });
+    app.save_snapshot("steps-running.png", SIZE);
+
+    let drawn_steps = |app: &mut Harnessed| {
+        app.cx
+            .update(|cx| view.update(cx, |view, cx| view.drawn_steps(cx)))
+    };
+    assert_eq!(drawn_steps(&mut app), Vec::<usize>::new());
+
+    app.click(400., 171.);
+    assert_eq!(drawn_steps(&mut app), [2, 3]);
+    app.save_snapshot("steps-running-open.png", SIZE);
+
+    app.click(400., 171.);
+    assert_eq!(drawn_steps(&mut app), Vec::<usize>::new());
 }
 
 struct Lookalike;
@@ -1484,6 +1604,102 @@ fn a_long_title_is_cut_in_the_middle() {
         window.read(cx).unwrap().threads()[0].title != "Show me the demo"
     });
     app.save_snapshot("long-title.png", SIZE);
+}
+
+#[test]
+fn a_reply_that_arrives_while_away_is_marked_until_its_chat_is_opened() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    const REPLY: &str = r#"{"type":"turn_started"}
+{"type":"item_completed","item":{"id":"a","kind":"assistant_message","text":"Done."}}
+{"type":"turn_ended","outcome":{"status":"completed"}}"#;
+    let harness = ReplayHarness::from_jsonl(REPLY, Duration::from_millis(50)).unwrap();
+    let mut app = open_workspace(harness, SIZE, |store| {
+        let mut failed = ThreadMeta::new(
+            ThreadId::generate(),
+            "Failed before the restart",
+            HarnessId::new(ReplayHarness::ID),
+            "/tmp/polar-unseen".into(),
+        );
+        failed.updated_at = 1;
+        failed.unseen = Some(Unseen::Failure);
+        store.save_meta(&failed).unwrap();
+    });
+    let window = app.window;
+    let finished = |thread: &Entity<Thread>| {
+        let thread = thread.clone();
+        move |cx: &mut App| !thread.read(cx).runtime().transcript().is_turn_active()
+    };
+    let unseen = |app: &mut Harnessed, id: &ThreadId| {
+        let listed = app.cx.update(|cx| {
+            let threads = window.read(cx).unwrap().threads();
+            threads.iter().find(|meta| meta.id == *id).unwrap().unseen
+        });
+        let saved = app.store.list().unwrap();
+        let saved = saved.iter().find(|meta| meta.id == *id).unwrap().unseen;
+        assert_eq!(listed, saved, "the row and the file agree");
+        listed
+    };
+
+    let (watched, _) = app.start_chat("Watched");
+    app.wait_until("the watched turn ends", finished(&watched));
+    let watched_id = app
+        .cx
+        .update(|cx| watched.read(cx).runtime().meta().id.clone());
+    assert_eq!(unseen(&mut app, &watched_id), None);
+
+    let (left, _) = app.start_chat("Left while it worked");
+    let left_id = app
+        .cx
+        .update(|cx| left.read(cx).runtime().meta().id.clone());
+    window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.new_chat(window, cx)
+        })
+        .unwrap();
+    app.wait_until("the turn left alone ends", finished(&left));
+    assert_eq!(unseen(&mut app, &left_id), Some(Unseen::Reply));
+    app.save_snapshot("sidebar-unseen.png", SIZE);
+    app.cx
+        .update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Light, cx));
+    app.window
+        .update(&mut app.cx, |_, _, cx| cx.notify())
+        .unwrap();
+    app.save_snapshot("sidebar-unseen-light.png", SIZE);
+
+    window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.select(left_id.clone(), window, cx)
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+    assert_eq!(unseen(&mut app, &left_id), None);
+}
+
+#[test]
+fn a_double_click_on_the_title_bar_leaves_settings_open() {
+    let mut app = open_workspace_with(two_harnesses(), (1100., 720.), |_| {});
+    let window = app.window;
+    window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.open_settings(window, cx)
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+    let is_open = |app: &mut Harnessed| {
+        app.cx
+            .update(|cx| window.read(cx).unwrap().is_settings_open())
+    };
+
+    app.mouse(MouseDownEvent {
+        button: MouseButton::Left,
+        position: gpui::point(px(550.), px(20.)),
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    assert!(is_open(&mut app), "the title bar takes the press");
+    app.click(550., 60.);
+    assert!(!is_open(&mut app), "the backdrop closes the dialog");
 }
 
 #[test]

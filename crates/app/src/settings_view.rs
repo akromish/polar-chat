@@ -11,7 +11,7 @@ use polar_core::{
 
 use crate::composer;
 use crate::theme;
-use crate::ui::{Choice, Icon, Placement, harness_logo, icon, menu, popup};
+use crate::ui::{Choice, Icon, Placement, harness_logo, icon, menu, popup, title_bar_over_dialog};
 
 pub enum SettingsEvent {
     ThemeChosen(ThemeChoice),
@@ -558,6 +558,7 @@ impl Render for SettingsView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.close(cx)),
             )
+            .child(title_bar_over_dialog())
             .child(panel)
     }
 }

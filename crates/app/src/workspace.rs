@@ -13,7 +13,7 @@ use gpui::{
 use polar_core::{
     Draft, Excerpt, HarnessId, HarnessRegistry, Matches, Message, MessageSearch, Model,
     PermissionChoice, Query, Settings, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime,
-    ThreadStore, TitleChoice, age_label, now_millis, split_completed, title,
+    ThreadStore, TitleChoice, Unseen, age_label, now_millis, split_completed, title,
 };
 use polar_mcp::{BrowserTool, Call, ToolOutput};
 use polar_terminal::Command;
@@ -782,6 +782,9 @@ impl Workspace {
         });
         let thread_events = cx.subscribe(&thread, |this, thread, event: &ThreadEvent, cx| {
             if let ThreadEvent::MetaChanged = event {
+                if this.active.as_ref() == Some(&thread.read(cx).runtime().meta().id) {
+                    thread.update(cx, |thread, cx| thread.mark_seen(cx));
+                }
                 let meta = thread.read(cx).runtime().meta().clone();
                 this.update_meta(meta);
             }
@@ -822,6 +825,7 @@ impl Workspace {
             };
         }
         if let Some(open) = self.open.get(&id) {
+            open.thread.update(cx, |thread, cx| thread.mark_seen(cx));
             open.view
                 .update(cx, |view, cx| view.focus_input(window, cx));
         }
@@ -1131,6 +1135,11 @@ impl Workspace {
     }
 
     #[cfg(test)]
+    pub(crate) fn is_settings_open(&self) -> bool {
+        self.settings_open
+    }
+
+    #[cfg(test)]
     pub(crate) fn home(&self) -> Entity<HomeView> {
         self.home.clone()
     }
@@ -1160,24 +1169,34 @@ impl Workspace {
     }
 
     fn row_status(&self, meta: &ThreadMeta, cx: &App) -> Option<RowStatus> {
-        let transcript = self
-            .open
-            .get(&meta.id)?
-            .thread
-            .read(cx)
-            .runtime()
-            .transcript();
-        if !transcript.requests().is_empty() {
-            return Some(RowStatus {
-                label: "Needs your answer",
-                color: theme::accent(),
-                working: false,
-            });
+        if let Some(open) = self.open.get(&meta.id) {
+            let transcript = open.thread.read(cx).runtime().transcript();
+            if !transcript.requests().is_empty() {
+                return Some(RowStatus {
+                    label: "Needs your answer",
+                    color: theme::accent(),
+                    working: false,
+                });
+            }
+            if transcript.is_turn_active() {
+                return Some(RowStatus {
+                    label: thread_view::RESPONDING,
+                    color: theme::muted(),
+                    working: true,
+                });
+            }
         }
-        transcript.is_turn_active().then(|| RowStatus {
-            label: thread_view::RESPONDING,
-            color: theme::muted(),
-            working: true,
+        meta.unseen.map(|unseen| match unseen {
+            Unseen::Reply => RowStatus {
+                label: "New reply",
+                color: theme::success(),
+                working: false,
+            },
+            Unseen::Failure => RowStatus {
+                label: "Failed",
+                color: theme::danger(),
+                working: false,
+            },
         })
     }
 
@@ -1568,6 +1587,7 @@ impl Workspace {
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| this.cancel_delete(window, cx)),
                 )
+                .child(ui::title_bar_over_dialog())
                 .child(panel),
         )
     }

@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::event::{PermissionMode, SessionRef};
+use crate::event::{PermissionMode, SessionRef, TurnOutcome};
 use crate::harness::HarnessId;
 use crate::model::Effort;
 
@@ -34,6 +34,23 @@ impl fmt::Display for ThreadId {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unseen {
+    Reply,
+    Failure,
+}
+
+impl Unseen {
+    pub fn after(outcome: &TurnOutcome) -> Option<Self> {
+        match outcome {
+            TurnOutcome::Completed => Some(Self::Reply),
+            TurnOutcome::Failed { .. } => Some(Self::Failure),
+            TurnOutcome::Interrupted => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadMeta {
     #[serde(default = "first_meta_version")]
@@ -55,6 +72,8 @@ pub struct ThreadMeta {
     pub updated_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unseen: Option<Unseen>,
 }
 
 fn first_meta_version() -> u32 {
@@ -83,6 +102,7 @@ impl ThreadMeta {
             created_at: now,
             updated_at: now,
             completed_at: None,
+            unseen: None,
         }
     }
 
@@ -99,6 +119,7 @@ impl ThreadMeta {
             return false;
         }
         self.completed_at = completed.then(now_millis);
+        self.unseen = None;
         true
     }
 }
@@ -205,6 +226,7 @@ mod tests {
         assert_eq!(meta.permission_mode, PermissionMode::Ask);
         assert_eq!(meta.title, "Show me the demo");
         assert!(!meta.is_completed());
+        assert_eq!(meta.unseen, None);
     }
 
     #[test]

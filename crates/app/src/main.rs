@@ -119,6 +119,7 @@ fn start(cx: &mut App) -> Result<()> {
                 appears_transparent: true,
                 traffic_light_position: Some(ui::window_buttons_position()),
             }),
+            app_owns_titlebar_drag: true,
             ..Default::default()
         },
         move |window, cx| {

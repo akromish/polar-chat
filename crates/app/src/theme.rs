@@ -98,7 +98,7 @@ const LIGHT: Palette = Palette {
     user_bubble: 0xd9ebf9,
     accent: 0x10659f,
     aurora: 0x4a5bbf,
-    success: 0x1a7a42,
+    success: 0x197840,
     danger: 0xc0392b,
     added: 0xe2f4e8,
     removed: 0xfbe5e5,
@@ -270,11 +270,15 @@ mod tests {
                 ("muted", palette.muted, &resting),
                 ("accent", palette.accent, &resting),
                 ("aurora", palette.aurora, &[surface, button]),
-                ("success", palette.success, &[surface, added]),
+                (
+                    "success",
+                    palette.success,
+                    &[surface, added, sidebar, hover],
+                ),
                 (
                     "danger",
                     palette.danger,
-                    &[background, surface, button, removed],
+                    &[background, surface, button, removed, sidebar, hover],
                 ),
             ];
             for (role, ink, grounds) in pairings {

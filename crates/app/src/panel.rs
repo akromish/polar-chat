@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, SharedString, Subscription,
-    Window, actions, div, prelude::*, px,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, MouseButton, SharedString,
+    Subscription, Window, actions, div, prelude::*, px,
 };
 use polar_terminal::{Command, Options, Terminal};
 
@@ -331,6 +331,7 @@ impl Panel {
                 tab.text_color(theme::muted())
                     .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
             })
+            .on_mouse_down(MouseButton::Left, ui::keep_double_click)
             .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
             .child(match surface.agent_working(cx) {
                 true => ui::working()
@@ -382,6 +383,7 @@ impl Panel {
             .when(!self.tabs.is_empty(), |header| {
                 header.child(
                     icon_button("new-tab", Icon::Plus)
+                        .on_mouse_down(MouseButton::Left, ui::keep_double_click)
                         .on_click(cx.listener(|this, _, window, cx| this.show_picker(window, cx))),
                 )
             })
@@ -389,6 +391,7 @@ impl Panel {
             .when(can_add_to_chat, |header| {
                 header.child(
                     quiet_icon_button("add-to-chat", Icon::Plus, "Add to chat")
+                        .on_mouse_down(MouseButton::Left, ui::keep_double_click)
                         .on_click(cx.listener(|this, _, _, cx| this.add_to_chat(cx))),
                 )
             })

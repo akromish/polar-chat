@@ -18,7 +18,7 @@ pub use event::{
     Attachment, Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode, Request,
     RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,
 };
-pub use fold::{Layout, Place, Turn, duration_label};
+pub use fold::{Group, Headline, Layout, Place, Turn, duration_label};
 pub use harness::{
     APP_TOOL_SERVER, Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle,
     SessionOptions, ToolServer,
@@ -29,5 +29,7 @@ pub use runtime::{Sent, ThreadRuntime, Update};
 pub use search::{Excerpt, Matches, MessageSearch, Query};
 pub use settings::{PermissionChoice, Settings, ThemeChoice, TitleChoice};
 pub use store::ThreadStore;
-pub use thread::{DEFAULT_TITLE, ThreadId, ThreadMeta, age_label, now_millis, split_completed};
+pub use thread::{
+    DEFAULT_TITLE, ThreadId, ThreadMeta, Unseen, age_label, now_millis, split_completed,
+};
 pub use transcript::{Change, Transcript};

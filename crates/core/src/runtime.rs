@@ -15,7 +15,7 @@ use crate::harness::{Capabilities, Harness, Session, SessionHandle, SessionOptio
 use crate::message::{Message, Upload};
 use crate::model::RunSettings;
 use crate::store::ThreadStore;
-use crate::thread::{DEFAULT_TITLE, ThreadMeta, title_from};
+use crate::thread::{DEFAULT_TITLE, ThreadMeta, Unseen, title_from};
 use crate::transcript::{Change, Transcript};
 
 pub struct ThreadRuntime {
@@ -178,6 +178,17 @@ impl ThreadRuntime {
         }
     }
 
+    pub fn mark_seen(&mut self) -> Update {
+        if self.meta.unseen.take().is_none() {
+            return Update::default();
+        }
+        Update {
+            meta_changed: true,
+            save_error: self.save_meta_if_saved().err(),
+            ..Update::default()
+        }
+    }
+
     pub fn delete(&mut self) -> Result<()> {
         self.session = None;
         self.deleted = true;
@@ -216,6 +227,7 @@ impl ThreadRuntime {
             self.meta.title = title;
         }
         self.meta.set_completed(false);
+        self.meta.unseen = None;
         self.meta.touch();
         let save_error = self
             .store
@@ -367,7 +379,8 @@ impl ThreadRuntime {
                     meta_changed = true;
                 }
             }
-            HarnessEvent::TurnEnded { .. } => {
+            HarnessEvent::TurnEnded { outcome } => {
+                self.meta.unseen = Unseen::after(outcome);
                 self.meta.touch();
                 meta_changed = true;
             }

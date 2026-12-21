@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyView, App, AppContext as _, Div, ElementId, Entity, ImageSource, Img, MouseButton,
-    ObjectFit, Pixels, Point, SharedString, Stateful, Svg, TextOverflow, TimedTransformation,
-    Transformation, Window, div, img, point, prelude::*, px, radians, svg,
+    MouseDownEvent, ObjectFit, Pixels, Point, SharedString, Stateful, Svg, TextOverflow,
+    TimedTransformation, Transformation, Window, div, img, point, prelude::*, px, radians, svg,
 };
 use gpui_component::theme::{Theme, ThemeMode};
 
@@ -200,9 +200,28 @@ pub fn title_bar() -> Div {
         .h(px(TITLE_BAR_HEIGHT))
         .flex()
         .items_center()
-        .on_mouse_down(MouseButton::Left, |_, window, _| {
-            window.start_window_move();
+        .on_mouse_down(MouseButton::Left, |event, window, _| {
+            match event.click_count {
+                2 => window.titlebar_double_click(),
+                _ => window.start_window_move(),
+            }
         })
+}
+
+pub fn title_bar_over_dialog() -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(title_bar())
+}
+
+pub fn keep_double_click(event: &MouseDownEvent, _: &mut Window, cx: &mut App) {
+    if event.click_count == 2 {
+        cx.stop_propagation();
+    }
 }
 
 pub fn disclosure(id: impl Into<ElementId>, open: bool) -> Stateful<Div> {

@@ -240,12 +240,18 @@ turns and validates what it emits.
   included; it is drawn in `danger`. Claude Code is started with
   `--allow-dangerously-skip-permissions` so a chat can switch into full
   access while it runs; without that flag the CLI refuses the switch.
-- The transcript hides a finished turn's work under one line. Which rows
-  are work is decided by `core`'s `fold::Layout` from the items alone and
+- The transcript hides a finished turn's work under one line, and every
+  stretch of steps between two replies under another (`fold::Group`), also
+  while the turn runs. Which rows are work and which form a group is decided by `core`'s `fold::Layout` from the items alone and
   is never saved; `thread_view.rs` only keeps what the reader has opened.
   The rules: the answer is the turn's last assistant message, everything
-  before it is work, the running turn is never folded, and an error is
-  never hidden. Every step is closed until clicked.
+  before it is work, the running turn is never folded as a whole, and an
+  error is never hidden. A lone settled step gets no group line, and neither
+  does a stretch that is all of a finished turn's work. A group is live while
+  it is the last thing in the running turn or holds a running tool; its line
+  then names the current step (`Headline`), one waiting for approval first.
+  Every group and step is closed until clicked. An open group is remembered
+  by its first step's id, because groups are renumbered as a turn grows.
 - Searching chats is `core`'s `search` module: `Query` says what matches,
   `Matches` puts the results in order, and `MessageSearch` reads the logs.
   It covers titles and what the user and the assistant said, not reasoning
@@ -265,6 +271,15 @@ turns and validates what it emits.
   from the app: the file is also edited by hand and may hold keys this
   version does not know.
 
+- A double click on `ui::title_bar` does what macOS is set to do with one.
+  A button or tab placed inside the bar needs
+  `.on_mouse_down(MouseButton::Left, ui::keep_double_click)`, or two quick
+  clicks on it resize the window.
+- `ui::title_bar` moves the window itself, so the window is opened with
+  `app_owns_titlebar_drag`. Without it AppKit drags the window too and logs
+  "Window move completed without beginning". A screen with no
+  `ui::title_bar` along its top cannot be dragged there; a dialog whose
+  backdrop covers the window adds `ui::title_bar_over_dialog`.
 - GPUI is pre-1.0 and thinly documented. Read the crate source in
   `~/.cargo/registry/src/*/gpui-0.3.0` (start with `examples/`) instead of
   guessing an API.
@@ -379,6 +394,10 @@ turns and validates what it emits.
   activity, so it leaves `updated_at` alone; a new message reopens the
   chat. An open chat is completed through its runtime, never by saving
   `meta.json` beside it, or the runtime's next save puts the old state back.
+- A turn that ends sets `unseen` in `meta.json` (a reply or a failure; a
+  turn the user stopped sets nothing). The runtime does not know what is on
+  screen, so the workspace clears it with `mark_seen`: at once for the open
+  chat, else when the chat is opened. Seeing is not activity either.
 - Deleting removes the chat's folder (`ThreadStore::delete`, which refuses
   an id that is not a single folder name). An open chat is deleted through
   `ThreadRuntime::delete`, which stops the session first and saves nothing

@@ -179,7 +179,7 @@ functions in `theme.rs`; never write a hex value in a view.
 | `user_bubble` | `#1b3450` | `#d9ebf9` | What the user said. |
 | `accent` | `#7cc7f8` | `#10659f` | Yours to act on. |
 | `aurora` | `#a9b8ff` | `#4a5bbf` | The harness's own default. |
-| `success` | `#6fcf97` | `#1a7a42` | It worked. Added lines. |
+| `success` | `#6fcf97` | `#197840` | It worked. A reply not opened yet. Added lines. |
 | `danger` | `#f2777a` | `#c0392b` | It failed, was denied, or is risky. Removed lines. |
 | `added` | `#12291f` | `#e2f4e8` | Behind an added line. |
 | `removed` | `#2e1a1f` | `#fbe5e5` | Behind a removed line. |
@@ -306,6 +306,7 @@ Fixed measures:
 | Confirmation | 380 wide |
 | Attachment | 48 high, 240 wide at most |
 | An attached image in the transcript | 320 by 240 at most, never enlarged |
+| An image a tool returned | 480 by 320 at most, never enlarged |
 | Round button | 32 |
 | Icon | 16 |
 
@@ -476,11 +477,18 @@ until the turn ends, and not while a request is open.
   "cancelled". It opens to a `surface` card, radius 6, in 12 px mono: the
   whole input, then a diff or the output under a hairline. Output is at
   most 240 px high and scrolls inside the card.
-- *An image* a tool returned is shown under its step without opening it.
+- *Steps in a row*, with no reply between them, share one line, closed
+  until clicked: "Ran 2 commands, read 1 file". A lone step stands for
+  itself. While the harness is on them the line names the current step
+  instead ("Running" in Medium, then the command in 12 px mono) with its
+  status at the right, and the latest thought stands above it in `muted`,
+  at most three lines. Open, the steps hang from a 1 px rule.
+- *An image* a tool returned is shown under its step, or under the line its
+  step is behind, without opening either.
 - *A finished turn's steps* fold under one line: "Worked for 1m 8s", then
   a count of what was done ("ran 2 commands, read 3 files"). Open, the
-  steps hang from a 1 px rule. The answer, an error and a running turn are
-  never folded.
+  steps hang from a 1 px rule, in their groups if replies divide them. The
+  answer, an error and a running turn are never folded this way.
 
 **Request.** A `surface` card with an accent border, placed directly above
 the composer. The question is in Medium and ends with a question mark. The
@@ -512,9 +520,10 @@ found".
 
 **Sidebar row.** A 14 px title cut short with an ellipsis two thirds of the way along (`ui::title_text`, as in the chat's header), so its start and end both show, with the chat's
 age at its right in 12 px `muted`: "now", then minutes, hours and days
-("9m", "3h", "2d"). Below, a 12 px status line that is empty unless the
-chat is working or waiting on an answer, with the harness's logo at its
-right. A harness with no logo shows its name there. `hover` under the
+("9m", "3h", "2d"). Below, a 12 px status line with the harness's logo at
+its right. It is empty unless the chat is working, is waiting on an answer,
+or finished a turn while it was not the open chat: then it says "New reply"
+in `success`, or "Failed" in `danger`, until the chat is opened. A harness with no logo shows its name there. `hover` under the
 pointer, `selected` when open. Rows are ordered by latest activity.
 Under the pointer, an open chat's age gives way to "Complete" with a check,
 in 12 px `muted`. Under the pointer the button takes the `button_hover`
@@ -612,7 +621,7 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 - A step's status is one lower-case word or two: "running", "done",
   "failed", "denied", "cancelled", "needs approval". A chat's status, in
   the sidebar or at the end of the transcript, is a short phrase in
-  sentence case: "Responding…", "Needs your answer".
+  sentence case: "Responding…", "Needs your answer", "New reply".
 - An error says what happened, then what to do if there is something to
   do: "The harness stopped before finishing the turn." No apology, no
   "oops", no exclamation mark, no error code alone.

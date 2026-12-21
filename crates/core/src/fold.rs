@@ -16,10 +16,24 @@ pub struct Turn {
     pub summary: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    pub steps: Range<usize>,
+    pub live: bool,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Headline {
+    pub action: String,
+    pub subject: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Layout {
     places: Vec<Place>,
     turns: Vec<Turn>,
+    groups: Vec<Group>,
 }
 
 impl Layout {
@@ -33,6 +47,7 @@ impl Layout {
                 })
                 .collect(),
             turns: Vec::new(),
+            groups: Vec::new(),
         };
 
         let mut start = 0;
@@ -45,7 +60,41 @@ impl Layout {
         if !turn_active {
             layout.fold(items, start..items.len(), &tool_kind);
         }
+        layout.group(items, turn_active.then_some(start), &tool_kind);
         layout
+    }
+
+    fn group(
+        &mut self,
+        items: &[Item],
+        active_from: Option<usize>,
+        tool_kind: &impl Fn(&str) -> ToolKind,
+    ) {
+        let mut start = 0;
+        while start < items.len() {
+            let length = items[start..]
+                .iter()
+                .take_while(|item| is_step(&item.kind))
+                .count();
+            let steps = start..start + length;
+            start = steps.end + 1;
+
+            let inside = &items[steps.clone()];
+            let live = active_from.is_some_and(|from| steps.start >= from)
+                && (steps.end == items.len() || inside.iter().any(is_running));
+            let is_whole_fold = self.turns.iter().any(|turn| turn.work == steps);
+            if steps.is_empty() || is_whole_fold || !(live || length > 1) {
+                continue;
+            }
+            self.groups.push(Group {
+                live,
+                summary: match summary(inside, tool_kind) {
+                    counts if counts.is_empty() => "Thought".to_owned(),
+                    counts => capitalized(&counts),
+                },
+                steps,
+            });
+        }
     }
 
     fn fold(&mut self, items: &[Item], turn: Range<usize>, tool_kind: &impl Fn(&str) -> ToolKind) {
@@ -89,6 +138,104 @@ impl Layout {
 
     pub fn turn(&self, turn: usize) -> Option<&Turn> {
         self.turns.get(turn)
+    }
+
+    pub fn group_at(&self, index: usize) -> Option<&Group> {
+        self.groups
+            .iter()
+            .find(|group| group.steps.contains(&index))
+    }
+
+    pub fn arranges_like(&self, other: &Layout, index: usize) -> bool {
+        let shape = |layout: &Layout| {
+            layout
+                .group_at(index)
+                .map(|group| (group.steps.start, group.live))
+        };
+        self.place(index) == other.place(index) && shape(self) == shape(other)
+    }
+}
+
+impl Group {
+    pub fn current<'a>(
+        &self,
+        items: &'a [Item],
+        is_waiting: impl Fn(&Item) -> bool,
+    ) -> Option<&'a Item> {
+        let steps = items.get(self.steps.clone())?;
+        steps
+            .iter()
+            .rfind(|item| is_waiting(item))
+            .or_else(|| steps.iter().rfind(|item| is_running(item)))
+            .or(steps.last())
+    }
+
+    pub fn thought<'a>(&self, items: &'a [Item]) -> Option<&'a str> {
+        items
+            .get(self.steps.clone())?
+            .iter()
+            .rev()
+            .find_map(|item| match &item.kind {
+                ItemKind::Reasoning { text } => text.lines().find(|line| !line.trim().is_empty()),
+                _ => None,
+            })
+    }
+}
+
+impl Headline {
+    pub fn of(step: &Item, is_waiting: bool, tool_kind: impl Fn(&str) -> ToolKind) -> Self {
+        let ItemKind::ToolCall {
+            name,
+            input,
+            status,
+            ..
+        } = &step.kind
+        else {
+            return Headline {
+                action: "Thinking".to_owned(),
+                subject: String::new(),
+            };
+        };
+        let (running, done) = match tool_kind(name) {
+            ToolKind::Command => ("Running", "Ran"),
+            ToolKind::Read => ("Reading", "Read"),
+            ToolKind::Edit => ("Editing", "Edited"),
+            ToolKind::Search => ("Searching", "Searched"),
+            ToolKind::Web => ("Using the web", "Used the web"),
+            ToolKind::Other => (name.as_str(), name.as_str()),
+        };
+        let action = match status {
+            _ if is_waiting => name,
+            ToolStatus::Running => running,
+            ToolStatus::Succeeded | ToolStatus::Failed => done,
+            ToolStatus::Denied | ToolStatus::Cancelled => name,
+        };
+        Headline {
+            action: action.to_owned(),
+            subject: input.lines().next().unwrap_or_default().to_owned(),
+        }
+    }
+}
+
+fn is_step(kind: &ItemKind) -> bool {
+    matches!(kind, ItemKind::Reasoning { .. } | ItemKind::ToolCall { .. })
+}
+
+fn is_running(item: &Item) -> bool {
+    matches!(
+        item.kind,
+        ItemKind::ToolCall {
+            status: ToolStatus::Running,
+            ..
+        }
+    )
+}
+
+fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
     }
 }
 
@@ -375,6 +522,136 @@ mod tests {
     fn work_with_no_tools_has_an_empty_summary() {
         let layout = layout(vec![user(), thinks(), says()], false);
         assert_eq!(layout.turn(0).unwrap().summary, "");
+    }
+
+    fn groups(layout: &Layout) -> Vec<(Range<usize>, bool, &str)> {
+        layout
+            .groups
+            .iter()
+            .map(|group| (group.steps.clone(), group.live, group.summary.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn steps_between_replies_group_while_the_turn_runs() {
+        let layout = layout(
+            vec![
+                user(),
+                says(),
+                thinks(),
+                ran("Bash", "ls"),
+                ran("Bash", "pwd"),
+                says(),
+                ran("Read", "a"),
+            ],
+            true,
+        );
+        assert_eq!(
+            groups(&layout),
+            [(2..5, false, "Ran 2 commands"), (6..7, true, "Read 1 file")]
+        );
+        assert!(layout.group_at(1).is_none());
+        assert_eq!(layout.group_at(4).unwrap().steps, 2..5);
+    }
+
+    #[test]
+    fn a_lone_settled_step_stands_for_itself() {
+        let layout = layout(vec![user(), ran("Bash", "ls"), says()], true);
+        assert_eq!(groups(&layout), []);
+    }
+
+    #[test]
+    fn a_group_with_a_running_tool_stays_live_under_a_reply() {
+        let layout = layout(
+            vec![user(), tool("Bash", "sleep", ToolStatus::Running), says()],
+            true,
+        );
+        assert_eq!(groups(&layout), [(1..2, true, "Ran 1 command")]);
+    }
+
+    #[test]
+    fn an_ended_turn_has_no_live_group() {
+        let layout = layout(
+            vec![
+                user(),
+                says(),
+                tool("Bash", "a", ToolStatus::Running),
+                ran("Bash", "b"),
+            ],
+            false,
+        );
+        assert_eq!(groups(&layout), [(2..4, false, "Ran 2 commands")]);
+    }
+
+    #[test]
+    fn a_folded_turn_only_groups_work_that_replies_divide() {
+        let undivided = layout(
+            vec![user(), thinks(), ran("Bash", "ls"), says(), time(1)],
+            false,
+        );
+        assert_eq!(groups(&undivided), []);
+
+        let divided = layout(
+            vec![
+                user(),
+                ran("Bash", "a"),
+                ran("Bash", "b"),
+                says(),
+                thinks(),
+                thinks(),
+                says(),
+            ],
+            false,
+        );
+        assert_eq!(
+            groups(&divided),
+            [(1..3, false, "Ran 2 commands"), (4..6, false, "Thought")]
+        );
+    }
+
+    #[test]
+    fn a_live_group_is_headed_by_the_step_that_matters_now() {
+        let items: Vec<Item> = [
+            user(),
+            ItemKind::Reasoning {
+                text: "\nLook first.\nThen act.".into(),
+            },
+            tool("Bash", "rm -rf target", ToolStatus::Running),
+            tool("Read", "a.rs", ToolStatus::Running),
+            ran("Bash", "ls\npwd"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(id, kind)| item(id, kind))
+        .collect();
+        let layout = Layout::of(&items, true, kind_of);
+        let group = layout.group_at(1).unwrap();
+        let headline = |waiting: Option<&str>, items: &[Item]| {
+            let is_waiting = |item: &Item| Some(item.id.as_str()) == waiting;
+            let step = group.current(items, is_waiting).unwrap();
+            let headline = Headline::of(step, is_waiting(step), kind_of);
+            format!("{} {}", headline.action, headline.subject)
+        };
+        assert_eq!(headline(None, &items), "Reading a.rs");
+        assert_eq!(headline(Some("i2"), &items), "Bash rm -rf target");
+        assert_eq!(group.thought(&items), Some("Look first."));
+
+        let mut finished = items.clone();
+        for step in &mut finished {
+            if let ItemKind::ToolCall { status, .. } = &mut step.kind {
+                *status = ToolStatus::Succeeded;
+            }
+        }
+        assert_eq!(headline(None, &finished), "Ran ls");
+
+        let thinking = [item(0, user()), item(1, thinks())];
+        let layout = Layout::of(&thinking, true, kind_of);
+        let step = layout
+            .group_at(1)
+            .unwrap()
+            .current(&thinking, |_| false)
+            .unwrap();
+        assert_eq!(Headline::of(step, false, kind_of).action, "Thinking");
     }
 
     #[test]

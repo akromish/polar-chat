@@ -2,12 +2,12 @@ use std::collections::HashSet;
 
 use gpui::{
     AnyElement, ClickEvent, Context, Entity, FollowMode, FontWeight, ListAlignment, ListOffset,
-    ListState, SharedString, Subscription, Window, div, img, list, prelude::*, px, relative,
+    ListState, SharedString, Subscription, Window, div, list, prelude::*, px, relative,
 };
 use polar_core::{
-    Attachment, Decision, FileChange, Image, ItemKind, Layout, Message, Model, ModelPick,
-    PermissionMode, Place, Request, RequestKind, Response, ThreadRuntime, ToolStatus, Transcript,
-    Turn, paths,
+    Attachment, Decision, FileChange, Group, Headline, Image, Item, ItemKind, Layout, Message,
+    Model, ModelPick, PermissionMode, Place, Request, RequestKind, Response, ThreadRuntime,
+    ToolStatus, Transcript, Turn, paths,
 };
 
 use crate::composer;
@@ -33,6 +33,7 @@ pub struct ThreadView {
     models: Vec<Model>,
     layout: Layout,
     open_turns: HashSet<usize>,
+    open_groups: HashSet<String>,
     open_items: HashSet<String>,
     responding: bool,
     _subscriptions: [Subscription; 3],
@@ -72,6 +73,7 @@ impl ThreadView {
             models: Vec::new(),
             layout: Layout::default(),
             open_turns: HashSet::new(),
+            open_groups: HashSet::new(),
             open_items: HashSet::new(),
             responding: false,
             _subscriptions: [transcript_changes, redraw, submitted],
@@ -277,6 +279,12 @@ impl ThreadView {
             self.list_state.remeasure_items(index..index + 1);
         }
         self.refresh_layout(cx);
+        for &index in updated {
+            if let Some(group) = self.layout.group_at(index) {
+                let head = group.steps.start;
+                self.list_state.remeasure_items(head..head + 1);
+            }
+        }
     }
 
     fn refresh_layout(&mut self, cx: &mut Context<Self>) {
@@ -287,7 +295,7 @@ impl ThreadView {
         });
         let responding = is_responding(transcript);
         let known = self.list_state.item_count();
-        let moved = (0..known).any(|index| layout.place(index) != self.layout.place(index));
+        let moved = (0..known).any(|index| !layout.arranges_like(&self.layout, index));
         self.layout = layout;
         if moved {
             self.list_state.remeasure();
@@ -307,6 +315,29 @@ impl ThreadView {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(crate) fn drawn_steps(&self, cx: &Context<Self>) -> Vec<usize> {
+        let items = self.thread.read(cx).runtime().transcript().items();
+        let is_drawn = |index: usize| match self.layout.group_at(index) {
+            Some(group) => self.open_groups.contains(&items[group.steps.start].id),
+            None => matches!(
+                items[index].kind,
+                ItemKind::ToolCall { .. } | ItemKind::Reasoning { .. }
+            ),
+        };
+        (0..items.len()).filter(|&index| is_drawn(index)).collect()
+    }
+
+    fn toggle_group(&mut self, id: &str, index: usize, cx: &mut Context<Self>) {
+        if !self.open_groups.remove(id) {
+            self.open_groups.insert(id.to_owned());
+        }
+        if let Some(group) = self.layout.group_at(index) {
+            self.list_state.remeasure_items(group.steps.clone());
+        }
+        cx.notify();
+    }
+
     fn toggle_item(&mut self, id: &str, index: usize, cx: &mut Context<Self>) {
         if !self.open_items.remove(id) {
             self.open_items.insert(id.to_owned());
@@ -320,6 +351,7 @@ impl ThreadView {
         let items = self.thread.read(cx).runtime().transcript().items();
         let ids: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
         self.open_turns = (0..ids.len()).collect();
+        self.open_groups = ids.iter().cloned().collect();
         self.open_items = ids.into_iter().collect();
         self.list_state.remeasure();
         cx.notify();
@@ -353,20 +385,15 @@ impl ThreadView {
             }
         };
         let body = match shown {
-            true => self.render_body(index, cx),
+            true => self.render_step_or_body(index, cx),
             false => None,
         };
         if fold.is_none() && body.is_none() {
             return div().into_any_element();
         }
         let body = body.map(|body| match in_fold {
-            true => div()
-                .ml(px(5.))
-                .pl_3()
-                .border_l_1()
-                .border_color(theme::border())
-                .child(body),
-            false => div().child(body),
+            true => ruled(body),
+            false => body,
         });
         div()
             .w_full()
@@ -399,6 +426,81 @@ impl ThreadView {
                     )
                     .children(summary)
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_turn(turn, cx))),
+            )
+            .into_any_element()
+    }
+
+    fn render_step_or_body(&self, index: usize, cx: &Context<Self>) -> Option<AnyElement> {
+        let Some(group) = self.layout.group_at(index) else {
+            return self.render_body(index, cx);
+        };
+        let runtime = self.thread.read(cx).runtime();
+        let items = runtime.transcript().items();
+        let id = &items.get(group.steps.start)?.id;
+        let open = self.open_groups.contains(id);
+        let head =
+            (index == group.steps.start).then(|| self.render_group(group, id.clone(), open, cx));
+        let body = match open {
+            true => self.render_body(index, cx).map(ruled),
+            false => render_images(items.get(index)?, runtime),
+        };
+        if head.is_none() && body.is_none() {
+            return None;
+        }
+        Some(div().children(head).children(body).into_any_element())
+    }
+
+    fn render_group(
+        &self,
+        group: &Group,
+        id: String,
+        open: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let index = group.steps.start;
+        let line = disclosure(("group", index), open).on_click(cx.listener(
+            move |this, _: &ClickEvent, _, cx| {
+                this.toggle_group(&id, index, cx);
+            },
+        ));
+        let runtime = self.thread.read(cx).runtime();
+        let transcript = runtime.transcript();
+        let items = transcript.items();
+        let is_waiting = |item: &Item| transcript.request_for_item(&item.id).is_some();
+        let step = group
+            .current(items, is_waiting)
+            .filter(|_| group.live && !open);
+        let Some(step) = step else {
+            return line
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(SharedString::from(group.summary.clone())),
+                )
+                .into_any_element();
+        };
+
+        let headline = Headline::of(step, is_waiting(step), |name| runtime.tool_kind(name));
+        let status = match &step.kind {
+            ItemKind::ToolCall { status, .. } => tool_status(*status, is_waiting(step)),
+            _ => None,
+        };
+        let thought = group.thought(items).map(|thought| {
+            div()
+                .pl(px(DETAIL_INDENT))
+                .pt_1()
+                .text_color(theme::muted())
+                .line_height(relative(1.5))
+                .line_clamp(MAX_THOUGHT_LINES)
+                .child(SharedString::from(thought.replace("**", "")))
+        });
+        div()
+            .children(thought)
+            .child(
+                line.child(step_label(headline.action))
+                    .child(step_input(headline.subject))
+                    .children(status),
             )
             .into_any_element()
     }
@@ -478,7 +580,7 @@ impl ThreadView {
                 output,
                 status,
                 changes,
-                images,
+                ..
             } => {
                 let awaiting_approval = transcript.request_for_item(&item.id).is_some();
                 let output = output
@@ -487,28 +589,15 @@ impl ThreadView {
                 div()
                     .child(
                         disclosure(("tool", index), open)
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(SharedString::from(name.clone())),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_family(theme::MONO_FONT)
-                                    .text_size(px(MONO_SIZE))
-                                    .child(SharedString::from(first_line(input))),
-                            )
+                            .child(step_label(name.clone()))
+                            .child(step_input(first_line(input)))
                             .children(tool_status(*status, awaiting_approval))
                             .on_click(toggle),
                     )
                     .when(open, |step| {
                         step.child(render_tool_detail(index, input, output, changes))
                     })
-                    .children(images.iter().map(|image| render_image(image, runtime)))
+                    .children(render_images(item, runtime))
             }
         };
         Some(body.into_any_element())
@@ -846,6 +935,46 @@ const MAX_IMAGE_SIZE: (f32, f32) = (480., 320.);
 
 const MAX_ATTACHED_IMAGE_SIZE: (f32, f32) = (320., 240.);
 
+const MAX_THOUGHT_LINES: usize = 3;
+
+fn ruled(body: AnyElement) -> AnyElement {
+    div()
+        .ml(px(5.))
+        .pl_3()
+        .border_l_1()
+        .border_color(theme::border())
+        .child(body)
+        .into_any_element()
+}
+
+fn step_label(text: String) -> impl IntoElement {
+    div()
+        .flex_none()
+        .font_weight(FontWeight::MEDIUM)
+        .child(SharedString::from(text))
+}
+
+fn step_input(text: String) -> impl IntoElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .font_family(theme::MONO_FONT)
+        .text_size(px(MONO_SIZE))
+        .child(SharedString::from(text))
+}
+
+fn render_images(item: &Item, runtime: &ThreadRuntime) -> Option<AnyElement> {
+    let ItemKind::ToolCall { images, .. } = &item.kind else {
+        return None;
+    };
+    (!images.is_empty()).then(|| {
+        div()
+            .children(images.iter().map(|image| render_image(image, runtime)))
+            .into_any_element()
+    })
+}
+
 fn first_line(text: &str) -> String {
     text.lines().next().unwrap_or_default().to_owned()
 }
@@ -975,12 +1104,7 @@ fn render_image(image: &Image, runtime: &ThreadRuntime) -> AnyElement {
     let frame = div().pl(px(DETAIL_INDENT)).py_1();
     match path {
         Some(path) => frame
-            .child(
-                img(path)
-                    .max_w(px(MAX_IMAGE_SIZE.0))
-                    .max_h(px(MAX_IMAGE_SIZE.1))
-                    .rounded_md(),
-            )
+            .child(ui::fitted_image(path, MAX_IMAGE_SIZE))
             .into_any_element(),
         None => frame
             .text_xs()

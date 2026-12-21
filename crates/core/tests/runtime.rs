@@ -6,7 +6,7 @@ use polar_core::runtime::SessionEvents;
 use polar_core::{
     Attachment, DEFAULT_TITLE, Decision, Effort, Harness, HarnessEvent, HarnessId, Image, ItemKind,
     Message, PermissionMode, Response, RunSettings, SessionRef, ThreadId, ThreadMeta,
-    ThreadRuntime, ThreadStore, ToolStatus, TurnOutcome, Upload,
+    ThreadRuntime, ThreadStore, ToolStatus, TurnOutcome, Unseen, Upload,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -632,6 +632,35 @@ fn completing_is_saved_without_counting_as_activity_and_a_new_message_reopens() 
     runtime.send("two").unwrap();
     assert!(!runtime.meta().is_completed());
     assert!(!fixture.store.list().unwrap()[0].is_completed());
+}
+
+#[test]
+fn a_finished_turn_is_unseen_until_marked_seen() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let saved = || fixture.store.list().unwrap()[0].unseen;
+
+    let events = runtime.send("one").unwrap().events.unwrap();
+    assert_eq!(saved(), None, "a running turn is not news yet");
+    pump(&mut runtime, &events, Decision::Accept);
+    assert_eq!(saved(), Some(Unseen::Reply));
+
+    let updated_at = runtime.meta().updated_at;
+    assert!(runtime.mark_seen().meta_changed);
+    assert_eq!(saved(), None);
+    assert_eq!(runtime.meta().updated_at, updated_at);
+    assert!(!runtime.mark_seen().meta_changed);
+
+    runtime.send("two").unwrap();
+    pump(&mut runtime, &events, Decision::Accept);
+    runtime.set_completed(true);
+    assert_eq!(saved(), None, "completing a chat settles its news");
+
+    runtime.send("three").unwrap();
+    runtime.session_closed(events.generation);
+    assert_eq!(saved(), Some(Unseen::Failure));
+    runtime.send("four").unwrap();
+    assert_eq!(saved(), None, "writing to a chat settles its news");
 }
 
 #[test]
