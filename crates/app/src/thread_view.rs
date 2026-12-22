@@ -24,7 +24,7 @@ use crate::thread::{Taken, Thread, ThreadEvent};
 use crate::ui::{
     self, Icon, LineInputEvent, OpenFile, Placement, SliderEvent, Submit, attachment_chip, button,
     disclosure, harness_logo, icon, icon_button, markdown, popup, problem_banner, round_button,
-    selectable_text, title_bar, working,
+    selectable_text, title_bar, tooltip, working,
 };
 
 pub struct ThreadView {
@@ -228,6 +228,9 @@ impl ThreadView {
         let pick = self.pick(cx);
         let trigger =
             model_menu::trigger("chat-model", &harness, &harness_name, &self.models, &pick)
+                .when(!self.model_menu_open, |trigger| {
+                    trigger.tooltip(tooltip("Model"))
+                })
                 .on_click(cx.listener(|this, _, window, cx| this.open_models(window, cx)));
         Some(
             div()

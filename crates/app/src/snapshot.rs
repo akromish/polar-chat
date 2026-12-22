@@ -2505,6 +2505,74 @@ fn the_sidebar_hides_and_its_edge_can_be_dragged() {
 }
 
 #[test]
+fn controls_say_what_they_do_and_their_shortcut_under_the_pointer() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    const REPO: (f32, f32) = (600., 426.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    app.cx.update(crate::bind_keys);
+    make_repository(&app);
+    pick_new_worktree(&mut app);
+    let hover = |app: &mut Harnessed, x: f32, y: f32| {
+        app.mouse(MouseMoveEvent {
+            position: point(px(x), px(y)),
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        });
+    };
+    let wait = |app: &mut Harnessed| {
+        app.cx.advance_clock(Duration::from_millis(600));
+        app.cx.run_until_parked();
+        app.cx.capture_screenshot(app.window.into()).unwrap();
+    };
+    app.save_snapshot("tooltip-none.png", SIZE);
+    for (name, x, y) in [
+        ("new-chat", 100., 64.),
+        ("search", 100., 98.),
+        ("sidebar", 100., 24.),
+        ("repo", REPO.0, REPO.1),
+        ("worktree", 687., 426.),
+        ("model", 800., 426.),
+        ("dictate", 914., 387.),
+    ] {
+        hover(&mut app, x, y);
+        wait(&mut app);
+        app.save_snapshot(&format!("tooltip-{name}.png"), SIZE);
+    }
+
+    let fill = crate::theme::text();
+    let beside_sidebar_button = |app: &mut Harnessed| app.shows(fill, 101..212, 45..64);
+    let under_repo = |app: &mut Harnessed| app.shows(fill, 540..660, 446..464);
+    hover(&mut app, 100., 24.);
+    wait(&mut app);
+    assert!(beside_sidebar_button(&mut app));
+    hover(&mut app, REPO.0, REPO.1);
+    assert!(!beside_sidebar_button(&mut app), "it goes with the pointer");
+    wait(&mut app);
+    assert!(under_repo(&mut app));
+    app.click(REPO.0, REPO.1);
+    hover(&mut app, REPO.0 + 1., REPO.1);
+    wait(&mut app);
+    assert!(
+        !under_repo(&mut app),
+        "an open menu has no tooltip under it"
+    );
+    app.click(REPO.0, REPO.1);
+
+    hover(&mut app, 100., 24.);
+    app.click(100., 24.);
+    wait(&mut app);
+    assert!(
+        !beside_sidebar_button(&mut app),
+        "a quick click leaves no tooltip with the old words"
+    );
+    hover(&mut app, 101., 24.);
+    app.cx
+        .update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Light, cx));
+    wait(&mut app);
+    app.save_snapshot("tooltip-show-sidebar-light.png", SIZE);
+}
+
+#[test]
 fn a_hidden_sidebar_slides_out_from_the_left_edge() {
     use crate::workspace::Peek;
 
