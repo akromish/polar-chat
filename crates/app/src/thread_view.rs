@@ -14,14 +14,16 @@ use polar_core::{
 use crate::composer;
 use crate::dictation::Dictation;
 use crate::message_input::{MessageInput, MessageInputEvent};
-use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
+use crate::model_menu::{
+    self, ModelMenu, ModelMenuEvent, ModelSearch, RailItem, Searched, released_effort,
+};
 use crate::panel;
 use crate::theme;
 use crate::thread::{Taken, Thread, ThreadEvent};
 use crate::ui::{
-    self, Icon, Placement, SliderEvent, Submit, attachment_chip, button, disclosure, harness_logo,
-    icon, icon_button, markdown, popup, problem_banner, round_button, selectable_text, title_bar,
-    working,
+    self, Icon, LineInputEvent, Placement, SliderEvent, Submit, attachment_chip, button,
+    disclosure, harness_logo, icon, icon_button, markdown, popup, problem_banner, round_button,
+    selectable_text, title_bar, working,
 };
 
 pub struct ThreadView {
@@ -34,6 +36,7 @@ pub struct ThreadView {
     panel_open: bool,
     follow_up: FollowUp,
     effort_drag: Option<f32>,
+    model_search: ModelSearch,
     models: Vec<Model>,
     layout: Layout,
     open_turns: HashSet<usize>,
@@ -42,7 +45,7 @@ pub struct ThreadView {
     picked: HashMap<String, BTreeSet<usize>>,
     responding: bool,
     copied: Option<(String, Task<()>)>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 pub enum ThreadViewEvent {
@@ -78,6 +81,13 @@ impl ThreadView {
             },
         );
 
+        let model_search = ModelSearch::new(window, cx);
+        let searched = cx.subscribe_in(
+            model_search.input(),
+            window,
+            |this, _, event: &LineInputEvent, window, cx| this.search_models(event, window, cx),
+        );
+
         let mut view = Self {
             thread,
             list_state,
@@ -88,6 +98,7 @@ impl ThreadView {
             panel_open: false,
             follow_up: FollowUp::default(),
             effort_drag: None,
+            model_search,
             models: Vec::new(),
             layout: Layout::default(),
             open_turns: HashSet::new(),
@@ -96,7 +107,7 @@ impl ThreadView {
             picked: HashMap::new(),
             responding: false,
             copied: None,
-            _subscriptions: [transcript_changes, redraw, submitted],
+            _subscriptions: [transcript_changes, redraw, submitted, searched],
         };
         view.refresh_layout(cx);
         view
@@ -139,6 +150,7 @@ impl ThreadView {
             ModelMenuEvent::Browse(_) => {}
             ModelMenuEvent::Model(_, model) => {
                 self.change_pick(|pick| pick.select_model(model.as_deref()), cx);
+                self.model_search.rest_on(&self.models, model.as_deref());
             }
             ModelMenuEvent::Effort(SliderEvent::Moved(position)) => {
                 self.effort_drag = Some(*position);
@@ -159,9 +171,38 @@ impl ThreadView {
         cx.notify();
     }
 
-    #[cfg(test)]
-    pub(crate) fn open_model_menu(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_menu_open = true;
+        self.mode_menu_open = false;
+        let pick = self.pick(cx);
+        let selected = pick.model(&self.models).map(|model| model.id.as_str());
+        self.model_search.clear(window, cx);
+        self.model_search.rest_on(&self.models, selected);
+        self.model_search.focus(window, cx);
+        cx.notify();
+    }
+
+    fn close_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.model_menu_open = false;
+        self.effort_drag = None;
+        self.focus_input(window, cx);
+        cx.notify();
+    }
+
+    fn search_models(
+        &mut self,
+        event: &LineInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.model_search.handle(event, &self.models) {
+            Some(Searched::Chose(model)) => {
+                self.change_pick(|pick| pick.select_model(Some(&model)), cx);
+                self.close_models(window, cx);
+            }
+            Some(Searched::Cancelled) => self.close_models(window, cx),
+            None => {}
+        }
         cx.notify();
     }
 
@@ -180,11 +221,7 @@ impl ThreadView {
         let pick = self.pick(cx);
         let trigger =
             model_menu::trigger("chat-model", &harness, &harness_name, &self.models, &pick)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.model_menu_open = !this.model_menu_open;
-                    this.mode_menu_open = false;
-                    cx.notify();
-                }));
+                .on_click(cx.listener(|this, _, window, cx| this.open_models(window, cx)));
         Some(
             div()
                 .relative()
@@ -202,15 +239,12 @@ impl ThreadView {
                         current_models: &self.models,
                         pick: &pick,
                         effort_drag: self.effort_drag,
+                        search: &self.model_search,
                     }
                     .render(cx.listener(
                         |this, event: &ModelMenuEvent, _, cx| this.handle_model_menu(event, cx),
                     ));
-                    let dismiss = cx.listener(|this, _, _, cx| {
-                        this.model_menu_open = false;
-                        this.effort_drag = None;
-                        cx.notify();
-                    });
+                    let dismiss = cx.listener(|this, _, window, cx| this.close_models(window, cx));
                     wrapper.child(popup(Placement::AboveRight, menu, window, dismiss))
                 })
                 .into_any_element(),

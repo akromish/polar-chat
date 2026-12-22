@@ -13,10 +13,13 @@ use crate::composer::{self, HOME_WIDTH};
 use crate::dictation::Dictation;
 use crate::greeting;
 use crate::message_input::{MessageInput, MessageInputEvent};
-use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
+use crate::model_menu::{
+    self, ModelMenu, ModelMenuEvent, ModelSearch, RailItem, Searched, released_effort,
+};
 use crate::theme;
 use crate::ui::{
-    Choice, Icon, Placement, SliderEvent, menu, polar_scene, popup, round_button, switch,
+    Choice, Icon, LineInputEvent, Placement, SliderEvent, menu, polar_scene, popup, round_button,
+    switch,
 };
 
 const NO_REPO: &str = "No repo";
@@ -51,12 +54,13 @@ pub struct HomeView {
     open_menu: Option<HomeMenu>,
     browsing: Option<HarnessId>,
     effort_drag: Option<f32>,
+    model_search: ModelSearch,
     greeting: &'static str,
     greeting_turn: usize,
     looking: Option<Task<()>>,
     waiting: Option<Message>,
     making: Option<Making>,
-    _submitted: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<HomeEvent> for HomeView {}
@@ -70,10 +74,16 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| MessageInput::new("Ask anything", 2, dictation, window, cx));
-        let _submitted = cx.subscribe(&input, |this, _, event: &MessageInputEvent, cx| {
+        let submitted = cx.subscribe(&input, |this, _, event: &MessageInputEvent, cx| {
             let MessageInputEvent::Submitted(message, _) = event;
             this.start(message.clone(), cx);
         });
+        let model_search = ModelSearch::new(window, cx);
+        let searched = cx.subscribe_in(
+            model_search.input(),
+            window,
+            |this, _, event: &LineInputEvent, window, cx| this.search_models(event, window, cx),
+        );
         let mut home = Self {
             draft,
             base,
@@ -83,12 +93,13 @@ impl HomeView {
             open_menu: None,
             browsing: None,
             effort_drag: None,
+            model_search,
             greeting: "",
             greeting_turn: greeting::first_turn(),
             looking: None,
             waiting: None,
             making: None,
-            _submitted,
+            _subscriptions: [submitted, searched],
         };
         home.refresh(cx);
         home
@@ -321,10 +332,10 @@ impl HomeView {
             models,
             self.draft.pick(),
         )
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(HomeMenu::Harness, cx)));
+        .on_click(cx.listener(|this, _, window, cx| this.open_models(window, cx)));
         let open = self.open_menu == Some(HomeMenu::Harness);
         Some(div().relative().child(trigger).when(open, |wrapper| {
-            let browsing = self.browsing.clone().unwrap_or_else(|| current.clone());
+            let browsing = self.browsed(&current);
             let browsing_name = self
                 .draft
                 .harnesses()
@@ -347,18 +358,75 @@ impl HomeView {
                 browsing_name,
                 pick: self.draft.pick(),
                 effort_drag: self.effort_drag,
+                search: &self.model_search,
             }
-            .render(cx.listener(|this, event: &ModelMenuEvent, _, cx| this.handle_menu(event, cx)));
-            let dismiss = cx.listener(|this, _, _, cx| this.close_menu(cx));
+            .render(cx.listener(|this, event: &ModelMenuEvent, window, cx| {
+                this.handle_menu(event, window, cx)
+            }));
+            let dismiss = cx.listener(|this, _, window, cx| this.close_models(window, cx));
             wrapper.child(popup(Placement::AboveRight, menu, window, dismiss))
         }))
     }
 
-    fn handle_menu(&mut self, event: &ModelMenuEvent, cx: &mut Context<Self>) {
+    pub(crate) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_menu(HomeMenu::Harness, cx);
+        self.model_search.clear(window, cx);
+        self.show_browsed(window, cx);
+    }
+
+    fn close_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(cx);
+        self.focus_input(window, cx);
+    }
+
+    fn browsed(&self, current: &HarnessId) -> HarnessId {
+        self.browsing.clone().unwrap_or_else(|| current.clone())
+    }
+
+    fn show_browsed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(current) = self.harness_id() else {
+            return;
+        };
+        let browsed = self.browsed(&current);
+        let models = self.draft.models(&browsed);
+        let selected = self.draft.model().filter(|_| browsed == current);
+        self.model_search
+            .rest_on(models, selected.map(|model| model.id.as_str()));
+        if !models.is_empty() {
+            self.model_search.focus(window, cx);
+        }
+    }
+
+    fn search_models(
+        &mut self,
+        event: &LineInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(current) = self.harness_id() else {
+            return;
+        };
+        let browsed = self.browsed(&current);
+        match self.model_search.handle(event, self.draft.models(&browsed)) {
+            Some(Searched::Chose(model)) => {
+                self.draft.select_model(&browsed, Some(&model));
+                self.close_models(window, cx);
+            }
+            Some(Searched::Cancelled) => self.close_models(window, cx),
+            None => {}
+        }
+        cx.notify();
+    }
+
+    fn handle_menu(&mut self, event: &ModelMenuEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            ModelMenuEvent::Browse(harness) => self.browsing = Some(harness.clone()),
+            ModelMenuEvent::Browse(harness) => {
+                self.browsing = Some(harness.clone());
+                self.show_browsed(window, cx);
+            }
             ModelMenuEvent::Model(harness, model) => {
                 self.draft.select_model(harness, model.as_deref());
+                self.show_browsed(window, cx);
             }
             ModelMenuEvent::Effort(SliderEvent::Moved(position)) => {
                 self.effort_drag = Some(*position);
