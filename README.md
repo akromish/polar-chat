@@ -54,6 +54,10 @@ git submodule update --init --depth 1
 cargo run -p polar-code
 ```
 
+To build the Mac app, run `scripts/bundle-macos.sh`. It writes
+`target/bundle/Polar Code.app`, signed for this Mac only. Set
+`POLAR_CODE_SIGN_AS` to a signing identity to use that instead.
+
 Threads and settings are stored in `~/Library/Application Support/Polar Code`.
 Set `POLAR_CODE_DATA_DIR` to use a different folder.
 
