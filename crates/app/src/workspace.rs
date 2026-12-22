@@ -35,7 +35,7 @@ use crate::thread_view::{self, ThreadView, ThreadViewEvent};
 use crate::ui::{
     self, Choice, Control, Icon, LineInput, LineInputEvent, Placement, button, control,
     danger_button, disclosure_in, icon, icon_button, icon_button_in, icon_control, menu, popup,
-    problem_banner, quiet_icon_button_in, shortcut_on_hover, title_bar,
+    problem_banner, quiet_icon_button_in, shortcut_on_hover, small_icon_button, title_bar,
 };
 use crate::usage_view::{UsageClosed, UsageView};
 
@@ -176,7 +176,7 @@ fn row_button(id: &'static str, glyph: Icon, name: &'static str, shows_name: boo
         .hover(|style| style.bg(theme::button_hover()).text_color(theme::text()))
         .child(
             icon(glyph)
-                .size_3()
+                .size(px(theme::SMALL_ICON_SIZE))
                 .text_color(theme::sidebar_muted())
                 .group_hover(id, |style| style.text_color(theme::text())),
         )
@@ -2100,7 +2100,7 @@ impl Workspace {
 
     fn harness_badge(&self, id: &HarnessId) -> gpui::AnyElement {
         match ui::harness_logo(id.as_str()) {
-            Some(logo) => logo.size_3p5().into_any_element(),
+            Some(logo) => logo.size(px(theme::SMALL_ICON_SIZE)).into_any_element(),
             None => div()
                 .flex_none()
                 .text_size(px(theme::SMALL_SIZE))
@@ -2160,9 +2160,8 @@ impl Workspace {
             })
             .when(self.search.is_some(), |field| {
                 field.child(
-                    icon_button_in(theme::muted(), "clear-search", Icon::Close, "Clear search")
+                    small_icon_button("clear-search", Icon::Close, "Clear search")
                         .on_sidebar()
-                        .size_5()
                         .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
                             this.clear_search(window, cx);

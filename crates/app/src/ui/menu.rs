@@ -5,7 +5,7 @@ use gpui::{
     Stateful, Toggled, Window, anchored, deferred, div, point, prelude::*, px,
 };
 
-use super::{Control, Icon, control, icon};
+use super::{Control, check_slot, control};
 use crate::theme;
 
 pub struct Choice {
@@ -112,9 +112,7 @@ fn choice_row(id: impl Into<ElementId>, choice: Choice, exclusive: bool) -> Cont
                         .child(description)
                 })),
         )
-        .child(div().flex_none().size_4().when(choice.selected, |mark| {
-            mark.child(icon(Icon::Check).text_color(theme::accent()))
-        }))
+        .child(check_slot(choice.selected))
 }
 
 const MENU_MAX_HEIGHT: f32 = 320.;

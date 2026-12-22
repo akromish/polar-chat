@@ -153,12 +153,28 @@ pub fn icon(icon: Icon) -> Svg {
     };
     svg()
         .path(SharedString::from(format!("icons/{name}.svg")))
-        .size_4()
+        .size(px(theme::ICON_SIZE))
         .flex_none()
 }
 
 pub fn mark() -> Svg {
-    svg().path("brand/mark.svg").size_4().flex_none()
+    svg()
+        .path("brand/mark.svg")
+        .size(px(theme::ICON_SIZE))
+        .flex_none()
+}
+
+pub fn check_slot(checked: bool) -> Div {
+    div()
+        .flex_none()
+        .size(px(theme::COMPACT_ICON_SIZE))
+        .when(checked, |slot| {
+            slot.child(
+                icon(Icon::Check)
+                    .size(px(theme::COMPACT_ICON_SIZE))
+                    .text_color(theme::accent()),
+            )
+        })
 }
 
 const WORKING_PULSE: Duration = Duration::from_millis(1800);
@@ -190,7 +206,11 @@ pub fn working(size: Pixels, color: Rgba) -> Div {
 
 pub fn harness_logo(harness_id: &str) -> Option<Img> {
     let path = format!("icons/harness-{harness_id}.svg");
-    Assets::has(&path).then(|| img(SharedString::from(path)).size_4().flex_none())
+    Assets::has(&path).then(|| {
+        img(SharedString::from(path))
+            .size(px(theme::COMPACT_ICON_SIZE))
+            .flex_none()
+    })
 }
 
 pub fn round_button(
@@ -239,6 +259,10 @@ const FULLSCREEN_START: f32 = 12.;
 
 pub const ICON_BUTTON_SIZE: f32 = 28.;
 
+pub const COMPACT_ICON_BUTTON_SIZE: f32 = 24.;
+
+const SMALL_ICON_BUTTON_SIZE: f32 = 18.;
+
 const KEY_HINT_SIZE: f32 = 20.;
 
 pub fn sidebar_toggle_left(window: &Window) -> Pixels {
@@ -266,18 +290,57 @@ pub fn icon_button_in(
     glyph: Icon,
     name: impl Into<SharedString>,
 ) -> Control {
+    icon_button_sized(ink, id, glyph, name, ICON_BUTTON_SIZE, theme::ICON_SIZE)
+}
+
+pub fn compact_icon_button(
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    name: impl Into<SharedString>,
+) -> Control {
+    icon_button_sized(
+        theme::muted(),
+        id,
+        glyph,
+        name,
+        COMPACT_ICON_BUTTON_SIZE,
+        theme::COMPACT_ICON_SIZE,
+    )
+}
+
+pub fn small_icon_button(
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    name: impl Into<SharedString>,
+) -> Control {
+    icon_button_sized(
+        theme::muted(),
+        id,
+        glyph,
+        name,
+        SMALL_ICON_BUTTON_SIZE,
+        theme::SMALL_ICON_SIZE,
+    )
+}
+
+fn icon_button_sized(
+    ink: Rgba,
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    name: impl Into<SharedString>,
+    size: f32,
+    icon_size: f32,
+) -> Control {
     icon_control(id, Role::Button, name)
         .flex_none()
-        .size(px(ICON_BUTTON_SIZE))
+        .size(px(size))
         .flex()
         .items_center()
         .justify_center()
         .rounded(px(theme::CONTROL_RADIUS))
         .hover(|style| style.bg(theme::hover()))
-        .child(icon(glyph).text_color(ink))
+        .child(icon(glyph).size(px(icon_size)).text_color(ink))
 }
-
-const SWITCH_ICON_SIZE: f32 = 18.;
 
 const SWITCH_WIDTH: f32 = 26.;
 const SWITCH_HEIGHT: f32 = 16.;
@@ -338,7 +401,7 @@ pub fn icon_switch(id: impl Into<ElementId>, glyph: Icon, name: &'static str, on
                 false => theme::hover(),
             })
         })
-        .child(icon(glyph).size(px(SWITCH_ICON_SIZE)).text_color(ink))
+        .child(icon(glyph).text_color(ink))
 }
 
 pub fn window_buttons_position() -> Point<Pixels> {
@@ -399,7 +462,7 @@ pub fn disclosure_in(
         .rounded(px(theme::CONTROL_RADIUS))
         .text_color(ink)
         .hover(|style| style.text_color(theme::text()))
-        .child(icon(glyph).size_3().text_color(ink))
+        .child(icon(glyph).size(px(theme::SMALL_ICON_SIZE)).text_color(ink))
 }
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Control {
@@ -451,11 +514,7 @@ pub fn choice_button(
                     )
                 }),
         )
-        .children(picked.map(|picked| {
-            div().flex_none().size_4().when(picked, |mark| {
-                mark.child(icon(Icon::Check).text_color(theme::accent()))
-            })
-        }))
+        .children(picked.map(check_slot))
 }
 
 pub fn segments<T: Copy + PartialEq + 'static>(

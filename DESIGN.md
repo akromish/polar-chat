@@ -300,11 +300,11 @@ Nothing is smaller than 12. GPUI's own `text_sm` and `text_xs` are 12.25 and
 Spacing is in steps of 4 px. The steps in use are 2, 4, 6, 8, 12, 16, 24
 and 32.
 
-The steps and the sizes of icons and round buttons are GPUI's own
-(`px_3`, `size_4`), which it counts in rems. The app's rem is
+The steps and the size of round buttons are GPUI's own
+(`px_3`, `size_8`), which it counts in rems. The app's rem is
 `theme::TEXT_SIZE`, 14 px and not 16, so the window shows them at seven eighths
-of the number in this guide: a step of 8 is 7 px, an icon of 16 is 14 px. Text
-sizes, radii, and measures the code gives with `px(..)`, are as written.
+of the number in this guide: a step of 8 is 7 px, a round button of 32 is 28 px. Text
+sizes, icon sizes, radii, and measures the code gives with `px(..)`, are as written.
 
 | Step | Where |
 | --- | --- |
@@ -335,7 +335,7 @@ Fixed measures:
 | An attached image in the transcript | 320 by 240 at most, never enlarged |
 | An image a tool returned | 480 by 320 at most, never enlarged |
 | Round button | 32 |
-| Icon | 16, the microphone 18 |
+| Icon | 20, or 16 and 14 where [Icons](#icons) says so |
 
 The transcript column is the measure of the app. A new screen lines up with
 it or with the home column rather than choosing a width of its own.
@@ -380,11 +380,16 @@ larger. Use a dot where a quantity has a few fixed steps.
 
 ## Icons
 
-- Drawn on a 24 grid with a 2-unit stroke, round caps and round joins, and
+- Drawn on a 24 grid with a 1.75-unit stroke, round caps and round joins, and
   no fill, apart from a dot where the drawing needs one. Keep the drawing
   within the middle 16 units.
-- Shown at 16 px, beside 13 or 14 px text, with a gap of 8. The chevron that
-  marks a picker is 12, and so is the mark on a 12 px status line.
+- Three sizes, in real pixels. `theme::ICON_SIZE`, 20, is the usual one:
+  alone in a button, or beside 13 or 14 px text with a gap of 8.
+  `COMPACT_ICON_SIZE`, 16, is for a 24 px button, a panel tab, a check in a
+  menu and a file's path in a step. `SMALL_ICON_SIZE`, 14, is for a chevron,
+  a close button inside something else, and an icon beside 12 px text.
+- A harness's logo is 16, and 14 on a chat's row. The mark on a 12 px status
+  line is 12.
 - One color, taken from `.text_color`: `muted` at rest and `text` under the
   pointer or on a filled button.
 - An icon accompanies a label or stands for an action with no room for
@@ -554,7 +559,7 @@ it opens the panel's "Background" tab.
 radius 10: a 38 px square of the image, cropped to fill it, or `Icon::File`
 in `muted`; then the name, and under it the folder it is in, in 12 px
 `muted`, both cut in the middle. A pasted image has no folder. In the
-composer a 12 px close button takes it out again.
+composer a 14 px close mark takes it out again.
 
 **User message.** Right-aligned in a `user_bubble` with radius 14. What was
 attached stands above the bubble, right-aligned: images first, shown whole
@@ -597,7 +602,7 @@ composer, and a failure is told in the problem banner.
   "cancelled". It opens to a `surface` card, radius 10, in 12 px mono: the
   whole input, then a diff or the output under a hairline. Output is at
   most 240 px high and scrolls inside the card. Above a diff stands the path
-  of its file with a 14 px `Icon::File` in `muted`; it is underlined under the
+  of its file with a 16 px `Icon::File` in `muted`; it is underlined under the
   pointer, and a click opens the file in the panel. When the input is that
   same path, it is not written twice.
 - *Steps in a row*, with no reply between them, share one line, closed
@@ -735,8 +740,8 @@ centered and scrolls when it does not fit.
 
 **Tabs.** The panel's 48 px header is a row of tabs, one for each thing
 open, then the `+` that shows the list again. A tab is 28 high with radius
-8: the thing's 14 px icon in `muted`, its name in 13 px cut short with an
-ellipsis at 180 wide, and a 12 px close button. The current tab is
+8: the thing's 16 px icon in `muted`, its name in 13 px cut short with an
+ellipsis at 180 wide, and a 14 px close mark. The current tab is
 `selected` with `text`; the others are `muted`, with `hover` and `text`
 under the pointer. A terminal is named by the title its shell sets, else
 "Terminal"; a page by its title, else its host, else "New tab"; a file by

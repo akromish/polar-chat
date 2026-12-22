@@ -527,9 +527,11 @@ impl Panel {
             .on_mouse_down(MouseButton::Left, ui::keep_double_click)
             .child(show)
             .child(match surface.agent_working(cx) {
-                true => ui::working(px(14.), theme::muted()).into_any_element(),
+                true => {
+                    ui::working(px(theme::COMPACT_ICON_SIZE), theme::muted()).into_any_element()
+                }
                 false => ui::icon(surface.icon())
-                    .size_3p5()
+                    .size(px(theme::COMPACT_ICON_SIZE))
                     .text_color(theme::muted())
                     .into_any_element(),
             })
@@ -547,7 +549,11 @@ impl Panel {
                         cx.stop_propagation();
                         this.close(index, window, cx);
                     }))
-                    .child(ui::icon(Icon::Close).size_3().text_color(theme::muted())),
+                    .child(
+                        ui::icon(Icon::Close)
+                            .size(px(theme::SMALL_ICON_SIZE))
+                            .text_color(theme::muted()),
+                    ),
             )
             .into_any_element()
     }
