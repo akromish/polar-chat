@@ -3,7 +3,7 @@ use gpui::{
     size,
 };
 
-use crate::theme;
+use crate::theme::{self, Scheme};
 
 const SHARE_OF_PAGE: f32 = 0.34;
 const TALLEST: f32 = 360.;
@@ -36,10 +36,15 @@ const fn streak(center: f32, depth: f32, length: f32) -> Streak {
 
 const STREAK_THICKNESS: f32 = 4.;
 
-const SUN_ACROSS: f32 = 0.68;
+const GLOW_ACROSS: f32 = 0.68;
 const SUN_HEIGHT: f32 = 42.;
 const SUN_RADIUS: f32 = 34.;
-const SUN_GLINTS: &[Streak] = &[
+const MOON_HEIGHT: f32 = 91.;
+const MOON_RADIUS: f32 = 24.;
+const MOON_BITE_RADIUS: f32 = 19.5;
+const MOON_BITE_OFFSET: f32 = 10.7;
+const MOON_TILT_DEGREES: f32 = 28.;
+const GLINTS: &[Streak] = &[
     streak(0., 16., 58.),
     streak(5., 28., 36.),
     streak(-3., 40., 18.),
@@ -178,9 +183,23 @@ impl Stage {
 
     fn paint_sun(&self, window: &mut Window) {
         let radius = px(SUN_RADIUS * self.scale);
-        let center = self.place(self.across(SUN_ACROSS), (0., SUN_HEIGHT));
+        let center = self.place(self.across(GLOW_ACROSS), (0., SUN_HEIGHT));
         let disk = Bounds::centered_at(center, size(radius * 2., radius * 2.));
-        window.paint_quad(fill(disk, theme::scene_sun()).corner_radii(radius));
+        window.paint_quad(fill(disk, theme::scene_glow()).corner_radii(radius));
+    }
+
+    fn paint_moon(&self, window: &mut Window) {
+        let middle = self.across(GLOW_ACROSS);
+        let [upper, lower] = moon_tips().map(|(x, y)| self.place(middle, (x, MOON_HEIGHT + y)));
+        let round = |radius| point(px(radius * self.scale), px(radius * self.scale));
+        let mut path = PathBuilder::fill();
+        path.move_to(upper);
+        path.arc_to(round(MOON_RADIUS), px(0.), true, true, lower);
+        path.arc_to(round(MOON_BITE_RADIUS), px(0.), true, false, upper);
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, theme::scene_glow());
+        }
     }
 
     fn paint_range(&self, window: &mut Window) {
@@ -209,13 +228,16 @@ impl Stage {
     }
 
     fn paint(&self, window: &mut Window) {
-        self.paint_sun(window);
+        match theme::scheme() {
+            Scheme::Dark => self.paint_moon(window),
+            Scheme::Light => self.paint_sun(window),
+        }
         self.paint_range(window);
         self.paint_water(window);
         self.paint_streaks(
-            self.across(SUN_ACROSS),
-            SUN_GLINTS,
-            theme::scene_sun(),
+            self.across(GLOW_ACROSS),
+            GLINTS,
+            theme::scene_glow(),
             window,
         );
         for berg in BERGS {
@@ -225,6 +247,14 @@ impl Stage {
             self.paint_streaks(middle, berg.reflection, theme::scene_ice(), window);
         }
     }
+}
+
+fn moon_tips() -> [(f32, f32); 2] {
+    let along = (MOON_BITE_OFFSET.powi(2) + MOON_RADIUS.powi(2) - MOON_BITE_RADIUS.powi(2))
+        / (2. * MOON_BITE_OFFSET);
+    let aside = (MOON_RADIUS.powi(2) - along.powi(2)).sqrt();
+    let (sin, cos) = MOON_TILT_DEGREES.to_radians().sin_cos();
+    [aside, -aside].map(|aside| (aside * sin - along * cos, aside * cos + along * sin))
 }
 
 fn rounded(corners: &[Point<Pixels>], radius: Pixels) -> Option<Path> {
