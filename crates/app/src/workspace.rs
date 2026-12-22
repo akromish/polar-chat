@@ -35,7 +35,7 @@ use crate::thread_view::{self, ThreadView, ThreadViewEvent};
 use crate::ui::{
     self, Choice, Control, Icon, LineInput, LineInputEvent, Placement, button, control,
     danger_button, disclosure_in, icon, icon_button, icon_button_in, icon_control, menu, popup,
-    problem_banner, quiet_icon_button_in, title_bar,
+    problem_banner, quiet_icon_button_in, shortcut_on_hover, title_bar,
 };
 use crate::usage_view::{UsageClosed, UsageView};
 
@@ -100,6 +100,8 @@ const RUNNING_MAX_SHARE: f32 = 0.55;
 
 const RUNNING_SHOWN_CLOSED: usize = 2;
 
+const NEW_CHAT: &str = "new-chat";
+const SEARCH_CHATS: &str = "search-chats";
 const SEARCH_FIELD_HEIGHT: f32 = 32.;
 
 fn search_note(text: &'static str) -> Div {
@@ -2117,6 +2119,7 @@ impl Workspace {
         let in_use = focused || self.search.is_some();
         div()
             .id("search-chats")
+            .group(SEARCH_CHATS)
             .h(px(SEARCH_FIELD_HEIGHT))
             .flex()
             .items_center()
@@ -2149,6 +2152,12 @@ impl Workspace {
                     .ml(px(-ui::LINE_INPUT_PADDING))
                     .child(self.search_input.clone()),
             )
+            .when(!in_use, |field| {
+                field.children(
+                    shortcut_on_hover(SEARCH_CHATS, &crate::SearchChats, window)
+                        .map(|hint| hint.mr(px(7.))),
+                )
+            })
             .when(self.search.is_some(), |field| {
                 field.child(
                     icon_button_in(theme::muted(), "clear-search", Icon::Close, "Clear search")
@@ -2215,6 +2224,8 @@ impl Workspace {
         let new_chat =
             quiet_icon_button_in(theme::sidebar_muted(), "new-chat", Icon::Plus, "New chat")
                 .on_sidebar()
+                .group(NEW_CHAT)
+                .children(shortcut_on_hover(NEW_CHAT, &crate::NewChat, window))
                 .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)));
         let settings = quiet_icon_button_in(
             theme::sidebar_muted(),
@@ -2836,14 +2847,23 @@ impl Workspace {
 
     fn render_panel_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let inset = (ui::TITLE_BAR_HEIGHT - ui::ICON_BUTTON_SIZE) / 2.;
+        let name = match self.active_open().is_some_and(|open| open.panel_open) {
+            true => "Hide panel",
+            false => "Show panel",
+        };
         div().absolute().top(px(inset)).right(px(inset)).child(
-            icon_button("toggle-panel", Icon::Panel, "Toggle panel")
+            icon_button("toggle-panel", Icon::Panel, name)
+                .hint_with_shortcut(name, crate::TogglePanel)
                 .occlude()
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
         )
     }
 
     fn render_sidebar_toggle(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let name = match self.sidebar_hidden {
+            true => "Show sidebar",
+            false => "Hide sidebar",
+        };
         div()
             .absolute()
             .top(px((ui::TITLE_BAR_HEIGHT - ui::ICON_BUTTON_SIZE) / 2.))
@@ -2853,8 +2873,9 @@ impl Workspace {
                     theme::sidebar_muted(),
                     "toggle-sidebar",
                     Icon::Sidebar,
-                    "Toggle sidebar",
+                    name,
                 )
+                .hint_with_shortcut(name, crate::ToggleSidebar)
                 .on_sidebar()
                 .occlude()
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),

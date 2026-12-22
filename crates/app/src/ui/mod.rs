@@ -12,6 +12,7 @@ mod selectable_text;
 mod slider;
 mod source_view;
 mod text_input;
+mod tooltip;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -43,6 +44,7 @@ pub use slider::last_painted_slider;
 pub use slider::{SliderEvent, nearest_stop, slider, stop_position};
 pub use source_view::SourceView;
 pub use text_input::{Submit, TextInput, TextInputEvent};
+pub use tooltip::shortcut_on_hover;
 
 use crate::theme;
 
@@ -267,6 +269,8 @@ pub fn icon_button_in(
         .child(icon(glyph).text_color(ink))
 }
 
+const SWITCH_ICON_SIZE: f32 = 18.;
+
 const SWITCH_WIDTH: f32 = 26.;
 const SWITCH_HEIGHT: f32 = 16.;
 const SWITCH_KNOB: f32 = 10.;
@@ -326,7 +330,7 @@ pub fn icon_switch(id: impl Into<ElementId>, glyph: Icon, name: &'static str, on
                 false => theme::hover(),
             })
         })
-        .child(icon(glyph).text_color(ink))
+        .child(icon(glyph).size(px(SWITCH_ICON_SIZE)).text_color(ink))
 }
 
 pub fn window_buttons_position() -> Point<Pixels> {

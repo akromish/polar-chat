@@ -334,7 +334,7 @@ Fixed measures:
 | An attached image in the transcript | 320 by 240 at most, never enlarged |
 | An image a tool returned | 480 by 320 at most, never enlarged |
 | Round button | 32 |
-| Icon | 16 |
+| Icon | 16, the microphone 18 |
 
 The transcript column is the measure of the app. A new screen lines up with
 it or with the home column rather than choosing a width of its own.
@@ -359,9 +359,9 @@ A thing never has a larger radius than the thing that holds it.
 request. A 2 px rule down the left marks an aside: reasoning, a quotation.
 
 **Depth.** Three layers rest on one another with no shadow: sidebar, page,
-surface. Only what floats over the window casts one: a menu, a modal and
-the hidden sidebar when it slides out, with `shadow_lg`, a border, and for
-a modal the scrim. No surface in the window carries a gradient, and nothing
+surface. Only what floats over the window casts one: a menu, a modal,
+a tooltip and the hidden sidebar when it slides out, with `shadow_lg`, a
+border (but for the tooltip), and for a modal the scrim. No surface in the window carries a gradient, and nothing
 is translucent or blurred except the sidebar's glass.
 
 **Glass** (`glass.rs`). On macOS 26 and later the sidebar, while it is
@@ -859,6 +859,22 @@ these colors could be read as text.
 bordered chip with radius 6 and 12 px `muted` text, at the right of the
 row it opens.
 
+**Shortcut under the pointer** (`ui::shortcut_on_hover`). "New chat" and
+"Search chats" show their shortcut at the right of the row while the pointer
+is over it, in 12 px `muted` with no chip. The search field shows none once it
+is in use.
+
+**Tooltip** (`Control::hint`, `Control::hint_with_shortcut`). For every button
+that is only an icon, and for a control whose label does not say all of it: the
+repo picker, "New worktree" and the model picker. After half a second under the
+pointer, one line of 12 px `background` text on a `text` fill, with radius
+6 and `shadow_lg`, so it stands out from every surface in both palettes. Its
+shortcut follows in `theme::muted_on_text`, the other palette's `muted`. It
+says what a click will do ("Attach files", "Hide sidebar", then "Show
+sidebar"), names what is chosen ("Model"), or gives what the label leaves out, such as the repo's path.
+A control with its menu open has none. Shortcuts are read from the key
+bindings, never written out.
+
 **Problem banner** (`ui::problem_banner`). One line of `danger` text over a
 hairline. No fill and no icon.
 
@@ -891,11 +907,6 @@ leaves the keyboard where it was. A control with neither a fill nor a border has
 4 px of room around its words for it. On the accent fill, where accent would not
 show, the send button has 2 px of `background` within its border. The composer
 and the terminal show the keyboard by their cursor alone.
-
-**Tooltip** (`ui::icon_control`). A button that is only an icon shows its name
-half a second after the pointer comes to rest on it: `surface`, a border, radius
-6, a shadow, 12 px `text`, padding 8 by 4. It holds the name and nothing else. A
-button with words has none.
 
 A new kind of transcript row follows the tool card or the assistant
 message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
@@ -943,9 +954,9 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 - Paths, commands and code are shown exactly as they are, in mono.
 - What the panel offers is named for what it is: "Terminal", "Browser",
   "File", "Background work" ("Background" on its tab).
-  The panel itself is named only by its button, "Toggle panel", and by the
-  menu bar, "Toggle Panel"; the empty panel says "Open beside this chat". The
-  address field says "Search or enter an address".
+  The panel itself is named only by its button, "Show panel" or "Hide panel",
+  and by the menu bar, "Toggle Panel"; the empty panel says "Open beside this
+  chat". The address field says "Search or enter an address".
 
 ## Where the app does not match yet
 

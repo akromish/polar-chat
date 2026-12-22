@@ -446,6 +446,13 @@ turns and validates what it emits.
   A right-click menu uses `Placement::Pointer` instead and opens where the
   press was; it can sit anywhere in the tree, so the workspace draws it at
   its root, outside the sidebar's scrolling list.
+- GPUI builds a tooltip from the element that was under the pointer when the
+  wait began, so one whose words change with a state needs another element id in
+  each state, or a quick click shows the old words. The control itself must keep
+  its id, or it loses the keyboard when it is pressed. `Control::hint` therefore
+  puts the tooltip on an element of its own over the control, with the words as
+  its id. Do not call `.tooltip` on a control. One that opens a menu has its hint
+  only while the menu is closed.
 - `theme::aurora()` marks what a harness does by default: the badge on the
   default model, and the default stop of a slider. Do not use it for
   anything else, or the mark stops meaning something.

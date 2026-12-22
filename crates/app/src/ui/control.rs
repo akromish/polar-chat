@@ -1,8 +1,9 @@
 use gpui::{
-    AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, FocusHandle, Interactivity,
+    Action, AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Interactivity,
     MouseButton, Rgba, Role, SharedString, Stateful, StyleRefinement, Window, div, prelude::*, px,
 };
 
+use super::tooltip::tooltip;
 use crate::theme;
 
 const FOCUS_BORDER: f32 = 1.;
@@ -15,7 +16,15 @@ fn border_within(color: Rgba, width: f32) -> BoxShadow {
         .inset()
 }
 
-pub struct Control(Stateful<Div>);
+pub struct Control {
+    element: Stateful<Div>,
+    hint: Option<Hint>,
+}
+
+struct Hint {
+    words: SharedString,
+    shortcut: Option<Box<dyn Action>>,
+}
 
 pub fn control(id: impl Into<ElementId>, role: Role, name: impl Into<SharedString>) -> Control {
     let element = div()
@@ -25,7 +34,11 @@ pub fn control(id: impl Into<ElementId>, role: Role, name: impl Into<SharedStrin
         .tab_index(0)
         .cursor_pointer()
         .on_any_mouse_down(|_, window, _| window.prevent_default());
-    Control(element).focus_border(|| vec![border_within(theme::accent(), FOCUS_BORDER)])
+    let control = Control {
+        element,
+        hint: None,
+    };
+    control.focus_border(|| vec![border_within(theme::accent(), FOCUS_BORDER)])
 }
 
 pub fn icon_control(
@@ -34,8 +47,7 @@ pub fn icon_control(
     name: impl Into<SharedString>,
 ) -> Control {
     let name = name.into();
-    control(id, role, name.clone())
-        .tooltip(move |_, cx| cx.new(|_| Tooltip { name: name.clone() }).into())
+    control(id, role, name.clone()).hint(name)
 }
 
 impl Control {
@@ -44,11 +56,32 @@ impl Control {
         reason = "a control has a name and a role by the time it can be clicked"
     )]
     pub fn on_click(self, listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        Self(self.0.on_click(listener))
+        Self {
+            element: self.element.on_click(listener),
+            ..self
+        }
+    }
+
+    pub fn hint(self, words: impl Into<SharedString>) -> Self {
+        self.hinted(words.into(), None)
+    }
+
+    pub fn hint_with_shortcut(self, words: impl Into<SharedString>, action: impl Action) -> Self {
+        self.hinted(words.into(), Some(Box::new(action)))
+    }
+
+    fn hinted(self, words: SharedString, shortcut: Option<Box<dyn Action>>) -> Self {
+        Self {
+            hint: Some(Hint { words, shortcut }),
+            ..self
+        }
     }
 
     fn focus_border(self, borders: impl FnOnce() -> Vec<BoxShadow>) -> Self {
-        Self(self.0.focus_visible(|style| style.shadow(borders())))
+        Self {
+            element: self.element.focus_visible(|style| style.shadow(borders())),
+            ..self
+        }
     }
 
     pub fn on_sidebar(self) -> Self {
@@ -85,7 +118,7 @@ impl Control {
 
 impl InteractiveElement for Control {
     fn interactivity(&mut self) -> &mut Interactivity {
-        self.0.interactivity()
+        self.element.interactivity()
     }
 }
 
@@ -93,13 +126,13 @@ impl StatefulInteractiveElement for Control {}
 
 impl Styled for Control {
     fn style(&mut self) -> &mut StyleRefinement {
-        self.0.style()
+        self.element.style()
     }
 }
 
 impl ParentElement for Control {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.0.extend(elements);
+        self.element.extend(elements);
     }
 }
 
@@ -107,27 +140,16 @@ impl IntoElement for Control {
     type Element = Stateful<Div>;
 
     fn into_element(self) -> Self::Element {
-        self.0
-    }
-}
-
-struct Tooltip {
-    name: SharedString,
-}
-
-impl Render for Tooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(theme::border())
-            .bg(theme::surface())
-            .shadow_md()
-            .text_size(px(theme::SMALL_SIZE))
-            .text_color(theme::text())
-            .child(self.name.clone())
+        let Some(Hint { words, shortcut }) = self.hint else {
+            return self.element;
+        };
+        self.element.child(
+            div()
+                .id(words.clone())
+                .absolute()
+                .inset_0()
+                .tooltip(tooltip(words, shortcut)),
+        )
     }
 }
 

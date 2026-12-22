@@ -236,6 +236,13 @@ pub fn aurora_on_text() -> Rgba {
     })
 }
 
+pub fn muted_on_text() -> Rgba {
+    rgb(match scheme() {
+        Scheme::Dark => LIGHT.muted,
+        Scheme::Light => DARK.muted,
+    })
+}
+
 pub fn success() -> Rgba {
     rgb(palette().success)
 }
@@ -468,6 +475,16 @@ mod tests {
                     ratio >= 3.,
                     "{name} focus border on #{ground:06x} is {ratio:.2}:1"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn tooltip_text_meets_the_contrast_floor() {
+        for (name, palette, opposite) in [("dark", &DARK, &LIGHT), ("light", &LIGHT, &DARK)] {
+            for ink in [palette.background, opposite.muted] {
+                let ratio = contrast(ink, palette.text);
+                assert!(ratio >= 4.5, "{name} #{ink:06x} is {ratio:.2}:1");
             }
         }
     }

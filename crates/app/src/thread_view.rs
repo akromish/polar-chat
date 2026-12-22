@@ -228,6 +228,7 @@ impl ThreadView {
         let pick = self.pick(cx);
         let trigger =
             model_menu::trigger("chat-model", &harness, &harness_name, &self.models, &pick)
+                .when(!self.model_menu_open, |trigger| trigger.hint("Model"))
                 .on_click(cx.listener(|this, _, window, cx| this.open_models(window, cx)));
         Some(
             div()

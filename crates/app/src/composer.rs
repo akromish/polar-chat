@@ -54,26 +54,27 @@ pub fn frame<C: IntoElement>(
 ) -> Div {
     let writing = input.read(cx);
     let dictate = writing.offers_dictation(cx).then(|| {
-        icon_switch(
-            "dictate",
-            Icon::Microphone,
-            "Dictate",
-            writing.is_dictating(),
-        )
-        .on_hover({
-            let input = input.clone();
-            move |hovered, _, cx| {
-                if *hovered {
-                    input.read(cx).prepare_dictation(cx);
+        let dictating = writing.is_dictating();
+        let hint = match dictating {
+            true => "Finish dictating",
+            false => "Dictate",
+        };
+        icon_switch("dictate", Icon::Microphone, "Dictate", dictating)
+            .hint_with_shortcut(hint, crate::ToggleDictation)
+            .on_hover({
+                let input = input.clone();
+                move |hovered, _, cx| {
+                    if *hovered {
+                        input.read(cx).prepare_dictation(cx);
+                    }
                 }
-            }
-        })
-        .on_click({
-            let input = input.clone();
-            move |_, window, cx| {
-                input.update(cx, |input, cx| input.toggle_dictation(window, cx));
-            }
-        })
+            })
+            .on_click({
+                let input = input.clone();
+                move |_, window, cx| {
+                    input.update(cx, |input, cx| input.toggle_dictation(window, cx));
+                }
+            })
     });
     let attach = icon_button("attach", Icon::Paperclip, "Attach files").on_click({
         let input = input.clone();

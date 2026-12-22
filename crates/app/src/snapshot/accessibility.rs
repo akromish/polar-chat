@@ -654,3 +654,18 @@ fn the_reasoning_level_is_changed_with_the_arrow_keys() {
     assert_eq!(level(&mut app), "Extra high");
     assert_eq!(app.focused(), "Reasoning");
 }
+
+#[test]
+fn a_button_that_changes_its_name_keeps_the_keyboard() {
+    let mut app = open(vec![Arc::new(Quizmaster::default())], |_| {});
+    app.tab_to("Hide sidebar");
+    app.press("space");
+    assert_eq!(app.focused(), "Show sidebar");
+    app.press("space");
+    assert_eq!(app.focused(), "Hide sidebar");
+
+    app.start_chat("Plan it");
+    app.tab_to("Show panel");
+    app.press("enter");
+    assert!(app.names("Button").contains(&"Hide panel".to_owned()));
+}
