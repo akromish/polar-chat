@@ -58,6 +58,26 @@ impl Transcript {
             .find(|request| matches!(&request.kind, RequestKind::Question { typed: true, .. }))
     }
 
+    pub fn changed_files(&self) -> Vec<&str> {
+        let mut paths: Vec<&str> = Vec::new();
+        for item in self.items.iter().rev() {
+            let ItemKind::ToolCall {
+                changes,
+                status: ToolStatus::Succeeded,
+                ..
+            } = &item.kind
+            else {
+                continue;
+            };
+            for change in changes.iter().rev() {
+                if !paths.contains(&change.path.as_str()) {
+                    paths.push(&change.path);
+                }
+            }
+        }
+        paths
+    }
+
     pub fn push_user_message(
         &mut self,
         text: impl Into<String>,
@@ -116,7 +136,8 @@ impl Transcript {
             HarnessEvent::SessionUpdated { .. }
             | HarnessEvent::PermissionModeChanged { .. }
             | HarnessEvent::SteerTaken { .. }
-            | HarnessEvent::BackgroundChanged { .. } => {}
+            | HarnessEvent::BackgroundChanged { .. }
+            | HarnessEvent::BackgroundEnded { .. } => {}
             HarnessEvent::TurnStarted => self.turn_active = true,
             HarnessEvent::ItemStarted { item } => {
                 if !self.open.contains(&item.id) {
@@ -230,7 +251,7 @@ pub(crate) fn new_item_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::event::{Choice, Decision};
+    use crate::event::{Choice, Decision, FileChange};
 
     fn assistant(id: &str, text: &str) -> Item {
         Item {
@@ -274,6 +295,31 @@ mod tests {
 
     fn ended(outcome: TurnOutcome) -> HarnessEvent {
         HarnessEvent::TurnEnded { outcome }
+    }
+
+    #[test]
+    fn changed_files_are_listed_once_with_the_newest_first() {
+        let edit = |id: &str, status, paths: &[&str]| {
+            let mut item = tool(id, status);
+            if let ItemKind::ToolCall { changes, .. } = &mut item.kind {
+                *changes = paths
+                    .iter()
+                    .map(|path| FileChange {
+                        path: (*path).into(),
+                        diff: "+a".into(),
+                    })
+                    .collect();
+            }
+            item
+        };
+        let transcript = Transcript::from_items(vec![
+            edit("t1", ToolStatus::Succeeded, &["main.rs", "report.md"]),
+            edit("t2", ToolStatus::Succeeded, &["main.rs"]),
+            edit("t3", ToolStatus::Denied, &["secret.txt"]),
+            tool("t4", ToolStatus::Succeeded),
+        ]);
+        assert_eq!(transcript.changed_files(), ["main.rs", "report.md"]);
+        assert!(Transcript::default().changed_files().is_empty());
     }
 
     #[test]

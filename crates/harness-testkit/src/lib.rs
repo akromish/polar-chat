@@ -24,6 +24,8 @@ pub struct Validator {
     open_requests: HashSet<String>,
     used_request_ids: HashSet<String>,
     steers_taken: HashSet<String>,
+    background: HashSet<String>,
+    background_ended: HashSet<String>,
 }
 
 #[derive(Debug)]
@@ -164,10 +166,24 @@ impl Validator {
                     if task.id.is_empty() || task.label.trim().is_empty() {
                         return Err(format!("background work needs an id and a label: {task:?}"));
                     }
-                    if !ids.insert(&task.id) {
+                    if !ids.insert(task.id.clone()) {
                         return Err(format!("background work \"{}\" is listed twice", task.id));
                     }
+                    if self.background_ended.contains(&task.id) {
+                        return Err(format!("background work \"{}\" had ended", task.id));
+                    }
+                    if task.output.as_ref().is_some_and(|path| !path.is_absolute()) {
+                        return Err(format!("output needs a whole path: {task:?}"));
+                    }
                 }
+                self.background = ids;
+                self.background_ended.clear();
+            }
+            HarnessEvent::BackgroundEnded { id, .. } => {
+                if !self.background.remove(id) {
+                    return Err(format!("background work \"{id}\" ended but was not listed"));
+                }
+                self.background_ended.insert(id.clone());
             }
             HarnessEvent::TurnEnded { outcome } => {
                 needs_turn()?;
@@ -301,6 +317,7 @@ fn name(event: &HarnessEvent) -> &'static str {
         HarnessEvent::PermissionModeChanged { .. } => "PermissionModeChanged",
         HarnessEvent::SteerTaken { .. } => "SteerTaken",
         HarnessEvent::BackgroundChanged { .. } => "BackgroundChanged",
+        HarnessEvent::BackgroundEnded { .. } => "BackgroundEnded",
         HarnessEvent::TurnEnded { .. } => "TurnEnded",
     }
 }
@@ -444,8 +461,8 @@ fn first_answer(request: &Request) -> Response {
 mod tests {
     use super::*;
     use polar_core::{
-        BackgroundTask, Choice, Decision, FileChange, HarnessId, PermissionMode, Session,
-        SessionRef, ToolStatus,
+        BackgroundOutcome, BackgroundTask, Choice, Decision, FileChange, HarnessId, PermissionMode,
+        Session, SessionRef, ToolStatus,
     };
 
     fn message(id: &str, text: &str) -> Item {
@@ -935,8 +952,13 @@ mod tests {
                 .map(|(id, label)| BackgroundTask {
                     id: (*id).into(),
                     label: (*label).into(),
+                    ..BackgroundTask::default()
                 })
                 .collect(),
+        };
+        let over = |id: &str| HarnessEvent::BackgroundEnded {
+            id: id.into(),
+            outcome: BackgroundOutcome::Completed,
         };
         let declares_it = Capabilities {
             background: true,
@@ -948,12 +970,33 @@ mod tests {
                     TurnStarted,
                     listed(&[("b1", "Run the tests")]),
                     ended(Completed),
+                    over("b1"),
+                    listed(&[]),
+                    listed(&[("b1", "Run them again")]),
                     listed(&[])
                 ],
                 declares_it
             ),
             Ok(())
         );
+        for (events, reason) in [
+            (vec![over("b1")], "was not listed"),
+            (
+                vec![listed(&[("b1", "one")]), over("b1"), over("b1")],
+                "was not listed",
+            ),
+            (
+                vec![
+                    listed(&[("b1", "one")]),
+                    over("b1"),
+                    listed(&[("b1", "one")]),
+                ],
+                "had ended",
+            ),
+        ] {
+            let error = validate(&events, declares_it).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        }
         for (tasks, reason) in [
             (vec![("b1", "one"), ("b1", "two")], "listed twice"),
             (vec![("b1", " ")], "needs an id and a label"),

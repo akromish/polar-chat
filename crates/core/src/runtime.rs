@@ -8,9 +8,10 @@ use async_channel::Receiver;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
+use crate::background::BackgroundWork;
 use crate::event::{
-    Attachment, BackgroundTask, HarnessEvent, Image, ItemKind, PermissionMode, Response,
-    SessionRef, ToolKind, TurnOutcome,
+    Attachment, HarnessEvent, Image, ItemKind, PermissionMode, Response, SessionRef, ToolKind,
+    TurnOutcome,
 };
 use crate::follow_up::{FollowUp, Queued};
 use crate::harness::{Capabilities, Harness, Session, SessionHandle, SessionOptions, ToolServer};
@@ -18,7 +19,7 @@ use crate::message::{Message, Upload};
 use crate::model::RunSettings;
 use crate::paths;
 use crate::store::ThreadStore;
-use crate::thread::{DEFAULT_TITLE, ThreadMeta, Unseen, title_from};
+use crate::thread::{DEFAULT_TITLE, ThreadMeta, Unseen, now_millis, title_from};
 use crate::transcript::{Change, Transcript};
 
 pub struct ThreadRuntime {
@@ -29,7 +30,7 @@ pub struct ThreadRuntime {
     session: Option<Box<dyn Session>>,
     generation: u64,
     turn_started: Option<Instant>,
-    background: Vec<BackgroundTask>,
+    background: BackgroundWork,
     deleted: bool,
     tools: Option<ToolServer>,
     stopping: bool,
@@ -84,7 +85,7 @@ impl ThreadRuntime {
             session: None,
             generation: 0,
             turn_started: None,
-            background: Vec::new(),
+            background: BackgroundWork::default(),
             deleted: false,
             tools: None,
         })
@@ -106,11 +107,8 @@ impl ThreadRuntime {
         self.transcript.is_turn_active() && self.transcript.requests().is_empty()
     }
 
-    pub fn background(&self) -> &[BackgroundTask] {
-        match self.session {
-            Some(_) => &self.background,
-            None => &[],
-        }
+    pub fn background(&self) -> &BackgroundWork {
+        &self.background
     }
 
     pub fn stop_background(&mut self, id: &str) -> Result<()> {
@@ -229,7 +227,7 @@ impl ThreadRuntime {
     }
 
     pub fn delete(&mut self) -> Result<()> {
-        self.session = None;
+        self.drop_session();
         self.deleted = true;
         self.store.delete(&self.meta.id)
     }
@@ -471,7 +469,7 @@ impl ThreadRuntime {
         self.store.append_rewind(&self.meta.id, item_id)?;
         let len_before = self.transcript.items().len();
         self.transcript.cut_before(item_id);
-        self.session = None;
+        self.drop_session();
         self.meta.rewound = target.session.is_some();
         self.meta.session = target.session;
         self.meta.unseen = None;
@@ -551,10 +549,15 @@ impl ThreadRuntime {
             bail!("The session did not start.");
         };
         if let Err(error) = session.send(message) {
-            self.session = None;
+            self.drop_session();
             return Err(error);
         }
         Ok(events)
+    }
+
+    fn drop_session(&mut self) {
+        self.session = None;
+        self.background.end_all(now_millis());
     }
 
     fn start_session(&mut self) -> Result<SessionEvents> {
@@ -600,7 +603,6 @@ impl ThreadRuntime {
             tools,
         })?;
         self.session = Some(session);
-        self.background.clear();
         self.generation += 1;
         Ok(SessionEvents {
             generation: self.generation,
@@ -619,7 +621,7 @@ impl ThreadRuntime {
         if generation != self.generation || self.session.is_none() {
             return Update::default();
         }
-        self.session = None;
+        self.drop_session();
         if !self.transcript.is_turn_active() {
             return Update::default();
         }
@@ -661,7 +663,12 @@ impl ThreadRuntime {
             HarnessEvent::TurnStarted => {
                 self.turn_started.get_or_insert_with(Instant::now);
             }
-            HarnessEvent::BackgroundChanged { tasks } => self.background = tasks.clone(),
+            HarnessEvent::BackgroundChanged { tasks } => {
+                self.background.list(tasks, now_millis());
+            }
+            HarnessEvent::BackgroundEnded { id, outcome } => {
+                self.background.end(id, *outcome, now_millis());
+            }
             HarnessEvent::SteerTaken { id } => {
                 let index = self.meta.queue.iter().position(|entry| entry.id == *id);
                 taken = index.map(|index| self.meta.queue.remove(index));

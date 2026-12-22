@@ -18,9 +18,9 @@
   Nothing else.
 - `crates/browser`: the browser behind a chat's panel, on macOS's WKWebView.
   No GPUI; it hands the app the web view and reports what the page does.
-- `crates/mcp`: the agent's browser tools. A small MCP server over stdio,
-  the list of tools, and the Unix socket that carries each call to the app.
-  No GPUI and no WebKit.
+- `crates/mcp`: the agent's tools for the panel: the browser and files. A small
+  MCP server over stdio, the list of tools, and the Unix socket that carries
+  each call to the app. No GPUI and no WebKit.
 - `crates/speech`: dictation. The microphone, the speech model's download, and
   Parakeet, which turns speech into text on this machine. No GPUI.
 - `crates/quran`: the Quran from quran.com: signing in, keeping a copy of the
@@ -88,7 +88,9 @@ turns and validates what it emits.
     message not reported when that turn ends was not read and never will be.
 16. A harness that declares `background` reports what runs outside its turns
     with `BackgroundChanged`, at any time. Each report is the whole list, and
-    each entry has a label and an id that is in the list once.
+    each entry has a label and an id that is in the list once. An entry may
+    have its command and the whole path of the file its output goes to.
+    `BackgroundEnded` says how a listed one ended; the next list is without it.
 
 - Every adapter crate runs `assert_harness_contract` in its tests.
 - To change a rule, change the validator, its test and this list in the
@@ -313,13 +315,19 @@ turns and validates what it emits.
   agent has been recorded doing this, so only OpenCode declares `steer`.
 - A harness may start a turn without a message, when work it left in the
   background ends. The runtime times such a turn from its `TurnStarted`.
-- Background work (`BackgroundTask`) lives only as long as its session, so the
-  runtime drops the list with the session and never saves it. It does not make
+- Background work (`BackgroundTask`) lives only as long as its session. The
+  runtime turns the harness's lists into runs with times (`BackgroundWork`),
+  ends them all with the session, and keeps the last 20 that ended until the
+  app quits. Nothing of it is saved. It does not make
   a chat `is_working`: it may be a server that is meant to keep running.
   `Session::stop_background` stops one; the harness's next list says so.
 - Claude Code sends the whole list in `background_tasks_changed` each time it
-  changes, so the adapter keeps no list of its own and does not read
-  `task_started` or `task_notification`. When a command ends by itself the CLI
+  changes, before the tool call that started a command has its result. That
+  result names the command's id and its output file (`backgroundTaskId`,
+  `backgroundOutputPath` in `tool_use_result`), so the adapter then sends the
+  list again with both. `task_notification` says how one ended, right before
+  the list without it; it also comes for work that was never in the list, which
+  the adapter ignores. When a command ends by itself the CLI
   starts a turn to report it; after `stop_task` it does not. An interrupt with
   no turn running leaves background work alone. `record.py --background` and
   `--stop-background` record this with `--local-api`.
@@ -532,6 +540,41 @@ turns and validates what it emits.
   off-screen tests run elsewhere, so they see the browser's error message
   instead of a page.
 
+## Files in the panel
+
+- `core`'s `files` module holds the rules: `FileLink` turns a link, a path in
+  a reply or a tool's argument into a path and a line, `read` says what a file
+  is by its bytes, and `quoted` writes what goes into the chat. `file_view.rs`
+  draws it. Files are only read; the app never writes one.
+- Everything that opens a file for the user dispatches `ui::OpenFile`. The
+  workspace handles it for the chat on screen.
+- A path in inline code becomes clickable only if the file exists, which is
+  looked up while the reply is parsed. `FileLink::mentioned` looks only inside
+  the chat's folder, the home folder and the temporary ones, because looking up
+  a path elsewhere can reach the network (`/net/...`), and drawing a reply must
+  never do that. Keep that check before any call to the disk.
+- `FileView` compares the file's date and size once a second and reads it again
+  when they differ. It has no file watcher, because agents often replace a file
+  rather than write to it.
+- The library's `TextView` jumps to the top when a new text has another number of
+  blocks. `ui::Document` puts the place back with `KeepPlace`, an empty element
+  that must come right after the text in the tree: it runs once the text is laid
+  out and before anything is painted.
+- `EditorState` reveals a selected line at the nearest edge and ignores
+  `cursor_surrounding_lines` while doing so. `ui::SourceView` therefore selects
+  the line in one frame and moves it up in the next.
+
+## Background work in the panel
+
+- `background_view.rs` draws the chat's `BackgroundWork`. It asks the harness
+  for nothing: a command's output is the file the harness writes, of which
+  `files::tail` reads the end once a second while the run is open in the tab.
+- `files::tail` removes colors and what a progress bar overwrote. Output is
+  untrusted like any tool's output; draw it as plain text.
+- Work that is not a shell command, such as a subagent, has a label and a time
+  and nothing to open. Claude Code writes a subagent's transcript, not its
+  output, so do not show that file.
+
 ## The Quran
 
 - quran.com is the only source of the text, the tajweed, the translation and
@@ -586,7 +629,7 @@ turns and validates what it emits.
 - `Cargo.toml` optimizes the font crates in a dev build. Without it a new
   page takes about 0.2 seconds to draw, and scrolling stutters.
 
-## The agent's browser tools
+## The agent's tools for the panel
 
 - The app offers each chat an MCP server named `polar`
   (`APP_TOOL_SERVER`), as a `ToolServer` in `SessionOptions`, to harnesses
@@ -605,6 +648,11 @@ turns and validates what it emits.
   the answer is back. `BrowserView::run_tool` does the work; the actions run
   as scripts in the isolated world (`polar_browser::Action`), and element
   references from a snapshot (`e12`) live there until the page changes.
+- `file_open` shows a file in a tab, at a line if one is given. A file that
+  cannot be read is an error and opens nothing. It never takes the keyboard, and
+  while the user is typing in the panel it opens the tab behind and says so
+  (`Opened::Behind`). It changes nothing and returns no contents. The server's
+  instructions tell the agent to show a report or a plan with it.
 - Claude Code loads MCP tools on demand through its own `ToolSearch` tool,
   then asks permission with `can_use_tool`, whose `display_name` ("Browser
   Navigate") becomes the approval's title. The `browser-tool` fixture

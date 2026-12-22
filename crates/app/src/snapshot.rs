@@ -11,11 +11,11 @@ use gpui::{
     WindowHandle, point, px, size,
 };
 use polar_core::{
-    Attachment, BackgroundTask, Capabilities, Choice, Decision, Effort, Fate, FollowUp, Harness,
-    HarnessEvent, HarnessId, HarnessRegistry, Item, ItemKind, Message, Model, PermissionChoice,
-    PermissionMode, Request, RequestKind, Response, RunSettings, Session, SessionHandle,
-    SessionOptions, ThemeChoice, ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle,
-    ToolStatus, TurnOutcome, Unseen, UsageLimit, now_millis,
+    Attachment, BackgroundOutcome, BackgroundTask, Capabilities, Choice, Decision, Effort, Fate,
+    FollowUp, Harness, HarnessEvent, HarnessId, HarnessRegistry, Item, ItemKind, Message, Model,
+    PermissionChoice, PermissionMode, Request, RequestKind, Response, RunSettings, Session,
+    SessionHandle, SessionOptions, ThemeChoice, ThreadId, ThreadMeta, ThreadStore, TitleChoice,
+    Toggle, ToolStatus, TurnOutcome, Unseen, UsageLimit, now_millis,
 };
 use polar_harness_replay::ReplayHarness;
 use polar_quran::{
@@ -3323,9 +3323,46 @@ fn the_panel_holds_a_terminal_and_a_browser_in_tabs() {
     });
 }
 
-#[test]
-fn an_agent_reaches_its_own_chats_browser_through_the_tool_socket() {
-    const SIZE: (f32, f32) = (1280., 720.);
+struct Toolbox {
+    _sockets: tempfile::TempDir,
+    socket: PathBuf,
+    chat: ThreadId,
+    token: String,
+}
+
+impl Toolbox {
+    fn call(
+        &self,
+        app: &mut Harnessed,
+        tool: &str,
+        arguments: serde_json::Value,
+    ) -> polar_mcp::ToolOutput {
+        let request = polar_mcp::Request {
+            chat: self.chat.to_string(),
+            token: self.token.clone(),
+            tool: tool.to_owned(),
+            arguments,
+        };
+        let socket = self.socket.clone();
+        let asking = thread::spawn(move || polar_mcp::call(&socket, &request).unwrap());
+        app.wait_until("the tool call is answered", |_| asking.is_finished());
+        asking.join().unwrap()
+    }
+
+    fn open_file(&self, app: &mut Harnessed, arguments: serde_json::Value) -> (bool, String) {
+        let output = self.call(app, "file_open", arguments);
+        (output.is_error, text_of(&output))
+    }
+}
+
+fn text_of(output: &polar_mcp::ToolOutput) -> String {
+    match output.content.as_slice() {
+        [polar_mcp::Content::Text { text }] => text.clone(),
+        content => panic!("one text answer, not {content:?}"),
+    }
+}
+
+fn open_chat_with_tools(window_size: (f32, f32)) -> (Harnessed, Toolbox) {
     let sockets = tempfile::tempdir().unwrap();
     let socket = sockets.path().join("tools.sock");
     let tools =
@@ -3333,12 +3370,11 @@ fn an_agent_reaches_its_own_chats_browser_through_the_tool_socket() {
             .unwrap();
     let mut app = open_workspace_with_tools(
         vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],
-        SIZE,
+        window_size,
         |_| {},
         Some(tools),
     );
     let (thread, _) = app.start_chat("Show me the demo");
-    let window = app.window;
     let chat = app
         .cx
         .update(|cx| thread.read(cx).runtime().meta().id.clone());
@@ -3349,51 +3385,380 @@ fn an_agent_reaches_its_own_chats_browser_through_the_tool_socket() {
         })
         .unwrap()
         .expect("an open chat is offered the tools");
-    let token =
-        server.args[server.args.iter().position(|arg| arg == "--token").unwrap() + 1].clone();
     assert_eq!(server.command, PathBuf::from("/Applications/Polar Code"));
-
-    let ask = |app: &mut Harnessed, token: &str| {
-        let request = polar_mcp::Request {
-            chat: chat.to_string(),
-            token: token.to_owned(),
-            tool: "browser_snapshot".into(),
-            arguments: serde_json::json!({}),
-        };
-        let socket = socket.clone();
-        let asking = thread::spawn(move || polar_mcp::call(&socket, &request).unwrap());
-        app.wait_until("the tool call is answered", |_| asking.is_finished());
-        asking.join().unwrap()
+    let token = server.args.iter().position(|arg| arg == "--token").unwrap() + 1;
+    let toolbox = Toolbox {
+        _sockets: sockets,
+        socket,
+        chat,
+        token: server.args[token].clone(),
     };
+    (app, toolbox)
+}
 
-    let refused = ask(&mut app, "not-the-token");
-    assert!(refused.is_error);
-    assert_eq!(
-        refused.content,
-        vec![polar_mcp::Content::Text {
-            text: "The request did not carry this chat's token.".into()
-        }]
-    );
-    assert!(
-        app.cx
-            .update(|cx| !window.read(cx).unwrap().active_panel().unwrap().1),
-        "a refused call opens nothing"
-    );
+fn panel_of(app: &mut Harnessed) -> (Entity<crate::panel::Panel>, bool) {
+    let window = app.window;
+    app.cx
+        .update(|cx| window.read(cx).unwrap().active_panel())
+        .expect("a chat is open")
+}
 
-    let answered = ask(&mut app, &token);
+fn file_of(app: &mut Harnessed) -> Entity<crate::file_view::FileView> {
+    let (panel, open) = panel_of(app);
+    assert!(open, "the panel is open");
+    app.cx
+        .update(|cx| panel.read(cx).file())
+        .expect("a file is in front")
+}
+
+fn document_of(app: &mut Harnessed) -> Entity<crate::ui::Document> {
+    let file = file_of(app);
+    app.wait_until("the file is read", |cx| file.read(cx).document().is_some());
+    app.cx.update(|cx| file.read(cx).document()).unwrap()
+}
+
+fn source_of(app: &mut Harnessed) -> Entity<crate::ui::SourceView> {
+    let file = file_of(app);
+    app.wait_until("the file is read", |cx| file.read(cx).source().is_some());
+    app.cx.update(|cx| file.read(cx).source()).unwrap()
+}
+
+#[test]
+fn an_agent_reaches_its_own_chats_browser_through_the_tool_socket() {
+    let (mut app, toolbox) = open_chat_with_tools((1280., 720.));
+    let stranger = Toolbox {
+        _sockets: tempfile::tempdir().unwrap(),
+        socket: toolbox.socket.clone(),
+        chat: toolbox.chat.clone(),
+        token: "not-the-token".into(),
+    };
+    for tool in ["browser_snapshot", "file_open"] {
+        let refused = stranger.call(&mut app, tool, serde_json::json!({"path": "report.md"}));
+        assert!(refused.is_error);
+        assert_eq!(
+            text_of(&refused),
+            "The request did not carry this chat's token."
+        );
+    }
+    assert!(!panel_of(&mut app).1, "a refused call opens nothing");
+
+    let answered = toolbox.call(&mut app, "browser_snapshot", serde_json::json!({}));
     assert!(answered.is_error, "the off-screen window has no web view");
-    let polar_mcp::Content::Text { text } = &answered.content[0] else {
-        panic!("a text answer");
-    };
+    let text = text_of(&answered);
     assert!(text.contains("The browser could not start"), "{text}");
+    let (panel, open) = panel_of(&mut app);
+    assert!(open, "the agent's call shows the panel");
     app.cx.update(|cx| {
-        let (panel, open) = window.read(cx).unwrap().active_panel().unwrap();
-        assert!(open, "the agent's call shows the panel");
         assert!(
             panel.read(cx).browser().is_some(),
             "with a browser tab in it"
         );
     });
+}
+
+const REPORT: &str = include_str!("../../../fixtures/report.md");
+
+#[test]
+fn an_agent_shows_a_file_beside_its_chat_and_it_follows_the_file() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    let (mut app, toolbox) = open_chat_with_tools(SIZE);
+    with_app_keys(&mut app);
+    let (_, view) = app.active().unwrap();
+
+    let (is_error, answer) = toolbox.open_file(&mut app, serde_json::json!({"path": "report.md"}));
+    assert!(is_error);
+    assert!(
+        answer.ends_with("report.md was not opened. There is no file here."),
+        "{answer}"
+    );
+    assert!(
+        !panel_of(&mut app).1,
+        "a file that is not there opens nothing"
+    );
+
+    let report = app.write_file("workspace/report.md", REPORT.as_bytes());
+    let (is_error, answer) = toolbox.open_file(&mut app, serde_json::json!({"path": "report.md"}));
+    assert!(!is_error, "{answer}");
+    assert!(
+        answer.ends_with("report.md is open in the panel beside the chat."),
+        "{answer}"
+    );
+    let document = document_of(&mut app);
+    app.save_snapshot("file.png", SIZE);
+    app.press("o k");
+    app.cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).input_text(cx),
+            "ok",
+            "the composer keeps the keyboard"
+        );
+    });
+    app.mouse(gpui::ScrollEvent {
+        position: point(px(1000.), px(400.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-900.))),
+        ..Default::default()
+    });
+    app.save_snapshot("file-scrolled.png", SIZE);
+    let place = |app: &mut Harnessed| app.cx.update(|cx| document.read(cx).scroll_top(cx));
+    let before = place(&mut app);
+    assert!(before.item_ix > 0, "the wheel scrolls the report");
+
+    let edited = REPORT.replace(
+        "## How to check it",
+        "Written a moment later.\n\n## How to check it",
+    );
+    std::fs::write(&report, edited).unwrap();
+    app.cx.advance_clock(crate::file_view::LOOK_AGAIN);
+    app.wait_until("the change is shown", |cx| {
+        document
+            .read(cx)
+            .text(cx)
+            .contains("Written a moment later.")
+    });
+    app.cx.capture_screenshot(app.window.into()).unwrap();
+    let after = place(&mut app);
+    assert_eq!(
+        (after.item_ix, after.offset_in_item),
+        (before.item_ix, before.offset_in_item),
+        "the reader keeps the place"
+    );
+
+    let (panel, _) = panel_of(&mut app);
+    toolbox.open_file(&mut app, serde_json::json!({"path": report}));
+    app.cx.update(|cx| {
+        assert_eq!(panel.read(cx).tab_count(), 1, "a file has one tab");
+    });
+
+    std::fs::remove_file(&report).unwrap();
+    app.cx.advance_clock(crate::file_view::LOOK_AGAIN);
+    let file = file_of(&mut app);
+    app.wait_until("the file is reported gone", |cx| {
+        file.read(cx).problem().is_some()
+    });
+    app.save_snapshot("file-gone.png", SIZE);
+    std::fs::write(&report, REPORT).unwrap();
+    app.cx.advance_clock(crate::file_view::LOOK_AGAIN);
+    document_of(&mut app);
+}
+
+#[test]
+fn an_agent_does_not_take_the_tab_the_user_types_in() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    let (mut app, toolbox) = open_chat_with_tools(SIZE);
+    with_app_keys(&mut app);
+    open_terminal(&mut app);
+    app.write_file("workspace/report.md", REPORT.as_bytes());
+
+    let (is_error, answer) = toolbox.open_file(&mut app, serde_json::json!({"path": "report.md"}));
+    assert!(!is_error, "{answer}");
+    assert!(
+        answer.ends_with("behind the one the user is typing in."),
+        "{answer}"
+    );
+    let (panel, _) = panel_of(&mut app);
+    app.cx.update(|cx| {
+        let panel = panel.read(cx);
+        assert_eq!(panel.tab_count(), 2);
+        assert!(panel.terminal().is_some(), "the terminal stays in front");
+    });
+    app.save_snapshot("file-behind.png", SIZE);
+}
+
+#[test]
+fn a_picture_is_shown_and_a_file_of_another_kind_is_refused() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    let (mut app, toolbox) = open_chat_with_tools(SIZE);
+    app.write_file("workspace/data.bin", &[0, 1, 2, 3]);
+    let (is_error, answer) = toolbox.open_file(&mut app, serde_json::json!({"path": "data.bin"}));
+    assert!(is_error);
+    assert!(
+        answer.ends_with("This file is neither text nor an image."),
+        "{answer}"
+    );
+
+    app.write_file("workspace/polar bear.png", PICTURE);
+    let (is_error, answer) =
+        toolbox.open_file(&mut app, serde_json::json!({"path": "polar bear.png"}));
+    assert!(!is_error, "{answer}");
+    let file = file_of(&mut app);
+    app.wait_until("the picture is read", |cx| file.read(cx).can_add_to_chat());
+    app.save_snapshot("file-picture.png", SIZE);
+
+    app.write_file("workspace/report.md", REPORT.as_bytes());
+    toolbox.open_file(&mut app, serde_json::json!({"path": "report.md"}));
+    document_of(&mut app);
+    app.cx
+        .update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Light, cx));
+    app.cx.run_until_parked();
+    app.cx.capture_screenshot(app.window.into()).unwrap();
+    app.save_snapshot("file-light.png", SIZE);
+}
+
+#[test]
+fn a_file_opens_at_a_line_and_its_text_is_added_to_the_chat() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    let (mut app, toolbox) = open_chat_with_tools(SIZE);
+    with_app_keys(&mut app);
+    let (_, view) = app.active().unwrap();
+    let code: String = (1..=400)
+        .map(|line| format!("fn step_{line}() {{}}\n"))
+        .collect();
+    app.write_file("workspace/steps.rs", code.as_bytes());
+    app.write_file("workspace/report.md", REPORT.as_bytes());
+
+    toolbox.open_file(
+        &mut app,
+        serde_json::json!({"path": "steps.rs", "line": 200}),
+    );
+    let source = source_of(&mut app);
+    for _ in 0..4 {
+        app.cx.capture_screenshot(app.window.into()).unwrap();
+        app.cx.run_until_parked();
+    }
+    app.save_snapshot("file-source.png", SIZE);
+    app.cx.update(|cx| {
+        assert_eq!(source.read(cx).selection(cx), "fn step_200() {}");
+    });
+    app.cx.update(|cx| {
+        let visible = source.read(cx).visible_lines(cx).unwrap();
+        let above = 199 - visible.start;
+        assert!(
+            (5..30).contains(&above) && visible.end > 210,
+            "line 200 has lines around it in {visible:?}"
+        );
+    });
+    let (panel, _) = panel_of(&mut app);
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            panel.update(cx, |panel, cx| panel.focus(window, cx))
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+    app.press("x cmd-l");
+    app.cx.update(|cx| {
+        assert_eq!(source.read(cx).text(cx), code, "a file is only read");
+        assert_eq!(
+            view.read(cx).input_text(cx),
+            "From `steps.rs`:\n\n```\nfn step_200() {}\n```\n"
+        );
+    });
+
+    toolbox.open_file(&mut app, serde_json::json!({"path": "report.md"}));
+    let document = document_of(&mut app);
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            panel.update(cx, |panel, cx| panel.focus(window, cx))
+        })
+        .unwrap();
+    app.press("cmd-l");
+    app.cx.update(|cx| {
+        assert!(
+            view.read(cx).input_text(cx).ends_with("`report.md`\n"),
+            "with nothing selected the file is named"
+        );
+        document.update(cx, |document, cx| document.select_all(cx));
+    });
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            panel.update(cx, |panel, cx| panel.focus(window, cx))
+        })
+        .unwrap();
+    app.press("cmd-l");
+    app.cx.update(|cx| {
+        let text = view.read(cx).input_text(cx);
+        assert!(text.contains("From `report.md`:\n\n> "), "{text}");
+    });
+}
+
+fn a_finished_turn(items: &[serde_json::Value]) -> ReplayHarness {
+    let mut script = vec![serde_json::json!({"type": "turn_started"}).to_string()];
+    script.extend(
+        items
+            .iter()
+            .map(|item| serde_json::json!({"type": "item_completed", "item": item}).to_string()),
+    );
+    script.push(
+        serde_json::json!({"type": "turn_ended", "outcome": {"status": "completed"}}).to_string(),
+    );
+    ReplayHarness::from_jsonl(&script.join("\n"), Duration::ZERO).unwrap()
+}
+
+#[test]
+fn files_a_chat_names_or_changed_open_in_the_panel() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    let edit = serde_json::json!({
+        "id": "edit", "kind": "tool_call", "name": "Write", "input": "docs/report.md",
+        "output": "Done", "status": "succeeded",
+        "changes": [{"path": "docs/report.md", "diff": "@@ -0,0 +1 @@\n+# Report"}],
+    });
+    let gone = serde_json::json!({
+        "id": "gone", "kind": "tool_call", "name": "Write", "input": "docs/gone.md",
+        "output": "Done", "status": "succeeded",
+        "changes": [{"path": "docs/gone.md", "diff": "@@ -0,0 +1 @@\n+# Gone"}],
+    });
+    let reply = serde_json::json!({
+        "id": "reply", "kind": "assistant_message",
+        "text": "`docs/report.md` has the details, and `docs/missing.md` does not exist.\n\n[The code](src/steps.rs#L30) is [on the web](https://example.com) too.",
+    });
+    let mut app = open_workspace(a_finished_turn(&[edit, gone, reply]), SIZE, |_| {});
+    with_app_keys(&mut app);
+    for folder in ["workspace/docs", "workspace/src"] {
+        std::fs::create_dir_all(app._data.path().join(folder)).unwrap();
+    }
+    app.write_file("workspace/docs/report.md", REPORT.as_bytes());
+    let code: String = (1..=60)
+        .map(|line| format!("fn step_{line}() {{}}\n"))
+        .collect();
+    app.write_file("workspace/src/steps.rs", code.as_bytes());
+    let (thread, view) = app.start_chat("write the report");
+    app.wait_until("the turn ends", |cx| {
+        !thread.read(cx).runtime().transcript().is_turn_active()
+    });
+    app.save_snapshot("file-links.png", SIZE);
+
+    let shown = |app: &mut Harnessed| {
+        let file = file_of(app);
+        app.cx.update(|cx| file.read(cx).label().to_string())
+    };
+    app.click(463., 192.);
+    assert_eq!(shown(&mut app), "report.md");
+    document_of(&mut app);
+    app.press("cmd-l");
+    app.cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).input_text(cx),
+            "`docs/report.md`\n",
+            "the opened file has the keyboard"
+        );
+    });
+    app.click(341., 246.);
+    assert_eq!(shown(&mut app), "steps.rs");
+    let source = source_of(&mut app);
+    for _ in 0..4 {
+        app.cx.capture_screenshot(app.window.into()).unwrap();
+        app.cx.run_until_parked();
+    }
+    app.save_snapshot("file-from-link.png", SIZE);
+    app.cx.update(|cx| {
+        assert_eq!(source.read(cx).selection(cx), "fn step_30() {}");
+    });
+
+    let (panel, _) = panel_of(&mut app);
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            panel.update(cx, |panel, cx| panel.show_picker(window, cx))
+        })
+        .unwrap();
+    app.save_snapshot("panel-changed-files.png", SIZE);
+    app.click(930., 521.);
+    assert_eq!(shown(&mut app), "report.md");
+    app.cx
+        .update(|cx| assert_eq!(panel.read(cx).tab_count(), 2, "its tab is used again"));
+
+    app.cx
+        .update(|cx| view.update(cx, |view, cx| view.open_everything(cx)));
+    app.cx.run_until_parked();
+    app.save_snapshot("file-step.png", SIZE);
 }
 
 #[test]
@@ -4454,6 +4819,7 @@ impl Tester {
                 .map(|(id, label)| BackgroundTask {
                     id: (*id).into(),
                     label: (*label).into(),
+                    ..BackgroundTask::default()
                 })
                 .collect(),
         }
@@ -4549,7 +4915,7 @@ fn background_work_is_shown_and_stopped_until_the_harness_reports_back() {
     let tester = Tester::default();
     let mut app = open_workspace(tester.clone(), SIZE, |_| {});
     let (thread, _) = app.start_chat("Fix the log");
-    let count = |cx: &App| thread.read(cx).runtime().background().len();
+    let count = |cx: &App| thread.read(cx).runtime().background().running().count();
     app.wait_until("the turn is over", |cx| {
         count(cx) == 2 && !thread.read(cx).runtime().transcript().is_turn_active()
     });
@@ -4564,4 +4930,113 @@ fn background_work_is_shown_and_stopped_until_the_harness_reports_back() {
         count(cx) == 0 && thread.read(cx).runtime().transcript().items().len() == 7
     });
     app.save_snapshot("background-over.png", SIZE);
+}
+
+#[test]
+fn background_work_is_followed_in_the_panel_until_after_it_ended() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    let tester = Tester::default();
+    let mut app = open_workspace(tester.clone(), SIZE, |_| {});
+    with_app_keys(&mut app);
+    let (thread, _) = app.start_chat("Fix the log");
+    let running = |cx: &App| thread.read(cx).runtime().background().running().count();
+    app.wait_until("the turn is over", |cx| {
+        running(cx) == 2 && !thread.read(cx).runtime().transcript().is_turn_active()
+    });
+
+    let log: String = (1..=80)
+        .map(|test| format!("test storage::case_{test} ... \u{1b}[32mok\u{1b}[0m\n"))
+        .collect();
+    let output = app.write_file("tests.output", log.as_bytes());
+    let empty = app.write_file("clippy.output", b"");
+    let detailed = |id: &str, label: &str, command: &str, output: &PathBuf| BackgroundTask {
+        id: id.into(),
+        label: label.into(),
+        command: Some(command.into()),
+        output: Some(output.clone()),
+    };
+    let tests = detailed(
+        "tests",
+        "Run the workspace tests",
+        "cargo test --workspace 2>&1 | tail -200",
+        &output,
+    );
+    let clippy = detailed(
+        "clippy",
+        "Check the whole workspace with clippy",
+        "cargo clippy --workspace --all-targets",
+        &empty,
+    );
+    tester.emit([HarnessEvent::BackgroundChanged {
+        tasks: vec![tests, clippy.clone()],
+    }]);
+    app.save_snapshot("background-row.png", SIZE);
+
+    app.click(600., SIZE.1 - 170.);
+    let (panel, open) = panel_of(&mut app);
+    assert!(open, "a click on the work opens the panel");
+    let work = app
+        .cx
+        .update(|cx| panel.read(cx).background())
+        .expect("the background tab is in front");
+    let first = 1;
+    let shows = |cx: &App, text: &str| {
+        let output = work.read(cx).output(first);
+        output.is_some_and(|output| output.contains(text))
+    };
+    app.wait_until("the output is read", |cx| {
+        shows(cx, "test storage::case_80 ... ok")
+    });
+    app.cx.capture_screenshot(app.window.into()).unwrap();
+    app.save_snapshot("background-panel.png", SIZE);
+
+    std::fs::write(&output, format!("{log}test storage::case_81 ... FAILED\n")).unwrap();
+    app.cx.advance_clock(crate::background_view::LOOK_AGAIN);
+    app.wait_until("the new output is shown", |cx| {
+        shows(cx, "case_81 ... FAILED")
+    });
+
+    tester.emit([
+        HarnessEvent::BackgroundEnded {
+            id: "tests".into(),
+            outcome: BackgroundOutcome::Failed,
+        },
+        HarnessEvent::BackgroundChanged {
+            tasks: vec![clippy],
+        },
+    ]);
+    app.wait_until("the tests ended", |cx| running(cx) == 1);
+    app.cx.capture_screenshot(app.window.into()).unwrap();
+    app.save_snapshot("background-ended.png", SIZE);
+    app.cx.update(|cx| {
+        assert!(
+            shows(cx, "case_81 ... FAILED"),
+            "its output is still there to read"
+        );
+    });
+
+    app.click(1210., 356.);
+    app.cx.update(|cx| {
+        let file = panel.read(cx).file().expect("the output opens as a file");
+        assert_eq!(file.read(cx).label(), "tests.output");
+    });
+
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            panel.update(cx, |panel, cx| panel.show_picker(window, cx))
+        })
+        .unwrap();
+    app.save_snapshot("panel-background.png", SIZE);
+    app.press("w");
+    app.cx.update(|cx| {
+        let panel = panel.read(cx);
+        assert!(panel.background().is_some(), "W brings its tab back");
+        assert_eq!(panel.tab_count(), 2);
+    });
+    app.cx.capture_screenshot(app.window.into()).unwrap();
+    app.click(1240., 106.);
+    app.wait_until("clippy is stopped from its row", |cx| {
+        let work = thread.read(cx).runtime().background();
+        work.finished().any(|run| run.task.id == "clippy")
+    });
 }

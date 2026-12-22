@@ -2,8 +2,15 @@ use serde_json::{Value, json};
 
 use crate::protocol::ToolSpec;
 
+const OPEN_FILE: &str = "file_open";
 const WAIT_DEFAULT_MS: u64 = 5_000;
 const WAIT_LONGEST_MS: u64 = 30_000;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AppTool {
+    Browser(BrowserTool),
+    OpenFile { path: String, line: Option<u32> },
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrowserTool {
@@ -42,7 +49,25 @@ fn reference() -> Value {
     json!({ "type": "string", "description": "An element's reference from the latest snapshot, such as e12." })
 }
 
-pub fn browser_tools() -> Vec<ToolSpec> {
+pub fn app_tools() -> Vec<ToolSpec> {
+    let mut tools = vec![ToolSpec {
+        name: OPEN_FILE,
+        description: "Show a file to the user in the panel beside this chat. Markdown is shown formatted, an image as a picture and anything else as text, and it follows the file as it changes, so open a file once. Use it when you have written something for the user to read, such as a report or a plan, and when they ask to see a file. You do not get the file's contents back.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "path": { "type": "string", "description": "The file: an absolute path, or one relative to the folder this chat works in." },
+                "line": { "type": "integer", "minimum": 1, "description": "A line to show, counted from 1." }
+            },
+            "required": ["path"],
+            "additionalProperties": false
+        }),
+    }];
+    tools.extend(browser_tools());
+    tools
+}
+
+fn browser_tools() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "browser_navigate",
@@ -141,8 +166,29 @@ fn text(arguments: &Value, name: &str) -> Result<String, String> {
         .ok_or_else(|| format!("{name} must be text"))
 }
 
-impl BrowserTool {
+impl AppTool {
     pub fn parse(name: &str, arguments: &Value) -> Result<Self, String> {
+        if name != OPEN_FILE {
+            return BrowserTool::parse(name, arguments).map(AppTool::Browser);
+        }
+        let line = match &arguments["line"] {
+            Value::Null => None,
+            line => Some(
+                line.as_u64()
+                    .and_then(|line| u32::try_from(line).ok())
+                    .filter(|line| *line > 0)
+                    .ok_or("line must be a whole number from 1")?,
+            ),
+        };
+        Ok(AppTool::OpenFile {
+            path: text(arguments, "path")?,
+            line,
+        })
+    }
+}
+
+impl BrowserTool {
+    fn parse(name: &str, arguments: &Value) -> Result<Self, String> {
         Ok(match name {
             "browser_navigate" => BrowserTool::Navigate {
                 address: text(arguments, "url")?,

@@ -406,6 +406,7 @@ fn for_turn(event: &HarnessEvent, turn: u32) -> HarnessEvent {
         | HarnessEvent::TurnStarted
         | HarnessEvent::SteerTaken { .. }
         | HarnessEvent::BackgroundChanged { .. }
+        | HarnessEvent::BackgroundEnded { .. }
         | HarnessEvent::TurnEnded { .. } => {}
     }
     event

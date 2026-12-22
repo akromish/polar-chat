@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -11,12 +11,12 @@ use gpui::{
     relative,
 };
 use polar_core::{
-    Draft, Excerpt, Fate, FollowUp, HarnessId, HarnessRegistry, Matches, Message, MessageSearch,
-    Model, PermissionChoice, Query, Sections, Settings, ThemeChoice, ThreadId, ThreadMeta,
-    ThreadRuntime, ThreadStore, TitleChoice, Unseen, Worktree, age_label, now_millis, paths, title,
-    worktree,
+    Draft, Excerpt, Fate, FileLink, FollowUp, HarnessId, HarnessRegistry, Matches, Message,
+    MessageSearch, Model, PermissionChoice, Query, Sections, Settings, ThemeChoice, ThreadId,
+    ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, Unseen, Worktree, age_label, files,
+    now_millis, paths, title, worktree,
 };
-use polar_mcp::{BrowserTool, Call, ToolOutput};
+use polar_mcp::{AppTool, Call, ToolOutput};
 use polar_quran::QuranSource;
 use polar_speech::Dictate;
 use polar_terminal::Command;
@@ -26,7 +26,7 @@ use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
 use crate::home_view::{HomeEvent, HomeView};
 use crate::message_input::MessageInput;
-use crate::panel::{Panel, PanelEvent};
+use crate::panel::{Opened, Panel, PanelEvent};
 use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
 use crate::settings_view::{SavedChoices, SettingsEvent, SettingsView};
 use crate::theme;
@@ -310,6 +310,16 @@ struct OpenThread {
     panel: Entity<Panel>,
     panel_open: bool,
     _events: [Subscription; 3],
+}
+
+impl OpenThread {
+    fn show_panel(&mut self, cx: &mut Context<Workspace>) {
+        if !self.panel_open {
+            self.panel_open = true;
+            self.view
+                .update(cx, |view, cx| view.set_panel_open(true, cx));
+        }
+    }
 }
 
 impl Workspace {
@@ -761,8 +771,12 @@ impl Workspace {
             ));
             return;
         }
-        let tool = match BrowserTool::parse(&request.tool, &request.arguments) {
-            Ok(tool) => tool,
+        let tool = match AppTool::parse(&request.tool, &request.arguments) {
+            Ok(AppTool::Browser(tool)) => tool,
+            Ok(AppTool::OpenFile { path, line }) => {
+                self.open_file_for_agent(call, id, path, line, window, cx);
+                return;
+            }
             Err(error) => {
                 call.answer(ToolOutput::error(error));
                 return;
@@ -771,17 +785,98 @@ impl Workspace {
         let Some(open) = self.open.get_mut(&id) else {
             return;
         };
-        if !open.panel_open {
-            open.panel_open = true;
-            open.view
-                .update(cx, |view, cx| view.set_panel_open(true, cx));
-        }
+        open.show_panel(cx);
         let browser = open
             .panel
             .update(cx, |panel, cx| panel.browser_for_agent(window, cx));
         let answer = browser.update(cx, |browser, cx| browser.run_tool(tool, window, cx));
         cx.spawn(async move |_, _| call.answer(answer.await))
             .detach();
+        cx.notify();
+    }
+
+    fn open_file_for_agent(
+        &mut self,
+        call: Call,
+        chat: ThreadId,
+        path: String,
+        line: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.open.get(&chat) else {
+            return;
+        };
+        let working_dir = &open.thread.read(cx).runtime().meta().working_dir;
+        let link = FileLink {
+            line,
+            ..FileLink::new(Path::new(&path), working_dir)
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let path = link.path.clone();
+            let read = cx.background_spawn(async move { files::read(&path) }).await;
+            let shown = link.path.display().to_string();
+            let output = match read {
+                Err(problem) => ToolOutput::error(format!("{shown} was not opened. {problem}")),
+                Ok(_) => this
+                    .update_in(cx, |this, window, cx| {
+                        let open = this.open.get_mut(&chat)?;
+                        open.show_panel(cx);
+                        cx.notify();
+                        Some(open.panel.update(cx, |panel, cx| {
+                            panel.open_file_for_agent(link, window, cx)
+                        }))
+                    })
+                    .ok()
+                    .flatten()
+                    .map(|opened| {
+                        ToolOutput::text(match opened {
+                            Opened::InFront => {
+                                format!("{shown} is open in the panel beside the chat.")
+                            }
+                            Opened::Behind => format!(
+                                "{shown} is open in a new tab of the panel, behind the one the user is typing in."
+                            ),
+                        })
+                    })
+                    .unwrap_or_else(|| ToolOutput::error("This chat is not open in Polar Code.")),
+            };
+            call.answer(output);
+        })
+        .detach();
+    }
+
+    pub fn open_file(&mut self, link: FileLink, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_in_panel(window, cx, |panel, window, cx| {
+            panel.open_file(link, window, cx);
+        });
+    }
+
+    pub fn show_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_in_panel(window, cx, |panel, _, cx| panel.open_background(cx));
+    }
+
+    fn open_in_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        open_surface: impl FnOnce(&mut Panel, &mut Window, &mut Context<Panel>),
+    ) {
+        if self.quran_open {
+            self.toggle_quran(window, cx);
+        }
+        let Some(open) = self
+            .active
+            .as_ref()
+            .and_then(|active| self.open.get_mut(active))
+        else {
+            return;
+        };
+        open.show_panel(cx);
+        open.panel.update(cx, |panel, cx| {
+            open_surface(panel, window, cx);
+            panel.focus(window, cx);
+        });
         cx.notify();
     }
 
@@ -1107,7 +1202,7 @@ impl Workspace {
                 Ok(server) => runtime.offer_tools(server),
                 Err(error) => {
                     self.problem =
-                        Some(format!("The browser tools are off for this chat: {error:#}").into())
+                        Some(format!("The panel's tools are off for this chat: {error:#}").into())
                 }
             }
         }
@@ -1146,8 +1241,7 @@ impl Workspace {
                 this.ask(question, window, cx);
             },
         );
-        let working_dir = thread.read(cx).runtime().meta().working_dir.clone();
-        let panel = cx.new(|cx| Panel::new(working_dir, self.terminal_command.clone(), cx));
+        let panel = cx.new(|cx| Panel::new(thread.clone(), self.terminal_command.clone(), cx));
         let panel_events = cx.subscribe_in(&panel, window, {
             let view = view.downgrade();
             move |_, _, event: &PanelEvent, window, cx| {
@@ -1770,8 +1864,8 @@ impl Workspace {
         });
         unseen.or_else(|| {
             let open = self.open.get(&meta.id)?;
-            let tasks = open.thread.read(cx).runtime().background();
-            (!tasks.is_empty()).then(|| RowStatus {
+            let work = open.thread.read(cx).runtime().background();
+            (!work.is_idle()).then(|| RowStatus {
                 label: "Running in background",
                 color: theme::sidebar_muted(),
                 working: false,

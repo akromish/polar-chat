@@ -9,9 +9,11 @@ mod polar_scene;
 mod scroll_box;
 mod selectable_text;
 mod slider;
+mod source_view;
 mod text_input;
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -24,7 +26,7 @@ use gpui_component::theme::{Theme, ThemeMode};
 pub use assets::Assets;
 pub use fitted_image::fitted_image;
 pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent};
-pub use markdown::{COPIED_FOR, markdown};
+pub use markdown::{COPIED_FOR, Document, OpenFile, markdown};
 pub use menu::{Choice, Placement, menu, popup};
 pub use modal::modal;
 pub use mushaf_text::{MushafLayout, MushafWord, mushaf_text};
@@ -34,6 +36,7 @@ pub use selectable_text::selectable_text;
 #[cfg(test)]
 pub use slider::last_painted_slider;
 pub use slider::{SliderEvent, nearest_stop, slider, stop_position};
+pub use source_view::SourceView;
 pub use text_input::{Submit, TextInput, TextInputEvent};
 
 use crate::theme;
@@ -63,9 +66,13 @@ pub fn apply_theme(scheme: theme::Scheme, cx: &mut App) {
         colors.table_head = theme::surface().into();
         colors.table_head_foreground = theme::muted().into();
         colors.table_hover = theme::hover().into();
+        colors.description_list_label = theme::surface().into();
+        colors.description_list_label_foreground = theme::muted().into();
         colors.selection = theme::selection().into();
         colors.mono_font_family = theme::MONO_FONT.into();
         colors.font_size = px(theme::TEXT_SIZE);
+        let highlights = Arc::make_mut(&mut colors.highlight_theme);
+        highlights.style.editor_active_line = Some(theme::selected().into());
     });
     cx.refresh_windows();
 }
@@ -82,8 +89,10 @@ pub enum Icon {
     Close,
     Copy,
     File,
+    Folder,
     Gauge,
     Globe,
+    Layers,
     Microphone,
     Panel,
     Paperclip,
@@ -109,8 +118,10 @@ pub fn icon(icon: Icon) -> Svg {
         Icon::Close => "close",
         Icon::Copy => "copy",
         Icon::File => "file",
+        Icon::Folder => "folder",
         Icon::Gauge => "gauge",
         Icon::Globe => "globe",
+        Icon::Layers => "layers",
         Icon::Microphone => "microphone",
         Icon::Panel => "panel",
         Icon::Paperclip => "paperclip",

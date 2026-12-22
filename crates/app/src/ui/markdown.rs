@@ -1,14 +1,24 @@
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::rc::Rc;
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, ElementId, ImageSource, SharedString, SharedUri,
-    StyleRefinement, Task, Window, prelude::*, px,
+    Action, AnyElement, App, ClickEvent, ClipboardItem, Context, ElementId, Entity, ImageSource,
+    ListOffset, MouseButton, SharedString, SharedUri, StyleRefinement, Task, Window, div,
+    prelude::*, px,
 };
-use gpui_component::text::{MarkdownExtensions, TextView, TextViewStyle};
+use gpui_component::text::{
+    FrontmatterPlugin, InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode,
+    MarkdownParseContext, MarkdownPlugin, TextView, TextViewState, TextViewStyle,
+    markdown_ast::Node,
+};
+use polar_core::FileLink;
 
 use super::{Icon, icon_button};
+use crate::theme;
 
 pub const COPIED_FOR: Duration = Duration::from_secs(2);
 
@@ -16,26 +26,211 @@ const CODE_SIZE: f32 = 12.;
 const CODE_LINE_HEIGHT: f32 = 16.;
 const COPY_BUTTON_SIZE: f32 = 24.;
 const COPY_BUTTON_ROOM: f32 = 40.;
+const MENTION: &str = "file-mention";
+const MENTION_SCALE: f32 = 0.875;
+const DOCUMENT_PADDING: f32 = 24.;
+const DOCUMENT_TOP: f32 = 12.;
+const DOCUMENT_MAX_WIDTH: f32 = 720.;
 
-static EXTENSIONS: LazyLock<MarkdownExtensions> =
-    LazyLock::new(|| MarkdownExtensions::default().raw_html(false));
+#[derive(Debug, Clone, PartialEq, Action)]
+#[action(namespace = files, no_json)]
+pub struct OpenFile(pub FileLink);
+
+static EXTENSIONS: LazyLock<Mutex<HashMap<Vec<PathBuf>, MarkdownExtensions>>> =
+    LazyLock::new(Mutex::default);
+
+fn extensions(folders: &[PathBuf]) -> MarkdownExtensions {
+    let mut made = EXTENSIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    made.entry(folders.to_vec())
+        .or_insert_with(|| {
+            MarkdownExtensions::default()
+                .raw_html(false)
+                .frontmatter()
+                .plugin(FrontmatterPlugin::new())
+                .plugin(FileMentions {
+                    folders: folders.to_vec(),
+                })
+        })
+        .clone()
+}
 
 pub fn markdown(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
     base_dir: &Path,
 ) -> AnyElement {
-    let base_dir = base_dir.to_owned();
-    TextView::markdown(id, text)
-        .markdown_extensions(EXTENSIONS.clone())
-        .image_source(move |uri| match local_image(uri, &base_dir) {
+    dressed(TextView::markdown(id, text), &[base_dir.to_owned()]).into_any_element()
+}
+
+fn dressed(view: TextView, folders: &[PathBuf]) -> TextView {
+    let image_folder = folders.first().cloned().unwrap_or_default();
+    let link_folders = folders.to_vec();
+    view.markdown_extensions(extensions(folders))
+        .image_source(move |uri| match local_image(uri, &image_folder) {
             Some(path) => ImageSource::from(path),
             None => ImageSource::from(|_: &mut Window, _: &mut App| None),
+        })
+        .on_link_click(move |url, event, window, cx| {
+            let is_place_in_the_text = url.starts_with('#');
+            if is_place_in_the_text || !follows(event) {
+                return;
+            }
+            match FileLink::from_url(url, &link_folders) {
+                Some(link) => window.dispatch_action(Box::new(OpenFile(link)), cx),
+                None => cx.open_url(url),
+            }
         })
         .style(TextViewStyle::default().code_block(code_block_style()))
         .code_block_actions(|block, _, _| CopyButton { text: block.code() })
         .selectable(true)
-        .into_any_element()
+}
+
+fn follows(event: &ClickEvent) -> bool {
+    match event {
+        ClickEvent::Mouse(click) => {
+            matches!(click.up.button, MouseButton::Left | MouseButton::Middle)
+        }
+        ClickEvent::Keyboard(_) => true,
+        ClickEvent::Touch(click) => !click.long_press,
+    }
+}
+
+struct FileMentions {
+    folders: Vec<PathBuf>,
+}
+
+impl MarkdownPlugin for FileMentions {
+    fn name(&self) -> &str {
+        MENTION
+    }
+
+    fn parse(&self, node: &Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+        let Node::InlineCode(code) = node else {
+            return None;
+        };
+        let link = FileLink::mentioned(&code.value, &self.folders)?;
+        let source = cx.node_source(node).unwrap_or(&code.value).to_owned();
+        Some(
+            MarkdownNode::new(MENTION, link)
+                .text(code.value.clone())
+                .markdown(source),
+        )
+    }
+
+    fn render_inline(
+        &self,
+        node: &MarkdownNode,
+        context: &InlineRenderContext,
+        window: &mut Window,
+        _: &mut App,
+    ) -> Option<InlineElement> {
+        let link = node.data::<FileLink>()?.clone();
+        let start = node.source_range().map_or(0, |range| range.start);
+        let size = context.font_size() * MENTION_SCALE;
+        let letters = window.text_system();
+        let font = letters.resolve_font(&gpui::font(theme::MONO_FONT));
+        let ascent = letters.ascent(font, size);
+        let height = ascent + letters.descent(font, size).abs();
+        let mention = InlineElement::new(
+            div()
+                .id((MENTION, start))
+                .max_w_full()
+                .truncate()
+                .px_1()
+                .rounded_sm()
+                .bg(theme::button())
+                .font_family(theme::MONO_FONT)
+                .text_size(size)
+                .line_height(height)
+                .text_color(theme::accent())
+                .cursor_pointer()
+                .hover(|mention| mention.underline())
+                .on_click(move |event, window, cx| {
+                    if follows(event) {
+                        window.dispatch_action(Box::new(OpenFile(link.clone())), cx);
+                    }
+                })
+                .child(SharedString::from(node.as_text().to_owned())),
+        );
+        Some(mention.with_baseline(ascent))
+    }
+}
+
+pub struct Document {
+    state: Entity<TextViewState>,
+    folders: Vec<PathBuf>,
+    place: Rc<Cell<Option<ListOffset>>>,
+}
+
+#[derive(IntoElement)]
+struct KeepPlace {
+    state: Entity<TextViewState>,
+    place: Rc<Cell<Option<ListOffset>>>,
+}
+
+impl RenderOnce for KeepPlace {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = self.state.read(cx);
+        if !state.is_parsing()
+            && let Some(place) = self.place.take()
+        {
+            state.list_state().scroll_to(place);
+        }
+        gpui::Empty
+    }
+}
+
+impl Document {
+    pub fn new(text: &str, folders: Vec<PathBuf>, cx: &mut Context<Self>) -> Self {
+        Self {
+            state: cx.new(|cx| TextViewState::markdown(text, cx)),
+            folders,
+            place: Rc::default(),
+        }
+    }
+
+    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.place.get().is_none() {
+            let place = self.state.read(cx).list_state().logical_scroll_top();
+            self.place.set(Some(place));
+        }
+        self.state.update(cx, |state, cx| state.set_text(text, cx));
+    }
+
+    pub fn selection(&self, cx: &App) -> String {
+        self.state.read(cx).selected_text()
+    }
+
+    #[cfg(test)]
+    pub fn text(&self, cx: &App) -> String {
+        self.state.read(cx).rendered_text().as_str().to_owned()
+    }
+
+    #[cfg(test)]
+    pub fn select_all(&self, cx: &mut App) {
+        self.state.update(cx, |state, cx| state.select_all(cx));
+    }
+
+    #[cfg(test)]
+    pub fn scroll_top(&self, cx: &App) -> ListOffset {
+        self.state.read(cx).list_state().logical_scroll_top()
+    }
+}
+
+impl Render for Document {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let view = dressed(TextView::new(&self.state), &self.folders).scrollable(true);
+        div().size_full().flex().justify_center().child(
+            div()
+                .size_full()
+                .max_w(px(DOCUMENT_MAX_WIDTH + 2. * DOCUMENT_PADDING))
+                .child(view.px(px(DOCUMENT_PADDING)).pt(px(DOCUMENT_TOP)))
+                .child(KeepPlace {
+                    state: self.state.clone(),
+                    place: self.place.clone(),
+                }),
+        )
+    }
 }
 
 fn code_block_style() -> StyleRefinement {

@@ -1,5 +1,7 @@
+pub mod background;
 pub mod draft;
 pub mod event;
+pub mod files;
 pub mod fold;
 pub mod follow_up;
 pub mod former_name;
@@ -18,11 +20,15 @@ pub mod transcript;
 pub mod usage;
 pub mod worktree;
 
+pub use background::{
+    BackgroundEnd, BackgroundOutcome, BackgroundRun, BackgroundTask, BackgroundWork,
+};
 pub use draft::Draft;
 pub use event::{
-    Attachment, BackgroundTask, Choice, Decision, FileChange, HarnessEvent, Image, Item, ItemKind,
-    PermissionMode, Request, RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,
+    Attachment, Choice, Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode,
+    Request, RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,
 };
+pub use files::FileLink;
 pub use fold::{Group, Headline, Layout, Place, Turn, duration_label};
 pub use follow_up::{FollowUp, Queued};
 pub use git::Cancel;

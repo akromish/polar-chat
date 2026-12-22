@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use polar_core::runtime::SessionEvents;
 use polar_core::{
-    Attachment, BackgroundTask, Capabilities, DEFAULT_TITLE, Decision, Effort, FollowUp, Harness,
-    HarnessEvent, HarnessId, Image, Item, ItemKind, Message, PermissionMode, Response, RunSettings,
-    SessionHandle, SessionOptions, SessionRef, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore,
-    ToolStatus, TurnOutcome, Unseen, Upload, Worktree,
+    Attachment, BackgroundOutcome, BackgroundTask, Capabilities, DEFAULT_TITLE, Decision, Effort,
+    FollowUp, Harness, HarnessEvent, HarnessId, Image, Item, ItemKind, Message, PermissionMode,
+    Response, RunSettings, SessionHandle, SessionOptions, SessionRef, ThreadId, ThreadMeta,
+    ThreadRuntime, ThreadStore, ToolStatus, TurnOutcome, Unseen, Upload, Worktree,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -329,6 +329,11 @@ fn background_work_is_listed_while_its_session_lives_and_its_turn_is_timed() {
     let task = BackgroundTask {
         id: "b1".into(),
         label: "Run the tests".into(),
+        ..BackgroundTask::default()
+    };
+    let running = |runtime: &ThreadRuntime| -> Vec<BackgroundTask> {
+        let running = runtime.background().running();
+        running.map(|run| run.task.clone()).collect()
     };
     let listed = |tasks: &[BackgroundTask]| HarnessEvent::BackgroundChanged {
         tasks: tasks.to_vec(),
@@ -336,7 +341,7 @@ fn background_work_is_listed_while_its_session_lives_and_its_turn_is_timed() {
     let generation = events.generation;
 
     runtime.handle_event(generation, listed(std::slice::from_ref(&task)));
-    assert_eq!(runtime.background(), std::slice::from_ref(&task));
+    assert_eq!(running(&runtime), std::slice::from_ref(&task));
     assert!(!runtime.is_working(), "it may be a server left running");
 
     let before = runtime.transcript().items().len();
@@ -347,6 +352,10 @@ fn background_work_is_listed_while_its_session_lives_and_its_turn_is_timed() {
         },
     };
     for event in [
+        HarnessEvent::BackgroundEnded {
+            id: "b1".into(),
+            outcome: BackgroundOutcome::Completed,
+        },
         listed(&[]),
         HarnessEvent::TurnStarted,
         HarnessEvent::ItemCompleted { item: reply },
@@ -356,7 +365,7 @@ fn background_work_is_listed_while_its_session_lives_and_its_turn_is_timed() {
     ] {
         runtime.handle_event(generation, event);
     }
-    assert!(runtime.background().is_empty());
+    assert!(runtime.background().is_idle());
     let [reply, time] = &runtime.transcript().items()[before..] else {
         panic!("expected the reply and its time");
     };
@@ -365,7 +374,15 @@ fn background_work_is_listed_while_its_session_lives_and_its_turn_is_timed() {
 
     runtime.handle_event(generation, listed(&[task]));
     runtime.session_closed(generation);
-    assert!(runtime.background().is_empty(), "it ended with the session");
+    assert!(runtime.background().is_idle(), "it ended with the session");
+    let outcomes: Vec<_> = runtime
+        .background()
+        .finished()
+        .filter_map(|run| run.ended?.outcome)
+        .collect();
+    assert_eq!(outcomes.len(), 2);
+    assert!(outcomes.contains(&BackgroundOutcome::Completed));
+    assert!(outcomes.contains(&BackgroundOutcome::Stopped));
 }
 
 #[test]

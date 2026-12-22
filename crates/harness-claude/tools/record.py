@@ -387,6 +387,8 @@ def sanitize_line(direction, msg):
         if msg.get("subtype") == "background_tasks_changed":
             tasks = [keep(task, "task_id", "task_type", "description") for task in msg["tasks"]]
             return dict(keep(msg, "type", "subtype", "session_id"), tasks=tasks)
+        if msg.get("subtype") == "task_notification":
+            return keep(msg, "type", "subtype", "session_id", "task_id", "tool_use_id", "status", "output_file", "summary")
         if msg.get("subtype") != "init":
             return None
         out = keep(msg, "type", "subtype", "session_id", "model", "permissionMode", "claude_code_version")

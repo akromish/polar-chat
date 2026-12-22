@@ -1,7 +1,7 @@
 use polar_core::{
-    Capabilities, Decision, Effort, FileChange, HarnessEvent, Image, ImageUpload, Item, ItemKind,
-    Message, Model, PermissionMode, RequestKind, Response, RunSettings, SessionRef, ToolStatus,
-    TurnOutcome, Upload,
+    BackgroundOutcome, Capabilities, Decision, Effort, FileChange, HarnessEvent, Image,
+    ImageUpload, Item, ItemKind, Message, Model, PermissionMode, RequestKind, Response,
+    RunSettings, SessionRef, ToolStatus, TurnOutcome, Upload,
 };
 use polar_harness_claude::translate::{
     PERMISSION_MODES, Translator, cli_effort, completion, listed_model_ids, models, settings_flag,
@@ -174,9 +174,13 @@ fn told(events: &[HarnessEvent]) -> Vec<String> {
             }),
             HarnessEvent::SteerTaken { id } => Some(format!("took {id}")),
             HarnessEvent::BackgroundChanged { tasks } => {
-                let labels: Vec<&str> = tasks.iter().map(|task| task.label.as_str()).collect();
-                Some(format!("background {labels:?}"))
+                let told = tasks.iter().map(|task| match &task.command {
+                    Some(command) => format!("{}: {command}", task.label),
+                    None => task.label.clone(),
+                });
+                Some(format!("background {:?}", told.collect::<Vec<_>>()))
             }
+            HarnessEvent::BackgroundEnded { outcome, .. } => Some(format!("ended {outcome:?}")),
             HarnessEvent::TurnEnded { outcome } => Some(format!("{outcome:?}")),
             _ => None,
         })
@@ -218,13 +222,38 @@ fn background_work_outlives_its_turn_and_its_end_starts_another() {
         [
             r#"background ["Run it"]"#,
             "tool Succeeded",
+            r#"background ["Run it: sleep 2; echo done"]"#,
             "said Reply 2.",
             "Completed",
+            "ended Completed",
             "background []",
             "said Reply 3.",
             "Completed"
         ]
     );
+}
+
+#[test]
+fn background_work_says_where_its_output_is_and_that_it_failed() {
+    let events = replay("background-failed");
+    let outputs: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            HarnessEvent::BackgroundChanged { tasks } => tasks.first()?.output.clone(),
+            _ => None,
+        })
+        .collect();
+    let [output] = outputs.as_slice() else {
+        panic!("one report has the output, not {outputs:?}");
+    };
+    assert!(output.is_absolute() && output.extension().is_some_and(|end| end == "output"));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        HarnessEvent::BackgroundEnded {
+            outcome: BackgroundOutcome::Failed,
+            ..
+        }
+    )));
 }
 
 #[test]
@@ -234,8 +263,10 @@ fn stopped_background_work_starts_no_turn() {
         [
             r#"background ["Run it"]"#,
             "tool Succeeded",
+            r#"background ["Run it: sleep 30; echo done"]"#,
             "said Reply 2.",
             "Completed",
+            "ended Stopped",
             "background []"
         ]
     );

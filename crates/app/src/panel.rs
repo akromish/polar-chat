@@ -1,21 +1,36 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, MouseButton, SharedString,
-    Subscription, Window, actions, div, prelude::*, px,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, MouseButton, PathPromptOptions,
+    SharedString, Subscription, Window, actions, div, prelude::*, px,
 };
+use polar_core::{FileLink, files, paths};
 use polar_terminal::{Command, Options, Terminal};
 
+use crate::background_view::BackgroundView;
 use crate::browser_view::{BrowserView, BrowserViewEvent};
+use crate::file_view::FileView;
 use crate::terminal_view::{self, TerminalView, TerminalViewEvent};
 use crate::theme;
-use crate::ui::{self, Icon, icon_button, problem_banner, quiet_icon_button, title_bar};
+use crate::thread::Thread;
+use crate::ui::{self, Icon, OpenFile, icon_button, problem_banner, quiet_icon_button, title_bar};
 
-actions!(panel, [OpenTerminal, OpenBrowser, AddToChat]);
+actions!(
+    panel,
+    [
+        OpenTerminal,
+        OpenBrowser,
+        ChooseFile,
+        OpenBackground,
+        ShowBackground,
+        AddToChat
+    ]
+);
 
 pub const PICKER_CONTEXT: &str = "SurfacePicker";
 pub const TOGGLE_ROOM: f32 = 48.;
 const TAB_MAX_WIDTH: f32 = 180.;
+const CHANGED_FILES_SHOWN: usize = 5;
 
 pub enum PanelEvent {
     AddToChat(String),
@@ -25,6 +40,8 @@ pub enum PanelEvent {
 enum Surface {
     Terminal(Entity<TerminalView>),
     Browser(Entity<BrowserView>),
+    File(Entity<FileView>),
+    Background(Entity<BackgroundView>),
 }
 
 impl Surface {
@@ -32,6 +49,8 @@ impl Surface {
         match self {
             Surface::Terminal(_) => Icon::Terminal,
             Surface::Browser(_) => Icon::Globe,
+            Surface::File(_) => Icon::File,
+            Surface::Background(_) => Icon::Layers,
         }
     }
 
@@ -42,6 +61,8 @@ impl Surface {
                 .title()
                 .unwrap_or_else(|| "Terminal".into()),
             Surface::Browser(browser) => browser.read(cx).label(),
+            Surface::File(file) => file.read(cx).label(),
+            Surface::Background(_) => "Background".into(),
         }
     }
 
@@ -54,12 +75,26 @@ impl Surface {
             Surface::Browser(browser) => {
                 browser.update(cx, |browser, cx| browser.focus(window, cx));
             }
+            Surface::File(file) => file.update(cx, |file, cx| file.focus(window, cx)),
+            Surface::Background(work) => work.update(cx, |work, cx| work.focus(window, cx)),
+        }
+    }
+
+    fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        match self {
+            Surface::Terminal(terminal) => terminal
+                .read(cx)
+                .focus_handle()
+                .contains_focused(window, cx),
+            Surface::Browser(browser) => browser.read(cx).has_keyboard(window, cx),
+            Surface::File(file) => file.read(cx).has_keyboard(window, cx),
+            Surface::Background(work) => work.read(cx).has_keyboard(window, cx),
         }
     }
 
     fn agent_working(&self, cx: &App) -> bool {
         match self {
-            Surface::Terminal(_) => false,
+            Surface::Terminal(_) | Surface::File(_) | Surface::Background(_) => false,
             Surface::Browser(browser) => browser.read(cx).agent_working(),
         }
     }
@@ -68,6 +103,8 @@ impl Surface {
         match (self, other) {
             (Surface::Terminal(a), Surface::Terminal(b)) => a == b,
             (Surface::Browser(a), Surface::Browser(b)) => a == b,
+            (Surface::File(a), Surface::File(b)) => a == b,
+            (Surface::Background(a), Surface::Background(b)) => a == b,
             _ => false,
         }
     }
@@ -76,6 +113,8 @@ impl Surface {
         match self {
             Surface::Terminal(terminal) => terminal.clone().into_any_element(),
             Surface::Browser(browser) => browser.clone().into_any_element(),
+            Surface::File(file) => file.clone().into_any_element(),
+            Surface::Background(work) => work.clone().into_any_element(),
         }
     }
 }
@@ -88,12 +127,19 @@ struct Offer {
     key: &'static str,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opened {
+    InFront,
+    Behind,
+}
+
 struct Tab {
     surface: Surface,
     _subscriptions: Vec<Subscription>,
 }
 
 pub struct Panel {
+    thread: Entity<Thread>,
     working_dir: PathBuf,
     command: Option<Command>,
     tabs: Vec<Tab>,
@@ -104,19 +150,11 @@ pub struct Panel {
 
 impl EventEmitter<PanelEvent> for Panel {}
 
-pub fn fence(text: &str) -> String {
-    let longest_run = text
-        .split(|character| character != '`')
-        .map(str::len)
-        .max()
-        .unwrap_or(0);
-    let fence = "`".repeat((longest_run + 1).max(3));
-    format!("{fence}\n{}\n{fence}", text.trim_end())
-}
-
 impl Panel {
-    pub fn new(working_dir: PathBuf, command: Option<Command>, cx: &mut Context<Self>) -> Self {
+    pub fn new(thread: Entity<Thread>, command: Option<Command>, cx: &mut Context<Self>) -> Self {
+        let working_dir = thread.read(cx).runtime().meta().working_dir.clone();
         Self {
+            thread,
             working_dir,
             command,
             tabs: Vec::new(),
@@ -141,7 +179,7 @@ impl Panel {
     pub(crate) fn terminal(&self) -> Option<Entity<TerminalView>> {
         match self.active_surface()? {
             Surface::Terminal(terminal) => Some(terminal.clone()),
-            Surface::Browser(_) => None,
+            _ => None,
         }
     }
 
@@ -149,7 +187,23 @@ impl Panel {
     pub(crate) fn browser(&self) -> Option<Entity<BrowserView>> {
         match self.active_surface()? {
             Surface::Browser(browser) => Some(browser.clone()),
-            Surface::Terminal(_) => None,
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn file(&self) -> Option<Entity<FileView>> {
+        match self.active_surface()? {
+            Surface::File(file) => Some(file.clone()),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn background(&self) -> Option<Entity<BackgroundView>> {
+        match self.active_surface()? {
+            Surface::Background(work) => Some(work.clone()),
+            _ => None,
         }
     }
 
@@ -234,8 +288,122 @@ impl Panel {
         cx.notify();
         match &self.tabs[index].surface {
             Surface::Browser(browser) => browser.clone(),
-            Surface::Terminal(_) => unreachable!("the index was found or made for a browser"),
+            _ => unreachable!("the index was found or made for a browser"),
         }
+    }
+
+    pub fn open_file(&mut self, link: FileLink, window: &mut Window, cx: &mut Context<Self>) {
+        let index = self.file_tab(link, window, cx);
+        self.active = Some(index);
+        cx.notify();
+    }
+
+    pub fn open_file_for_agent(
+        &mut self,
+        link: FileLink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Opened {
+        let in_use = self
+            .active_surface()
+            .is_some_and(|surface| surface.has_keyboard(window, cx));
+        let index = self.file_tab(link, window, cx);
+        cx.notify();
+        if in_use && self.active != Some(index) {
+            return Opened::Behind;
+        }
+        self.active = Some(index);
+        Opened::InFront
+    }
+
+    fn file_tab(&mut self, link: FileLink, window: &mut Window, cx: &mut Context<Self>) -> usize {
+        let found = self.tabs.iter().position(|tab| match &tab.surface {
+            Surface::File(file) => file.read(cx).path() == link.path,
+            _ => false,
+        });
+        if let Some(index) = found {
+            if let Surface::File(file) = &self.tabs[index].surface {
+                file.update(cx, |file, cx| file.show_line(link.line, cx));
+            }
+            return index;
+        }
+        let working_dir = self.working_dir.clone();
+        let view = cx.new(|cx| FileView::new(link, working_dir, window, cx));
+        let subscriptions = vec![cx.observe(&view, |_, _, cx| cx.notify())];
+        self.push(Surface::File(view), subscriptions);
+        self.tabs.len() - 1
+    }
+
+    pub fn open_background(&mut self, cx: &mut Context<Self>) {
+        let found = self
+            .tabs
+            .iter()
+            .position(|tab| matches!(tab.surface, Surface::Background(_)));
+        let index = found.unwrap_or_else(|| {
+            let thread = self.thread.clone();
+            let view = cx.new(|cx| BackgroundView::new(thread, cx));
+            self.push(Surface::Background(view), Vec::new());
+            self.tabs.len() - 1
+        });
+        self.active = Some(index);
+        cx.notify();
+    }
+
+    fn background_summary(&self, cx: &App) -> Option<SharedString> {
+        let runtime = self.thread.read(cx).runtime();
+        if !runtime.capabilities().background {
+            return None;
+        }
+        let work = runtime.background();
+        let (running, finished) = (work.running().count(), work.finished().count());
+        let summary = match (running, finished) {
+            (0, 0) => "Nothing is running".to_owned(),
+            (0, finished) => format!("{finished} finished"),
+            (running, 0) => format!("{running} running"),
+            (running, finished) => format!("{running} running, {finished} finished"),
+        };
+        Some(summary.into())
+    }
+
+    pub fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Open".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(chosen) = chosen.await else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| match chosen {
+                Ok(paths) => {
+                    for path in paths.into_iter().flatten() {
+                        this.open_file(FileLink { path, line: None }, window, cx);
+                    }
+                    this.focus(window, cx);
+                }
+                Err(error) => {
+                    this.problem = Some(format!("Could not choose a file: {error:#}").into());
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn changed_files(&self, cx: &App) -> Vec<FileLink> {
+        self.thread
+            .read(cx)
+            .runtime()
+            .transcript()
+            .changed_files()
+            .into_iter()
+            .map(|path| FileLink::new(Path::new(path), &self.working_dir))
+            .filter(|link| link.path.is_file())
+            .take(CHANGED_FILES_SHOWN)
+            .collect()
     }
 
     fn new_browser(
@@ -301,10 +469,16 @@ impl Panel {
                 browser.update(cx, |browser, cx| browser.add_to_chat(cx));
                 return;
             }
-            None => return,
+            Some(Surface::File(file)) => {
+                if let Some(block) = file.read(cx).for_chat(cx) {
+                    cx.emit(PanelEvent::AddToChat(block));
+                }
+                return;
+            }
+            Some(Surface::Background(_)) | None => return,
         };
         if let Some(text) = terminal.update(cx, |terminal, cx| terminal.take_selection(cx)) {
-            cx.emit(PanelEvent::AddToChat(fence(&text)));
+            cx.emit(PanelEvent::AddToChat(files::fenced(&text)));
         }
     }
 
@@ -364,7 +538,8 @@ impl Panel {
         let can_add_to_chat = match self.active_surface() {
             Some(Surface::Terminal(terminal)) => terminal.read(cx).has_selection(),
             Some(Surface::Browser(browser)) => browser.read(cx).has_page(),
-            None => false,
+            Some(Surface::File(file)) => file.read(cx).can_add_to_chat(),
+            Some(Surface::Background(_)) | None => false,
         };
         let mut tabs = Vec::with_capacity(self.tabs.len());
         for index in 0..self.tabs.len() {
@@ -464,6 +639,34 @@ impl Panel {
             |this, window, cx| this.open_browser(window, cx),
             cx,
         );
+        let file = self.render_offer(
+            Offer {
+                id: "open-file",
+                glyph: Icon::File,
+                name: "File",
+                detail: detail("Documents, code and images".into(), false).into_any_element(),
+                key: "F",
+            },
+            |this, window, cx| this.choose_file(window, cx),
+            cx,
+        );
+        let background = self.background_summary(cx).map(|summary| {
+            self.render_offer(
+                Offer {
+                    id: "open-background",
+                    glyph: Icon::Layers,
+                    name: "Background work",
+                    detail: detail(summary, false).into_any_element(),
+                    key: "W",
+                },
+                |this, window, cx| {
+                    this.open_background(cx);
+                    this.focus(window, cx);
+                },
+                cx,
+            )
+        });
+        let changed = self.render_changed_files(cx);
 
         div()
             .id("surfaces")
@@ -475,30 +678,95 @@ impl Panel {
             .on_action(
                 cx.listener(|this, _: &OpenBrowser, window, cx| this.open_browser(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &ChooseFile, window, cx| this.choose_file(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenBackground, window, cx| {
+                if this.background_summary(cx).is_some() {
+                    this.open_background(cx);
+                    this.focus(window, cx);
+                }
+            }))
             .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
             .p_6()
             .child(
                 div()
+                    .flex_none()
+                    .my_auto()
                     .w_full()
                     .max_w(px(360.))
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(
-                        div()
-                            .px_3()
-                            .text_sm()
-                            .text_color(theme::muted())
-                            .child("Open beside this chat"),
-                    )
+                    .child(picker_heading("Open beside this chat"))
                     .child(terminal)
-                    .child(browser),
+                    .child(browser)
+                    .child(file)
+                    .children(background)
+                    .children(changed),
             )
     }
+
+    fn render_changed_files(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let links = self.changed_files(cx);
+        if links.is_empty() {
+            return None;
+        }
+        let rows = links.into_iter().enumerate().map(|(index, link)| {
+            let folder = link.path.parent().unwrap_or(Path::new(""));
+            let folder = match folder.strip_prefix(&self.working_dir) {
+                Ok(inside) => inside.display().to_string(),
+                Err(_) => paths::abbreviate_home(folder),
+            };
+            div()
+                .id(("changed-file", index))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1p5()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|row| row.bg(theme::hover()))
+                .child(ui::icon(Icon::File).text_color(theme::muted()))
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(px(TAB_MAX_WIDTH))
+                        .truncate()
+                        .child(SharedString::from(paths::file_name(&link.path))),
+                )
+                .child(
+                    ui::title_text(folder)
+                        .flex_1()
+                        .font_family(theme::MONO_FONT)
+                        .text_xs()
+                        .text_color(theme::muted()),
+                )
+                .on_click(move |_, window, cx| {
+                    window.dispatch_action(Box::new(OpenFile(link.clone())), cx);
+                })
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .child(picker_heading("Changed in this chat").pt_4().pb_2())
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+}
+
+fn picker_heading(text: &'static str) -> gpui::Div {
+    div()
+        .px_3()
+        .text_sm()
+        .text_color(theme::muted())
+        .child(text)
 }
 
 impl Render for Panel {

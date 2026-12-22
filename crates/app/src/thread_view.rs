@@ -1,14 +1,15 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::Path;
 
 use gpui::{
-    AnyElement, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FollowMode, FontWeight,
-    ListAlignment, ListOffset, ListState, SharedString, Subscription, Task, Window, div, list,
-    prelude::*, px, relative,
+    AnyElement, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FollowMode,
+    FontWeight, ListAlignment, ListOffset, ListState, SharedString, Subscription, Task, Window,
+    div, list, prelude::*, px, relative,
 };
 use polar_core::{
-    Attachment, Choice, Decision, FileChange, FollowUp, Group, Headline, Image, Item, ItemKind,
-    Layout, Message, Model, ModelPick, PermissionMode, Place, Queued, Request, RequestKind,
-    Response, ThreadRuntime, ToolStatus, Transcript, Turn, paths,
+    Attachment, Choice, Decision, FileChange, FileLink, FollowUp, Group, Headline, Image, Item,
+    ItemKind, Layout, Message, Model, ModelPick, PermissionMode, Place, Queued, Request,
+    RequestKind, Response, ThreadRuntime, ToolStatus, Transcript, Turn, paths,
 };
 
 use crate::composer;
@@ -19,9 +20,9 @@ use crate::panel;
 use crate::theme;
 use crate::thread::{Taken, Thread, ThreadEvent};
 use crate::ui::{
-    self, Icon, Placement, SliderEvent, Submit, attachment_chip, button, disclosure, harness_logo,
-    icon, icon_button, markdown, popup, problem_banner, round_button, selectable_text, title_bar,
-    working,
+    self, Icon, OpenFile, Placement, SliderEvent, Submit, attachment_chip, button, disclosure,
+    harness_logo, icon, icon_button, markdown, popup, problem_banner, round_button,
+    selectable_text, title_bar, working,
 };
 
 pub struct ThreadView {
@@ -686,7 +687,13 @@ impl ThreadView {
                             .on_click(toggle),
                     )
                     .when(open, |step| {
-                        step.child(render_tool_detail(index, input, output, changes))
+                        step.child(render_tool_detail(
+                            index,
+                            input,
+                            output,
+                            changes,
+                            working_dir,
+                        ))
                     })
                     .children(render_images(item, runtime))
             }
@@ -971,10 +978,11 @@ impl ThreadView {
     }
 
     fn render_background(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let tasks = self.thread.read(cx).runtime().background().to_vec();
-        if tasks.is_empty() {
+        let work = self.thread.read(cx).runtime().background();
+        if work.is_idle() {
             return None;
         }
+        let tasks: Vec<_> = work.running().map(|run| run.task.clone()).collect();
         let rows = tasks.into_iter().enumerate().map(|(index, task)| {
             div()
                 .flex()
@@ -985,16 +993,29 @@ impl ThreadView {
                 .pr_1p5()
                 .child(
                     div()
+                        .id(("show-background", index))
                         .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .child(SharedString::from(task.label)),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(theme::muted())
-                        .child(IN_BACKGROUND),
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .cursor_pointer()
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(panel::ShowBackground), cx);
+                        })
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(SharedString::from(task.label)),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(theme::muted())
+                                .child(IN_BACKGROUND),
+                        ),
                 )
                 .child(
                     button(("stop-background", index), "Stop")
@@ -1415,7 +1436,9 @@ fn render_tool_detail(
     input: &str,
     output: Option<&str>,
     changes: &[FileChange],
+    working_dir: &Path,
 ) -> impl IntoElement {
+    let named_by_its_change = matches!(changes, [change] if change.path == input);
     let output = output.map(|output| {
         let (text, hidden) = clipped_output(output);
         div()
@@ -1446,17 +1469,39 @@ fn render_tool_detail(
         .overflow_hidden()
         .font_family(theme::MONO_FONT)
         .text_size(px(MONO_SIZE))
-        .child(
-            div()
-                .px_3()
-                .py_2()
-                .child(SharedString::from(input.to_owned())),
-        )
-        .children(changes.iter().map(render_change))
+        .when(!named_by_its_change, |detail| {
+            detail.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .child(SharedString::from(input.to_owned())),
+            )
+        })
+        .children(changes.iter().enumerate().map(|(nth, change)| {
+            render_change((index, nth), change, working_dir)
+                .when(nth > 0 || !named_by_its_change, |change| {
+                    change.border_t_1()
+                })
+        }))
         .children(output)
 }
 
-fn render_change(change: &FileChange) -> impl IntoElement {
+fn render_change((step, nth): (usize, usize), change: &FileChange, working_dir: &Path) -> Div {
+    let link = FileLink::new(Path::new(&change.path), working_dir);
+    let path = div()
+        .id(SharedString::from(format!("changed-{step}-{nth}")))
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_0p5()
+        .cursor_pointer()
+        .hover(|path| path.underline())
+        .on_click(move |_, window, cx| {
+            window.dispatch_action(Box::new(OpenFile(link.clone())), cx);
+        })
+        .child(icon(Icon::File).size_3p5().text_color(theme::muted()))
+        .child(ui::title_text(change.path.clone()));
     let total = change.diff.lines().count();
     let rows = change.diff.lines().take(MAX_DIFF_LINES).map(|line| {
         let row = div().px_3().child(SharedString::from(line.to_owned()));
@@ -1469,8 +1514,8 @@ fn render_change(change: &FileChange) -> impl IntoElement {
     let hidden = total.saturating_sub(MAX_DIFF_LINES);
     div()
         .py_1p5()
-        .border_t_1()
         .border_color(theme::border())
+        .child(path)
         .children(rows)
         .when(hidden > 0, |diff| {
             diff.child(

@@ -156,7 +156,7 @@ fn lasting(path: &Path, temp_dir: &Path) -> Option<PathBuf> {
     (!real(path).starts_with(real(temp_dir))).then(|| path.to_owned())
 }
 
-fn image_media_type(head: &[u8]) -> Option<&'static str> {
+pub(crate) fn image_media_type(head: &[u8]) -> Option<&'static str> {
     match head {
         [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some("image/png"),
         [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),

@@ -149,6 +149,14 @@ impl BrowserView {
         }
     }
 
+    pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.focus_handle.contains_focused(window, cx)
+            || self
+                .engine
+                .as_ref()
+                .is_some_and(|engine| engine.native.focus_handle(cx).is_focused(window))
+    }
+
     pub fn focus_address(&self, window: &mut Window, cx: &mut App) {
         self.address
             .update(cx, |address, cx| address.focus(window, cx));

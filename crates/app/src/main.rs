@@ -1,8 +1,10 @@
 mod app_tools;
+mod background_view;
 mod browser_view;
 mod composer;
 mod dictation;
 mod dock_icon;
+mod file_view;
 mod glass;
 mod greeting;
 mod home_view;
@@ -110,7 +112,7 @@ fn start(cx: &mut App) -> Result<()> {
         Ok(tools) => Some(tools),
         Err(error) => {
             startup_problem = Some(SharedString::from(format!(
-                "The browser tools are off: {error:#}"
+                "The panel's tools are off: {error:#}"
             )));
             None
         }
@@ -245,6 +247,9 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-l", panel::AddToChat, Some(terminal_view::CONTEXT)),
         KeyBinding::new("t", panel::OpenTerminal, Some(panel::PICKER_CONTEXT)),
         KeyBinding::new("b", panel::OpenBrowser, Some(panel::PICKER_CONTEXT)),
+        KeyBinding::new("f", panel::ChooseFile, Some(panel::PICKER_CONTEXT)),
+        KeyBinding::new("w", panel::OpenBackground, Some(panel::PICKER_CONTEXT)),
+        KeyBinding::new("cmd-l", panel::AddToChat, Some(file_view::CONTEXT)),
         KeyBinding::new(
             "cmd-l",
             browser_view::FocusAddress,
@@ -328,6 +333,36 @@ fn handle_workspace_actions(
                     .update(cx, |_, window, cx| {
                         workspace
                             .update(cx, |workspace, cx| workspace.toggle_quran(window, cx))
+                            .ok();
+                    })
+                    .ok();
+            });
+        }
+    });
+    cx.on_action({
+        let workspace = workspace.clone();
+        move |_: &panel::ShowBackground, cx| {
+            let workspace = workspace.clone();
+            cx.defer(move |cx| {
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        workspace
+                            .update(cx, |workspace, cx| workspace.show_background(window, cx))
+                            .ok();
+                    })
+                    .ok();
+            });
+        }
+    });
+    cx.on_action({
+        let workspace = workspace.clone();
+        move |ui::OpenFile(link): &ui::OpenFile, cx| {
+            let (workspace, link) = (workspace.clone(), link.clone());
+            cx.defer(move |cx| {
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        workspace
+                            .update(cx, |workspace, cx| workspace.open_file(link, window, cx))
                             .ok();
                     })
                     .ok();

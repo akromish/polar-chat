@@ -2,7 +2,7 @@ use std::io::Cursor;
 use std::thread;
 
 use polar_mcp::{
-    BrowserTool, Content, Request, Server, ServerInfo, ToolOutput, bridge_args, browser_tools,
+    AppTool, BrowserTool, Content, Request, Server, ServerInfo, ToolOutput, app_tools, bridge_args,
     call, command_args, serve,
 };
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ fn exchange(lines: &[Value]) -> Vec<Value> {
         Cursor::new(input),
         &mut output,
         INFO,
-        &browser_tools(),
+        &app_tools(),
         |name, arguments| {
             calls.push((name.to_owned(), arguments));
             ToolOutput::text(format!("ran {name}"))
@@ -56,7 +56,11 @@ fn a_client_lists_and_calls_the_browser_tools() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert!(names.contains(&"browser_navigate") && names.contains(&"browser_screenshot"));
+    assert!(
+        names.contains(&"file_open")
+            && names.contains(&"browser_navigate")
+            && names.contains(&"browser_screenshot")
+    );
     assert_eq!(
         replies[2]["result"],
         json!({"content": [{"type": "text", "text": "ran browser_snapshot"}], "isError": false})
@@ -66,28 +70,41 @@ fn a_client_lists_and_calls_the_browser_tools() {
 
 #[test]
 fn every_listed_tool_can_be_parsed_and_bad_arguments_are_refused() {
-    let good =
-        json!({"url": "localhost:3000", "ref": "e1", "text": "hi", "key": "Enter", "pixels": 200});
-    for tool in browser_tools() {
+    let good = json!({"url": "localhost:3000", "ref": "e1", "text": "hi", "key": "Enter", "pixels": 200, "path": "a.md"});
+    for tool in app_tools() {
         assert!(
-            BrowserTool::parse(tool.name, &good).is_ok(),
+            AppTool::parse(tool.name, &good).is_ok(),
             "{} is listed but not parsed",
             tool.name
         );
         assert_eq!(tool.input_schema["type"], "object");
     }
     assert_eq!(
-        BrowserTool::parse(
+        AppTool::parse(
             "browser_wait_for",
             &json!({"text": "Done", "timeout_ms": 90_000})
         ),
-        Ok(BrowserTool::WaitFor {
+        Ok(AppTool::Browser(BrowserTool::WaitFor {
             text: "Done".into(),
             timeout_ms: 30_000
+        }))
+    );
+    assert!(AppTool::parse("browser_click", &json!({})).is_err());
+    assert!(AppTool::parse("shell", &json!({})).is_err());
+    assert_eq!(
+        AppTool::parse("file_open", &json!({"path": "docs/report.md", "line": 12})),
+        Ok(AppTool::OpenFile {
+            path: "docs/report.md".into(),
+            line: Some(12)
         })
     );
-    assert!(BrowserTool::parse("browser_click", &json!({})).is_err());
-    assert!(BrowserTool::parse("shell", &json!({})).is_err());
+    for bad in [
+        json!({}),
+        json!({"path": "a", "line": 0}),
+        json!({"path": "a", "line": "x"}),
+    ] {
+        assert!(AppTool::parse("file_open", &bad).is_err(), "{bad}");
+    }
 }
 
 #[test]

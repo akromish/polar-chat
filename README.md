@@ -200,6 +200,33 @@ A tool call that edits a file shows the edit as a diff, before it runs (so
 you can see what you are approving) and after. An image a tool returns, such
 as a screenshot, is shown under the call and saved in the thread's folder.
 
+## Files beside the chat
+
+The panel at the right of a chat (Cmd+J) can show a file next to the
+conversation, as well as a terminal and a web browser. When the agent writes a
+report or a plan, it can open it there itself. You can also click a file's path
+in a reply, a link to a file, or the path above an edit, or pick one in the
+empty panel: "File" (F) opens any file, and the ones changed in this chat are
+listed below it.
+
+Markdown is shown formatted, with its source one click away. Code and other
+text have line numbers, and images are shown as they are. The view follows the
+file while the agent keeps writing. It is for reading: edit a file in your own
+editor, or ask the agent. "Add to chat" (Cmd+L) puts the file's path, and
+whatever you selected in it, into your next message.
+
+An agent opens a file with a tool, so in "Ask for approval" the chat may ask you
+first.
+
+## Background work
+
+A command the agent leaves running, such as a test suite or a server, is listed
+above the message box until it ends. Click it, or pick "Background work" (W) in
+the empty panel, to see each command, how long it has run and what it prints, as
+it prints it. You can stop one there. Finished ones stay listed, with whether
+they failed, until you quit the app. This works with Claude Code; the other
+agents do not report such work.
+
 ## Permissions
 
 Each chat has a permission mode, shown under the composer. Its menu lists

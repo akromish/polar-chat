@@ -422,7 +422,8 @@ its left, and Stop keeps its place, so it never moves under the pointer.
 
 **Quiet button** (`ui::quiet_icon_button`). An icon and a label in `muted`
 with no fill. Under the pointer it gains the `hover` fill and `text`. For
-navigation in the sidebar.
+navigation in the sidebar and for what the panel can do with the thing open
+in it.
 
 **Picker** (`composer::picker`). A label, an optional detail in `muted`,
 and a chevron, with no fill until the pointer is over it. It opens a menu.
@@ -521,7 +522,8 @@ the transcript, where it looks like any other.
 like the waiting messages', above it. A row has the harness's own name for the
 work, cut at the end, "running in background" in `muted`, and a small "Stop"
 button. There is no working mark: the harness is not working, and what runs
-may be a server that never ends. The row goes when the work ends.
+may be a server that never ends. The row goes when the work ends. A click on
+it opens the panel's "Background" tab.
 
 **Attachment** (`ui::attachment_chip`). A `background` box with a border and
 radius 6: a 38 px square of the image, cropped to fill it, or `Icon::File`
@@ -563,7 +565,10 @@ until the turn ends, and not while a request is open.
   "needs approval" or "needs your answer" in `accent`, "failed" or "denied" in `danger`,
   "cancelled". It opens to a `surface` card, radius 6, in 12 px mono: the
   whole input, then a diff or the output under a hairline. Output is at
-  most 240 px high and scrolls inside the card.
+  most 240 px high and scrolls inside the card. Above a diff stands the path
+  of its file with a 14 px `Icon::File` in `muted`; it is underlined under the
+  pointer, and a click opens the file in the panel. When the input is that
+  same path, it is not written twice.
 - *Steps in a row*, with no reply between them, share one line, closed
   until clicked: "Ran 2 commands, read 1 file". A lone step stands for
   itself. While the harness is on them the line names the current step
@@ -669,6 +674,11 @@ and a double click puts the width back to 480. Empty, or after the `+`
 at the end of its tabs, it lists what it can open under "Open beside this
 chat": a row with the thing's icon, its name, a 12 px detail in `muted`
 (in mono for the folder a terminal starts in) and its key at the right.
+Background work is offered only for a harness that reports it, with how much
+runs and how much has finished.
+Under "Changed in this chat" come the files the agent changed last, at most
+five: the name, then its folder in 12 px mono `muted`. The whole list is
+centered and scrolls when it does not fit.
 
 **Tabs.** The panel's 48 px header is a row of tabs, one for each thing
 open, then the `+` that shows the list again. A tab is 28 high with radius
@@ -676,7 +686,8 @@ open, then the `+` that shows the list again. A tab is 28 high with radius
 ellipsis at 180 wide, and a 12 px close button. The current tab is
 `selected` with `text`; the others are `muted`, with `hover` and `text`
 under the pointer. A terminal is named by the title its shell sets, else
-"Terminal"; a page by its title, else its host, else "New tab". The
+"Terminal"; a page by its title, else its host, else "New tab"; a file by
+its name. The
 current thing's actions sit at the header's right, before the panel's
 button.
 
@@ -702,6 +713,39 @@ takes the page's own background color. With a page open, the header offers
 selected as a quotation. When the agent uses the browser, the panel opens
 on its tab without taking the keyboard, and the working mark takes the place of
 the tab's icon while the agent works.
+
+**File** (`file_view.rs`). A file, to be read and not edited. A 40 px toolbar
+like the browser's holds its path in 12 px mono `muted`, cut in the middle and
+written from the chat's folder if it is inside, then "Show in Finder" as a
+quiet button. Markdown also has a segmented control there, "Preview" and
+"Source". Preview is drawn like an assistant message, 24 in from the sides, 12
+from the toolbar and at most 720 wide. Source and every other text are mono 12
+on 16 px lines with line numbers in `muted`. A line that was asked for is
+`selected` from edge to edge and stands in the upper third. A picture is
+centered, 24 in, and never larger than it is. What cannot be shown says why in
+one centered `muted` sentence, and then the toolbar has the path alone. A file
+that changes on disk changes here within a second and keeps its place. "Add to
+chat" (Cmd+L) puts the path in the composer, with the selection under it if
+there is one: a quotation from Preview, a fenced block from Source. When the
+agent opens a file, the panel opens on its tab without taking the keyboard; if
+the user is typing in the panel, the file waits in a tab behind.
+
+**Background** (`background_view.rs`). What the harness left running, under
+"Running", then what ended, under "Finished" with the latest first, both
+headings in `muted` Medium. A row is 32 high: a chevron, the work's name in
+`text`, how long it has run in `muted`, and a small "Stop" button while it runs.
+Success is not written; "failed" is in `danger` and "stopped" in `muted`, before
+the time. A row opens to a `surface` card like a step's: the command in 12 px
+mono, at most 96 high, then under a hairline "Output", or "Latest output" when
+the start is left out, with "Open as a file" at the right, and the output in
+`muted` mono, at most 240 high. It follows the end unless the reader has
+scrolled up. A run is open from the start while it runs, and stays as it is
+when it ends; one that had ended before the tab was opened is closed. Work with
+nothing to open has no chevron. The tab never opens by itself.
+
+**Path in a reply.** Inline code that names a file that exists is drawn like
+any inline code, in `accent`, and is underlined under the pointer. A click
+opens the file in the panel, and so does a link to a file on this machine.
 
 **Quran** (`quran_view.rs`). The Quran beside the chat, for reading while a
 harness works. "Quran" with `Icon::Book` at the bottom of the sidebar opens
@@ -805,7 +849,7 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 - A step's status is one lower-case word or two: "running", "done",
   "failed", "denied", "cancelled", "needs approval", "needs your answer". A
   waiting message's is "steering", and background work's is "running in
-  background". A chat's status, in
+  background", then "failed" or "stopped". A chat's status, in
   the sidebar or at the end of the transcript, is a short phrase in
   sentence case: "Diving…", "Needs your answer", "New reply", "Running in
   background".
@@ -828,7 +872,8 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
   harness: the four permission modes and the reasoning levels.
 - Use the ellipsis character, not three full stops. No emoji.
 - Paths, commands and code are shown exactly as they are, in mono.
-- What the panel offers is named for what it is: "Terminal", "Browser".
+- What the panel offers is named for what it is: "Terminal", "Browser",
+  "File", "Background work" ("Background" on its tab).
   The panel itself is not named in the window; the empty panel says "Open
   beside this chat". The menu bar says "Toggle Panel". The address field
   says "Search or enter an address".

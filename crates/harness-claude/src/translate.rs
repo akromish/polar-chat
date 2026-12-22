@@ -5,10 +5,10 @@ use anyhow::{Result, anyhow, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use polar_core::{
-    APP_TOOL_SERVER, BackgroundTask, Choice, Decision, Effort, FileChange, HarnessEvent, Image,
-    Item, ItemKind, Message, Model, ModelChoice, PermissionMode, Prompt, Request, RequestKind,
-    Response, RunSettings, SessionRef, Toggle, ToolKind, ToolServer, ToolStatus, TurnOutcome,
-    UsageLimit,
+    APP_TOOL_SERVER, BackgroundOutcome, BackgroundTask, Choice, Decision, Effort, FileChange,
+    HarnessEvent, Image, Item, ItemKind, Message, Model, ModelChoice, PermissionMode, Prompt,
+    Request, RequestKind, Response, RunSettings, SessionRef, Toggle, ToolKind, ToolServer,
+    ToolStatus, TurnOutcome, UsageLimit,
 };
 use serde_json::{Value, json};
 
@@ -389,6 +389,14 @@ pub struct Translator {
     declined: HashSet<String>,
     steers: Vec<Steer>,
     held: Option<TurnOutcome>,
+    background: Vec<BackgroundTask>,
+    background_commands: HashMap<String, BackgroundCommand>,
+}
+
+#[derive(Debug, Clone)]
+struct BackgroundCommand {
+    command: String,
+    output: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -458,6 +466,8 @@ impl Translator {
             declined: HashSet::new(),
             steers: Vec::new(),
             held: None,
+            background: Vec::new(),
+            background_commands: HashMap::new(),
         }
     }
 
@@ -752,8 +762,21 @@ impl Translator {
         if message["subtype"] == "background_tasks_changed"
             && let Some(tasks) = message["tasks"].as_array()
         {
-            output.events.push(HarnessEvent::BackgroundChanged {
-                tasks: tasks.iter().filter_map(background_task).collect(),
+            self.background = tasks.iter().filter_map(background_task).collect();
+            let listed = &self.background;
+            self.background_commands
+                .retain(|id, _| listed.iter().any(|task| task.id == *id));
+            output.events.push(self.background_changed());
+        }
+        if message["subtype"] == "task_notification"
+            && let Some(id) = message["task_id"].as_str()
+            && let Some(outcome) = background_outcome(&message["status"])
+            && let Some(index) = self.background.iter().position(|task| task.id == id)
+        {
+            self.background.remove(index);
+            output.events.push(HarnessEvent::BackgroundEnded {
+                id: id.to_owned(),
+                outcome,
             });
         }
         if message["subtype"] == "init"
@@ -956,7 +979,43 @@ impl Translator {
                     change.diff = diff;
                 }
             }
+            let command = match &item.kind {
+                ItemKind::ToolCall { input, .. } => Some(input.clone()),
+                _ => None,
+            };
             output.events.push(HarnessEvent::ItemCompleted { item });
+            if let Some(command) = command {
+                self.learn_background_command(command, &message["tool_use_result"], output);
+            }
+        }
+    }
+
+    fn learn_background_command(&mut self, command: String, result: &Value, output: &mut Output) {
+        let Some(id) = result["backgroundTaskId"].as_str() else {
+            return;
+        };
+        let path = result["backgroundOutputPath"].as_str().map(PathBuf::from);
+        let command = BackgroundCommand {
+            command,
+            output: path.filter(|path| path.is_absolute()),
+        };
+        self.background_commands.insert(id.to_owned(), command);
+        if self.background.iter().any(|task| task.id == id) {
+            output.events.push(self.background_changed());
+        }
+    }
+
+    fn background_changed(&self) -> HarnessEvent {
+        let tasks = self.background.iter().map(|task| {
+            let known = self.background_commands.get(&task.id);
+            BackgroundTask {
+                command: known.map(|known| known.command.clone()),
+                output: known.and_then(|known| known.output.clone()),
+                ..task.clone()
+            }
+        });
+        HarnessEvent::BackgroundChanged {
+            tasks: tasks.collect(),
         }
     }
 
@@ -1227,7 +1286,17 @@ fn background_task(task: &Value) -> Option<BackgroundTask> {
             true => "Background task".to_owned(),
             false => label,
         },
+        ..BackgroundTask::default()
     })
+}
+
+fn background_outcome(status: &Value) -> Option<BackgroundOutcome> {
+    match status.as_str()? {
+        "completed" => Some(BackgroundOutcome::Completed),
+        "failed" => Some(BackgroundOutcome::Failed),
+        "stopped" | "killed" => Some(BackgroundOutcome::Stopped),
+        _ => None,
+    }
 }
 
 fn control_response(request_id: &str, response: Value) -> Value {
