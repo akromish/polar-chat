@@ -1,16 +1,16 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, ScrollStrategy, SharedString, Stateful,
-    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, App, Context, Div, ElementId, Entity, Role, ScrollStrategy, SharedString, Stateful,
+    Toggled, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use polar_core::{Effort, HarnessId, Model, ModelPick, Query};
 
 use crate::composer;
 use crate::theme;
 use crate::ui::{
-    self, Icon, LineInput, LineInputEvent, SliderEvent, check_slot, harness_logo, icon,
-    nearest_stop, slider, stop_position, switch,
+    self, Control, Icon, LineInput, LineInputEvent, SliderEvent, check_slot, control, harness_logo,
+    icon, icon_control, nearest_stop, slider, stop_position, switch,
 };
 
 const MENU_WIDTH: f32 = 320.;
@@ -22,6 +22,8 @@ const ROW_HEIGHT: f32 = 28.;
 const SEARCH_HEIGHT: f32 = 36.;
 
 const EFFORT_LABEL_WIDTH: f32 = 40.;
+
+const DEFAULT: &str = "Default";
 
 pub enum ModelMenuEvent {
     Browse(HarnessId),
@@ -136,7 +138,7 @@ pub fn trigger(
     harness_name: &str,
     models: &[Model],
     pick: &ModelPick,
-) -> Stateful<Div> {
+) -> Control {
     let logo = harness_logo(harness.as_str());
     let (label, detail, color) = match pick.model(models) {
         Some(model) => {
@@ -154,7 +156,7 @@ pub fn trigger(
         }
         None => (harness_name.to_owned(), None, theme::muted()),
     };
-    composer::picker(id, logo, label, detail, color)
+    composer::picker(id, "Model", logo, label, detail, color)
 }
 
 pub fn released_effort(models: &[Model], pick: &ModelPick, position: f32) -> Option<Effort> {
@@ -166,12 +168,15 @@ impl ModelMenu<'_> {
     pub fn render(
         self,
         on_event: impl Fn(&ModelMenuEvent, &mut Window, &mut App) + 'static,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let on_event: OnEvent = Rc::new(on_event);
         let on_current = self.browsing == self.current;
 
         let rail = (self.rail.len() > 1).then(|| {
             div()
+                .id("harnesses")
+                .role(Role::RadioGroup)
+                .aria_label("Harness")
                 .flex_none()
                 .flex()
                 .flex_col()
@@ -193,14 +198,13 @@ impl ModelMenu<'_> {
                     };
                     let id = item.id.clone();
                     let on_event = on_event.clone();
-                    div()
-                        .id(("rail", index))
+                    icon_control(("rail", index), Role::RadioButton, item.name.clone())
+                        .aria_toggled(Toggled::from(item.id == self.browsing))
                         .size_7()
                         .flex()
                         .items_center()
                         .justify_center()
                         .rounded(px(theme::CONTROL_RADIUS))
-                        .cursor_pointer()
                         .when(item.id == self.browsing, |item| item.bg(theme::button()))
                         .hover(|style| style.bg(theme::button()))
                         .on_click(move |_, window, cx| {
@@ -230,6 +234,9 @@ impl ModelMenu<'_> {
         let search = (!self.browsing_models.is_empty()).then(|| self.search_field());
 
         div()
+            .id("model-menu")
+            .role(Role::Group)
+            .aria_label("Model")
             .w(px(MENU_WIDTH))
             .flex()
             .flex_col()
@@ -248,7 +255,14 @@ impl ModelMenu<'_> {
                         .flex()
                         .flex_col()
                         .children(search)
-                        .child(div().p_1().child(models)),
+                        .child(
+                            div()
+                                .id("model-list")
+                                .role(Role::Menu)
+                                .aria_label("Models")
+                                .p_1()
+                                .child(models),
+                        ),
                 ),
             )
             .children(self.run_options(&on_event))
@@ -311,6 +325,7 @@ impl ModelMenu<'_> {
                         model.is_default,
                         selected.as_ref() == Some(&model.id),
                     )
+                    .reached_by_arrows()
                     .when(index == cursor, |row| row.bg(theme::button()))
                     .on_click(move |_, window, cx| on_event(&event, window, cx))
                 })
@@ -353,6 +368,8 @@ impl ModelMenu<'_> {
                         .child(composer::effort_label(shown)),
                 )
                 .child(slider(
+                    "Reasoning",
+                    composer::effort_name(shown),
                     levels.len(),
                     position,
                     marked,
@@ -394,17 +411,16 @@ fn default_badge() -> Div {
         .flex_none()
         .text_size(px(theme::SMALL_SIZE))
         .text_color(theme::aurora())
-        .child("Default")
+        .child(DEFAULT)
 }
 
-fn row(
-    id: impl Into<ElementId>,
-    name: SharedString,
-    is_default: bool,
-    selected: bool,
-) -> Stateful<Div> {
-    div()
-        .id(id)
+fn row(id: impl Into<ElementId>, name: SharedString, is_default: bool, selected: bool) -> Control {
+    let spoken = match is_default {
+        true => format!("{name}, {DEFAULT}").into(),
+        false => name.clone(),
+    };
+    control(id, Role::MenuItemRadio, spoken)
+        .aria_toggled(Toggled::from(selected))
         .w_full()
         .h(px(ROW_HEIGHT))
         .flex()
@@ -412,7 +428,6 @@ fn row(
         .gap_2()
         .px_2p5()
         .rounded(px(theme::CONTROL_RADIUS))
-        .cursor_pointer()
         .hover(|style| style.bg(theme::button()))
         .child(div().truncate().child(name))
         .when(is_default, |row| row.child(default_badge()))

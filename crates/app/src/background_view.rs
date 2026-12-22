@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, Role, ScrollHandle, SharedString,
     Subscription, Task, WeakEntity, Window, div, prelude::*, px,
 };
 use polar_core::files::{self, Stamp, Tail};
@@ -11,8 +11,9 @@ use polar_core::{BackgroundOutcome, BackgroundRun, FileLink, duration_label, now
 
 use crate::theme;
 use crate::thread::Thread;
-use crate::ui::{self, Icon, OpenFile, button, disclosure};
+use crate::ui::{self, Icon, OpenFile, button, control, disclosure, pane};
 
+const OPEN_AS_A_FILE: &str = "Open as a file";
 pub const LOOK_AGAIN: Duration = Duration::from_secs(1);
 const ROW_HEIGHT: f32 = 32.;
 const OUTPUT_HEIGHT: f32 = 240.;
@@ -153,7 +154,7 @@ impl BackgroundView {
             .text_color(theme::text())
             .child(SharedString::from(run.task.label.clone()));
         let heading = match has_details {
-            true => disclosure(("background-run", number), open)
+            true => disclosure(("background-run", number), run.task.label.clone(), open)
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle(number, cx)))
                 .into_any_element(),
@@ -282,12 +283,12 @@ impl BackgroundView {
                     .child(name)
                     .when(!is_empty, |heading| {
                         heading.child(
-                            div()
-                                .id(("open-output", number))
+                            control(("open-output", number), Role::Link, OPEN_AS_A_FILE)
                                 .flex()
                                 .items_center()
                                 .gap_1p5()
-                                .cursor_pointer()
+                                .with_room_for_focus()
+                                .rounded(px(theme::SMALL_RADIUS))
                                 .hover(|link| link.text_color(theme::text()))
                                 .on_click(move |_, window, cx| {
                                     window.dispatch_action(Box::new(OpenFile(link.clone())), cx);
@@ -297,7 +298,7 @@ impl BackgroundView {
                                         .size(px(theme::SMALL_ICON_SIZE))
                                         .text_color(theme::muted()),
                                 )
-                                .child("Open as a file"),
+                                .child(OPEN_AS_A_FILE),
                         )
                     }),
             )
@@ -351,27 +352,30 @@ impl Render for BackgroundView {
                 .text_color(theme::muted())
                 .child(text)
         };
-        div()
-            .id("background-work")
-            .track_focus(&self.focus_handle)
-            .size_full()
-            .overflow_y_scroll()
-            .p_4()
-            .flex()
-            .flex_col()
-            .text_size(px(theme::LABEL_SIZE))
-            .child(heading("Running"))
-            .children(running)
-            .when(nothing_runs, |list| {
-                list.child(
-                    div()
-                        .py_1p5()
-                        .text_color(theme::muted())
-                        .child("Nothing is running. What the agent leaves running shows up here."),
-                )
-            })
-            .when(has_finished, |list| {
-                list.child(heading("Finished").mt_4()).children(finished)
-            })
+        pane(
+            "background-work",
+            Role::Region,
+            "Background work",
+            &self.focus_handle,
+        )
+        .size_full()
+        .overflow_y_scroll()
+        .p_4()
+        .flex()
+        .flex_col()
+        .text_size(px(theme::LABEL_SIZE))
+        .child(heading("Running"))
+        .children(running)
+        .when(nothing_runs, |list| {
+            list.child(
+                div()
+                    .py_1p5()
+                    .text_color(theme::muted())
+                    .child("Nothing is running. What the agent leaves running shows up here."),
+            )
+        })
+        .when(has_finished, |list| {
+            list.child(heading("Finished").mt_4()).children(finished)
+        })
     }
 }

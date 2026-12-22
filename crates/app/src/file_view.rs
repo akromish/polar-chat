@@ -3,15 +3,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Image, ImageFormat, ObjectFit, SharedString,
-    Task, WeakEntity, Window, div, img, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, Image, ImageFormat, ObjectFit, Role,
+    SharedString, Task, WeakEntity, Window, div, img, prelude::*, px,
 };
 use polar_core::FileLink;
 use polar_core::files::{self, Contents, Unreadable};
 use polar_core::paths;
 
 use crate::theme;
-use crate::ui::{self, Document, Icon, SourceView, quiet_icon_button, segments};
+use crate::ui::{self, Document, Icon, SourceView, pane, quiet_icon_button, segments};
 
 pub const CONTEXT: &str = "FileView";
 pub const LOOK_AGAIN: Duration = Duration::from_secs(1);
@@ -227,6 +227,7 @@ impl FileView {
             .when(is_markdown, |toolbar| {
                 toolbar.child(segments(
                     "file-reading",
+                    "View",
                     &[(Reading::Preview, "Preview"), (Reading::Source, "Source")],
                     self.reading,
                     move |reading, _, cx| {
@@ -304,9 +305,8 @@ async fn watch(this: WeakEntity<FileView>, path: PathBuf, cx: &mut gpui::AsyncWi
 
 impl Render for FileView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        pane("file", Role::Region, self.label(), &self.focus_handle)
             .key_context(CONTEXT)
-            .track_focus(&self.focus_handle)
             .flex()
             .flex_col()
             .size_full()

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gpui::{
     Action, AnyElement, App, ClickEvent, ClipboardItem, Context, ElementId, Entity, ImageSource,
-    ListOffset, MouseButton, SharedString, SharedUri, StyleRefinement, Task, Window, div,
+    ListOffset, MouseButton, Role, SharedString, SharedUri, StyleRefinement, Task, Window, div,
     prelude::*, px,
 };
 use gpui_component::text::{
@@ -17,7 +17,7 @@ use gpui_component::text::{
 };
 use polar_core::FileLink;
 
-use super::{Icon, compact_icon_button};
+use super::{Icon, compact_icon_button, control};
 use crate::theme;
 
 pub const COPIED_FOR: Duration = Duration::from_secs(2);
@@ -130,9 +130,9 @@ impl MarkdownPlugin for FileMentions {
         let font = letters.resolve_font(&gpui::font(theme::MONO_FONT));
         let ascent = letters.ascent(font, size);
         let height = ascent + letters.descent(font, size).abs();
+        let path = SharedString::from(node.as_text().to_owned());
         let mention = InlineElement::new(
-            div()
-                .id((MENTION, start))
+            control((MENTION, start), Role::Link, path.clone())
                 .max_w_full()
                 .truncate()
                 .px_1()
@@ -142,14 +142,13 @@ impl MarkdownPlugin for FileMentions {
                 .text_size(size)
                 .line_height(height)
                 .text_color(theme::accent())
-                .cursor_pointer()
                 .hover(|mention| mention.underline())
                 .on_click(move |event, window, cx| {
                     if follows(event) {
                         window.dispatch_action(Box::new(OpenFile(link.clone())), cx);
                     }
                 })
-                .child(SharedString::from(node.as_text().to_owned())),
+                .child(path),
         );
         Some(mention.with_baseline(ascent))
     }
@@ -250,11 +249,11 @@ struct CopyButton {
 impl RenderOnce for CopyButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let copied = window.use_keyed_state("copied", cx, |_, _| None::<Task<()>>);
-        let glyph = match copied.read(cx) {
-            Some(_) => Icon::Check,
-            None => Icon::Copy,
+        let (glyph, name) = match copied.read(cx) {
+            Some(_) => (Icon::Check, "Copied"),
+            None => (Icon::Copy, "Copy code"),
         };
-        compact_icon_button("copy", glyph).on_click(move |_, _, cx| {
+        compact_icon_button("copy", glyph, name).on_click(move |_, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(self.text.to_string()));
             copied.update(cx, |copied, cx| {
                 *copied = Some(cx.spawn(async move |this, cx| {

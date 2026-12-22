@@ -13,7 +13,8 @@ use crate::composer;
 use crate::dictation::parse_words;
 use crate::theme;
 use crate::ui::{
-    Choice, Placement, TextInput, TextInputEvent, harness_logo, menu, modal, popup, segments,
+    Choice, Placement, TextInput, TextInputEvent, field_border, harness_logo, menu, modal, popup,
+    segments,
 };
 
 pub enum SettingsEvent {
@@ -84,7 +85,8 @@ impl SettingsView {
             .map(|harness| (harness.id(), harness.name().to_owned().into()))
             .collect();
         let words = cx.new(|cx| {
-            let mut input = TextInput::new("GPUI, serde, Better Auth", 1, window, cx);
+            let mut input =
+                TextInput::new("GPUI, serde, Better Auth", 1, window, cx).named("Dictation words");
             input.set_text(&dictation_words.join(", "), window, cx);
             input
         });
@@ -244,6 +246,7 @@ impl SettingsView {
         let (label, detail) = self.title_trigger_text();
         let trigger = composer::picker(
             "title-model",
+            "Title model",
             None::<gpui::Div>,
             label,
             detail,
@@ -313,7 +316,7 @@ impl SettingsView {
                 });
                 wrapper.child(popup(
                     Placement::BelowRight,
-                    menu(None, rows, pick),
+                    menu("Title model", None, rows, pick),
                     window,
                     dismiss,
                 ))
@@ -333,9 +336,13 @@ impl SettingsView {
             (ThemeChoice::Dark, "Dark"),
         ];
         let this = cx.entity();
-        segments("theme", &options, self.theme, move |choice, _, cx| {
-            this.update(cx, |this, cx| this.choose_theme(choice, cx))
-        })
+        segments(
+            "theme",
+            "Appearance",
+            &options,
+            self.theme,
+            move |choice, _, cx| this.update(cx, |this, cx| this.choose_theme(choice, cx)),
+        )
     }
 
     fn render_follow_up(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -343,6 +350,7 @@ impl SettingsView {
         let this = cx.entity();
         segments(
             "follow-up",
+            "Messages while working",
             &options,
             self.follow_up,
             move |choice, _, cx| this.update(cx, |this, cx| this.choose_follow_up(choice, cx)),
@@ -366,6 +374,7 @@ impl SettingsView {
         };
         let trigger = composer::picker(
             "default-permission-mode",
+            "Default permissions",
             None::<gpui::Div>,
             label,
             None,
@@ -418,7 +427,7 @@ impl SettingsView {
                 });
                 wrapper.child(popup(
                     Placement::BelowRight,
-                    menu(None, rows, pick),
+                    menu("Default permissions", None, rows, pick),
                     window,
                     dismiss,
                 ))
@@ -434,15 +443,22 @@ impl SettingsView {
             Some((id, name)) => (harness_logo(id.as_str()), name.clone()),
             None => (None, LAST_USED.into()),
         };
-        let trigger = composer::picker("default-harness", logo, label, None, theme::text())
-            .border_1()
-            .border_color(theme::border())
-            .on_click(cx.listener(|this, _, _, cx| {
-                let open = !this.harness_menu_open;
-                this.close_menus();
-                this.harness_menu_open = open;
-                cx.notify();
-            }));
+        let trigger = composer::picker(
+            "default-harness",
+            "Default harness",
+            logo,
+            label,
+            None,
+            theme::text(),
+        )
+        .border_1()
+        .border_color(theme::border())
+        .on_click(cx.listener(|this, _, _, cx| {
+            let open = !this.harness_menu_open;
+            this.close_menus();
+            this.harness_menu_open = open;
+            cx.notify();
+        }));
 
         div()
             .relative()
@@ -473,7 +489,7 @@ impl SettingsView {
                 });
                 wrapper.child(popup(
                     Placement::BelowRight,
-                    menu(None, rows, pick),
+                    menu("Default harness", None, rows, pick),
                     window,
                     dismiss,
                 ))
@@ -519,6 +535,7 @@ fn row(
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
+        let words_border = field_border(self.words.read(cx).is_focused(window, cx));
         let rows = div()
             .id("settings-rows")
             .size_full()
@@ -567,15 +584,17 @@ impl Render for SettingsView {
                             .py_0p5()
                             .rounded(px(theme::CONTROL_RADIUS))
                             .border_1()
-                            .border_color(theme::border())
+                            .border_color(words_border)
                             .bg(theme::surface())
                             .child(self.words.clone()),
                     ),
             );
 
+        let menu_open = self.harness_menu_open || self.permission_menu_open || self.title_menu_open;
         modal(
             "Settings",
             &self.focus,
+            menu_open,
             move |_, cx| {
                 view.update(cx, |this, cx| this.close(cx)).ok();
             },

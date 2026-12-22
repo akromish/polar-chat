@@ -6,9 +6,9 @@ use std::time::Duration;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, DispatchPhase, Div, ElementId,
     Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, ScrollHandle, SharedString,
-    Stateful, StyledText, Subscription, Task, Window, canvas, div, ease_in_out, prelude::*, px,
-    relative,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, Role, ScrollHandle,
+    SharedString, Stateful, StyledText, Subscription, Task, Window, canvas, div, ease_in_out,
+    prelude::*, px, relative,
 };
 use polar_core::{
     Draft, Excerpt, Fate, FileLink, FollowUp, HarnessId, HarnessRegistry, Matches, Message,
@@ -33,9 +33,9 @@ use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::thread_view::{self, ThreadView, ThreadViewEvent};
 use crate::ui::{
-    self, Choice, Icon, LineInput, LineInputEvent, Placement, button, danger_button, disclosure_in,
-    icon, icon_button, icon_button_in, menu, popup, problem_banner, quiet_icon_button_in,
-    shortcut_on_hover, small_icon_button, title_bar, tooltip_with_shortcut,
+    self, Choice, Control, Icon, LineInput, LineInputEvent, Placement, button, control,
+    danger_button, disclosure_in, icon, icon_button, icon_button_in, icon_control, menu, popup,
+    problem_banner, quiet_icon_button_in, shortcut_on_hover, small_icon_button, title_bar,
 };
 use crate::usage_view::{UsageClosed, UsageView};
 
@@ -126,8 +126,10 @@ fn section_heading(label: &'static str) -> Div {
         .child(label)
 }
 
-fn section_disclosure(label: &'static str, count: usize, open: bool) -> Stateful<Div> {
-    disclosure_in(theme::sidebar_muted(), label, open)
+fn section_disclosure(label: &'static str, count: usize, open: bool) -> Control {
+    let name = format!("{label}, {count}");
+    disclosure_in(theme::sidebar_muted(), label, name, open)
+        .on_sidebar()
         .px_3()
         .text_size(px(theme::LABEL_SIZE))
         .child(label)
@@ -155,9 +157,13 @@ fn pinned_section(id: &'static str, heading: AnyElement, rows: Vec<Stateful<Div>
         )
 }
 
-fn row_button(id: &'static str, glyph: Icon, label: Option<&'static str>) -> Stateful<Div> {
-    div()
-        .id(id)
+fn row_button(id: &'static str, glyph: Icon, name: &'static str, shows_name: bool) -> Control {
+    let button = match shows_name {
+        true => control(id, Role::Button, name),
+        false => icon_control(id, Role::Button, name),
+    };
+    button
+        .on_sidebar()
         .group(id)
         .flex_none()
         .flex()
@@ -174,7 +180,7 @@ fn row_button(id: &'static str, glyph: Icon, label: Option<&'static str>) -> Sta
                 .text_color(theme::sidebar_muted())
                 .group_hover(id, |style| style.text_color(theme::text())),
         )
-        .children(label)
+        .children(shows_name.then_some(name))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
@@ -255,6 +261,7 @@ pub struct Workspace {
     row_menu: Option<RowMenu>,
     asking: Option<Question>,
     prompt_focus: FocusHandle,
+    row_focus: HashMap<ThreadId, FocusHandle>,
     running_open: bool,
     snoozed_open: bool,
     completed_open: bool,
@@ -262,7 +269,7 @@ pub struct Workspace {
     search_focused: bool,
     search: Option<Search>,
     search_scroll: ScrollHandle,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 7],
 }
 
 struct Search {
@@ -479,6 +486,8 @@ impl Workspace {
         let search_input = cx.new(|cx| {
             LineInput::new("Search chats", window, cx).placeholder_ink(theme::sidebar_muted)
         });
+        let focus_lost =
+            cx.on_focus_lost(window, |this, window, cx| this.recover_focus(window, cx));
         let search_events = cx.subscribe_in(
             &search_input,
             window,
@@ -559,6 +568,7 @@ impl Workspace {
             peek_timer: None,
             problem: startup_problem.or(list_problem),
             hovered_row: None,
+            row_focus: HashMap::new(),
             row_menu: None,
             asking: None,
             prompt_focus: cx.focus_handle(),
@@ -576,6 +586,7 @@ impl Workspace {
                 activation,
                 appearance,
                 search_events,
+                focus_lost,
             ],
         };
         workspace.keep_quran_current(cx);
@@ -1547,6 +1558,21 @@ impl Workspace {
         }
     }
 
+    fn recover_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match window.focus_lost_restore_target(cx) {
+            Some(nearest) => window.focus(&nearest, cx),
+            None => self.focus_current(window, cx),
+        }
+    }
+
+    fn follow_rows(&mut self, cx: &mut Context<Self>) {
+        for meta in &self.threads {
+            self.row_focus
+                .entry(meta.id.clone())
+                .or_insert_with(|| cx.focus_handle());
+        }
+    }
+
     fn mark_open_chat_seen(&self, cx: &mut Context<Self>) {
         if let Some(open) = self.active_open() {
             open.thread.update(cx, |thread, cx| thread.mark_seen(cx));
@@ -1752,6 +1778,7 @@ impl Workspace {
         match deleted {
             Ok(()) => {
                 self.threads.retain(|meta| meta.id != id);
+                self.row_focus.remove(&id);
                 self.remove_worktree(worktree, cx);
             }
             Err(error) => {
@@ -1905,16 +1932,23 @@ impl Workspace {
         &self,
         chats: &[&ThreadMeta],
         now: u64,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
         chats
             .iter()
-            .map(|meta| self.render_thread_row(meta, now, None, false, cx))
+            .map(|meta| self.render_thread_row(meta, now, None, false, window, cx))
             .collect()
     }
 
-    fn render_ready(&self, chats: &[&ThreadMeta], now: u64, cx: &mut Context<Self>) -> Option<Div> {
-        let rows = self.render_rows(chats, now, cx);
+    fn render_ready(
+        &self,
+        chats: &[&ThreadMeta],
+        now: u64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let rows = self.render_rows(chats, now, window, cx);
         (!rows.is_empty()).then(|| {
             div()
                 .min_h_0()
@@ -1941,6 +1975,7 @@ impl Workspace {
         &self,
         chats: &[&ThreadMeta],
         now: u64,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let heading = match chats.len() {
@@ -1956,7 +1991,7 @@ impl Workspace {
                 .into_any_element(),
         };
         let shown = &chats[..self.running_shown(chats.len())];
-        let rows = self.render_rows(shown, now, cx);
+        let rows = self.render_rows(shown, now, window, cx);
         Some(pinned_section("running-list", heading, rows).max_h(relative(RUNNING_MAX_SHARE)))
     }
 
@@ -1965,6 +2000,7 @@ impl Workspace {
         snoozed: &[&ThreadMeta],
         completed: &[&ThreadMeta],
         now: u64,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let snoozed_heading = section_disclosure("Snoozed", snoozed.len(), self.snoozed_open)
@@ -1992,7 +2028,7 @@ impl Workspace {
         .filter(|(_, _, chats, _)| !chats.is_empty())
         .map(|(id, heading, chats, open)| {
             let rows = match open {
-                true => self.render_rows(chats, now, cx),
+                true => self.render_rows(chats, now, window, cx),
                 false => Vec::new(),
             };
             pinned_section(id, heading.into_any_element(), rows)
@@ -2074,6 +2110,10 @@ impl Workspace {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the field inside is the control, and this widens where a press reaches it"
+    )]
     fn render_search_field(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.search_input.read(cx).is_focused(window, cx);
         let in_use = focused || self.search.is_some();
@@ -2120,13 +2160,13 @@ impl Workspace {
             })
             .when(self.search.is_some(), |field| {
                 field.child(
-                    small_icon_button("clear-search", Icon::Close).on_click(cx.listener(
-                        |this, _, window, cx| {
+                    small_icon_button("clear-search", Icon::Close, "Clear search")
+                        .on_sidebar()
+                        .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
                             this.clear_search(window, cx);
                             this.focus_current(window, cx);
-                        },
-                    )),
+                        })),
                 )
             })
     }
@@ -2157,8 +2197,15 @@ impl Workspace {
             for found in group {
                 let under_cursor = cursor == Some(index);
                 rows.push(
-                    self.render_thread_row(found.meta, now, found.excerpt, under_cursor, cx)
-                        .into_any_element(),
+                    self.render_thread_row(
+                        found.meta,
+                        now,
+                        found.excerpt,
+                        under_cursor,
+                        window,
+                        cx,
+                    )
+                    .into_any_element(),
                 );
                 index += 1;
             }
@@ -2175,6 +2222,7 @@ impl Workspace {
     fn sidebar_panel(&self, top_bar: Div, window: &Window, cx: &mut Context<Self>) -> Div {
         let new_chat =
             quiet_icon_button_in(theme::sidebar_muted(), "new-chat", Icon::Plus, "New chat")
+                .on_sidebar()
                 .group(NEW_CHAT)
                 .children(shortcut_on_hover(NEW_CHAT, &crate::NewChat, window))
                 .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)));
@@ -2184,14 +2232,17 @@ impl Workspace {
             Icon::Settings,
             "Settings",
         )
+        .on_sidebar()
         .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)));
 
         let usage = self.usage.read(cx).has_reports().then(|| {
             quiet_icon_button_in(theme::sidebar_muted(), "usage", Icon::Gauge, "Usage")
+                .on_sidebar()
                 .on_click(cx.listener(|this, _, window, cx| this.open_usage(window, cx)))
         });
 
         let quran = quiet_icon_button_in(theme::sidebar_muted(), "quran", Icon::Book, "Quran")
+            .on_sidebar()
             .on_click(cx.listener(|this, _, window, cx| this.toggle_quran(window, cx)));
 
         let now = now_millis();
@@ -2225,14 +2276,14 @@ impl Workspace {
                         .min_h_0()
                         .flex()
                         .flex_col()
-                        .children(self.render_ready(&ready, now, cx)),
+                        .children(self.render_ready(&ready, now, window, cx)),
                 )
-                .children(self.render_running(&running, now, cx))
+                .children(self.render_running(&running, now, window, cx))
                 .into_any_element(),
         };
         let put_away = match self.search {
             Some(_) => None,
-            None => Some(self.render_put_away(&snoozed, &completed, now, cx)),
+            None => Some(self.render_put_away(&snoozed, &completed, now, window, cx)),
         };
 
         div()
@@ -2274,32 +2325,49 @@ impl Workspace {
         now: u64,
         excerpt: Option<&Excerpt>,
         under_cursor: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = meta.id.clone();
         let found_item = excerpt.map(|excerpt| excerpt.item_id.clone());
         let is_active = self.active.as_ref() == Some(&meta.id);
-        let hovered = self.hovered_row.as_ref() == Some(&meta.id);
+        let focus = self.row_focus.get(&meta.id);
+        let has_keyboard = focus.is_some_and(|focus| focus.contains_focused(window, cx));
+        let at_hand = has_keyboard || self.hovered_row.as_ref() == Some(&meta.id);
         let status = match excerpt {
             Some(_) => None,
             None => self.row_status(meta, now, cx),
         };
-        let corner = match meta.section(now, self.is_working(&id, cx)) {
-            Section::Ready | Section::Running if hovered => {
+        let section = meta.section(now, self.is_working(&id, cx));
+        let time = match (section, meta.snoozed) {
+            (Section::Snoozed, Some(snooze)) => snooze.wake_label(now),
+            _ => Some(age_label(meta.in_status_since(now), now)),
+        };
+        let told = match excerpt {
+            Some(excerpt) => Some(excerpt.text.clone()),
+            None => status.as_ref().map(|status| status.label.to_owned()),
+        };
+        let name = [
+            Some(meta.title.clone()),
+            told,
+            time.clone(),
+            Some(self.harness_name(&meta.harness).to_string()),
+        ];
+        let name: Vec<String> = name.into_iter().flatten().collect();
+        let corner = match section {
+            Section::Ready | Section::Running if at_hand => {
                 let (snoozed, completed) = (id.clone(), id.clone());
                 div()
                     .flex_none()
                     .flex()
+                    .child(row_button("snooze", Icon::Clock, "Snooze", false).on_click(
+                        cx.listener(move |this, event: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_snooze_menu(snoozed.clone(), event.position(), cx);
+                        }),
+                    ))
                     .child(
-                        row_button("snooze", Icon::Clock, None).on_click(cx.listener(
-                            move |this, event: &ClickEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.open_snooze_menu(snoozed.clone(), event.position(), cx);
-                            },
-                        )),
-                    )
-                    .child(
-                        row_button("complete", Icon::Check, Some("Complete")).on_click(
+                        row_button("complete", Icon::Check, "Complete", true).on_click(
                             cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
                                 this.set_completed(&completed, true, cx);
@@ -2308,35 +2376,40 @@ impl Workspace {
                     )
                     .into_any_element()
             }
-            Section::Snoozed if hovered => {
+            Section::Snoozed if at_hand => {
                 let id = id.clone();
-                row_button("wake", Icon::Clock, Some("Wake"))
+                row_button("wake", Icon::Clock, "Wake", true)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         this.set_snoozed(&id, None, cx);
                     }))
                     .into_any_element()
             }
-            section => {
-                let time = match (section, meta.snoozed) {
-                    (Section::Snoozed, Some(snooze)) => snooze.wake_label(now),
-                    _ => Some(age_label(meta.in_status_since(now), now)),
-                };
-                div()
-                    .flex_none()
-                    .text_size(px(theme::SMALL_SIZE))
-                    .text_color(theme::sidebar_muted())
-                    .children(time)
-                    .into_any_element()
-            }
+            _ => div()
+                .flex_none()
+                .text_size(px(theme::SMALL_SIZE))
+                .text_color(theme::sidebar_muted())
+                .children(time)
+                .into_any_element(),
+        };
+        let open = {
+            let id = id.clone();
+            control("open-chat", Role::Button, name.join(", "))
+                .on_sidebar()
+                .aria_selected(is_active)
+                .covering()
+                .rounded(px(theme::CONTROL_RADIUS))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_at(id.clone(), found_item.clone(), window, cx)
+                }))
         };
         div()
             .id(ElementId::Name(format!("thread-{}", meta.id).into()))
+            .when_some(focus, |row, focus| row.track_focus(focus))
             .relative()
             .px_3()
             .py_2()
             .rounded(px(theme::CONTROL_RADIUS))
-            .cursor_pointer()
             .when(is_active, |row| row.bg(theme::selected()))
             .when(!is_active, |row| {
                 row.when(under_cursor, |row| row.bg(theme::hover()))
@@ -2360,9 +2433,7 @@ impl Workspace {
                     this.open_row_menu(id.clone(), event.position, cx);
                 })
             })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_at(id.clone(), found_item.clone(), window, cx)
-            }))
+            .child(open)
             .child(
                 div()
                     .flex()
@@ -2419,12 +2490,12 @@ impl Workspace {
         let RowMenu {
             position, offers, ..
         } = self.row_menu.clone()?;
-        let (title, choices) = match offers {
+        let (name, title, choices) = match offers {
             Offers::Actions(actions) => {
                 let choices = actions
                     .iter()
                     .map(|action| Choice::new(action.label()).danger(*action == RowAction::Delete));
-                (None, choices.collect())
+                ("Chat", None, choices.collect())
             }
             Offers::Snoozes(snoozes) => {
                 let choices = snoozes.into_iter().map(|offered| {
@@ -2434,10 +2505,11 @@ impl Workspace {
                         None => choice,
                     }
                 });
-                (Some("Snooze"), choices.collect())
+                ("Snooze", Some("Snooze"), choices.collect())
             }
         };
         let list = menu(
+            name,
             title,
             choices,
             cx.listener(|this, index: &usize, window, cx| {
@@ -2477,6 +2549,12 @@ impl Workspace {
                 "Edit",
             ),
         };
+        let question = SharedString::from(question);
+        let doomed_consequence = doomed.map(|doomed| SharedString::from(doomed.consequence()));
+        let description = match &doomed_consequence {
+            Some(doomed) => format!("{consequence} {doomed}"),
+            None => consequence.to_owned(),
+        };
         let panel = div()
             .w(px(PROMPT_WIDTH))
             .flex()
@@ -2492,14 +2570,13 @@ impl Workspace {
             .child(
                 div()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(SharedString::from(question)),
+                    .child(question.clone()),
             )
             .child(div().text_color(theme::muted()).child(consequence))
-            .children(doomed.map(|doomed| {
-                div()
-                    .text_color(theme::muted())
-                    .child(SharedString::from(doomed.consequence()))
-            }))
+            .children(
+                doomed_consequence
+                    .map(|consequence| div().text_color(theme::muted()).child(consequence)),
+            )
             .child(
                 div()
                     .flex()
@@ -2531,7 +2608,9 @@ impl Workspace {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
                     "escape" => this.cancel_question(window, cx),
-                    "enter" => this.confirm_question(window, cx),
+                    "enter" if this.prompt_focus.is_focused(window) => {
+                        this.confirm_question(window, cx)
+                    }
                     _ => {}
                 }
             }))
@@ -2541,7 +2620,15 @@ impl Workspace {
             )
             .child(ui::title_bar_over_dialog())
             .child(panel);
-        Some(ui::keep_focus("question", &self.prompt_focus, dialog))
+        let dialog = ui::keep_focus(
+            "question",
+            Role::AlertDialog,
+            question,
+            &self.prompt_focus,
+            false,
+            dialog,
+        );
+        Some(dialog.aria_description(description).into_any_element())
     }
 
     fn sidebar_title(&self, top_bar: Div) -> Div {
@@ -2759,27 +2846,38 @@ impl Workspace {
 
     fn render_panel_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let inset = (ui::TITLE_BAR_HEIGHT - ui::ICON_BUTTON_SIZE) / 2.;
+        let name = match self.active_open().is_some_and(|open| open.panel_open) {
+            true => "Hide panel",
+            false => "Show panel",
+        };
         div().absolute().top(px(inset)).right(px(inset)).child(
-            icon_button("toggle-panel", Icon::Panel)
+            icon_button("toggle-panel", Icon::Panel, name)
+                .hint_with_shortcut(name, crate::TogglePanel)
                 .occlude()
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
         )
     }
 
     fn render_sidebar_toggle(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (id, hint) = match self.sidebar_hidden {
-            true => ("show-sidebar", "Show sidebar"),
-            false => ("hide-sidebar", "Hide sidebar"),
+        let name = match self.sidebar_hidden {
+            true => "Show sidebar",
+            false => "Hide sidebar",
         };
         div()
             .absolute()
             .top(px((ui::TITLE_BAR_HEIGHT - ui::ICON_BUTTON_SIZE) / 2.))
             .left(ui::sidebar_toggle_left(window))
             .child(
-                icon_button_in(theme::sidebar_muted(), id, Icon::Sidebar)
-                    .occlude()
-                    .tooltip(tooltip_with_shortcut(hint, crate::ToggleSidebar))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+                icon_button_in(
+                    theme::sidebar_muted(),
+                    "toggle-sidebar",
+                    Icon::Sidebar,
+                    name,
+                )
+                .hint_with_shortcut(name, crate::ToggleSidebar)
+                .on_sidebar()
+                .occlude()
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
             )
     }
 
@@ -2831,6 +2929,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_search_focus(window, cx);
+        self.follow_rows(cx);
         let on_glass = self.glass_shown().is_some();
         theme::set_sidebar_on_glass(on_glass);
         let main = div().relative().flex_1().min_w_0().h_full();
