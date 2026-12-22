@@ -378,6 +378,12 @@ Guidance for coding agents working in this repo is in [AGENTS.md](AGENTS.md).
 How the app should look, move and speak, and how its mark is built, is in
 [DESIGN.md](DESIGN.md).
 
+## Privacy and terms
+
+Polar Code has no account, server or analytics. The
+[privacy policy](PRIVACY.md) says what it keeps on your Mac and what it sends
+to others. The [terms of use](TERMS.md) cover using the app.
+
 ## License
 
 [MIT](LICENSE). The Quran's text, translation and fonts are not part of this
