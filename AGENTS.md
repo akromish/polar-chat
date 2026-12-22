@@ -610,6 +610,10 @@ turns and validates what it emits.
 - `log.jsonl` is append-only. Never rewrite it in place. A rewind appends
   `{"rewound_to": "<item id>"}`, and reading the log drops that item and
   everything logged between it and that line.
+- A crash can cut off the line being written to `log.jsonl`. The next append
+  starts on a new line, so the cut-off one stays in the file, and reading skips
+  a line that ends too early. Any other damage before the last line is an
+  error: do not skip it, or lost messages would go unnoticed.
 - `rewound` in `meta.json` says the next session has to go back to the
   chat's `resume_cursor`. It is cleared when that session reports itself.
 - An attached image is copied into the chat's `images` folder before the

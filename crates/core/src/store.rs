@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -69,14 +69,19 @@ impl ThreadStore {
 
     fn append_line(&self, id: &ThreadId, line: &impl Serialize) -> Result<()> {
         let path = self.thread_dir(id).join(LOG_FILE);
-        let mut line = serde_json::to_vec(line)?;
-        line.push(b'\n');
         let mut file = OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(&path)
             .with_context(|| format!("opening {}", path.display()))?;
-        file.write_all(&line)
+        let mut bytes = Vec::new();
+        if ends_mid_line(&mut file).with_context(|| format!("reading {}", path.display()))? {
+            bytes.push(b'\n');
+        }
+        serde_json::to_writer(&mut bytes, line)?;
+        bytes.push(b'\n');
+        file.write_all(&bytes)
             .with_context(|| format!("appending to {}", path.display()))?;
         Ok(())
     }
@@ -86,12 +91,11 @@ impl ThreadStore {
         if !path.exists() {
             return Ok(Vec::new());
         }
-        let text =
-            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        let log = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
 
-        let lines: Vec<&str> = text
-            .lines()
-            .filter(|line| !line.trim().is_empty())
+        let lines: Vec<&[u8]> = log
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.trim_ascii().is_empty())
             .collect();
         let mut items: Vec<Item> = Vec::with_capacity(lines.len());
         for (index, line) in lines.iter().enumerate() {
@@ -101,9 +105,9 @@ impl ThreadStore {
                 }
                 continue;
             }
-            match serde_json::from_str::<Item>(line) {
+            match serde_json::from_slice::<Item>(line) {
                 Ok(item) => items.push(item),
-                Err(_) if index == lines.len() - 1 => {}
+                Err(error) if error.is_eof() || index == lines.len() - 1 => {}
                 Err(error) => {
                     return Err(error)
                         .with_context(|| format!("{} line {}", path.display(), index + 1));
@@ -175,8 +179,18 @@ impl ThreadStore {
     }
 }
 
-fn parsed<T: DeserializeOwned>(line: &str) -> Option<T> {
-    serde_json::from_str(line).ok()
+fn parsed<T: DeserializeOwned>(line: &[u8]) -> Option<T> {
+    serde_json::from_slice(line).ok()
+}
+
+fn ends_mid_line(file: &mut File) -> std::io::Result<bool> {
+    if file.metadata()?.len() == 0 {
+        return Ok(false);
+    }
+    let mut last = [0];
+    file.seek(SeekFrom::End(-1))?;
+    file.read_exact(&mut last)?;
+    Ok(last != *b"\n")
 }
 
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -332,6 +346,51 @@ mod tests {
             store.load_items(&thread.id).unwrap(),
             [message("a", "kept")]
         );
+    }
+
+    #[test]
+    fn a_line_cut_off_anywhere_leaves_the_chat_readable_and_writable() {
+        let (dir, store) = store();
+        let rewind = Rewind {
+            rewound_to: "a".into(),
+        };
+        let lines = [
+            (
+                serde_json::to_vec(&message("b", "é 🧊")).unwrap(),
+                vec!["a", "b"],
+            ),
+            (serde_json::to_vec(&rewind).unwrap(), vec![]),
+        ];
+        for (line, when_whole) in lines {
+            for cut in 1..=line.len() {
+                let thread = meta("t", 1);
+                store.save_meta(&thread).unwrap();
+                store.append_item(&thread.id, &message("a", "a")).unwrap();
+                let log = dir
+                    .path()
+                    .join("threads")
+                    .join(thread.id.as_str())
+                    .join(LOG_FILE);
+                let mut file = OpenOptions::new().append(true).open(log).unwrap();
+                file.write_all(&line[..cut]).unwrap();
+
+                let ids = || -> Vec<String> {
+                    let items = store.load_items(&thread.id);
+                    let items = items.unwrap_or_else(|error| panic!("cut at {cut}: {error:#}"));
+                    items.into_iter().map(|item| item.id).collect()
+                };
+                let mut expected = match cut == line.len() {
+                    true => when_whole.clone(),
+                    false => vec!["a"],
+                };
+                assert_eq!(ids(), expected, "cut at {cut}");
+                for id in ["c", "d"] {
+                    store.append_item(&thread.id, &message(id, id)).unwrap();
+                    expected.push(id);
+                    assert_eq!(ids(), expected, "cut at {cut}, then saved {id}");
+                }
+            }
+        }
     }
 
     #[test]
