@@ -36,7 +36,14 @@ harness's name.
 
 Building needs Zig 0.17 and CMake (`brew install zig cmake`) and the submodule
 (`git submodule update --init --depth 1`). The first build of
-libghostty-vt takes about two minutes; after that it is cached.
+libghostty-vt takes about two minutes. `ghostty-sys`'s `build.rs` then keeps
+the library in `~/Library/Caches/polar-ghostty-sys`, named after everything it
+was built from: Ghostty's commit, Zig's version and the options. Every worktree
+and profile takes it from there. A `vendor/ghostty` with changes that are not
+committed neither uses nor fills that folder. Deleting it is always safe.
+`.worktreeinclude` gives a new worktree the build output of the other crates,
+but not of ours, which cargo builds again anyway. Do not share one `target`
+between worktrees: our crates would overwrite each other's output.
 
 ## Code comments
 
@@ -224,8 +231,10 @@ turns and validates what it emits.
     changes stay behind, which the home screen says.
   - Ignored files are copied only when the repository's `.worktreeinclude`
     names them, and git itself reads that file. Submodules are filled in only
-    if the original has them. A problem with either is shown in the chat and
-    does not stop it.
+    if the original has them, from the original's own copy, so nothing is
+    downloaded. Their `origin` is then set back to the original's, and git asks
+    that remote only for a commit the original lacks. A problem with either is
+    shown in the chat and does not stop it.
   - `Worktree::fate` says what deleting the chat does to the worktree.
     `Worktree::remove` asks again right before it removes anything. It stays if
     it holds a file that is not committed, an ignored file that differs from
