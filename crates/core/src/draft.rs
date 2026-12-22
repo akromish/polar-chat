@@ -201,6 +201,7 @@ impl Draft {
         let working_dir = self.working_dir(base);
         let mut meta = ThreadMeta::new(ThreadId::generate(), DEFAULT_TITLE, harness, working_dir);
         meta.repo = self.repo.clone();
+        meta.wants_worktree = self.wants_worktree();
         meta.permission_mode = self.permission_mode();
         let settings = self.pick.settle(self.current_models());
         meta.model = settings.model;

@@ -231,6 +231,13 @@ impl Panel {
         });
     }
 
+    pub fn work_in(&mut self, working_dir: PathBuf, cx: &mut Context<Self>) {
+        if self.working_dir != working_dir {
+            self.working_dir = working_dir;
+            cx.notify();
+        }
+    }
+
     pub fn open_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let started = Terminal::spawn(Options {
             working_dir: self.working_dir.clone(),

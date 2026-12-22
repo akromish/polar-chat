@@ -47,6 +47,32 @@ pub struct Created {
     pub problems: Vec<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct Order {
+    folder: PathBuf,
+    title: String,
+    cancel: Cancel,
+}
+
+impl Order {
+    pub(crate) fn new(folder: PathBuf, title: String, cancel: Cancel) -> Self {
+        Self {
+            folder,
+            title,
+            cancel,
+        }
+    }
+
+    pub fn carry_out(self) -> Result<Created> {
+        let made = create(&self.folder, &self.title, &self.cancel)?;
+        if self.cancel.is_cancelled() {
+            made.worktree.remove()?;
+        }
+        self.cancel.check()?;
+        Ok(made)
+    }
+}
+
 impl Source {
     pub fn of(folder: &Path) -> Result<Self> {
         let git = Git::at(folder);

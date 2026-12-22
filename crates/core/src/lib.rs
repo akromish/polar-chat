@@ -39,7 +39,7 @@ pub use harness::{
 };
 pub use message::{ImageUpload, Message, Upload};
 pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Toggle};
-pub use runtime::{Rewound, Sent, ThreadRuntime, Update};
+pub use runtime::{Prepared, Preparing, Rewound, Sent, ThreadRuntime, Update};
 pub use search::{Excerpt, Matches, MessageSearch, Query};
 pub use settings::{AgentCommand, PermissionChoice, Settings, ThemeChoice, TitleChoice};
 pub use snooze::{Snooze, SnoozeChoice, snooze_choices};
@@ -49,4 +49,4 @@ pub use thread::{
 };
 pub use transcript::{Change, Transcript};
 pub use usage::{Outlook, UsageLimit, countdown_label};
-pub use worktree::{Created, Fate, Source, Worktree};
+pub use worktree::{Created, Fate, Order, Source, Worktree};
