@@ -35,7 +35,7 @@ use crate::thread_view::{self, ThreadView, ThreadViewEvent};
 use crate::ui::{
     self, Choice, Icon, LineInput, LineInputEvent, Placement, button, danger_button, disclosure_in,
     icon, icon_button, icon_button_in, menu, popup, problem_banner, quiet_icon_button_in,
-    shortcut_on_hover, title_bar, tooltip_with_shortcut,
+    shortcut_on_hover, small_icon_button, title_bar, tooltip_with_shortcut,
 };
 use crate::usage_view::{UsageClosed, UsageView};
 
@@ -170,7 +170,7 @@ fn row_button(id: &'static str, glyph: Icon, label: Option<&'static str>) -> Sta
         .hover(|style| style.bg(theme::button_hover()).text_color(theme::text()))
         .child(
             icon(glyph)
-                .size_3()
+                .size(px(theme::SMALL_ICON_SIZE))
                 .text_color(theme::sidebar_muted())
                 .group_hover(id, |style| style.text_color(theme::text())),
         )
@@ -2064,7 +2064,7 @@ impl Workspace {
 
     fn harness_badge(&self, id: &HarnessId) -> gpui::AnyElement {
         match ui::harness_logo(id.as_str()) {
-            Some(logo) => logo.size_3p5().into_any_element(),
+            Some(logo) => logo.size(px(theme::SMALL_ICON_SIZE)).into_any_element(),
             None => div()
                 .flex_none()
                 .text_size(px(theme::SMALL_SIZE))
@@ -2119,13 +2119,15 @@ impl Workspace {
                 )
             })
             .when(self.search.is_some(), |field| {
-                field.child(icon_button("clear-search", Icon::Close).size_5().on_click(
-                    cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.clear_search(window, cx);
-                        this.focus_current(window, cx);
-                    }),
-                ))
+                field.child(
+                    small_icon_button("clear-search", Icon::Close).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.clear_search(window, cx);
+                            this.focus_current(window, cx);
+                        },
+                    )),
+                )
             })
     }
 

@@ -411,7 +411,7 @@ impl MessageInput {
                 .hover(|style| style.bg(theme::button()))
                 .child(
                     icon(Icon::Close)
-                        .size_3()
+                        .size(px(theme::SMALL_ICON_SIZE))
                         .text_color(theme::muted())
                         .group_hover("remove-attachment", |style| style.text_color(theme::text())),
                 )

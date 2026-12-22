@@ -628,7 +628,11 @@ impl QuranView {
                             .child(title),
                     )
                     .when(has_index, |title| {
-                        title.child(icon(Icon::ChevronDown).size_3().text_color(theme::muted()))
+                        title.child(
+                            icon(Icon::ChevronDown)
+                                .size(px(theme::SMALL_ICON_SIZE))
+                                .text_color(theme::muted()),
+                        )
                     }),
             )
     }
@@ -670,7 +674,11 @@ impl QuranView {
                                 .text_color(theme::muted())
                                 .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
                                 .child("Tajweed")
-                                .child(icon(Icon::ChevronDown).size_3().text_color(theme::muted()))
+                                .child(
+                                    icon(Icon::ChevronDown)
+                                        .size(px(theme::SMALL_ICON_SIZE))
+                                        .text_color(theme::muted()),
+                                )
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.toggle_tajweed_key(cx)),
                                 ),
