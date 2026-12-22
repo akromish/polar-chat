@@ -43,6 +43,14 @@ struct GlassInks {
     danger: u32,
 }
 
+struct Scene {
+    sun: u32,
+    range: u32,
+    water: u32,
+    ice: u32,
+    shade: u32,
+}
+
 const GLASS_TINT: f32 = 0.55;
 
 struct Palette {
@@ -67,6 +75,7 @@ struct Palette {
     removed: u32,
     ansi: [u32; 16],
     on_glass: GlassInks,
+    scene: Scene,
 }
 
 const DARK: Palette = Palette {
@@ -99,6 +108,13 @@ const DARK: Palette = Palette {
         success: 0x8ccb86,
         danger: 0xf89a91,
     },
+    scene: Scene {
+        sun: 0x25221e,
+        range: 0x1b1b1a,
+        water: 0x121212,
+        ice: 0x2a2a2a,
+        shade: 0x222221,
+    },
 };
 
 const LIGHT: Palette = Palette {
@@ -130,6 +146,13 @@ const LIGHT: Palette = Palette {
         accent: 0x6b4300,
         success: 0x205524,
         danger: 0x8f241b,
+    },
+    scene: Scene {
+        sun: 0xf5ecdb,
+        range: 0xf2f1ed,
+        water: 0xf5f5f2,
+        ice: 0xe9e9e6,
+        shade: 0xe1e1de,
     },
 };
 
@@ -223,6 +246,26 @@ pub fn removed() -> Rgba {
 
 pub fn danger() -> Rgba {
     rgb(palette().danger)
+}
+
+pub fn scene_sun() -> Rgba {
+    rgb(palette().scene.sun)
+}
+
+pub fn scene_range() -> Rgba {
+    rgb(palette().scene.range)
+}
+
+pub fn scene_water() -> Rgba {
+    rgb(palette().scene.water)
+}
+
+pub fn scene_ice() -> Rgba {
+    rgb(palette().scene.ice)
+}
+
+pub fn scene_shade() -> Rgba {
+    rgb(palette().scene.shade)
 }
 
 pub const TAJWEED: [Rule; 8] = [
@@ -394,6 +437,28 @@ mod tests {
                     assert!(
                         ratio >= 4.5,
                         "{name} {role} on #{ground:06x} is {ratio:.2}:1"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn home_screen_text_meets_the_contrast_floor_over_the_scene() {
+        for (name, palette) in [("dark", &DARK), ("light", &LIGHT)] {
+            let Scene {
+                sun,
+                range,
+                water,
+                ice,
+                shade,
+            } = palette.scene;
+            for ground in [sun, range, water, ice, shade] {
+                for ink in [palette.text, palette.muted, palette.accent, palette.danger] {
+                    let ratio = contrast(ink, ground);
+                    assert!(
+                        ratio >= 4.5,
+                        "{name} #{ink:06x} on #{ground:06x} is {ratio:.2}:1"
                     );
                 }
             }

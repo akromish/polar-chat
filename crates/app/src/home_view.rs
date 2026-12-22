@@ -15,7 +15,9 @@ use crate::greeting;
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
 use crate::theme;
-use crate::ui::{Choice, Icon, Placement, SliderEvent, menu, popup, round_button, switch};
+use crate::ui::{
+    Choice, Icon, Placement, SliderEvent, menu, polar_scene, popup, round_button, switch,
+};
 
 const NO_REPO: &str = "No repo";
 const NEW_WORKTREE: &str = "New worktree";
@@ -590,13 +592,16 @@ impl Render for HomeView {
         });
 
         composer::drop_zone(div(), &self.input)
+            .relative()
             .size_full()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
             .pb(px(72.))
             .bg(theme::background())
+            .child(polar_scene())
             .child(
                 div()
                     .w_full()

@@ -1197,6 +1197,22 @@ fn two_harnesses() -> Vec<Arc<dyn Harness>> {
 }
 
 #[test]
+fn the_home_screen_stands_over_its_scene_at_every_window_size() {
+    for (name, size) in [
+        ("home-smallest", (620., 480.)),
+        ("home-usual", (1100., 720.)),
+        ("home-wide", (1900., 1100.)),
+    ] {
+        let mut app = open_workspace_with(two_harnesses(), size, |_| {});
+        app.save_snapshot(&format!("{name}.png"), size);
+        app.cx
+            .update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Light, cx));
+        app.cx.capture_screenshot(app.window.into()).unwrap();
+        app.save_snapshot(&format!("{name}-light.png"), size);
+    }
+}
+
+#[test]
 fn the_home_screen_offers_its_choices_in_menus() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});

@@ -5,6 +5,7 @@ mod markdown;
 mod menu;
 mod modal;
 mod mushaf_text;
+mod polar_scene;
 mod scroll_box;
 mod selectable_text;
 mod slider;
@@ -27,6 +28,7 @@ pub use markdown::{COPIED_FOR, markdown};
 pub use menu::{Choice, Placement, menu, popup};
 pub use modal::modal;
 pub use mushaf_text::{MushafLayout, MushafWord, mushaf_text};
+pub use polar_scene::polar_scene;
 pub use scroll_box::scroll_box;
 pub use selectable_text::selectable_text;
 #[cfg(test)]

@@ -40,7 +40,7 @@ is above the line keeps one form, whichever harness a chat runs on.
    thing in view.
 4. **Plain.** A state is a word in a color, not a badge with an icon. A
    control says what it does in the words a person would use. Nothing is
-   decorated.
+   decorated, apart from the one scene behind the home screen.
 5. **Honest.** The window shows what the harness can do and no more, and
    says what happened in the harness's terms when something fails. Danger
    is written in red where the choice is made, never softened or tucked
@@ -169,6 +169,20 @@ functions in `theme.rs`; never write a hex value in a view.
 | `added` | `#1c2a1a` | `#e6f2df` | Behind an added line. |
 | `removed` | `#331d1a` | `#fae4df` | Behind a removed line. |
 | `scrim` | black at 55% | black at 25% | Over the window, under a modal. |
+
+The scene behind the home screen has five shades of its own, read through
+`theme::scene_sun()` and its siblings and used for nothing else. The ice is a
+plain gray, which looks cool beside the warm page. A tall message can push
+the pickers down over the scene, so a test holds the text drawn there to the
+contrast floor on all five.
+
+| Scene | Dark | Light |
+| --- | --- | --- |
+| `sun` | `#25221e` | `#f5ecdb` |
+| `range` | `#1b1b1a` | `#f2f1ed` |
+| `water` | `#121212` | `#f5f5f2` |
+| `ice` | `#2a2a2a` | `#e9e9e6` |
+| `shade` | `#222221` | `#e1e1de` |
 
 On the sidebar's glass, four roles use a stronger shade, because the desktop
 can be any color. Read them through `theme::sidebar_muted()` and its
@@ -457,6 +471,17 @@ then the action, which is `danger` text on the `button` fill and takes the
 Return does the action. Deleting a chat with a worktree adds a paragraph on what
 happens to the worktree and why, and "Keep worktree" between the two buttons
 unless it stays anyway.
+
+**Polar scene** (`ui::polar_scene`). The one picture in the app, along the
+bottom of the home screen: a low sun, a far range, three icebergs and still
+water. It tells the idea above: under the waterline the ice is lines, each
+shorter than the last. It is flat, with a lit and a shaded side to the ice
+and corners rounded a little, and it never moves. It takes the bottom 34% of
+the page, 360 at most, and the page's `background` is its sky. The icebergs
+and the sun keep their share of the width, so a wider page spreads them out
+and does not stretch them. It stays fainter than anything written on it, uses
+no accent, and takes no clicks. A chat has no scene, because the transcript is
+the content there. It is not the mark, and the mark is never cut from it.
 
 **Segmented control.** A `button` track with radius 8 and 2 of padding. The
 chosen segment is `surface` with `text`; the others are `muted`. For two to
