@@ -516,7 +516,11 @@ out where the chat cannot go back. It asks for confirmation, then the message
 returns to the composer, under anything already typed there.
 
 **Assistant message.** Prose on the page with no box, at the full width of
-the column, drawn by `ui::markdown`.
+the column, drawn by `ui::markdown`. A block of code in it is a `surface` box
+with a border and radius 6, in 12 px mono on 16 px lines, with 12 of padding.
+At its top right is a 24 px copy button, always shown, which turns into a
+check for two seconds. A single line stands level with the button, and no
+line runs under it. The language is not named.
 
 **Diving.** While a harness works, the transcript ends with the
 working mark at 16 and "Diving…" in 14 px `muted`, at the left of the column,

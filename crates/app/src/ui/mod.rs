@@ -23,7 +23,7 @@ use gpui_component::theme::{Theme, ThemeMode};
 pub use assets::Assets;
 pub use fitted_image::fitted_image;
 pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent};
-pub use markdown::markdown;
+pub use markdown::{COPIED_FOR, markdown};
 pub use menu::{Choice, Placement, menu, popup};
 pub use modal::modal;
 pub use mushaf_text::{MushafLayout, MushafWord, mushaf_text};

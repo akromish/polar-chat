@@ -3490,6 +3490,49 @@ fn a_sent_message_is_copied_and_edited_from_the_menu_under_it() {
 }
 
 #[test]
+fn each_block_of_code_in_a_reply_has_its_own_copy_button() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    const COPY_X: f32 = 1013.;
+    const FIRST_Y: f32 = 200.;
+    const SECOND_Y: f32 = 288.;
+
+    let long = format!("cargo test {}", "--package polar-code ".repeat(8));
+    let reply = format!(
+        "Run it from the worktree:\n\n```sh\ncd ~/git/polar-code && cargo run\n```\n\nThen:\n\n```sh\n{long}\ngit status\n```\n\nThat is all."
+    );
+    let script = [
+        r#"{"type":"turn_started"}"#.to_owned(),
+        serde_json::json!({
+            "type": "item_completed",
+            "item": {"id": "m", "kind": "assistant_message", "text": reply},
+        })
+        .to_string(),
+        r#"{"type":"turn_ended","outcome":{"status":"completed"}}"#.to_owned(),
+    ]
+    .join("\n");
+    let harness = ReplayHarness::from_jsonl(&script, Duration::ZERO).unwrap();
+    let mut app = open_workspace(harness, SIZE, |_| {});
+    let (thread, _) = app.start_chat("how do i run it");
+    app.wait_until("the turn ends", |cx| {
+        !thread.read(cx).runtime().transcript().is_turn_active()
+    });
+    let clipboard = |app: &mut Harnessed| {
+        app.cx
+            .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    };
+
+    app.save_snapshot("code-blocks.png", SIZE);
+    app.click(COPY_X, FIRST_Y);
+    assert_eq!(
+        clipboard(&mut app).as_deref(),
+        Some("cd ~/git/polar-code && cargo run")
+    );
+    app.save_snapshot("code-block-copied.png", SIZE);
+    app.click(COPY_X, SECOND_Y);
+    assert_eq!(clipboard(&mut app), Some(format!("{long}\ngit status")));
+}
+
+#[test]
 fn dragging_over_a_sent_message_selects_its_text() {
     const SIZE: (f32, f32) = (840., 480.);
     const RIGHT: f32 = 774.;

@@ -1,5 +1,4 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::time::Duration;
 
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FollowMode, FontWeight,
@@ -285,7 +284,7 @@ impl ThreadView {
     fn copy_message(&mut self, id: &str, text: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
         let reset = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(COPIED_FOR).await;
+            cx.background_executor().timer(crate::ui::COPIED_FOR).await;
             this.update(cx, |this, cx| {
                 this.copied = None;
                 cx.notify();
@@ -1331,8 +1330,6 @@ const USER_MESSAGE: &str = "user-message";
 const REPO_MAX_WIDTH: f32 = 200.;
 
 const MESSAGE_ACTION_SIZE: f32 = 24.;
-
-const COPIED_FOR: Duration = Duration::from_secs(2);
 
 const TRANSCRIPT_START: f32 = 16.;
 
