@@ -6,6 +6,7 @@ use crate::event::PermissionMode;
 use crate::harness::{Harness, HarnessId, HarnessRegistry};
 use crate::model::{Effort, Model, ModelPick, Toggle};
 use crate::thread::{DEFAULT_TITLE, ThreadId, ThreadMeta};
+use crate::worktree::Source;
 
 pub struct Draft {
     harnesses: HarnessRegistry,
@@ -14,6 +15,8 @@ pub struct Draft {
     pick: ModelPick,
     wanted_mode: PermissionMode,
     repo: Option<String>,
+    source: Option<Source>,
+    new_worktree: bool,
 }
 
 impl Draft {
@@ -45,6 +48,8 @@ impl Draft {
             ),
             wanted_mode: permission_mode,
             repo,
+            source: None,
+            new_worktree: false,
         }
     }
 
@@ -152,11 +157,36 @@ impl Draft {
     }
 
     pub fn select_repo(&mut self, repo: Option<String>) {
+        if self.repo != repo {
+            self.source = None;
+        }
         self.repo = repo;
     }
 
+    pub fn set_source(&mut self, source: Option<Source>) {
+        self.source = source;
+    }
+
+    pub fn source(&self) -> Option<&Source> {
+        self.source.as_ref()
+    }
+
+    pub fn wants_worktree(&self) -> bool {
+        self.new_worktree && self.source.is_some()
+    }
+
+    pub fn may_want_worktree(&self) -> bool {
+        self.new_worktree
+    }
+
+    pub fn set_new_worktree(&mut self, wanted: bool) {
+        self.new_worktree = wanted;
+    }
+
     pub fn drop_repo_unless_in(&mut self, repos: &[String]) {
-        self.repo.take_if(|repo| !repos.contains(repo));
+        if self.repo.take_if(|repo| !repos.contains(repo)).is_some() {
+            self.source = None;
+        }
     }
 
     pub fn working_dir(&self, base: &Path) -> PathBuf {
@@ -330,6 +360,42 @@ mod tests {
         assert_eq!(draft.repo(), Some("jobradar"));
         draft.drop_repo_unless_in(&["arc2zen".into()]);
         assert_eq!(draft.repo(), None);
+    }
+
+    #[test]
+    fn a_worktree_is_only_wanted_where_one_can_be_made() {
+        let repository = tempfile::tempdir().unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &[
+                "-c",
+                "user.name=A",
+                "-c",
+                "user.email=a@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "First",
+            ],
+        ] {
+            let mut git = std::process::Command::new("git");
+            git.current_dir(repository.path()).args(args);
+            assert!(git.status().unwrap().success());
+        }
+        let source = Source::of(repository.path()).unwrap();
+
+        let mut draft = Draft::new(registry(), &[], None, Ask);
+        assert!(!draft.wants_worktree());
+        draft.set_new_worktree(true);
+        assert!(!draft.wants_worktree(), "nothing is known of the folder");
+        draft.set_source(Some(source));
+        assert!(draft.wants_worktree());
+        draft.select_repo(Some("jobradar".into()));
+        assert!(!draft.wants_worktree(), "another folder may not have git");
+        assert!(draft.may_want_worktree(), "or it may");
     }
 
     #[test]

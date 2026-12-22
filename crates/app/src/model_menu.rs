@@ -5,7 +5,9 @@ use polar_core::{Effort, HarnessId, Model, ModelPick};
 
 use crate::composer;
 use crate::theme;
-use crate::ui::{Icon, SliderEvent, harness_logo, icon, nearest_stop, slider, stop_position};
+use crate::ui::{
+    Icon, SliderEvent, harness_logo, icon, nearest_stop, slider, stop_position, switch,
+};
 
 const MENU_WIDTH: f32 = 400.;
 
@@ -227,28 +229,9 @@ impl ModelMenu<'_> {
             let id = toggle.id.clone();
             let on = self.pick.is_on(models, &toggle.id);
             let on_event = on_event.clone();
-            div()
-                .id(("toggle", index))
-                .flex_none()
-                .px_2()
-                .py_0p5()
-                .rounded_md()
-                .border_1()
-                .cursor_pointer()
-                .text_xs()
-                .when(on, |chip| {
-                    chip.border_color(theme::accent())
-                        .text_color(theme::accent())
-                })
-                .when(!on, |chip| {
-                    chip.border_color(theme::border())
-                        .text_color(theme::muted())
-                        .hover(|style| style.text_color(theme::text()))
-                })
-                .on_click(move |_, window, cx| {
-                    on_event(&ModelMenuEvent::Toggle(id.clone()), window, cx)
-                })
-                .child(SharedString::from(toggle.name.clone()))
+            switch(("toggle", index), toggle.name.clone(), on).on_click(move |_, window, cx| {
+                on_event(&ModelMenuEvent::Toggle(id.clone()), window, cx)
+            })
         });
 
         Some(

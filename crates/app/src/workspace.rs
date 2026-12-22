@@ -11,9 +11,10 @@ use gpui::{
     relative,
 };
 use polar_core::{
-    Draft, Excerpt, FollowUp, HarnessId, HarnessRegistry, Matches, Message, MessageSearch, Model,
-    PermissionChoice, Query, Sections, Settings, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime,
-    ThreadStore, TitleChoice, Unseen, age_label, now_millis, title,
+    Draft, Excerpt, Fate, FollowUp, HarnessId, HarnessRegistry, Matches, Message, MessageSearch,
+    Model, PermissionChoice, Query, Sections, Settings, ThemeChoice, ThreadId, ThreadMeta,
+    ThreadRuntime, ThreadStore, TitleChoice, Unseen, Worktree, age_label, now_millis, paths, title,
+    worktree,
 };
 use polar_mcp::{BrowserTool, Call, ToolOutput};
 use polar_quran::QuranSource;
@@ -251,8 +252,50 @@ struct RowMenu {
 }
 
 enum Question {
-    Delete(ThreadId),
-    Edit { chat: ThreadId, item_id: String },
+    Delete {
+        chat: ThreadId,
+        worktree: Option<Doomed>,
+    },
+    Edit {
+        chat: ThreadId,
+        item_id: String,
+    },
+}
+
+struct Doomed {
+    worktree: Worktree,
+    fate: Option<Fate>,
+}
+
+impl Doomed {
+    fn stays(&self) -> bool {
+        matches!(self.fate, Some(Fate::Stays { .. }))
+    }
+
+    fn consequence(&self) -> String {
+        match &self.fate {
+            None => "Its worktree goes too, unless something in it would be lost. Looking\u{2026}"
+                .to_owned(),
+            Some(Fate::Goes {
+                unmerged_commits: 0,
+            }) => "Its worktree goes too. Nothing in it is uncommitted or unmerged.".to_owned(),
+            Some(Fate::Goes { unmerged_commits }) => {
+                let commits = match unmerged_commits {
+                    1 => "a commit that is".to_owned(),
+                    count => format!("{count} commits that are"),
+                };
+                format!(
+                    "Its worktree goes too. The branch {} stays, because it has {commits} not \
+                     merged yet.",
+                    self.worktree.branch
+                )
+            }
+            Some(Fate::Stays { because }) => format!(
+                "Its worktree stays at {}: {because}.",
+                paths::abbreviate_home(&self.worktree.path)
+            ),
+        }
+    }
 }
 
 struct RowStatus {
@@ -308,6 +351,11 @@ impl Workspace {
         );
         let dictation =
             cx.new(|_| Dictation::new(dictation, dictation_words.clone(), &working_dir));
+        cx.background_spawn({
+            let base = working_dir.clone();
+            async move { worktree::finish_removals(&base) }
+        })
+        .detach();
         let home = cx.new(|cx| HomeView::new(draft, working_dir, dictation.clone(), window, cx));
         for harness in harnesses.iter() {
             let id = harness.id();
@@ -325,8 +373,12 @@ impl Workspace {
         }
         let _home_events =
             cx.subscribe_in(&home, window, |this, _, event: &HomeEvent, window, cx| {
-                let HomeEvent::Started { meta, message } = event;
-                this.start_chat(meta.clone(), message.clone(), window, cx);
+                let HomeEvent::Started {
+                    meta,
+                    message,
+                    problems,
+                } = event;
+                this.start_chat(meta.clone(), message.clone(), problems, window, cx);
             });
 
         let settings = cx.new(|cx| {
@@ -954,7 +1006,7 @@ impl Workspace {
         self.active = None;
         self.reset_home_permission_mode(cx);
         self.home.update(cx, |home, cx| {
-            home.refresh();
+            home.refresh(cx);
             cx.notify();
         });
         self.focus_home(window, cx);
@@ -970,16 +1022,20 @@ impl Workspace {
         &mut self,
         meta: ThreadMeta,
         message: Message,
+        problems: &[String],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let id = meta.id.clone();
+        let worktree = meta.worktree.clone();
+        let moved_on = worktree.is_some() && self.active.is_some();
         let described = message.described();
         let open = match self.open_thread(meta, window, cx) {
             Ok(open) => open,
             Err(error) => {
                 let problem = format!("{error:#}").into();
                 self.home.update(cx, |home, cx| home.failed(problem, cx));
+                self.remove_worktree(worktree, cx);
                 return;
             }
         };
@@ -990,15 +1046,50 @@ impl Workspace {
             let problem = open.thread.read(cx).problem();
             let problem = problem.unwrap_or_else(|| "The message could not be sent.".into());
             self.home.update(cx, |home, cx| home.failed(problem, cx));
+            drop(open);
+            self.remove_worktree(worktree, cx);
             return;
         }
+        if !problems.is_empty() {
+            let problems = problems.join(" ");
+            open.thread
+                .update(cx, |thread, cx| thread.warn(problems, cx));
+        }
         self.name_chat(&open.thread, &described, cx);
-        self.clear_search(window, cx);
         self.home.update(cx, |home, cx| home.started(window, cx));
         self.threads
             .insert(0, open.thread.read(cx).runtime().meta().clone());
         self.open.insert(id.clone(), open);
-        self.select(id, window, cx);
+        if !moved_on {
+            self.clear_search(window, cx);
+            self.select(id, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn remove_worktree(&mut self, worktree: Option<Worktree>, cx: &mut Context<Self>) {
+        let Some(worktree) = worktree else {
+            return;
+        };
+        let place = paths::abbreviate_home(&worktree.path);
+        let removed = cx.background_spawn(async move { worktree.remove() });
+        cx.spawn(async move |this, cx| {
+            let problem = match removed.await {
+                Ok(Fate::Goes { .. }) => return,
+                Ok(Fate::Stays { because }) => {
+                    format!("The worktree at {place} was kept: {because}.")
+                }
+                Err(error) => {
+                    format!("The worktree at {place} could not be removed. {error:#}")
+                }
+            };
+            this.update(cx, |this, cx| {
+                this.problem = Some(problem.into());
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn open_thread(
@@ -1328,8 +1419,45 @@ impl Workspace {
         cx.notify();
     }
 
-    fn ask_to_delete(&mut self, id: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask(Question::Delete(id), window, cx);
+    pub(crate) fn ask_to_delete(
+        &mut self,
+        id: ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let worktree = self
+            .threads
+            .iter()
+            .find(|meta| meta.id == id)
+            .and_then(|meta| meta.worktree.clone());
+        if let Some(worktree) = worktree.clone() {
+            let looked = cx.background_spawn(async move { worktree.fate() });
+            let asked_about = id.clone();
+            cx.spawn(async move |this, cx| {
+                let fate = looked.await;
+                this.update(cx, |this, cx| {
+                    if let Some(Question::Delete {
+                        chat,
+                        worktree: Some(doomed),
+                    }) = &mut this.asking
+                        && *chat == asked_about
+                    {
+                        doomed.fate = Some(fate);
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+        let question = Question::Delete {
+            chat: id,
+            worktree: worktree.map(|worktree| Doomed {
+                worktree,
+                fate: None,
+            }),
+        };
+        self.ask(question, window, cx);
     }
 
     fn ask(&mut self, question: Question, window: &mut Window, cx: &mut Context<Self>) {
@@ -1346,7 +1474,12 @@ impl Workspace {
 
     fn confirm_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.asking.take() {
-            Some(Question::Delete(id)) => self.delete(id, window, cx),
+            Some(Question::Delete { chat, worktree }) => {
+                let worktree = worktree
+                    .filter(|doomed| !doomed.stays())
+                    .map(|doomed| doomed.worktree);
+                self.delete(chat, worktree, window, cx);
+            }
             Some(Question::Edit { chat, item_id }) => {
                 if let Some(open) = self.open.get(&chat) {
                     open.view
@@ -1358,7 +1491,19 @@ impl Workspace {
         }
     }
 
-    fn delete(&mut self, id: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn keep_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Question::Delete { chat, .. }) = self.asking.take() {
+            self.delete(chat, None, window, cx);
+        }
+    }
+
+    fn delete(
+        &mut self,
+        id: ThreadId,
+        worktree: Option<Worktree>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let title = self
             .threads
             .iter()
@@ -1373,7 +1518,10 @@ impl Workspace {
             None => self.store.delete(&id),
         };
         match deleted {
-            Ok(()) => self.threads.retain(|meta| meta.id != id),
+            Ok(()) => {
+                self.threads.retain(|meta| meta.id != id);
+                self.remove_worktree(worktree, cx);
+            }
             Err(error) => {
                 self.problem = Some(format!("Could not delete \"{title}\": {error:#}").into());
             }
@@ -1395,7 +1543,20 @@ impl Workspace {
 
     #[cfg(test)]
     pub(crate) fn asking_to_delete(&self) -> bool {
-        matches!(self.asking, Some(Question::Delete(_)))
+        matches!(self.asking, Some(Question::Delete { .. }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fate_of_worktree(&self) -> Option<Fate> {
+        match &self.asking {
+            Some(Question::Delete { worktree, .. }) => worktree.as_ref()?.fate.clone(),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn problem(&self) -> Option<SharedString> {
+        self.problem.clone()
     }
 
     #[cfg(test)]
@@ -1951,9 +2112,13 @@ impl Workspace {
     }
 
     fn render_question(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let doomed = match self.asking.as_ref()? {
+            Question::Delete { worktree, .. } => worktree.as_ref(),
+            Question::Edit { .. } => None,
+        };
         let (question, consequence, action) = match self.asking.as_ref()? {
-            Question::Delete(id) => {
-                let title = &self.threads.iter().find(|meta| meta.id == *id)?.title;
+            Question::Delete { chat, .. } => {
+                let title = &self.threads.iter().find(|meta| meta.id == *chat)?.title;
                 (
                     format!("Delete \u{201c}{title}\u{201d}?"),
                     "The chat and everything in it are removed from this Mac. This cannot be \
@@ -1986,6 +2151,11 @@ impl Workspace {
                     .child(SharedString::from(question)),
             )
             .child(div().text_color(theme::muted()).child(consequence))
+            .children(doomed.map(|doomed| {
+                div()
+                    .text_color(theme::muted())
+                    .child(SharedString::from(doomed.consequence()))
+            }))
             .child(
                 div()
                     .flex()
@@ -1995,6 +2165,11 @@ impl Workspace {
                     .child(button("cancel-question", "Cancel").on_click(
                         cx.listener(|this, _, window, cx| this.cancel_question(window, cx)),
                     ))
+                    .children(doomed.filter(|doomed| !doomed.stays()).map(|_| {
+                        button("keep-worktree", "Keep worktree").on_click(
+                            cx.listener(|this, _, window, cx| this.keep_worktree(window, cx)),
+                        )
+                    }))
                     .child(danger_button("confirm-question", action).on_click(
                         cx.listener(|this, _, window, cx| this.confirm_question(window, cx)),
                     )),

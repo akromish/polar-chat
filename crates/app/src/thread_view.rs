@@ -1137,6 +1137,8 @@ impl Render for ThreadView {
         let runtime = thread.runtime();
         let title = SharedString::from(runtime.meta().title.clone());
         let repo = runtime.meta().repo.clone().map(SharedString::from);
+        let branch = runtime.meta().worktree.as_ref();
+        let branch = branch.map(|worktree| SharedString::from(worktree.branch.clone()));
         let logo = harness_logo(runtime.meta().harness.as_str());
         let mut running_on = match logo {
             Some(_) => Vec::new(),
@@ -1175,14 +1177,14 @@ impl Render for ThreadView {
             .border_b_1()
             .border_color(theme::border())
             .child(ui::title_text(title).font_weight(FontWeight::MEDIUM))
-            .children(repo.map(|repo| {
+            .children([repo, branch].into_iter().flatten().map(|place| {
                 div()
                     .flex_none()
                     .max_w(px(REPO_MAX_WIDTH))
                     .truncate()
                     .text_sm()
                     .text_color(theme::muted())
-                    .child(repo)
+                    .child(place)
             }))
             .child(
                 div()

@@ -417,8 +417,17 @@ model picker opens a wider panel, 400, built like a menu: models in a
 list, and under a hairline the reasoning slider and the model's switches.
 On the home screen the repo picker comes first: "No repo" in `muted`, or the
 repo's name in `text`. It starts on the last chat's choice. "No repo" tops its
-menu. The path under the greeting
+menu. A long repo name is cut short so that the row stays as wide as the
+composer. The path under the greeting
 follows the choice. With no folders to offer, the picker is not drawn.
+A repo that uses git has the switch "New worktree" after its picker, off for
+every new chat. On, the line under the greeting says where the worktree starts
+instead of the path: "New worktree from main", and ", without the uncommitted
+changes" if there are any. While it is made, "Making the worktree…" in 14 px
+`muted` takes the place of the pickers, the composer keeps the message and
+cannot be typed in, and Send becomes Stop. The mark does not pulse, because no
+harness is working. If starting fails, the reason stands under the pickers in
+14 px `danger`, as wide as the composer.
 
 **Slider** (`ui::slider`). A 150 by 20 `button` track, filled with `text`
 up to a 16 px knob, with a 4 px dot at each stop. The model's default level
@@ -426,8 +435,8 @@ is an 8 px `aurora` dot. When the knob rests on it, the knob itself is
 filled with `aurora` inside a 2 px `background` ring; anywhere else the
 knob is `background` with a 2 px `text` ring.
 
-**Switch.** A small bordered chip with 12 px text and no fill, for an
-option a harness declares that is on or off. Off, the border is `border`
+**Switch** (`ui::switch`). A small bordered chip with 12 px text and no fill,
+for an option that is on or off: one a harness declares, or "New worktree". Off, the border is `border`
 and the text `muted`. On, both are `accent`.
 
 **Menu** (`ui::menu`). `surface`, a border, radius 8, a shadow, 4 of
@@ -445,7 +454,9 @@ with a question mark ("Delete “Second”?", "Edit this message?"); under it,
 one or two sentences in `muted` say what will happen. The buttons sit at the bottom right: "Cancel",
 then the action, which is `danger` text on the `button` fill and takes the
 `removed` fill under the pointer. Escape or a press on the scrim cancels;
-Return does the action.
+Return does the action. Deleting a chat with a worktree adds a paragraph on what
+happens to the worktree and why, and "Keep worktree" between the two buttons
+unless it stays anyway.
 
 **Segmented control.** A `button` track with radius 8 and 2 of padding. The
 chosen segment is `surface` with `text`; the others are `muted`. For two to
@@ -611,9 +622,10 @@ completed first, in the same rows; past half the sidebar's height it
 scrolls on its own. A new message in a completed chat brings it back to
 "Running", and "Reopen" to the top of "Ready".
 
-**Chat header.** The title in Medium, then the chat's repo if it has one, then
-the harness's logo and what the chat runs on, both in 14 px `muted`, over a
-hairline. The transcript scrolls
+**Chat header.** The title in Medium, then the chat's repo if it has one, the
+branch of its worktree if it has one, and
+the harness's logo and what the chat runs on, all in 14 px `muted`, over a
+hairline. The repo and the branch are each cut short at 200. The transcript scrolls
 under the hairline with no fade. Its first message sits 24 below the
 hairline (16 above the row's own 8), and the last row ends 16 above the
 row's own bottom space, so scrolled to the end it clears the composer by

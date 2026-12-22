@@ -23,6 +23,7 @@ pub enum TextInputEvent {
 
 pub struct TextInput {
     state: Entity<TextareaState>,
+    locked: bool,
     _changes: Subscription,
 }
 
@@ -46,7 +47,16 @@ impl TextInput {
                 cx.emit(TextInputEvent::Changed);
             }
         });
-        Self { state, _changes }
+        Self {
+            state,
+            locked: false,
+            _changes,
+        }
+    }
+
+    pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        self.locked = locked;
+        cx.notify();
     }
 
     pub fn text(&self, cx: &App) -> String {
@@ -102,6 +112,7 @@ impl Render for TextInput {
         let field = Textarea::new(&self.state)
             .appearance(false)
             .bordered(false)
+            .disabled(self.locked)
             .on_paste(move |item, _, cx| {
                 let Some(event) = attachable(item) else {
                     return false;

@@ -4766,6 +4766,7 @@ dependencies = [
  "base64",
  "dirs",
  "polar-harness-replay",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

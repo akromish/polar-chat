@@ -1,0 +1,410 @@
+mod removal;
+
+use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::symlink;
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+
+use crate::git::{Cancel, Git};
+use crate::paths;
+
+pub use removal::{Fate, finish_removals};
+
+const FOLDER: &str = ".polar-code/worktrees";
+const BRANCH_PREFIX: &str = "polar";
+const UNNAMED: &str = "chat";
+const LONGEST_NAME: usize = 40;
+const SHORT_COMMIT: usize = 7;
+
+pub const INCLUDE_FILE: &str = ".worktreeinclude";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Worktree {
+    pub path: PathBuf,
+    pub source: PathBuf,
+    pub branch: String,
+    pub base: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    root: PathBuf,
+    inside: PathBuf,
+    commit: String,
+    branch: Option<String>,
+    has_changes: bool,
+}
+
+#[derive(Debug)]
+pub struct Created {
+    pub worktree: Worktree,
+    pub working_dir: PathBuf,
+    pub problems: Vec<String>,
+}
+
+impl Source {
+    pub fn of(folder: &Path) -> Result<Self> {
+        let git = Git::at(folder);
+        let root = PathBuf::from(git.line(["rev-parse", "--show-toplevel"])?);
+        let inside = PathBuf::from(git.line(["rev-parse", "--show-prefix"])?);
+        let commit = git
+            .line(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+            .context("the repository has no commit yet")?;
+        if !inside.as_os_str().is_empty()
+            && !git.succeeds(["rev-parse", "--verify", "--quiet", "HEAD:./"])?
+        {
+            bail!(
+                "{} is not part of the git repository around it",
+                paths::abbreviate_home(folder)
+            );
+        }
+        let branch = git
+            .line(["symbolic-ref", "--quiet", "--short", "HEAD"])
+            .ok();
+        let changes = git.run(["status", "--porcelain", "-z", "--untracked-files=normal"])?;
+        Ok(Self {
+            root,
+            inside,
+            commit,
+            branch,
+            has_changes: !changes.is_empty(),
+        })
+    }
+
+    pub fn has_changes(&self) -> bool {
+        self.has_changes
+    }
+
+    pub fn starts_from(&self) -> &str {
+        match &self.branch {
+            Some(branch) => branch,
+            None => self.commit.get(..SHORT_COMMIT).unwrap_or(&self.commit),
+        }
+    }
+}
+
+pub fn create(folder: &Path, title: &str, cancel: &Cancel) -> Result<Created> {
+    let source = Source::of(folder)?;
+    let git = Git::until_cancelled(&source.root, cancel);
+    let worktree = claim(&git, &source, title)?;
+    let filled = fill(&git, &source, &worktree, cancel).and_then(|problems| {
+        cancel.check()?;
+        Ok(problems)
+    });
+    match filled {
+        Ok(problems) => Ok(Created {
+            working_dir: worktree.path.join(&source.inside),
+            worktree,
+            problems,
+        }),
+        Err(error) => {
+            worktree.undo();
+            Err(error)
+        }
+    }
+}
+
+fn claim(git: &Git, source: &Source, title: &str) -> Result<Worktree> {
+    let home = source
+        .root
+        .parent()
+        .zip(source.root.file_name())
+        .map(|(parent, name)| parent.join(FOLDER).join(name))
+        .context("a repository at the top of a disk cannot have a worktree beside it")?;
+    let name = short_name(title);
+    let mut last_error = None;
+    for _ in 0..3 {
+        let refs = git.line(["for-each-ref", "--format=%(refname)"])?;
+        let taken = Taken::new(&refs);
+        let (branch, path) = (1..)
+            .map(|number| match number {
+                1 => name.clone(),
+                _ => format!("{name}-{number}"),
+            })
+            .map(|name| (taken.branch_for(&name), home.join(name)))
+            .find(|(branch, path)| !taken.has(branch) && path.symlink_metadata().is_err())
+            .context("no name is free")?;
+        match git.run(["branch", "--no-track", "--", &branch, &source.commit]) {
+            Ok(_) => {
+                return Ok(Worktree {
+                    path,
+                    source: source.root.clone(),
+                    branch,
+                    base: source.commit.clone(),
+                });
+            }
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.context("no branch could be made")?)
+}
+
+fn fill(git: &Git, source: &Source, worktree: &Worktree, cancel: &Cancel) -> Result<Vec<String>> {
+    if let Some(home) = worktree.path.parent() {
+        fs::create_dir_all(home).with_context(|| {
+            format!(
+                "The worktree's folder could not be made at {}",
+                paths::abbreviate_home(home)
+            )
+        })?;
+    }
+    git.run([
+        OsStr::new("worktree"),
+        OsStr::new("add"),
+        OsStr::new("--"),
+        worktree.path.as_os_str(),
+        OsStr::new(&worktree.branch),
+    ])
+    .context("The worktree could not be made")?;
+
+    let mut problems = Vec::new();
+    if let Err(error) = fetch_submodules(source, worktree, cancel) {
+        cancel.check()?;
+        problems.push(format!(
+            "The worktree's submodules are not complete. {error:#}"
+        ));
+    }
+    if let Err(error) = copy_included(&source.root, &worktree.path, cancel) {
+        cancel.check()?;
+        problems.push(format!(
+            "Not everything in {INCLUDE_FILE} was copied. {error:#}"
+        ));
+    }
+    Ok(problems)
+}
+
+fn fetch_submodules(source: &Source, worktree: &Worktree, cancel: &Cancel) -> Result<()> {
+    let git = Git::until_cancelled(&worktree.path, cancel);
+    let mut in_use: Vec<OsString> = submodules(&git, "HEAD")?
+        .into_iter()
+        .filter(|submodule| {
+            let checkout = source.root.join(&submodule.path);
+            checkout.join(".git").symlink_metadata().is_ok()
+        })
+        .map(|submodule| {
+            let mut literally = OsString::from(":(literal)");
+            literally.push(&submodule.path);
+            literally
+        })
+        .collect();
+    if in_use.is_empty() {
+        return Ok(());
+    }
+    let mut args: Vec<OsString> = ["submodule", "update", "--init", "--recursive", "--"]
+        .map(OsString::from)
+        .to_vec();
+    args.append(&mut in_use);
+    git.run(args)?;
+    Ok(())
+}
+
+fn copy_included(from: &Path, to: &Path, cancel: &Cancel) -> Result<()> {
+    let list = from.join(INCLUDE_FILE);
+    if !list.is_file() {
+        return Ok(());
+    }
+    let git = Git::until_cancelled(from, cancel);
+    let mut patterns = OsString::from("--exclude-from=");
+    patterns.push(&list);
+    let wanted = git.run([
+        OsStr::new("ls-files"),
+        OsStr::new("-z"),
+        OsStr::new("--others"),
+        OsStr::new("--ignored"),
+        &patterns,
+    ])?;
+    let not_ignored = git.run(["ls-files", "-z", "--others", "--exclude-standard"])?;
+    let not_ignored: HashSet<&Path> = nul_paths(&not_ignored).collect();
+    let mut failed = None;
+    for file in nul_paths(&wanted).filter(|file| !not_ignored.contains(file)) {
+        cancel.check()?;
+        if file.as_os_str().as_bytes().ends_with(b"/") {
+            continue;
+        }
+        if let Err(error) = copy_into(from, to, file) {
+            failed = failed.or(Some(error.context(file.display().to_string())));
+        }
+    }
+    failed.map_or(Ok(()), Err)
+}
+
+fn copy_into(from: &Path, to: &Path, file: &Path) -> Result<()> {
+    let mut place = to.to_owned();
+    let folders = file.parent().unwrap_or(Path::new(""));
+    for part in folders.components() {
+        let Component::Normal(part) = part else {
+            bail!("it is outside the repository");
+        };
+        place.push(part);
+        match place.symlink_metadata() {
+            Ok(found) if found.is_dir() => {}
+            Ok(_) => bail!("{} is not a folder there", place.display()),
+            Err(_) => fs::create_dir(&place)?,
+        }
+    }
+    let (original, copy) = (from.join(file), to.join(file));
+    if copy.symlink_metadata().is_ok() {
+        return Ok(());
+    }
+    match original.symlink_metadata()?.is_symlink() {
+        true => symlink(fs::read_link(&original)?, &copy)?,
+        false => {
+            fs::copy(&original, &copy)?;
+        }
+    }
+    Ok(())
+}
+
+struct Submodule {
+    path: PathBuf,
+    commit: String,
+}
+
+fn submodules(git: &Git, tree: &str) -> Result<Vec<Submodule>> {
+    let tree = git.run(["ls-tree", "-r", "-z", "--full-tree", tree])?;
+    Ok(tree
+        .split(|byte| *byte == 0)
+        .filter_map(|entry| entry.strip_prefix(b"160000 commit "))
+        .filter_map(|entry| {
+            let tab = entry.iter().position(|byte| *byte == b'\t')?;
+            Some(Submodule {
+                commit: String::from_utf8(entry[..tab].to_vec()).ok()?,
+                path: PathBuf::from(OsStr::from_bytes(&entry[tab + 1..])),
+            })
+        })
+        .collect())
+}
+
+fn nul_paths(output: &[u8]) -> impl Iterator<Item = &Path> {
+    output
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| Path::new(OsStr::from_bytes(path)))
+}
+
+struct Taken {
+    refs: Vec<String>,
+    prefix_is_a_branch: bool,
+}
+
+impl Taken {
+    fn new(refs: &str) -> Self {
+        let refs: Vec<String> = refs.lines().map(str::to_lowercase).collect();
+        let prefix = format!("refs/heads/{BRANCH_PREFIX}");
+        Self {
+            prefix_is_a_branch: refs.contains(&prefix),
+            refs,
+        }
+    }
+
+    fn branch_for(&self, name: &str) -> String {
+        match self.prefix_is_a_branch {
+            true => format!("{BRANCH_PREFIX}-{name}"),
+            false => format!("{BRANCH_PREFIX}/{name}"),
+        }
+    }
+
+    fn has(&self, branch: &str) -> bool {
+        let local = format!("refs/heads/{branch}");
+        let inside = format!("{local}/");
+        let remote = format!("/{branch}");
+        self.refs.iter().any(|taken| {
+            *taken == local
+                || taken.starts_with(&inside)
+                || (taken.starts_with("refs/remotes/") && taken.ends_with(&remote))
+        })
+    }
+}
+
+fn short_name(title: &str) -> String {
+    let loses_letters = title
+        .chars()
+        .any(|letter| letter.is_alphabetic() && !letter.is_ascii());
+    if loses_letters {
+        return UNNAMED.to_owned();
+    }
+    let kept: String = title
+        .chars()
+        .filter(|letter| !matches!(letter, '\'' | '"' | '`' | '\u{2019}'))
+        .map(|letter| match letter.is_ascii_alphanumeric() {
+            true => letter.to_ascii_lowercase(),
+            false => ' ',
+        })
+        .collect();
+    let mut name = String::new();
+    for word in kept.split_whitespace() {
+        let length = name.len() + usize::from(!name.is_empty()) + word.len();
+        if length > LONGEST_NAME {
+            if name.is_empty() {
+                name.extend(word.chars().take(LONGEST_NAME));
+            }
+            break;
+        }
+        if !name.is_empty() {
+            name.push('-');
+        }
+        name.push_str(word);
+    }
+    match name.is_empty() {
+        true => UNNAMED.to_owned(),
+        false => name,
+    }
+}
+
+impl Worktree {
+    pub fn how_to_bring_back(&self) -> String {
+        format!(
+            "This chat works in a worktree, but there is no folder at {}. If its branch is still \
+             there, this brings it back: git -C '{}' worktree add -f '{}' {}",
+            paths::abbreviate_home(&self.path),
+            self.source.display(),
+            self.path.display(),
+            self.branch
+        )
+    }
+
+    fn undo(&self) {
+        let git = Git::at(&self.source);
+        let unregister = || {
+            git.run([
+                OsStr::new("worktree"),
+                OsStr::new("remove"),
+                OsStr::new("--force"),
+                OsStr::new("--force"),
+                OsStr::new("--"),
+                self.path.as_os_str(),
+            ])
+            .ok()
+        };
+        if unregister().is_none() && self.path.symlink_metadata().is_ok() {
+            fs::remove_dir_all(&self.path).ok();
+            unregister();
+        }
+        self.delete_branch_at(&git, &self.base).ok();
+        self.remove_empty_folders();
+    }
+
+    fn delete_branch_at(&self, git: &Git, commit: &str) -> Result<()> {
+        let name = format!("refs/heads/{}", self.branch);
+        git.run(["update-ref", "--no-deref", "-d", &name, commit])?;
+        let settings = format!("branch.{}", self.branch);
+        git.succeeds(["config", "--local", "--remove-section", &settings])?;
+        Ok(())
+    }
+
+    fn remove_empty_folders(&self) {
+        for folder in self.path.ancestors().skip(1).take(3) {
+            if fs::remove_dir(folder).is_err() {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

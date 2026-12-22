@@ -7,7 +7,7 @@ use polar_core::{
     Attachment, BackgroundTask, Capabilities, DEFAULT_TITLE, Decision, Effort, FollowUp, Harness,
     HarnessEvent, HarnessId, Image, Item, ItemKind, Message, PermissionMode, Response, RunSettings,
     SessionHandle, SessionOptions, SessionRef, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore,
-    ToolStatus, TurnOutcome, Unseen, Upload,
+    ToolStatus, TurnOutcome, Unseen, Upload, Worktree,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -98,6 +98,25 @@ fn a_full_turn_is_saved_and_can_be_reopened() {
     let reopened = ThreadRuntime::open(saved[0].clone(), fixture.store.clone(), None).unwrap();
     assert_eq!(reopened.transcript().items(), runtime.transcript().items());
     assert!(!reopened.transcript().is_turn_active());
+}
+
+#[test]
+fn a_worktree_that_is_gone_is_reported_with_its_way_back_and_not_created() {
+    let mut fixture = fixture();
+    let path = fixture.dir.path().join("fix-it");
+    let worktree = Worktree {
+        path: path.clone(),
+        source: "/work/app".into(),
+        branch: "polar/fix-it".into(),
+        base: "abc".into(),
+    };
+    fixture.meta.work_in(worktree.clone(), path.join("src"));
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let error = runtime.send("Hello").unwrap_err().to_string();
+    assert!(error.contains("worktree add"), "{error}");
+    assert!(!path.exists());
+    fixture.store.save_meta(&fixture.meta).unwrap();
+    assert_eq!(fixture.store.list().unwrap()[0].worktree, Some(worktree));
 }
 
 #[test]

@@ -3,6 +3,7 @@ pub mod event;
 pub mod fold;
 pub mod follow_up;
 pub mod former_name;
+mod git;
 pub mod harness;
 pub mod message;
 pub mod model;
@@ -15,6 +16,7 @@ pub mod thread;
 pub mod title;
 pub mod transcript;
 pub mod usage;
+pub mod worktree;
 
 pub use draft::Draft;
 pub use event::{
@@ -23,6 +25,7 @@ pub use event::{
 };
 pub use fold::{Group, Headline, Layout, Place, Turn, duration_label};
 pub use follow_up::{FollowUp, Queued};
+pub use git::Cancel;
 pub use harness::{
     APP_TOOL_SERVER, Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle,
     SessionOptions, ToolServer,
@@ -38,3 +41,4 @@ pub use thread::{
 };
 pub use transcript::{Change, Transcript};
 pub use usage::{Outlook, UsageLimit, countdown_label};
+pub use worktree::{Created, Fate, Source, Worktree};

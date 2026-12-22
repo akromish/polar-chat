@@ -54,6 +54,7 @@ pub struct MessageInput {
     input: Entity<TextInput>,
     staged: Vec<Staged>,
     problem: Option<SharedString>,
+    locked: bool,
     _input_events: Subscription,
 }
 
@@ -85,11 +86,22 @@ impl MessageInput {
             input,
             staged: Vec::new(),
             problem: None,
+            locked: false,
             _input_events,
         }
     }
 
+    pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        self.locked = locked;
+        self.input
+            .update(cx, |input, cx| input.set_locked(locked, cx));
+        cx.notify();
+    }
+
     fn submitted(&mut self, text: &str, how: Submit, cx: &mut Context<Self>) {
+        if self.locked {
+            return;
+        }
         if let Some(dictating) = &mut self.dictating {
             match dictating.phase {
                 Phase::Listening | Phase::Finishing => {
@@ -111,7 +123,7 @@ impl MessageInput {
     }
 
     pub fn offers_dictation(&self, cx: &App) -> bool {
-        self.dictation.read(cx).is_offered()
+        !self.locked && self.dictation.read(cx).is_offered()
     }
 
     pub fn is_dictating(&self) -> bool {
@@ -149,6 +161,9 @@ impl MessageInput {
     }
 
     fn start_dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked {
+            return;
+        }
         let Some(recording) = self.dictation.read(cx).start() else {
             return;
         };
@@ -263,6 +278,9 @@ impl MessageInput {
     }
 
     fn stage(&mut self, upload: Result<Upload>, name: &str, cx: &mut Context<Self>) {
+        if self.locked {
+            return;
+        }
         match upload {
             Ok(upload) if self.uploads().any(|staged| *staged == upload) => {}
             Ok(upload) => {
@@ -279,7 +297,7 @@ impl MessageInput {
     }
 
     fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.staged.len() {
+        if !self.locked && index < self.staged.len() {
             release(self.staged.remove(index), cx);
         }
         self.problem = None;

@@ -201,6 +201,37 @@ turns and validates what it emits.
   created when it is missing; starting in a repo that is gone is an error,
   because an empty folder in its place would look like lost work. A chat cannot
   change its repo.
+- A chat can start in a git worktree of its own, which `core`'s `worktree`
+  module makes and removes. The harness is only started in that folder and is
+  told nothing. The home screen offers it when `Source::of` finds a git
+  repository with a commit; it is off for every new chat. The rules below come
+  from how T3 Code and Orca do it; `worktree/tests.rs` tests them on real git.
+  - It lives in `.polar-code/worktrees/<repo>/<name>` beside the repository:
+    hidden from the repo picker, without spaces in the path, on the same disk
+    so that copies are cheap, and under the same `AGENTS.md` as the repository.
+  - The branch is made first, in a step of its own, so undoing a failure never
+    deletes a branch somebody else made. A failure or a stop undoes everything.
+  - It starts from what is checked out. Nothing is fetched and uncommitted
+    changes stay behind, which the home screen says.
+  - Ignored files are copied only when the repository's `.worktreeinclude`
+    names them, and git itself reads that file. Submodules are filled in only
+    if the original has them. A problem with either is shown in the chat and
+    does not stop it.
+  - `Worktree::fate` says what deleting the chat does to the worktree.
+    `Worktree::remove` asks again right before it removes anything. It stays if
+    it holds a file that is not committed, an ignored file that differs from
+    the original's, commits on no branch, work in a submodule or a lock, and
+    also if any of that cannot be checked. Never add `--force` to get past it.
+  - Its branch goes only if its commits are on another branch, a remote branch
+    of another name or a tag. A squash-merged branch looks unmerged and stays.
+  - The folder is renamed aside before it is deleted, so it goes whole or not
+    at all. `finish_removals` deletes what a quit left half done. Never run
+    `git worktree prune`: it forgets worktrees on a disk that is not mounted.
+  - A chat whose worktree is gone is an error that says how to bring it back.
+- Run git through `core`'s `git.rs`. It clears variables such as `GIT_DIR`,
+  never waits for a password, has a time limit or a `Cancel`, and stops git
+  together with the programs git started. It blocks, so call it off the main
+  thread.
 - The rules for which model, level and switches are in effect live in
   `core`'s `ModelPick`, shared by the home screen's `Draft` and by a chat.
   The menu that shows them is `model_menu.rs`, shared by both screens; a
@@ -336,6 +367,9 @@ turns and validates what it emits.
   `ui::selectable_text`. Dragging over it and Command-C work only inside
   `ui::window_root`, which the off-screen `Workspace` window leaves out; a
   test of selection opens its own window with it.
+- The off-screen window runs background work on the test's own thread. A test
+  that wants to see a state while such work runs draws it with `save_frame`
+  before anything else lets the work run.
 - A question before something that cannot be undone is a `Question` in
   `workspace.rs`, drawn by `render_question`. Add a kind there rather than
   another dialog.
@@ -655,6 +689,9 @@ turns and validates what it emits.
   activity: only a message sent and a turn ended move it. Whether a chat is
   running is asked of its runtime (`is_working`) and never saved, so nothing
   is running after a restart.
+- `worktree` in `meta.json` says which worktree the chat works in: its path, the
+  repository it came from, its branch and the commit it started at. The chat's
+  `working_dir` is inside it, and `repo` still names the original.
 - Deleting removes the chat's folder (`ThreadStore::delete`, which refuses
   an id that is not a single folder name). An open chat is deleted through
   `ThreadRuntime::delete`, which stops the session first and saves nothing

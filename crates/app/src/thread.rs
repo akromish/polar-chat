@@ -39,6 +39,11 @@ impl Thread {
         self.problem.clone()
     }
 
+    pub fn warn(&mut self, problem: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.problem = Some(problem.into());
+        cx.notify();
+    }
+
     pub fn submit(&mut self, message: Message, how: FollowUp, cx: &mut Context<Self>) -> Taken {
         let transcript = self.runtime.transcript();
         if let Some(question) = transcript.text_question() {

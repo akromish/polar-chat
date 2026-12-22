@@ -229,6 +229,28 @@ pub fn icon_button_in(ink: Rgba, id: impl Into<ElementId>, glyph: Icon) -> State
         .child(icon(glyph).text_color(ink))
 }
 
+pub fn switch(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .px_2()
+        .py_0p5()
+        .rounded_md()
+        .border_1()
+        .cursor_pointer()
+        .text_xs()
+        .when(on, |chip| {
+            chip.border_color(theme::accent())
+                .text_color(theme::accent())
+        })
+        .when(!on, |chip| {
+            chip.border_color(theme::border())
+                .text_color(theme::muted())
+                .hover(|style| style.text_color(theme::text()))
+        })
+        .child(label.into())
+}
+
 pub fn icon_switch(id: impl Into<ElementId>, glyph: Icon, on: bool) -> Stateful<Div> {
     let (rest, ink) = match on {
         true => (theme::button(), theme::accent()),

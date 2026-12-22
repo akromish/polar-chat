@@ -8,6 +8,7 @@ use crate::event::{PermissionMode, SessionRef, TurnOutcome};
 use crate::follow_up::Queued;
 use crate::harness::HarnessId;
 use crate::model::Effort;
+use crate::worktree::Worktree;
 
 pub const DEFAULT_TITLE: &str = "New chat";
 
@@ -67,6 +68,8 @@ pub struct ThreadMeta {
     pub working_dir: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<Worktree>,
     #[serde(default)]
     pub session: Option<SessionRef>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -107,6 +110,7 @@ impl ThreadMeta {
             toggles: Vec::new(),
             working_dir,
             repo: None,
+            worktree: None,
             session: None,
             rewound: false,
             permission_mode: PermissionMode::default(),
@@ -117,6 +121,11 @@ impl ThreadMeta {
             unseen: None,
             queue: Vec::new(),
         }
+    }
+
+    pub fn work_in(&mut self, worktree: Worktree, working_dir: PathBuf) {
+        self.worktree = Some(worktree);
+        self.working_dir = working_dir;
     }
 
     pub fn touch(&mut self) {
@@ -268,6 +277,7 @@ mod tests {
         let meta: ThreadMeta = serde_json::from_str(old).unwrap();
         assert_eq!(meta.version, 1);
         assert_eq!(meta.session, None);
+        assert_eq!((&meta.repo, &meta.worktree), (&None, &None));
         assert!(!meta.rewound);
         assert_eq!(meta.permission_mode, PermissionMode::Ask);
         assert_eq!(meta.title, "Show me the demo");

@@ -564,6 +564,11 @@ impl ThreadRuntime {
                 self.meta.harness
             );
         };
+        if let Some(worktree) = &self.meta.worktree
+            && !self.meta.working_dir.is_dir()
+        {
+            bail!("{}", worktree.how_to_bring_back());
+        }
         if let Some(repo) = &self.meta.repo
             && !self.meta.working_dir.is_dir()
         {

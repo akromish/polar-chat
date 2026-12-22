@@ -1,9 +1,13 @@
 use std::path::PathBuf;
 
 use gpui::{
-    Context, Div, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px,
+    Context, Div, Entity, EventEmitter, SharedString, Subscription, Task, Window, div, prelude::*,
+    px,
 };
-use polar_core::{Draft, HarnessId, Message, Model, PermissionMode, ThreadMeta, paths};
+use polar_core::thread::title_from;
+use polar_core::{
+    Cancel, Draft, HarnessId, Message, Model, PermissionMode, Source, ThreadMeta, paths, worktree,
+};
 
 use crate::composer::{self, HOME_WIDTH};
 use crate::dictation::Dictation;
@@ -11,9 +15,10 @@ use crate::greeting;
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
 use crate::theme;
-use crate::ui::{Choice, Icon, Placement, SliderEvent, menu, popup, round_button};
+use crate::ui::{Choice, Icon, Placement, SliderEvent, menu, popup, round_button, switch};
 
 const NO_REPO: &str = "No repo";
+const NEW_WORKTREE: &str = "New worktree";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HomeMenu {
@@ -23,7 +28,16 @@ pub(crate) enum HomeMenu {
 }
 
 pub enum HomeEvent {
-    Started { meta: ThreadMeta, message: Message },
+    Started {
+        meta: ThreadMeta,
+        message: Message,
+        problems: Vec<String>,
+    },
+}
+
+struct Making {
+    cancel: Cancel,
+    _task: Task<()>,
 }
 
 pub struct HomeView {
@@ -37,6 +51,9 @@ pub struct HomeView {
     effort_drag: Option<f32>,
     greeting: &'static str,
     greeting_turn: usize,
+    looking: Option<Task<()>>,
+    waiting: Option<Message>,
+    making: Option<Making>,
     _submitted: Subscription,
 }
 
@@ -55,7 +72,7 @@ impl HomeView {
             let MessageInputEvent::Submitted(message, _) = event;
             this.start(message.clone(), cx);
         });
-        Self {
+        let mut home = Self {
             draft,
             base,
             repos: Vec::new(),
@@ -66,21 +83,38 @@ impl HomeView {
             effort_drag: None,
             greeting: "",
             greeting_turn: greeting::first_turn(),
+            looking: None,
+            waiting: None,
+            making: None,
             _submitted,
-        }
-        .refreshed()
+        };
+        home.refresh(cx);
+        home
     }
 
-    fn refreshed(mut self) -> Self {
-        self.refresh();
-        self
-    }
-
-    pub fn refresh(&mut self) {
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.repos = paths::visible_folders(&self.base);
         self.draft.drop_repo_unless_in(&self.repos);
         self.greeting = greeting::quip(greeting::local_hour(), self.greeting_turn);
         self.greeting_turn = self.greeting_turn.wrapping_add(1);
+        self.look_for_a_repository(cx);
+    }
+
+    fn look_for_a_repository(&mut self, cx: &mut Context<Self>) {
+        let folder = self.draft.working_dir(&self.base);
+        let looked = cx.background_spawn(async move { Source::of(&folder).ok() });
+        self.looking = Some(cx.spawn(async move |this, cx| {
+            let source = looked.await;
+            this.update(cx, |this, cx| {
+                this.looking = None;
+                this.draft.set_source(source);
+                if let Some(message) = this.waiting.take() {
+                    this.start(message, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -88,14 +122,106 @@ impl HomeView {
     }
 
     fn start(&mut self, message: Message, cx: &mut Context<Self>) {
-        match self.draft.start(&self.base) {
-            Some(meta) => cx.emit(HomeEvent::Started { meta, message }),
-            None => self.failed("No harness is available to chat with.".into(), cx),
+        if self.making.is_some() {
+            return;
+        }
+        if self.looking.is_some() && self.draft.may_want_worktree() {
+            self.waiting = Some(message);
+            return;
+        }
+        let Some(meta) = self.draft.start(&self.base) else {
+            self.failed("No harness is available to chat with.".into(), cx);
+            return;
+        };
+        if self.draft.wants_worktree() {
+            self.make_worktree(meta, message, cx);
+            return;
+        }
+        cx.emit(HomeEvent::Started {
+            meta,
+            message,
+            problems: Vec::new(),
+        });
+    }
+
+    fn make_worktree(&mut self, mut meta: ThreadMeta, message: Message, cx: &mut Context<Self>) {
+        let cancel = Cancel::default();
+        let making = cx.background_spawn({
+            let cancel = cancel.clone();
+            let folder = meta.working_dir.clone();
+            let title = title_from(&message.headline());
+            async move {
+                let made = worktree::create(&folder, &title, &cancel);
+                match made {
+                    Ok(made) if cancel.is_cancelled() => {
+                        made.worktree.remove().ok();
+                        None
+                    }
+                    Err(_) if cancel.is_cancelled() => None,
+                    made => Some(made),
+                }
+            }
+        });
+        let _task = cx.spawn(async move |this, cx| {
+            let made = making.await;
+            this.update(cx, |this, cx| {
+                this.making = None;
+                this.input
+                    .update(cx, |input, cx| input.set_locked(false, cx));
+                match made {
+                    Some(Ok(made)) => {
+                        meta.work_in(made.worktree, made.working_dir);
+                        cx.emit(HomeEvent::Started {
+                            meta,
+                            message,
+                            problems: made.problems,
+                        });
+                    }
+                    Some(Err(error)) => this.failed(format!("{error:#}").into(), cx),
+                    None => {}
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+        self.problem = None;
+        self.open_menu = None;
+        self.input
+            .update(cx, |input, cx| input.set_locked(true, cx));
+        self.making = Some(Making { cancel, _task });
+        cx.notify();
+    }
+
+    pub(crate) fn stop_making(&mut self, cx: &mut Context<Self>) {
+        if let Some(making) = &self.making {
+            making.cancel.cancel();
+        }
+        cx.notify();
+    }
+
+    fn toggle_worktree(&mut self, cx: &mut Context<Self>) {
+        self.draft.set_new_worktree(!self.draft.wants_worktree());
+        self.problem = None;
+        self.look_for_a_repository(cx);
+        cx.notify();
+    }
+
+    fn place(&self) -> SharedString {
+        match self.draft.source() {
+            Some(source) if self.draft.wants_worktree() => {
+                let left_behind = match source.has_changes() {
+                    true => ", without the uncommitted changes",
+                    false => "",
+                };
+                format!("{NEW_WORKTREE} from {}{left_behind}", source.starts_from()).into()
+            }
+            _ => paths::abbreviate_home(&self.draft.working_dir(&self.base)).into(),
         }
     }
 
     pub fn started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.problem = None;
+        self.draft.set_new_worktree(false);
         self.input.update(cx, |input, cx| input.clear(window, cx));
         cx.notify();
     }
@@ -136,6 +262,7 @@ impl HomeView {
     fn select_repo(&mut self, repo: Option<String>, cx: &mut Context<Self>) {
         self.draft.select_repo(repo);
         self.problem = None;
+        self.look_for_a_repository(cx);
         self.close_menu(cx);
     }
 
@@ -149,9 +276,12 @@ impl HomeView {
             None => (NO_REPO.to_owned(), theme::muted()),
         };
         let trigger = composer::picker("repo", None::<Div>, label, None, color)
+            .flex_shrink(1.)
+            .min_w_0()
             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(HomeMenu::Repo, cx)));
         let open = self.open_menu == Some(HomeMenu::Repo);
-        Some(div().relative().child(trigger).when(open, |wrapper| {
+        let wrapper = div().relative().flex().min_w_0().child(trigger);
+        Some(wrapper.when(open, |wrapper| {
             let none = Choice::new(NO_REPO)
                 .description("Starts in the folder that holds them all.")
                 .selected(current.is_none());
@@ -251,6 +381,31 @@ impl HomeView {
             Some(harness) => self.draft.models(&harness.id()).to_vec(),
             None => Vec::new(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn offers_worktree(&self) -> bool {
+        self.draft.source().is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wants_worktree(&self) -> bool {
+        self.draft.wants_worktree()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn want_worktree(&mut self, cx: &mut Context<Self>) {
+        self.toggle_worktree(cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_looking(&self) -> bool {
+        self.looking.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_making(&self) -> bool {
+        self.making.is_some()
     }
 
     #[cfg(test)]
@@ -354,13 +509,30 @@ impl HomeView {
 
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let repo = self.render_repo_picker(window, cx);
-        let harness = self.render_harness_picker(window, cx);
-        let send =
-            round_button("send", Icon::ArrowUp, true).on_click(cx.listener(|this, _, _, cx| {
-                this.input.update(cx, |input, cx| input.submit(cx));
-            }));
-        let permission_mode = self.draft.offers_permission_modes().then(|| {
+        let making = self.making.as_ref().map(|making| making.cancel.clone());
+        let choosing = making.is_none();
+        let repo = self.render_repo_picker(window, cx).filter(|_| choosing);
+        let new_worktree = (choosing && self.draft.source().is_some()).then(|| {
+            div().px_1().child(
+                switch("new-worktree", NEW_WORKTREE, self.draft.wants_worktree())
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_worktree(cx))),
+            )
+        });
+        let harness = self.render_harness_picker(window, cx).filter(|_| choosing);
+        let action = match choosing {
+            true => {
+                round_button("send", Icon::ArrowUp, true).on_click(cx.listener(|this, _, _, cx| {
+                    this.input.update(cx, |input, cx| input.submit(cx));
+                }))
+            }
+            false => round_button("stop", Icon::Stop, false)
+                .on_click(cx.listener(|this, _, _, cx| this.stop_making(cx))),
+        };
+        let progress = making.map(|cancel| match cancel.is_cancelled() {
+            true => "Removing the worktree\u{2026}",
+            false => "Making the worktree\u{2026}",
+        });
+        let permission_mode = (choosing && self.draft.offers_permission_modes()).then(|| {
             composer::permission_picker(
                 self.draft.permission_mode(),
                 self.draft.permission_choices(),
@@ -388,14 +560,12 @@ impl Render for HomeView {
                     .font_family(theme::MONO_FONT)
                     .text_sm()
                     .text_color(theme::muted())
-                    .child(SharedString::from(paths::abbreviate_home(
-                        &self.draft.working_dir(&self.base),
-                    ))),
+                    .child(self.place()),
             );
 
         let choices = div()
             .flex()
-            .items_start()
+            .items_center()
             .gap_1()
             .child(
                 div()
@@ -404,12 +574,20 @@ impl Render for HomeView {
                     .px_2()
                     .py_1()
                     .text_sm()
-                    .text_color(theme::danger())
-                    .children(self.problem.clone()),
+                    .text_color(theme::muted())
+                    .children(progress),
             )
             .children(repo)
+            .children(new_worktree)
             .children(harness)
             .children(permission_mode);
+        let problem = self.problem.clone().map(|problem| {
+            div()
+                .px_2()
+                .text_sm()
+                .text_color(theme::danger())
+                .child(problem)
+        });
 
         composer::drop_zone(div(), &self.input)
             .size_full()
@@ -433,8 +611,9 @@ impl Render for HomeView {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(composer::frame(&self.input, [send], cx))
-                            .child(choices),
+                            .child(composer::frame(&self.input, [action], cx))
+                            .child(choices)
+                            .children(problem),
                     ),
             )
     }

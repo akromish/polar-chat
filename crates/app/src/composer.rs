@@ -125,7 +125,7 @@ pub fn picker(
         .text_color(color)
         .hover(|style| style.bg(theme::button()))
         .children(lead.map(IntoElement::into_any_element))
-        .child(label.into())
+        .child(div().min_w_0().truncate().child(label.into()))
         .children(detail.map(|detail| div().text_color(theme::muted()).child(detail)))
         .child(icon(Icon::ChevronDown).size_3().text_color(theme::muted()))
 }

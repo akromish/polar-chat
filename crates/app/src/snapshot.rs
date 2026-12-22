@@ -11,7 +11,7 @@ use gpui::{
     WindowHandle, point, px, size,
 };
 use polar_core::{
-    Attachment, BackgroundTask, Capabilities, Choice, Decision, Effort, FollowUp, Harness,
+    Attachment, BackgroundTask, Capabilities, Choice, Decision, Effort, Fate, FollowUp, Harness,
     HarnessEvent, HarnessId, HarnessRegistry, Item, ItemKind, Message, Model, PermissionChoice,
     PermissionMode, Request, RequestKind, Response, RunSettings, Session, SessionHandle,
     SessionOptions, ThemeChoice, ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle,
@@ -161,6 +161,7 @@ fn open_workspace_with_tools(
             }
         })
         .unwrap();
+    cx.run_until_parked();
     Harnessed {
         microphone,
         quran: shelf,
@@ -287,6 +288,10 @@ impl Harnessed {
 
     fn save_snapshot(&mut self, name: &str, window_size: (f32, f32)) {
         self.cx.run_until_parked();
+        self.save_frame(name, window_size);
+    }
+
+    fn save_frame(&mut self, name: &str, window_size: (f32, f32)) {
         let image = self.cx.capture_screenshot(self.window.into()).unwrap();
         assert!(image.width() >= window_size.0 as u32 && image.height() >= window_size.1 as u32);
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1307,6 +1312,355 @@ fn a_repo_deleted_before_sending_is_reported_and_the_message_is_kept() {
         assert!(home.problem().unwrap().contains("jobradar"));
     });
     app.save_snapshot("home-repo-gone.png", (1100., 720.));
+}
+
+fn git(folder: &std::path::Path, args: &[&str]) -> String {
+    let mut git = std::process::Command::new("git");
+    git.current_dir(folder)
+        .args([
+            "-c",
+            "user.name=A",
+            "-c",
+            "user.email=a@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args);
+    let output = git.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+fn make_repository(app: &Harnessed) -> PathBuf {
+    let repo = app._data.path().join("workspace").join("jobradar");
+    std::fs::write(repo.join("main.rs"), "fn main() {}\n").unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "First"]);
+    repo
+}
+
+fn pick_new_worktree(app: &mut Harnessed) {
+    let home = app.home();
+    app.cx
+        .update(|cx| home.update(cx, |home, cx| home.pick_repo(Some("jobradar"), cx)));
+    app.wait_until("the repository is found", |cx| {
+        home.read(cx).offers_worktree()
+    });
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| {
+            assert!(!home.wants_worktree(), "a worktree is asked for, not given");
+            home.want_worktree(cx);
+        });
+    });
+    app.wait_until("the switch is on", |cx| {
+        home.read(cx).wants_worktree() && !home.read(cx).is_looking()
+    });
+}
+
+fn send_from_home(app: &mut Harnessed, text: &str) {
+    let home = app.home();
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            home.update(cx, |home, cx| home.type_and_submit(text, window, cx));
+        })
+        .unwrap();
+}
+
+fn start_in_a_worktree(app: &mut Harnessed, text: &str) -> ThreadMeta {
+    pick_new_worktree(app);
+    start_in_the_picked_worktree(app, text)
+}
+
+fn new_chat(app: &mut Harnessed) {
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.new_chat(window, cx)
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+}
+
+#[test]
+fn a_chat_starts_in_a_worktree_of_its_own_only_when_asked() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});
+    let home = app.home();
+    app.wait_until("the models are listed", |cx| {
+        home.read(cx).model_id().is_some()
+    });
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| {
+            home.choose(&HarnessId::new(ReplayHarness::ID), None, None, cx);
+            home.pick_repo(Some("jobradar"), cx);
+        });
+    });
+    app.wait_until("the folder is looked at", |cx| !home.read(cx).is_looking());
+    app.cx
+        .update(|cx| assert!(!home.read(cx).offers_worktree(), "it has no git"));
+
+    let repo = make_repository(&app);
+    std::fs::write(repo.join("notes"), "not committed").unwrap();
+    new_chat(&mut app);
+    app.wait_until("the repository is found", |cx| {
+        home.read(cx).offers_worktree()
+    });
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| {
+            home.choose(
+                &HarnessId::new("claude"),
+                Some("opus"),
+                Some(Effort::ExtraHigh),
+                cx,
+            )
+        });
+    });
+    app.save_snapshot("home-worktree-offered.png", SIZE);
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| {
+            home.choose(&HarnessId::new(ReplayHarness::ID), None, None, cx)
+        });
+    });
+    pick_new_worktree(&mut app);
+    app.save_snapshot("home-worktree.png", SIZE);
+
+    let meta = start_in_the_picked_worktree(&mut app, "Fix the login bug");
+    let worktree = meta.worktree.clone().unwrap();
+    assert_eq!(meta.repo.as_deref(), Some("jobradar"));
+    assert_eq!(meta.working_dir, worktree.path);
+    assert_eq!(worktree.branch, "polar/fix-the-login-bug");
+    assert_eq!(
+        git(&worktree.path, &["branch", "--show-current"]),
+        worktree.branch
+    );
+    assert!(worktree.path.join("main.rs").is_file());
+    assert!(!worktree.path.join("notes").exists());
+    assert_eq!(git(&repo, &["branch", "--show-current"]), "main");
+    app.save_snapshot("chat-in-a-worktree.png", SIZE);
+
+    new_chat(&mut app);
+    app.wait_until("the repository is found", |cx| !home.read(cx).is_looking());
+    app.cx.update(|cx| {
+        let home = home.read(cx);
+        assert_eq!(home.repo(), Some("jobradar"));
+        assert_eq!(home.repos(), ["jobradar"], "worktrees are not listed");
+        assert!(home.offers_worktree() && !home.wants_worktree());
+    });
+}
+
+fn start_in_the_picked_worktree(app: &mut Harnessed, text: &str) -> ThreadMeta {
+    send_from_home(app, text);
+    let window = app.window;
+    app.wait_until("the chat is on screen", |cx| {
+        window.read(cx).unwrap().active_thread().is_some()
+    });
+    let (thread, _) = app.active().unwrap();
+    app.cx.update(|cx| thread.read(cx).runtime().meta().clone())
+}
+
+#[test]
+fn a_message_sent_while_the_repo_is_looked_at_still_gets_its_worktree() {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
+    make_repository(&app);
+    pick_new_worktree(&mut app);
+    let home = app.home();
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| {
+            home.pick_repo(None, cx);
+            home.pick_repo(Some("jobradar"), cx);
+            assert!(home.is_looking() && !home.wants_worktree());
+        });
+    });
+    let meta = start_in_the_picked_worktree(&mut app, "Fix it");
+    assert!(meta.worktree.is_some());
+}
+
+#[test]
+fn making_a_worktree_can_be_stopped_and_keeps_the_message() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    let repo = make_repository(&app);
+    let worktrees = repo.parent().unwrap().join(".polar-code");
+    pick_new_worktree(&mut app);
+    send_from_home(&mut app, "Fix it");
+    let home = app.home();
+    app.save_frame("home-worktree-making.png", SIZE);
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| {
+            assert!(home.is_making());
+            home.stop_making(cx);
+        });
+    });
+    app.wait_until("it is undone", |cx| !home.read(cx).is_making());
+    assert!(app.active().is_none());
+    assert!(!worktrees.exists());
+    assert_eq!(git(&repo, &["branch", "--format=%(refname:short)"]), "main");
+    app.cx.update(|cx| {
+        let home = home.read(cx);
+        assert_eq!(home.input_text(cx), "Fix it");
+        assert_eq!(home.problem(), None);
+        assert!(home.wants_worktree());
+    });
+}
+
+#[test]
+fn a_worktree_that_cannot_be_made_is_reported_and_the_message_is_kept() {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
+    let repo = make_repository(&app);
+    std::fs::write(repo.parent().unwrap().join(".polar-code"), "").unwrap();
+    pick_new_worktree(&mut app);
+    send_from_home(&mut app, "Fix it");
+    let home = app.home();
+    app.wait_until("it fails", |cx| home.read(cx).problem().is_some());
+    assert!(app.active().is_none());
+    app.cx
+        .update(|cx| assert_eq!(home.read(cx).input_text(cx), "Fix it"));
+    app.save_snapshot("home-worktree-failed.png", (1100., 720.));
+}
+
+#[test]
+fn a_chat_that_cannot_start_leaves_no_worktree() {
+    let mut app = open_workspace(Broken, (1100., 720.), |_| {});
+    let repo = make_repository(&app);
+    pick_new_worktree(&mut app);
+    send_from_home(&mut app, "Fix it");
+    let home = app.home();
+    app.wait_until("it fails", |cx| home.read(cx).problem().is_some());
+    app.wait_until("the worktree is gone", |_| {
+        !repo.parent().unwrap().join(".polar-code").exists()
+    });
+    assert_eq!(git(&repo, &["branch", "--format=%(refname:short)"]), "main");
+    let window = app.window;
+    app.cx.update(|cx| {
+        assert_eq!(home.read(cx).input_text(cx), "Fix it");
+        assert_eq!(window.read(cx).unwrap().problem(), None);
+    });
+}
+
+#[test]
+fn a_chat_opened_while_a_worktree_is_made_stays_on_screen() {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
+    make_repository(&app);
+    let (first, _) = app.start_chat("Look around");
+    let first = app
+        .cx
+        .update(|cx| first.read(cx).runtime().meta().id.clone());
+    new_chat(&mut app);
+    pick_new_worktree(&mut app);
+    send_from_home(&mut app, "Fix it");
+    let window = app.window;
+    window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.select(first.clone(), window, cx)
+        })
+        .unwrap();
+    app.wait_until("the new chat is listed", |cx| {
+        window.read(cx).unwrap().threads().len() == 2
+    });
+    let (shown, _) = app.active().unwrap();
+    app.cx.update(|cx| {
+        assert_eq!(shown.read(cx).runtime().meta().id, first);
+        assert_eq!(home_text(&window, cx), "");
+    });
+}
+
+fn home_text(window: &WindowHandle<Workspace>, cx: &App) -> String {
+    let home = window.read(cx).unwrap().home();
+    home.read(cx).input_text(cx)
+}
+
+fn ask_to_delete(app: &mut Harnessed, id: &ThreadId) -> Fate {
+    let window = app.window;
+    window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.ask_to_delete(id.clone(), window, cx)
+        })
+        .unwrap();
+    app.wait_until("the worktree is looked at", |cx| {
+        window.read(cx).unwrap().fate_of_worktree().is_some()
+    });
+    app.cx
+        .update(|cx| window.read(cx).unwrap().fate_of_worktree())
+        .unwrap()
+}
+
+#[test]
+fn deleting_a_chat_removes_its_worktree_unless_something_would_be_lost() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    let repo = make_repository(&app);
+    let window = app.window;
+    let count = |cx: &mut App| window.read(cx).unwrap().threads().len();
+
+    let clean = start_in_a_worktree(&mut app, "Nothing to keep");
+    let path = clean.worktree.unwrap().path;
+    let fate = ask_to_delete(&mut app, &clean.id);
+    assert_eq!(
+        fate,
+        Fate::Goes {
+            unmerged_commits: 0
+        }
+    );
+    app.save_snapshot("delete-worktree-goes.png", SIZE);
+    app.press("enter");
+    app.wait_until("the worktree is gone", |_| !path.exists());
+
+    new_chat(&mut app);
+    let kept = start_in_a_worktree(&mut app, "Kept by choice");
+    ask_to_delete(&mut app, &kept.id);
+    window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.keep_worktree(window, cx)
+        })
+        .unwrap();
+    app.wait_until("the chat is gone", |cx| count(cx) == 0);
+    assert!(kept.worktree.unwrap().path.is_dir());
+
+    new_chat(&mut app);
+    let committed = start_in_a_worktree(&mut app, "Work to merge");
+    let worktree = committed.worktree.unwrap();
+    git(
+        &worktree.path,
+        &["commit", "-q", "--allow-empty", "-m", "Work"],
+    );
+    let fate = ask_to_delete(&mut app, &committed.id);
+    assert_eq!(
+        fate,
+        Fate::Goes {
+            unmerged_commits: 1
+        }
+    );
+    app.save_snapshot("delete-worktree-branch-stays.png", SIZE);
+    app.press("enter");
+    app.wait_until("the worktree is gone", |_| !worktree.path.exists());
+    git(&repo, &["rev-parse", "--verify", &worktree.branch]);
+
+    new_chat(&mut app);
+    let dirty = start_in_a_worktree(&mut app, "Work in progress");
+    let path = dirty.worktree.unwrap().path;
+    std::fs::write(path.join("draft"), "half done").unwrap();
+    let fate = ask_to_delete(&mut app, &dirty.id);
+    assert!(matches!(fate, Fate::Stays { .. }), "{fate:?}");
+    app.save_snapshot("delete-worktree-stays.png", SIZE);
+    app.press("enter");
+    app.wait_until("the chat is gone", |cx| count(cx) == 0);
+    assert!(path.join("draft").is_file());
+
+    new_chat(&mut app);
+    let late = start_in_a_worktree(&mut app, "Changed at the last moment");
+    let path = late.worktree.unwrap().path;
+    ask_to_delete(&mut app, &late.id);
+    std::fs::write(path.join("draft"), "half done").unwrap();
+    app.press("enter");
+    app.wait_until("it is said that the worktree was kept", |cx| {
+        let problem = window.read(cx).unwrap().problem();
+        problem.is_some_and(|problem| problem.contains("was kept"))
+    });
+    assert!(path.join("draft").is_file());
 }
 
 #[test]

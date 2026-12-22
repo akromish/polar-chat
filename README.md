@@ -158,6 +158,37 @@ none, until you pick another.
 Until you set the folder, chats share an empty one of the app's own, so an
 agent does not start among your files.
 
+### A worktree for one chat
+
+Two chats in the same repo edit the same files. To keep them apart, turn on
+"New worktree" beside the repo before you send the first message. It is offered
+for a repo that uses git and has a commit, and it is off for every new chat.
+
+The chat then gets a checkout of its own, on a new branch named after your
+message, such as `polar/fix-the-login-bug`. It starts from what the repo has
+checked out; changes you have not committed stay where they are. The checkout
+is in `.polar-code/worktrees`, beside the repo. The app does not merge the
+branch: ask the agent to, or do it yourself.
+
+Git leaves ignored files out of a new worktree, `.env` for example. List the
+ones you want copied in a file named `.worktreeinclude` at the top of the repo,
+written like a `.gitignore`:
+
+```
+.env
+config/*.local.json
+```
+
+Dependencies and build output are not copied unless you list them, so the first
+build in a worktree is a full one.
+
+Deleting the chat removes the worktree too, unless something in it would be
+lost: a file that is not committed, or an ignored file that the repo does not
+have in the same form. The app then says what it found and where the worktree
+is. Folders that a build or an install makes again, such as `target` and
+`node_modules`, do not count. A branch with commits that are not merged is always
+kept.
+
 ## What a reply can show
 
 Replies are drawn as Markdown: headings, lists, tables, code blocks, links,
