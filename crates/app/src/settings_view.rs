@@ -565,7 +565,7 @@ impl Render for SettingsView {
                         div()
                             .px_1()
                             .py_0p5()
-                            .rounded_md()
+                            .rounded(px(theme::CONTROL_RADIUS))
                             .border_1()
                             .border_color(theme::border())
                             .bg(theme::surface())

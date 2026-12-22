@@ -162,7 +162,7 @@ fn row_button(id: &'static str, glyph: Icon, label: Option<&'static str>) -> Sta
         .items_center()
         .gap_1()
         .px_1p5()
-        .rounded_md()
+        .rounded(px(theme::SMALL_RADIUS))
         .text_size(px(theme::SMALL_SIZE))
         .text_color(theme::sidebar_muted())
         .hover(|style| style.bg(theme::button_hover()).text_color(theme::text()))
@@ -2083,7 +2083,7 @@ impl Workspace {
             .gap_2()
             .pl(px(11.))
             .pr_1()
-            .rounded_md()
+            .rounded(px(theme::CONTROL_RADIUS))
             .border_1()
             .border_color(match (focused, in_use) {
                 (true, _) => theme::accent(),
@@ -2322,7 +2322,7 @@ impl Workspace {
             .relative()
             .px_3()
             .py_2()
-            .rounded_md()
+            .rounded(px(theme::CONTROL_RADIUS))
             .cursor_pointer()
             .when(is_active, |row| row.bg(theme::selected()))
             .when(!is_active, |row| {
@@ -2395,7 +2395,7 @@ impl Workspace {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded_md()
+                        .rounded(px(theme::CONTROL_RADIUS))
                         .border_1()
                         .border_color(theme::sidebar_accent()),
                 )
@@ -2470,7 +2470,7 @@ impl Workspace {
             .flex_col()
             .gap_2()
             .p_6()
-            .rounded_xl()
+            .rounded(px(theme::PANEL_RADIUS))
             .border_1()
             .border_color(theme::border())
             .bg(theme::background())
@@ -2629,7 +2629,7 @@ impl Workspace {
             .bottom(px(PEEK_INSET))
             .left(px(PEEK_INSET))
             .w(px(width))
-            .rounded_lg()
+            .rounded(px(theme::PANEL_RADIUS))
             .border_1()
             .border_color(theme::border())
             .bg(theme::sidebar())

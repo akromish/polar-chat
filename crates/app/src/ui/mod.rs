@@ -45,6 +45,12 @@ use crate::theme;
 
 pub fn init(cx: &mut App) {
     gpui_component::init(cx);
+    if let Err(error) = cx
+        .text_system()
+        .add_fonts(vec![assets::GREETING_FONT.into()])
+    {
+        eprintln!("The greeting's font could not be loaded: {error:#}");
+    }
 }
 
 pub fn apply_theme(scheme: theme::Scheme, cx: &mut App) {
@@ -72,6 +78,8 @@ pub fn apply_theme(scheme: theme::Scheme, cx: &mut App) {
         colors.description_list_label_foreground = theme::muted().into();
         colors.selection = theme::selection().into();
         colors.mono_font_family = theme::MONO_FONT.into();
+        colors.radius = px(theme::CONTROL_RADIUS);
+        colors.radius_lg = px(theme::CARD_RADIUS);
         colors.font_size = px(theme::TEXT_SIZE);
         let highlights = Arc::make_mut(&mut colors.highlight_theme);
         highlights.style.editor_active_line = Some(theme::selected().into());
@@ -247,7 +255,7 @@ pub fn icon_button_in(ink: Rgba, id: impl Into<ElementId>, glyph: Icon) -> State
         .flex()
         .items_center()
         .justify_center()
-        .rounded_md()
+        .rounded(px(theme::CONTROL_RADIUS))
         .cursor_pointer()
         .hover(|style| style.bg(theme::hover()))
         .child(icon(glyph).text_color(ink))
@@ -302,7 +310,7 @@ pub fn icon_switch(id: impl Into<ElementId>, glyph: Icon, on: bool) -> Stateful<
         .flex()
         .items_center()
         .justify_center()
-        .rounded_md()
+        .rounded(px(theme::CONTROL_RADIUS))
         .cursor_pointer()
         .bg(rest)
         .hover(move |style| {
@@ -388,7 +396,7 @@ pub fn choice_button(
         .gap_2()
         .px_3()
         .py_1p5()
-        .rounded_md()
+        .rounded(px(theme::CONTROL_RADIUS))
         .bg(theme::button())
         .hover(|style| style.bg(theme::button_hover()))
         .cursor_pointer()
@@ -429,7 +437,7 @@ pub fn segments<T: Copy + PartialEq + 'static>(
         .flex_none()
         .p_0p5()
         .gap_0p5()
-        .rounded_lg()
+        .rounded(px(theme::CARD_RADIUS))
         .bg(theme::button())
         .children(options.iter().enumerate().map(|(index, &(option, label))| {
             let on_choose = on_choose.clone();
@@ -437,7 +445,7 @@ pub fn segments<T: Copy + PartialEq + 'static>(
                 .id((id, index))
                 .px_3()
                 .py_1()
-                .rounded_md()
+                .rounded(px(theme::CONTROL_RADIUS))
                 .cursor_pointer()
                 .text_size(px(theme::LABEL_SIZE))
                 .map(|segment| match option == chosen {
@@ -463,7 +471,7 @@ fn button_base(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stat
         .flex_none()
         .px_3()
         .py_1p5()
-        .rounded_md()
+        .rounded(px(theme::CONTROL_RADIUS))
         .bg(theme::button())
         .cursor_pointer()
         .text_size(px(theme::LABEL_SIZE))
@@ -491,7 +499,7 @@ pub fn quiet_icon_button_in(
         .gap_2()
         .px_3()
         .py_1p5()
-        .rounded_md()
+        .rounded(px(theme::SMALL_RADIUS))
         .cursor_pointer()
         .text_size(px(theme::LABEL_SIZE))
         .text_color(ink)
@@ -509,7 +517,7 @@ pub fn key_hint(key: impl Into<SharedString>) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded_md()
+        .rounded(px(theme::SMALL_RADIUS))
         .border_1()
         .border_color(theme::border())
         .text_size(px(theme::SMALL_SIZE))
@@ -533,7 +541,7 @@ pub fn chip_image(source: impl Into<ImageSource>) -> Img {
     img(source)
         .flex_none()
         .size(px(CHIP_IMAGE_SIZE))
-        .rounded_md()
+        .rounded(px(theme::SMALL_RADIUS))
         .object_fit(ObjectFit::Cover)
 }
 
@@ -559,7 +567,7 @@ pub fn attachment_chip(
         .gap_2()
         .p_1()
         .pr_2()
-        .rounded_md()
+        .rounded(px(theme::CARD_RADIUS))
         .border_1()
         .border_color(theme::border())
         .bg(theme::background())
@@ -620,6 +628,24 @@ mod tests {
             assert!(
                 offenders.is_empty(),
                 "{scaled}) is smaller than any size in the theme: {offenders:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn radii_come_from_the_theme() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        rust_files(&src, &mut files);
+        for step in ["xs", "sm", "md", "lg", "xl", "2xl", "3xl"] {
+            let scaled = [".rounded_", step, "("].concat();
+            let offenders: Vec<_> = files
+                .iter()
+                .filter(|path| fs::read_to_string(path).unwrap().contains(&scaled))
+                .collect();
+            assert!(
+                offenders.is_empty(),
+                "{scaled}) is not one of the theme's radii: {offenders:?}"
             );
         }
     }

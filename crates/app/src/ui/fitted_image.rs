@@ -5,6 +5,8 @@ use gpui::{
     prelude::*, px,
 };
 
+use crate::theme;
+
 #[derive(IntoElement)]
 pub struct FittedImage {
     path: PathBuf,
@@ -27,7 +29,7 @@ impl RenderOnce for FittedImage {
             .w(px(width))
             .h(px(height))
             .object_fit(ObjectFit::Fill)
-            .rounded_lg()
+            .rounded(px(theme::CARD_RADIUS))
             .into_any_element()
     }
 }
