@@ -380,8 +380,16 @@ turns and validates what it emits.
 - Wrappers draw their own border and background and turn the library's off.
 - Text a person may want to copy, and that is not markdown, is drawn with
   `ui::selectable_text`. Dragging over it and Command-C work only inside
-  `ui::window_root`, which the off-screen `Workspace` window leaves out; a
-  test of selection opens its own window with it.
+  `ui::window_root`, which also moves the focus on Tab and sets the size of a
+  rem. The off-screen tests open the app in it too, so their pictures have the
+  real sizes.
+- Text is `theme::TEXT_SIZE`, `LABEL_SIZE` or `SMALL_SIZE`, never GPUI's
+  `text_sm` or `text_xs`, which are smaller here than they look. A test
+  enforces this.
+- What opens over the window and takes the keyboard goes through
+  `ui::keep_focus` (`ui::modal` already does), or Tab walks out of it into what
+  is behind. An action that moves the focus, such as `Workspace::new_chat`,
+  does nothing while a dialog or a question is open.
 - The off-screen window runs background work on the test's own thread. A test
   that wants to see a state while such work runs draws it with `save_frame`
   before anything else lets the work run.
@@ -470,6 +478,10 @@ turns and validates what it emits.
   moves while a press on it is held. A button inside it that shows only on
   hover, such as a row's Complete, must stop the press from reaching it, or
   the button is gone before the release and the click is lost.
+- Text takes its color when it is laid out, before GPUI knows what is under the
+  pointer. `group_hover` recolors text only on an element with an `.id`, which
+  remembers the frame before; without one it does nothing and says nothing. An
+  icon needs no id.
 - `ui::title_bar` moves the window itself, so the window is opened with
   `app_owns_titlebar_drag`. Without it AppKit drags the window too and logs
   "Window move completed without beginning". A screen with no
@@ -505,7 +517,9 @@ turns and validates what it emits.
 - GPUI matches key bindings before the focused element sees the key. A
   binding without Command in a context above the terminal would take that
   key from the shell. The picker's T lives in `SurfacePicker`, which only
-  the empty panel has; terminal shortcuts use Command.
+  the empty panel has; terminal shortcuts use Command. The window's root binds
+  Tab and Shift-Tab to move the focus, so `bind_keys` gives both back to the
+  terminal with `NoAction`.
 - What happens in a terminal reaches a chat only when the user chooses
   "Add to chat". Never send terminal text to a harness on your own: it can
   hold secrets, and it costs tokens.

@@ -355,7 +355,7 @@ impl Render for BackgroundView {
             .p_4()
             .flex()
             .flex_col()
-            .text_sm()
+            .text_size(px(theme::LABEL_SIZE))
             .child(heading("Running"))
             .children(running)
             .when(nothing_runs, |list| {

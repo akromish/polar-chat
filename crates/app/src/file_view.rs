@@ -221,7 +221,7 @@ impl FileView {
                 ui::title_text(self.shown_path())
                     .flex_1()
                     .font_family(theme::MONO_FONT)
-                    .text_xs()
+                    .text_size(px(theme::SMALL_SIZE))
                     .text_color(theme::muted()),
             )
             .when(is_markdown, |toolbar| {
@@ -271,7 +271,7 @@ impl FileView {
                 .justify_center()
                 .p_6()
                 .text_center()
-                .text_sm()
+                .text_size(px(theme::LABEL_SIZE))
                 .text_color(theme::muted())
                 .child(problem.clone())
                 .into_any_element(),

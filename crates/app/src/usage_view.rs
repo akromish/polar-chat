@@ -187,7 +187,7 @@ fn limit_card(limit: &UsageLimit, now: u64) -> Div {
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .text_sm()
+                .text_size(px(theme::LABEL_SIZE))
                 .child(
                     div()
                         .truncate()
@@ -220,7 +220,7 @@ fn limit_card(limit: &UsageLimit, now: u64) -> Div {
                         .flex()
                         .justify_between()
                         .gap_4()
-                        .text_xs()
+                        .text_size(px(theme::SMALL_SIZE))
                         .child(div().children(
                             outlook.map(|(color, words)| div().text_color(color).child(words)),
                         ))
@@ -233,7 +233,7 @@ fn limit_card(limit: &UsageLimit, now: u64) -> Div {
 
 fn note(text: impl Into<SharedString>) -> Div {
     div()
-        .text_sm()
+        .text_size(px(theme::LABEL_SIZE))
         .text_color(theme::muted())
         .child(text.into())
 }
@@ -246,7 +246,7 @@ fn render_report(report: &Report, now: u64) -> Div {
             .items_center()
             .gap_2()
             .pb_1()
-            .text_sm()
+            .text_size(px(theme::LABEL_SIZE))
             .font_weight(FontWeight::MEDIUM)
             .children(harness_logo(report.harness.id().as_str()))
             .child(SharedString::from(name.clone())),
@@ -257,15 +257,15 @@ fn render_report(report: &Report, now: u64) -> Div {
         (None, Some(limits)) if limits.is_empty() => {
             section.child(note(format!("{name} reports no limits for this account.")))
         }
-        (None, Some(limits)) => {
-            section
-                .children(limits.iter().map(|limit| limit_card(limit, now)))
-                .child(
-                    div().pt_1().text_xs().text_color(theme::muted()).child(
-                        "The line across a bar shows how much time is left before it resets.",
-                    ),
-                )
-        }
+        (None, Some(limits)) => section
+            .children(limits.iter().map(|limit| limit_card(limit, now)))
+            .child(
+                div()
+                    .pt_1()
+                    .text_size(px(theme::SMALL_SIZE))
+                    .text_color(theme::muted())
+                    .child("The line across a bar shows how much time is left before it resets."),
+            ),
     }
 }
 

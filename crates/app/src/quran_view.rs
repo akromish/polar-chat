@@ -666,7 +666,7 @@ impl QuranView {
                                 .py_1p5()
                                 .rounded_md()
                                 .cursor_pointer()
-                                .text_sm()
+                                .text_size(px(theme::LABEL_SIZE))
                                 .text_color(theme::muted())
                                 .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
                                 .child("Tajweed")
@@ -733,7 +733,12 @@ impl QuranView {
                         .flex()
                         .flex_col()
                         .child(surah.name.clone())
-                        .child(div().text_xs().text_color(theme::muted()).child(detail)),
+                        .child(
+                            div()
+                                .text_size(px(theme::SMALL_SIZE))
+                                .text_color(theme::muted())
+                                .child(detail),
+                        ),
                 )
                 .child(surah_name(names.clone(), surah, LISTED_NAME_SIZE));
             Some(row)
@@ -757,7 +762,7 @@ impl QuranView {
                         .border_1()
                         .border_color(theme::accent())
                         .bg(theme::surface())
-                        .text_sm()
+                        .text_size(px(theme::LABEL_SIZE))
                         .child(icon(Icon::Search).text_color(theme::muted()))
                         .child(
                             div()
@@ -872,7 +877,10 @@ impl QuranView {
     }
 
     fn render_waiting(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let waiting = div().py_3().text_sm().text_color(theme::muted());
+        let waiting = div()
+            .py_3()
+            .text_size(px(theme::LABEL_SIZE))
+            .text_color(theme::muted());
         match &self.fonts.problem {
             None => waiting.child("Getting this page from quran.com…"),
             Some(problem) => waiting
@@ -917,7 +925,7 @@ impl QuranView {
                 .border_color(theme::border())
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(theme::SMALL_SIZE))
                         .text_color(theme::muted())
                         .child(key.to_string()),
                 )
@@ -963,7 +971,7 @@ impl QuranView {
                 .child(
                     div()
                         .pt_3()
-                        .text_xs()
+                        .text_size(px(theme::SMALL_SIZE))
                         .text_color(theme::muted())
                         .child(format!("Page {page}")),
                 ),
@@ -988,7 +996,7 @@ impl QuranView {
                 .pt_1()
                 .child(
                     disclosure(("notes", usize::from(first)), open)
-                        .text_xs()
+                        .text_size(px(theme::SMALL_SIZE))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.toggle_notes(first, row, cx);
                         }))
@@ -1053,7 +1061,7 @@ impl QuranView {
             .border_b_1()
             .border_color(theme::border())
             .bg(theme::surface())
-            .text_sm()
+            .text_size(px(theme::LABEL_SIZE))
             .child(div().min_w_0().child(format!(
                 "{what} Without them, this copy can be read for {days}."
             )))
@@ -1225,7 +1233,7 @@ fn tajweed_key() -> impl IntoElement {
         .border_color(theme::border())
         .bg(theme::surface())
         .shadow_lg()
-        .text_sm()
+        .text_size(px(theme::LABEL_SIZE))
         .children(theme::TAJWEED.iter().map(|rule| {
             div()
                 .flex()
@@ -1239,7 +1247,7 @@ fn tajweed_key() -> impl IntoElement {
 
 fn credits() -> impl IntoElement {
     div()
-        .text_xs()
+        .text_size(px(theme::SMALL_SIZE))
         .text_color(theme::muted())
         .child("English: Saheeh International")
         .child(

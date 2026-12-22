@@ -185,7 +185,7 @@ impl ModelMenu<'_> {
                         None => {
                             let initial: String = item.name.chars().take(1).collect();
                             div()
-                                .text_xs()
+                                .text_size(px(theme::SMALL_SIZE))
                                 .text_color(theme::muted())
                                 .child(initial)
                                 .into_any_element()
@@ -238,7 +238,7 @@ impl ModelMenu<'_> {
             .border_color(theme::border())
             .bg(theme::surface())
             .shadow_lg()
-            .text_sm()
+            .text_size(px(theme::LABEL_SIZE))
             .text_color(theme::text())
             .child(
                 div().flex().children(rail).child(
@@ -392,7 +392,7 @@ impl ModelMenu<'_> {
 fn default_badge() -> Div {
     div()
         .flex_none()
-        .text_xs()
+        .text_size(px(theme::SMALL_SIZE))
         .text_color(theme::aurora())
         .child("Default")
 }

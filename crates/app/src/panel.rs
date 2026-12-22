@@ -504,7 +504,7 @@ impl Panel {
             .pr_1()
             .rounded_md()
             .cursor_pointer()
-            .text_sm()
+            .text_size(px(theme::LABEL_SIZE))
             .when(active, |tab| {
                 tab.bg(theme::selected()).text_color(theme::text())
             })
@@ -618,7 +618,7 @@ impl Panel {
         let working_dir = SharedString::from(self.working_dir.display().to_string());
         let detail = |text: SharedString, mono: bool| {
             div()
-                .text_xs()
+                .text_size(px(theme::SMALL_SIZE))
                 .text_color(theme::muted())
                 .truncate()
                 .when(mono, |detail| detail.font_family(theme::MONO_FONT))
@@ -750,7 +750,7 @@ impl Panel {
                     ui::title_text(folder)
                         .flex_1()
                         .font_family(theme::MONO_FONT)
-                        .text_xs()
+                        .text_size(px(theme::SMALL_SIZE))
                         .text_color(theme::muted()),
                 )
                 .on_click(move |_, window, cx| {
@@ -771,7 +771,7 @@ impl Panel {
 fn picker_heading(text: &'static str) -> gpui::Div {
     div()
         .px_3()
-        .text_sm()
+        .text_size(px(theme::LABEL_SIZE))
         .text_color(theme::muted())
         .child(text)
 }

@@ -912,7 +912,7 @@ impl ThreadView {
                             detail_max_height,
                             div()
                                 .pr_3()
-                                .text_sm()
+                                .text_size(px(theme::LABEL_SIZE))
                                 .font_family(theme::MONO_FONT)
                                 .text_color(theme::muted())
                                 .child(SharedString::from(detail.clone())),
@@ -932,12 +932,15 @@ impl ThreadView {
                         .when(
                             answered_by_typing.as_deref() == Some(request.id.as_str()),
                             |card| {
-                                card.child(div().text_sm().text_color(theme::muted()).child(
-                                    match choices.is_empty() {
-                                        true => "Type your answer below.",
-                                        false => "Or type your own answer below.",
-                                    },
-                                ))
+                                card.child(
+                                    div()
+                                        .text_size(px(theme::LABEL_SIZE))
+                                        .text_color(theme::muted())
+                                        .child(match choices.is_empty() {
+                                            true => "Type your answer below.",
+                                            false => "Or type your own answer below.",
+                                        }),
+                                )
                             },
                         )
                         .into_any_element(),
@@ -1083,7 +1086,7 @@ impl ThreadView {
                 .border_1()
                 .border_color(theme::border())
                 .bg(theme::surface())
-                .text_sm()
+                .text_size(px(theme::LABEL_SIZE))
                 .children(rows)
                 .into_any_element(),
         )
@@ -1117,7 +1120,7 @@ impl ThreadView {
                 .border_1()
                 .border_color(theme::border())
                 .bg(theme::surface())
-                .text_sm()
+                .text_size(px(theme::LABEL_SIZE))
                 .when(paused, |queue| {
                     queue.child(
                         div()
@@ -1245,7 +1248,7 @@ impl Render for ThreadView {
                     .flex_none()
                     .max_w(px(REPO_MAX_WIDTH))
                     .truncate()
-                    .text_sm()
+                    .text_size(px(theme::LABEL_SIZE))
                     .text_color(theme::muted())
                     .child(place)
             }))
@@ -1255,7 +1258,7 @@ impl Render for ThreadView {
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .text_sm()
+                    .text_size(px(theme::LABEL_SIZE))
                     .text_color(theme::muted())
                     .children(logo)
                     .child(running_on),
@@ -1620,7 +1623,7 @@ fn render_image(image: &Image, runtime: &ThreadRuntime) -> AnyElement {
             .child(ui::fitted_image(path, MAX_IMAGE_SIZE))
             .into_any_element(),
         None => frame
-            .text_xs()
+            .text_size(px(theme::SMALL_SIZE))
             .text_color(theme::muted())
             .child("An image came back that could not be saved, so it is not shown.")
             .into_any_element(),

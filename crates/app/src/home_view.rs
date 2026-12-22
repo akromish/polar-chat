@@ -532,7 +532,7 @@ impl Render for HomeView {
                     .max_w_full()
                     .truncate()
                     .font_family(theme::MONO_FONT)
-                    .text_sm()
+                    .text_size(px(theme::LABEL_SIZE))
                     .text_color(theme::muted())
                     .child(self.place()),
             );
@@ -549,7 +549,7 @@ impl Render for HomeView {
         let problem = self.problem.clone().map(|problem| {
             div()
                 .px_2()
-                .text_sm()
+                .text_size(px(theme::LABEL_SIZE))
                 .text_color(theme::danger())
                 .child(problem)
         });

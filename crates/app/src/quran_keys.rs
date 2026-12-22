@@ -106,7 +106,7 @@ fn field(input: &Entity<LineInput>) -> Div {
         .border_1()
         .border_color(theme::border())
         .bg(theme::surface())
-        .text_sm()
+        .text_size(px(theme::LABEL_SIZE))
         .child(input.clone())
 }
 
@@ -134,11 +134,12 @@ impl Render for QuranKeys {
             ))
             .child(field(&self.client_id))
             .child(field(&self.secret))
-            .children(
-                self.problem
-                    .clone()
-                    .map(|problem| div().text_sm().text_color(theme::danger()).child(problem)),
-            )
+            .children(self.problem.clone().map(|problem| {
+                div()
+                    .text_size(px(theme::LABEL_SIZE))
+                    .text_color(theme::danger())
+                    .child(problem)
+            }))
             .child(
                 div()
                     .flex()

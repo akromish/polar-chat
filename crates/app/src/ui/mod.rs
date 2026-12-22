@@ -16,6 +16,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(test)]
+use gpui::AnyWindowHandle;
 use gpui::{
     AnyView, App, AppContext as _, Div, Easing, ElementId, Entity, ImageSource, Img, MouseButton,
     MouseDownEvent, ObjectFit, Pixels, Point, Rgba, SharedString, Stateful, Svg, TextOverflow,
@@ -28,7 +30,7 @@ pub use fitted_image::fitted_image;
 pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent};
 pub use markdown::{COPIED_FOR, Document, OpenFile, markdown};
 pub use menu::{Choice, Placement, menu, popup};
-pub use modal::modal;
+pub use modal::{keep_focus, modal};
 pub use mushaf_text::{MushafLayout, MushafWord, mushaf_text};
 pub use polar_scene::polar_scene;
 pub use scroll_box::scroll_box;
@@ -205,6 +207,13 @@ pub fn window_root(
     cx.new(|cx| gpui_component::Root::new(view, window, cx).bg(gpui::transparent_black()))
 }
 
+#[cfg(test)]
+pub fn window_content<V: 'static>(window: AnyWindowHandle, cx: &App) -> Entity<V> {
+    let root = window.downcast::<gpui_component::Root>().unwrap();
+    let content = root.read(cx).unwrap().view().clone();
+    content.downcast().ok().unwrap()
+}
+
 pub const TITLE_BAR_HEIGHT: f32 = 48.;
 
 const WINDOW_BUTTONS_END: f32 = 86.;
@@ -261,7 +270,7 @@ pub fn switch(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool
         .gap_1p5()
         .py_0p5()
         .cursor_pointer()
-        .text_xs()
+        .text_size(px(theme::SMALL_SIZE))
         .text_color(ink)
         .hover(|style| style.text_color(theme::text()))
         .child(label.into())
@@ -373,6 +382,7 @@ pub fn choice_button(
     let description = description.into();
     div()
         .id(id)
+        .group("choice")
         .flex()
         .items_center()
         .gap_2()
@@ -382,7 +392,7 @@ pub fn choice_button(
         .bg(theme::button())
         .hover(|style| style.bg(theme::button_hover()))
         .cursor_pointer()
-        .text_sm()
+        .text_size(px(theme::LABEL_SIZE))
         .child(
             div()
                 .flex()
@@ -391,7 +401,13 @@ pub fn choice_button(
                 .min_w_0()
                 .child(label.into())
                 .when(!description.is_empty(), |text| {
-                    text.child(div().text_color(theme::muted()).child(description))
+                    text.child(
+                        div()
+                            .id("description")
+                            .text_color(theme::muted())
+                            .group_hover("choice", |style| style.text_color(theme::text()))
+                            .child(description),
+                    )
                 }),
         )
         .children(picked.map(|picked| {
@@ -423,7 +439,7 @@ pub fn segments<T: Copy + PartialEq + 'static>(
                 .py_1()
                 .rounded_md()
                 .cursor_pointer()
-                .text_sm()
+                .text_size(px(theme::LABEL_SIZE))
                 .map(|segment| match option == chosen {
                     true => segment.bg(theme::surface()),
                     false => segment
@@ -450,7 +466,7 @@ fn button_base(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stat
         .rounded_md()
         .bg(theme::button())
         .cursor_pointer()
-        .text_sm()
+        .text_size(px(theme::LABEL_SIZE))
         .child(label.into())
 }
 
@@ -477,7 +493,7 @@ pub fn quiet_icon_button_in(
         .py_1p5()
         .rounded_md()
         .cursor_pointer()
-        .text_sm()
+        .text_size(px(theme::LABEL_SIZE))
         .text_color(ink)
         .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
         .child(icon(glyph).text_color(ink))
@@ -496,7 +512,7 @@ pub fn key_hint(key: impl Into<SharedString>) -> Div {
         .rounded_md()
         .border_1()
         .border_color(theme::border())
-        .text_xs()
+        .text_size(px(theme::SMALL_SIZE))
         .text_color(theme::muted())
         .child(key.into())
 }
@@ -553,10 +569,12 @@ pub fn attachment_chip(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(title_text(name).text_sm())
-                .children(
-                    detail.map(|detail| title_text(detail).text_xs().text_color(theme::muted())),
-                ),
+                .child(title_text(name).text_size(px(theme::LABEL_SIZE)))
+                .children(detail.map(|detail| {
+                    title_text(detail)
+                        .text_size(px(theme::SMALL_SIZE))
+                        .text_color(theme::muted())
+                })),
         )
 }
 
@@ -567,7 +585,7 @@ pub fn problem_banner(message: SharedString) -> Div {
         .py_2()
         .border_t_1()
         .border_color(theme::border())
-        .text_sm()
+        .text_size(px(theme::LABEL_SIZE))
         .text_color(theme::danger())
         .child(message)
 }
@@ -585,6 +603,24 @@ mod tests {
             } else if path.extension().is_some_and(|extension| extension == "rs") {
                 found.push(path);
             }
+        }
+    }
+
+    #[test]
+    fn text_sizes_come_from_the_theme() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        rust_files(&src, &mut files);
+        for size in ["xs", "sm"] {
+            let scaled = [".text_", size, "("].concat();
+            let offenders: Vec<_> = files
+                .iter()
+                .filter(|path| fs::read_to_string(path).unwrap().contains(&scaled))
+                .collect();
+            assert!(
+                offenders.is_empty(),
+                "{scaled}) is smaller than any size in the theme: {offenders:?}"
+            );
         }
     }
 
