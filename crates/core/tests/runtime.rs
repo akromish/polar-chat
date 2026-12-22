@@ -6,8 +6,8 @@ use polar_core::runtime::SessionEvents;
 use polar_core::{
     Attachment, BackgroundOutcome, BackgroundTask, Capabilities, DEFAULT_TITLE, Decision, Effort,
     FollowUp, Harness, HarnessEvent, HarnessId, Image, Item, ItemKind, Message, PermissionMode,
-    Response, RunSettings, SessionHandle, SessionOptions, SessionRef, ThreadId, ThreadMeta,
-    ThreadRuntime, ThreadStore, ToolStatus, TurnOutcome, Unseen, Upload, Worktree,
+    Response, RunSettings, SessionHandle, SessionOptions, SessionRef, Snooze, ThreadId, ThreadMeta,
+    ThreadRuntime, ThreadStore, ToolStatus, TurnOutcome, Unseen, Upload, Worktree, now_millis,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -762,9 +762,9 @@ fn asking_and_answering_are_status_changes_but_not_activity() {
         };
         let ended = matches!(event, HarnessEvent::TurnEnded { .. });
         std::thread::sleep(Duration::from_millis(2));
-        let before = runtime.meta().in_status_since();
+        let before = runtime.meta().in_status_since(now_millis());
         let update = runtime.handle_event(events.generation, event);
-        let after = runtime.meta().in_status_since();
+        let after = runtime.meta().in_status_since(now_millis());
         assert_eq!(after > before, was_working != runtime.is_working());
         if after > before {
             assert!(update.meta_changed);
@@ -811,6 +811,75 @@ fn a_finished_turn_is_unseen_until_marked_seen() {
     assert_eq!(saved(), Some(Unseen::Failure));
     runtime.send("four").unwrap();
     assert_eq!(saved(), None, "writing to a chat settles its news");
+}
+
+#[test]
+fn a_snoozed_chat_sleeps_through_replies_and_queued_messages() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let snoozed = || fixture.store.list().unwrap()[0].snoozed;
+    let events = send(&mut runtime, "first");
+    let request = play_until_asked(&mut runtime, &events);
+    runtime.follow_up("second", FollowUp::Queue).unwrap();
+
+    let activity = runtime.meta().updated_at;
+    assert!(runtime.set_snoozed(Some(Snooze::UntilWoken)).meta_changed);
+    assert_eq!(snoozed(), Some(Snooze::UntilWoken));
+    assert_eq!(runtime.meta().updated_at, activity);
+    assert!(!runtime.set_snoozed(Some(Snooze::UntilWoken)).meta_changed);
+    assert!(
+        !runtime.mark_seen().meta_changed,
+        "looking does not wake it"
+    );
+
+    assert!(
+        runtime
+            .respond(&request, Response::Decision(Decision::Accept))
+            .unwrap()
+            .meta_changed
+    );
+    assert_eq!(snoozed(), None, "answering it wakes it");
+
+    runtime.set_snoozed(Some(Snooze::UntilWoken));
+    pump(&mut runtime, &events, Decision::Accept);
+    runtime.send_next().unwrap().unwrap();
+    assert_eq!(user_texts(&runtime), ["first", "second"]);
+    assert_eq!(runtime.meta().snoozed, Some(Snooze::UntilWoken));
+    assert_eq!(snoozed(), Some(Snooze::UntilWoken));
+}
+
+#[test]
+fn a_new_request_a_failure_and_a_message_each_wake_a_snoozed_chat() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let snoozed = || fixture.store.list().unwrap()[0].snoozed;
+    let snooze = |runtime: &mut ThreadRuntime| {
+        runtime.set_snoozed(Some(Snooze::Until(u64::MAX)));
+        assert!(snoozed().is_some());
+    };
+
+    let events = send(&mut runtime, "one");
+    snooze(&mut runtime);
+    let request = play_until_asked(&mut runtime, &events);
+    assert_eq!(snoozed(), None, "it asked");
+
+    snooze(&mut runtime);
+    runtime.follow_up("and this", FollowUp::Queue).unwrap();
+    assert_eq!(snoozed(), None, "written to while it works");
+    finish(&mut runtime, &events, &request);
+
+    snooze(&mut runtime);
+    let queued = runtime.queue()[0].id.clone();
+    runtime.send_queued(&queued).unwrap();
+    assert_eq!(snoozed(), None, "a waiting message sent by hand");
+
+    snooze(&mut runtime);
+    runtime.session_closed(events.generation);
+    assert_eq!(snoozed(), None, "it failed");
+
+    snooze(&mut runtime);
+    runtime.send("two").unwrap();
+    assert_eq!(snoozed(), None, "written to");
 }
 
 #[test]

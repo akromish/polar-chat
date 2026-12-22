@@ -18,6 +18,7 @@ use crate::harness::{Capabilities, Harness, Session, SessionHandle, SessionOptio
 use crate::message::{Message, Upload};
 use crate::model::RunSettings;
 use crate::paths;
+use crate::snooze::Snooze;
 use crate::store::ThreadStore;
 use crate::thread::{DEFAULT_TITLE, ThreadMeta, Unseen, now_millis, title_from};
 use crate::transcript::{Change, Transcript};
@@ -41,6 +42,12 @@ struct RewindTarget {
     text: String,
     attachments: Vec<Attachment>,
     session: Option<SessionRef>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SentBy {
+    User,
+    Queue,
 }
 
 #[derive(Debug, Default)]
@@ -205,18 +212,22 @@ impl ThreadRuntime {
     }
 
     pub fn set_completed(&mut self, completed: bool) -> Update {
-        if !self.meta.set_completed(completed) {
-            return Update::default();
-        }
-        Update {
-            meta_changed: true,
-            save_error: self.save_meta_if_saved().err(),
-            ..Update::default()
-        }
+        let changed = self.meta.set_completed(completed);
+        self.meta_update(changed)
+    }
+
+    pub fn set_snoozed(&mut self, snoozed: Option<Snooze>) -> Update {
+        let changed = self.meta.set_snoozed(snoozed);
+        self.meta_update(changed)
     }
 
     pub fn mark_seen(&mut self) -> Update {
-        if self.meta.unseen.take().is_none() {
+        let changed = self.meta.mark_seen(now_millis());
+        self.meta_update(changed)
+    }
+
+    fn meta_update(&self, changed: bool) -> Update {
+        if !changed {
             return Update::default();
         }
         Update {
@@ -248,7 +259,7 @@ impl ThreadRuntime {
             bail!("A turn is already in progress.");
         }
         let attachments = self.keep_uploads(&message.uploads)?;
-        self.start_turn(message, attachments.clone(), None)
+        self.start_turn(message, attachments.clone(), None, SentBy::User)
             .inspect_err(|_| self.discard(&attachments))
     }
 
@@ -257,6 +268,7 @@ impl ThreadRuntime {
         message: Message,
         attachments: Vec<Attachment>,
         queued: Option<&str>,
+        by: SentBy,
     ) -> Result<Sent> {
         let sent_from = self.meta.session.clone();
         let events = self.deliver(&message)?;
@@ -274,6 +286,9 @@ impl ThreadRuntime {
             self.meta.title = title;
         }
         self.meta.set_completed(false);
+        if by == SentBy::User {
+            self.meta.set_snoozed(None);
+        }
         self.meta.unseen = None;
         self.meta.touch();
         self.meta.status_changed();
@@ -327,6 +342,7 @@ impl ThreadRuntime {
                 .is_some_and(|session| session.steer(&queued.id, &message).is_ok());
         self.meta.queue.push(queued);
         self.queue_paused = false;
+        self.meta.set_snoozed(None);
         self.meta.touch();
         Ok(self.queue_changed())
     }
@@ -337,7 +353,7 @@ impl ThreadRuntime {
         }
         let index = self.settled_entry(id)?;
         if !self.transcript.is_turn_active() {
-            return self.start_queued(index);
+            return self.start_queued(index, SentBy::User);
         }
         if self.stopping {
             let entry = self.meta.queue.remove(index);
@@ -351,6 +367,7 @@ impl ThreadRuntime {
             }
             self.meta.queue[index].steering = true;
         }
+        self.meta.set_snoozed(None);
         Ok(Sent {
             update: self.queue_changed(),
             events: None,
@@ -362,7 +379,7 @@ impl ThreadRuntime {
         if waits || self.meta.queue.is_empty() {
             return None;
         }
-        let sent = self.start_queued(0);
+        let sent = self.start_queued(0, SentBy::Queue);
         self.queue_paused = sent.is_err();
         Some(sent)
     }
@@ -389,12 +406,12 @@ impl ThreadRuntime {
         Ok(index)
     }
 
-    fn start_queued(&mut self, index: usize) -> Result<Sent> {
+    fn start_queued(&mut self, index: usize, by: SentBy) -> Result<Sent> {
         let message = self.queued_message(index)?;
         let Queued {
             id, attachments, ..
         } = self.meta.queue[index].clone();
-        self.start_turn(message, attachments, Some(&id))
+        self.start_turn(message, attachments, Some(&id), by)
     }
 
     fn queued_message(&self, index: usize) -> Result<Message> {
@@ -650,7 +667,11 @@ impl ThreadRuntime {
                     meta_changed = true;
                 }
             }
+            HarnessEvent::RequestOpened { .. } => meta_changed |= self.meta.set_snoozed(None),
             HarnessEvent::TurnEnded { outcome } => {
+                if matches!(outcome, TurnOutcome::Failed { .. }) {
+                    self.meta.set_snoozed(None);
+                }
                 self.meta.unseen = Unseen::after(outcome);
                 self.meta.touch();
                 self.stopping = false;
@@ -759,10 +780,11 @@ impl ThreadRuntime {
         Ok(())
     }
 
-    pub fn respond(&mut self, request_id: &str, response: Response) -> Result<()> {
+    pub fn respond(&mut self, request_id: &str, response: Response) -> Result<Update> {
         let Some(session) = self.session.as_mut() else {
             bail!("This chat has no running session to answer.");
         };
-        session.respond(request_id, response)
+        session.respond(request_id, response)?;
+        Ok(self.set_snoozed(None))
     }
 }

@@ -1,6 +1,8 @@
 use gpui::{Context, EventEmitter, SharedString, Task};
 use polar_core::runtime::{Sent, SessionEvents};
-use polar_core::{FollowUp, Message, PermissionMode, Response, RunSettings, ThreadRuntime, Update};
+use polar_core::{
+    FollowUp, Message, PermissionMode, Response, RunSettings, Snooze, ThreadRuntime, Update,
+};
 
 pub enum ThreadEvent {
     TranscriptChanged { updated: Vec<usize> },
@@ -201,6 +203,13 @@ impl Thread {
         }
     }
 
+    pub fn set_snoozed(&mut self, snoozed: Option<Snooze>, cx: &mut Context<Self>) {
+        let update = self.runtime.set_snoozed(snoozed);
+        if update.meta_changed {
+            self.publish(update, cx);
+        }
+    }
+
     pub fn mark_seen(&mut self, cx: &mut Context<Self>) {
         let update = self.runtime.mark_seen();
         if update.meta_changed {
@@ -220,7 +229,12 @@ impl Thread {
         cx: &mut Context<Self>,
     ) -> bool {
         match self.runtime.respond(request_id, response) {
-            Ok(()) => true,
+            Ok(update) => {
+                if update.meta_changed {
+                    self.publish(update, cx);
+                }
+                true
+            }
             Err(error) => {
                 self.report(error, cx);
                 false

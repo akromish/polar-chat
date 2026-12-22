@@ -611,10 +611,11 @@ with text in it, it is a `surface` box with radius 6 and a border, which is
 `accent` while it has the keyboard; with text it also has a close button. Cmd+K goes to
 it, and slides a hidden sidebar out for as long as the field has the
 keyboard. While there is text, what it finds takes the place of the chats
-and of the completed section, in the same rows: first the chats whose title
+and of the snoozed and completed sections, in the same rows: first the chats whose title
 has every word, then the ones where a message does, each by latest change of
-status, then completed chats in the same order under a 12 px `muted`
-"Completed".
+status, then snoozed and completed chats, found the same way, each under a
+12 px `muted` heading, "Snoozed" and "Completed". Snoozed chats keep their own
+order.
 A chat found by a message shows it in place of its status line, cut to
 start just before the match, in `muted` with the found words in `text`; it
 opens at that message. Up and Down move a `hover` fill along the rows and
@@ -622,15 +623,14 @@ Return opens that chat, leaving the results to try another. Escape or the
 close button brings the list back. With nothing to show it says "No chats
 found".
 
-**Sidebar sections.** The chats stand in three sections: "Ready", "Running"
-and "Completed". A chat is running while its harness works. It is ready when
-it is your turn: the harness finished, failed, was stopped, or needs your
-answer. Each heading is 14 px `muted`, "Running" and "Completed" with how
-many chats they have and "Ready" without, and a section with no chats is not
-drawn. In each, the chat whose status changed
-last is on top, so one that just finished tops "Ready" whenever it was
-started. "Running" is pinned to the bottom, just above "Completed" and under
-the same hairline, and a long "Ready" scrolls on its own above it. It shows
+**Sidebar sections.** The chats stand in four sections: "Ready", "Running",
+"Snoozed" and "Completed". A chat is running while its harness works. It is
+ready when it is your turn: the harness finished, failed, was stopped, or needs
+your answer. Each heading is 14 px `muted`, all but "Ready" with how many chats
+they have, and a section with no chats is not drawn. In each but "Snoozed", the
+chat whose status changed last is on top, so one that just finished tops "Ready" whenever it was
+started. "Running" is pinned to the bottom, just above "Snoozed" and
+"Completed" and under the same hairline, and a long "Ready" scrolls on its own above it. It shows
 the two chats that started working last. With more than two its heading is a
 disclosure, like "Completed", closed when the app starts: the count tells how
 many there are, and open it lists them all, scrolling on its own past about
@@ -641,23 +641,42 @@ since its status last changed at its right in 12 px `muted`: "now", then minutes
 ("9m", "3h", "2d"). Below, a 12 px status line with the harness's logo at
 its right. It is empty unless the chat is working, is waiting on an answer,
 or finished a turn while it was not the open chat: then it says "New reply"
-in `success`, or "Failed" in `danger`, until the chat is opened. A harness with no logo shows its name there. `hover` under the
+in `success`, or "Failed" in `danger`, until the chat is opened. One whose
+snooze ran out says "Woke up" in `accent`, because you asked for it back, also
+until it is opened. A harness with no logo shows its name there. `hover` under the
 pointer, `selected` when open.
-Under the pointer, an open chat's age gives way to "Complete" with a check,
-in 12 px `muted`. Under the pointer the button takes the `button_hover`
-fill, and its word and check turn `text`: the row under it is already
+Under the pointer, an open chat's age gives way to a clock (`Icon::Clock`),
+which opens the choices for snoozing it, and "Complete" with a check, in 12 px
+`muted`. Under the pointer a button takes the `button_hover`
+fill, and its word and icon turn `text`: the row under it is already
 `hover`, which in the light palette is the same as `button`, so the button
 needs the darker step to stand apart. A right click opens a menu with
-"Complete" ("Reopen" for a completed chat) and "Delete" in `danger`, which
-asks for confirmation.
+"Complete", "Snooze…" and "Delete" in `danger`, which asks for confirmation. A
+snoozed chat's has "Wake" first and no "Snooze…"; a completed chat's has
+"Reopen" and "Delete".
+
+**Snoozed chats.** For a chat to come back to later. The clock on its row, or
+"Snooze…" in its menu, opens a menu at the pointer: "In 1 hour", "In 3 hours",
+"This evening" (6 PM), "Tomorrow" and "Next week" (Monday), both at 9 AM, and
+"Until you wake it". Under each is the time it means, with the day when that is
+not today. They come soonest first, and one that has passed or means the same
+minute as another is left out. The chat then stands in "Snoozed", above
+"Completed" and drawn like it: a disclosure with a count, closed when the app
+starts. The next to wake is on top. At a row's right is how long it still
+sleeps, rounded up to one unit ("in 45m", "in 3h", "in 2d"), or nothing when it
+sleeps until woken; under the pointer that gives way to "Wake". It stays there
+while its harness works and when a reply comes. It wakes at its time, or sooner
+when the harness asks something new, a turn fails, or you write to it or answer
+it, and then stands on top of its section. Opening it does not wake it.
 
 **Completed chats.** They leave "Ready" or "Running" for a section pinned to the
 bottom of the sidebar, above Quran, Usage and Settings, under a hairline like the one under
 "New chat": a disclosure, "Completed" and how many, closed when the app
 starts. Open, it grows upward and lists them with the most recently
-completed first, in the same rows; past half the sidebar's height it
-scrolls on its own. A new message in a completed chat brings it back to
-"Running", and "Reopen" to the top of "Ready".
+completed first, in the same rows. "Snoozed" and "Completed" take half the
+sidebar's height together at most, and past that each scrolls on its own. A new
+message in a completed chat brings it back to "Running", and "Reopen" to the
+top of "Ready".
 
 **Chat header.** The title in Medium, then the chat's repo if it has one, the
 branch of its worktree if it has one, and
@@ -854,8 +873,8 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
   waiting message's is "steering", and background work's is "running in
   background", then "failed" or "stopped". A chat's status, in
   the sidebar or at the end of the transcript, is a short phrase in
-  sentence case: "Diving…", "Needs your answer", "New reply", "Running in
-  background".
+  sentence case: "Diving…", "Needs your answer", "New reply", "Woke up",
+  "Running in background".
 - An error says what happened, then what to do if there is something to
   do: "The harness stopped before finishing the turn." No apology, no
   "oops", no exclamation mark, no error code alone.

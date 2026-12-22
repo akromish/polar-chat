@@ -4765,6 +4765,7 @@ dependencies = [
  "async-channel",
  "base64",
  "dirs",
+ "jiff 1.1.1",
  "polar-harness-replay",
  "rustix",
  "serde",

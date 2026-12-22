@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use crate::event::ItemKind;
 use crate::store::ThreadStore;
-use crate::thread::{ThreadId, ThreadMeta, split_completed};
+use crate::thread::{Sections, ThreadId, ThreadMeta};
 
 const EXCERPT_LEAD_CHARS: usize = 16;
 const EXCERPT_TAIL_CHARS: usize = 120;
@@ -198,6 +198,7 @@ pub struct Match<'a> {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Matches<'a> {
     pub open: Vec<Match<'a>>,
+    pub snoozed: Vec<Match<'a>>,
     pub completed: Vec<Match<'a>>,
 }
 
@@ -206,6 +207,7 @@ impl<'a> Matches<'a> {
         threads: &'a [ThreadMeta],
         query: &Query,
         excerpts: &'a HashMap<ThreadId, Excerpt>,
+        now: u64,
     ) -> Self {
         let matching = |chats: Vec<&'a ThreadMeta>| {
             let (named, others): (Vec<_>, Vec<_>) = chats
@@ -223,15 +225,16 @@ impl<'a> Matches<'a> {
             });
             named.chain(mentioned).collect()
         };
-        let (open, completed) = split_completed(threads);
+        let sections = Sections::of(threads, now, |_| false);
         Self {
-            open: matching(open),
-            completed: matching(completed),
+            open: matching(sections.ready),
+            snoozed: matching(sections.snoozed),
+            completed: matching(sections.completed),
         }
     }
 
     pub fn len(&self) -> usize {
-        self.open.len() + self.completed.len()
+        self.open.len() + self.snoozed.len() + self.completed.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -239,7 +242,11 @@ impl<'a> Matches<'a> {
     }
 
     pub fn get(&self, index: usize) -> Option<&Match<'a>> {
-        self.open.iter().chain(&self.completed).nth(index)
+        self.open
+            .iter()
+            .chain(&self.snoozed)
+            .chain(&self.completed)
+            .nth(index)
     }
 }
 
@@ -248,6 +255,7 @@ mod tests {
     use super::*;
     use crate::event::{Item, ToolStatus};
     use crate::harness::HarnessId;
+    use crate::snooze::Snooze;
 
     fn query(text: &str) -> Query {
         Query::parse(text).unwrap()
@@ -410,23 +418,28 @@ mod tests {
     }
 
     #[test]
-    fn titles_come_before_messages_and_completed_chats_come_last() {
-        let threads = [
+    fn titles_come_before_messages_and_chats_put_away_come_last() {
+        let mut threads = [
             chat("Holiday", None),
             chat("Groceries", None),
             chat("Parser notes", None),
             chat("Old parser", Some(1)),
+            chat("Parser someday", None),
         ];
+        threads[4].set_snoozed(Some(Snooze::UntilWoken));
         let excerpts = HashMap::from([(
             threads[0].id.clone(),
             Excerpt::new("m", "the parser again", &query("parser")),
         )]);
-        let matches = Matches::of(&threads, &query("parser"), &excerpts);
+        let matches = Matches::of(&threads, &query("parser"), &excerpts, 1);
         let titles: Vec<&str> = (0..matches.len())
             .filter_map(|index| matches.get(index))
             .map(|found| found.meta.title.as_str())
             .collect();
-        assert_eq!(titles, ["Parser notes", "Holiday", "Old parser"]);
+        assert_eq!(
+            titles,
+            ["Parser notes", "Holiday", "Parser someday", "Old parser"]
+        );
         assert_eq!(matches.open.len(), 2);
         assert!(matches.open[0].excerpt.is_none());
         assert!(matches.open[1].excerpt.is_some());
