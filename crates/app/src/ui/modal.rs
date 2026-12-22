@@ -1,19 +1,24 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, SharedString, Window, div,
-    prelude::*, px, relative,
+    AnyElement, App, Div, ElementId, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
+    SharedString, Window, div, prelude::*, px, relative,
 };
+use gpui_base::FocusTrapElement;
 
 use super::{Icon, icon, title_bar_over_dialog};
 use crate::theme;
+
+pub fn keep_focus(id: impl Into<ElementId>, focus: &FocusHandle, dialog: Div) -> AnyElement {
+    dialog.focus_trap(id, focus).into_any_element()
+}
 
 pub fn modal(
     title: impl Into<SharedString>,
     focus: &FocusHandle,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
     body: Div,
-) -> Div {
+) -> AnyElement {
     let on_close = Rc::new(on_close);
     let header = div()
         .flex()
@@ -59,7 +64,7 @@ pub fn modal(
         .child(header)
         .child(body.flex_1().min_h_0());
 
-    div()
+    let dialog = div()
         .absolute()
         .inset_0()
         .flex()
@@ -68,7 +73,6 @@ pub fn modal(
         .bg(theme::scrim())
         .text_color(theme::text())
         .occlude()
-        .track_focus(focus)
         .on_key_down({
             let on_close = on_close.clone();
             move |event: &KeyDownEvent, window, cx| {
@@ -79,5 +83,6 @@ pub fn modal(
         })
         .on_mouse_down(MouseButton::Left, move |_, window, cx| on_close(window, cx))
         .child(title_bar_over_dialog())
-        .child(panel)
+        .child(panel);
+    keep_focus("modal", focus, dialog)
 }

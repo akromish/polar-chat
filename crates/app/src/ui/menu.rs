@@ -69,7 +69,7 @@ fn choice_row(id: impl Into<ElementId>, choice: Choice) -> Stateful<Div> {
         .py_1()
         .rounded_md()
         .cursor_pointer()
-        .text_sm()
+        .text_size(px(theme::LABEL_SIZE))
         .hover(|style| style.bg(theme::button()))
         .child(
             div()
@@ -88,14 +88,14 @@ fn choice_row(id: impl Into<ElementId>, choice: Choice) -> Stateful<Div> {
                         .children(choice.badge.map(|badge| {
                             div()
                                 .flex_none()
-                                .text_xs()
+                                .text_size(px(theme::SMALL_SIZE))
                                 .text_color(theme::aurora())
                                 .child(badge)
                         })),
                 )
                 .children(choice.description.map(|description| {
                     div()
-                        .text_xs()
+                        .text_size(px(theme::SMALL_SIZE))
                         .text_color(theme::muted())
                         .child(description)
                 })),
@@ -136,7 +136,7 @@ pub fn menu(
                 .px_2p5()
                 .pt_1p5()
                 .pb_1()
-                .text_xs()
+                .text_size(px(theme::SMALL_SIZE))
                 .text_color(theme::muted())
                 .child(title)
         }))

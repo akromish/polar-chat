@@ -393,7 +393,7 @@ impl BrowserView {
                         false => theme::border(),
                     })
                     .bg(theme::surface())
-                    .text_sm()
+                    .text_size(px(theme::LABEL_SIZE))
                     .child(self.address.clone()),
             )
     }
@@ -410,7 +410,7 @@ impl BrowserView {
                     div()
                         .max_w(px(360.))
                         .text_center()
-                        .text_sm()
+                        .text_size(px(theme::LABEL_SIZE))
                         .text_color(color)
                         .child(text),
                 )

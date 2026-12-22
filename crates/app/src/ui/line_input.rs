@@ -112,7 +112,7 @@ impl Render for LineInput {
                 .px(px(LINE_INPUT_PADDING))
                 .flex()
                 .items_center()
-                .text_sm()
+                .text_size(px(theme::LABEL_SIZE))
                 .line_height(rems(LINE_HEIGHT))
                 .text_color((self.placeholder_ink)())
                 .child(div().min_w_0().truncate().child(self.placeholder.clone()))
@@ -134,6 +134,7 @@ impl Render for LineInput {
                 Input::new(&self.state)
                     .appearance(false)
                     .bordered(false)
+                    .text_size(px(theme::LABEL_SIZE))
                     .aria_label(self.placeholder.clone()),
             )
     }

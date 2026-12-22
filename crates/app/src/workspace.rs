@@ -105,7 +105,7 @@ fn search_note(text: &'static str) -> Div {
         .flex_none()
         .px_3()
         .py_1()
-        .text_xs()
+        .text_size(px(theme::SMALL_SIZE))
         .text_color(theme::sidebar_muted())
         .child(text)
 }
@@ -117,7 +117,7 @@ fn section_heading(label: &'static str) -> Div {
         .gap_1p5()
         .px_3()
         .py_1()
-        .text_sm()
+        .text_size(px(theme::LABEL_SIZE))
         .text_color(theme::sidebar_muted())
         .child(label)
 }
@@ -125,7 +125,7 @@ fn section_heading(label: &'static str) -> Div {
 fn section_disclosure(label: &'static str, count: usize, open: bool) -> Stateful<Div> {
     disclosure_in(theme::sidebar_muted(), label, open)
         .px_3()
-        .text_sm()
+        .text_size(px(theme::LABEL_SIZE))
         .child(label)
         .child(SharedString::from(count.to_string()))
 }
@@ -718,6 +718,9 @@ impl Workspace {
     }
 
     pub fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_some() || self.asking.is_some() {
+            return;
+        }
         if self.quran_open {
             self.toggle_quran(window, cx);
             return;
@@ -1002,6 +1005,9 @@ impl Workspace {
     }
 
     pub fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_some() || self.asking.is_some() {
+            return;
+        }
         self.leave_dictation(cx);
         self.active = None;
         self.reset_home_permission_mode(cx);
@@ -1784,7 +1790,7 @@ impl Workspace {
             Some(logo) => logo.size_3p5().into_any_element(),
             None => div()
                 .flex_none()
-                .text_xs()
+                .text_size(px(theme::SMALL_SIZE))
                 .text_color(theme::sidebar_muted())
                 .child(self.harness_name(id))
                 .into_any_element(),
@@ -1814,7 +1820,7 @@ impl Workspace {
                 field.hover(|style| style.bg(theme::hover()))
             })
             .cursor_text()
-            .text_sm()
+            .text_size(px(theme::LABEL_SIZE))
             .on_click(cx.listener(|this, _, window, cx| {
                 if !this.search_input.read(cx).is_focused(window, cx) {
                     this.focus_search(window, cx);
@@ -1992,7 +1998,7 @@ impl Workspace {
                     .gap_1()
                     .px_1p5()
                     .rounded_md()
-                    .text_xs()
+                    .text_size(px(theme::SMALL_SIZE))
                     .text_color(theme::sidebar_muted())
                     .hover(|style| style.bg(theme::button_hover()).text_color(theme::text()))
                     .child(
@@ -2011,13 +2017,14 @@ impl Workspace {
             }
             false => div()
                 .flex_none()
-                .text_xs()
+                .text_size(px(theme::SMALL_SIZE))
                 .text_color(theme::sidebar_muted())
                 .child(SharedString::from(age_label(meta.in_status_since(), now)))
                 .into_any_element(),
         };
         div()
             .id(ElementId::Name(format!("thread-{}", meta.id).into()))
+            .relative()
             .px_3()
             .py_2()
             .rounded_md()
@@ -2053,7 +2060,11 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(ui::title_text(meta.title.clone()).flex_1().text_sm())
+                    .child(
+                        ui::title_text(meta.title.clone())
+                            .flex_1()
+                            .text_size(px(theme::LABEL_SIZE)),
+                    )
                     .child(corner),
             )
             .child(
@@ -2062,7 +2073,7 @@ impl Workspace {
                     .items_center()
                     .gap_1()
                     .h_5()
-                    .text_xs()
+                    .text_size(px(theme::SMALL_SIZE))
                     .children(status.map(|status| {
                         div()
                             .flex()
@@ -2084,6 +2095,16 @@ impl Workspace {
                     )
                     .child(self.harness_badge(&meta.harness)),
             )
+            .when(under_cursor, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(theme::sidebar_accent()),
+                )
+            })
     }
 
     fn render_row_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
@@ -2111,7 +2132,7 @@ impl Workspace {
         ))
     }
 
-    fn render_question(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn render_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let doomed = match self.asking.as_ref()? {
             Question::Delete { worktree, .. } => worktree.as_ref(),
             Question::Edit { .. } => None,
@@ -2174,32 +2195,30 @@ impl Workspace {
                         cx.listener(|this, _, window, cx| this.confirm_question(window, cx)),
                     )),
             );
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(theme::scrim())
-                .text_size(px(theme::TEXT_SIZE))
-                .text_color(theme::text())
-                .occlude()
-                .track_focus(&self.prompt_focus)
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    match event.keystroke.key.as_str() {
-                        "escape" => this.cancel_question(window, cx),
-                        "enter" => this.confirm_question(window, cx),
-                        _ => {}
-                    }
-                }))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| this.cancel_question(window, cx)),
-                )
-                .child(ui::title_bar_over_dialog())
-                .child(panel),
-        )
+        let dialog = div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::scrim())
+            .text_size(px(theme::TEXT_SIZE))
+            .text_color(theme::text())
+            .occlude()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                match event.keystroke.key.as_str() {
+                    "escape" => this.cancel_question(window, cx),
+                    "enter" => this.confirm_question(window, cx),
+                    _ => {}
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.cancel_question(window, cx)),
+            )
+            .child(ui::title_bar_over_dialog())
+            .child(panel);
+        Some(ui::keep_focus("question", &self.prompt_focus, dialog))
     }
 
     fn sidebar_title(&self, top_bar: Div) -> Div {

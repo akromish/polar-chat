@@ -28,8 +28,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gpui::{
-    AnyWindowHandle, App, Bounds, KeyBinding, Menu, MenuItem, SharedString, TitlebarOptions,
-    WeakEntity, WindowBounds, WindowOptions, actions, prelude::*, px, size,
+    AnyWindowHandle, App, Bounds, KeyBinding, Menu, MenuItem, NoAction, SharedString,
+    TitlebarOptions, WeakEntity, WindowBounds, WindowOptions, actions, prelude::*, px, size,
 };
 use gpui_platform::application;
 use polar_core::{HarnessId, HarnessRegistry, Settings, ThreadStore, former_name, paths};
@@ -242,6 +242,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-r", ToggleQuran, None),
         KeyBinding::new("cmd-c", terminal_view::Copy, Some(terminal_view::CONTEXT)),
         KeyBinding::new("cmd-v", terminal_view::Paste, Some(terminal_view::CONTEXT)),
+        KeyBinding::new("tab", NoAction, Some(terminal_view::CONTEXT)),
+        KeyBinding::new("shift-tab", NoAction, Some(terminal_view::CONTEXT)),
         KeyBinding::new("cmd-l", panel::AddToChat, Some(terminal_view::CONTEXT)),
         KeyBinding::new("t", panel::OpenTerminal, Some(panel::PICKER_CONTEXT)),
         KeyBinding::new("b", panel::OpenBrowser, Some(panel::PICKER_CONTEXT)),

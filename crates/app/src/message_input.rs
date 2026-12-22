@@ -5,7 +5,7 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, Image, ImageFormat, KeyDownEvent,
-    PathPromptOptions, SharedString, Subscription, Task, Window, div, prelude::*,
+    PathPromptOptions, SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 use polar_core::{Message, Upload, paths};
 use polar_speech::{Event, Recording};
@@ -461,14 +461,14 @@ impl Render for MessageInput {
             .children(self.dictation_line().map(|line| {
                 div()
                     .px_2()
-                    .text_sm()
+                    .text_size(px(theme::LABEL_SIZE))
                     .text_color(theme::muted())
                     .child(line)
             }))
             .children(self.problem.clone().map(|problem| {
                 div()
                     .px_2()
-                    .text_sm()
+                    .text_size(px(theme::LABEL_SIZE))
                     .text_color(theme::danger())
                     .child(problem)
             }))

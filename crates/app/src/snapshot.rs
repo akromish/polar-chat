@@ -1,14 +1,15 @@
 use std::collections::HashSet;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, ClipboardEntry, ClipboardItem, Entity, ExternalPaths, FileDropEvent,
-    HeadlessAppContext, Image, ImageFormat, InputEvent as _, Keystroke, Modifiers, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ScrollDelta, ScrollEvent,
-    WindowHandle, point, px, size,
+    AnyWindowHandle, App, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity,
+    ExternalPaths, FileDropEvent, HeadlessAppContext, Image, ImageFormat, InputEvent as _,
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
+    MouseUpEvent, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 use polar_core::{
     Attachment, BackgroundTask, Capabilities, Choice, Decision, Effort, Fate, FollowUp, Harness,
@@ -41,9 +42,9 @@ fn test_shell() -> polar_terminal::Command {
     }
 }
 
-const COMPLETED_HEADING_FROM_BOTTOM: f32 = 101.;
+const COMPLETED_HEADING_FROM_BOTTOM: f32 = 93.;
 
-const RUNNING_HEADING_FROM_BOTTOM: f32 = 268.;
+const RUNNING_HEADING_FROM_BOTTOM: f32 = 244.;
 
 const PICTURE: &[u8] = include_bytes!("../assets/brand/app-icon.png");
 
@@ -68,11 +69,41 @@ impl polar_speech::Dictate for StandInMicrophone {
     }
 }
 
+#[derive(Clone, Copy)]
+struct AppWindow(AnyWindowHandle);
+
+impl AppWindow {
+    fn workspace(self, cx: &App) -> Entity<Workspace> {
+        crate::ui::window_content(self.0, cx)
+    }
+
+    fn read(self, cx: &App) -> &Workspace {
+        self.workspace(cx).read(cx)
+    }
+
+    fn update<R>(
+        self,
+        cx: &mut HeadlessAppContext,
+        act: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R,
+    ) -> anyhow::Result<R> {
+        let workspace = cx.update(|cx| self.workspace(cx));
+        cx.update_window(self.0, |_, window, cx| {
+            workspace.update(cx, |workspace, cx| act(workspace, window, cx))
+        })
+    }
+}
+
+impl From<AppWindow> for AnyWindowHandle {
+    fn from(window: AppWindow) -> Self {
+        window.0
+    }
+}
+
 struct Harnessed {
     quran: Arc<StandInQuran>,
     microphone: Arc<StandInMicrophone>,
     cx: HeadlessAppContext,
-    window: WindowHandle<Workspace>,
+    window: AppWindow,
     store: ThreadStore,
     _data: tempfile::TempDir,
 }
@@ -130,7 +161,7 @@ fn open_workspace_with_tools(
         .open_window(size(px(window_size.0), px(window_size.1)), {
             let store = store.clone();
             move |window, cx| {
-                cx.new(|cx| {
+                let workspace = cx.new(|cx| {
                     Workspace::new(
                         WorkspaceOptions {
                             store,
@@ -157,7 +188,8 @@ fn open_workspace_with_tools(
                         window,
                         cx,
                     )
-                })
+                });
+                crate::ui::window_root(workspace, window, cx)
             }
         })
         .unwrap();
@@ -166,7 +198,7 @@ fn open_workspace_with_tools(
         microphone,
         quran: shelf,
         cx,
-        window,
+        window: AppWindow(window.into()),
         store,
         _data: data,
     }
@@ -286,6 +318,19 @@ impl Harnessed {
         self.cx.update(|cx| input.read(cx).attached())
     }
 
+    fn shows(&mut self, color: gpui::Rgba, x: Range<u32>, y: Range<u32>) -> bool {
+        const CLOSE: u8 = 3;
+        const SCALE: u32 = 2;
+        let wanted = [color.r, color.g, color.b].map(|channel| (channel * 255.).round() as u8);
+        let image = self.cx.capture_screenshot(self.window.into()).unwrap();
+        (y.start * SCALE..y.end * SCALE)
+            .flat_map(|y| (x.start * SCALE..x.end * SCALE).map(move |x| (x, y)))
+            .any(|(x, y)| {
+                let seen = image.get_pixel(x, y).0;
+                (0..3).all(|channel| seen[channel].abs_diff(wanted[channel]) <= CLOSE)
+            })
+    }
+
     fn save_snapshot(&mut self, name: &str, window_size: (f32, f32)) {
         self.cx.run_until_parked();
         self.save_frame(name, window_size);
@@ -341,7 +386,7 @@ fn workspace_with_a_replayed_chat() {
     });
 
     app.cx.update(|cx| {
-        let workspace = app.window.read(cx).unwrap();
+        let workspace = app.window.read(cx);
         let titles: Vec<&str> = workspace
             .threads()
             .iter()
@@ -672,7 +717,7 @@ fn a_chat_that_cannot_start_stays_on_the_home_screen() {
             home.read(cx).problem().as_deref(),
             Some("The broken harness is not installed.")
         );
-        assert!(app.window.read(cx).unwrap().threads().is_empty());
+        assert!(app.window.read(cx).threads().is_empty());
     });
     assert!(app.store.list().unwrap().is_empty());
 }
@@ -1104,15 +1149,27 @@ fn a_question_that_takes_several_choices_is_answered_with_all_that_are_picked() 
 
     app.save_snapshot("question.png", SIZE);
 
-    const COAST: (f32, f32) = (600., 280.);
-    const GLACIER: (f32, f32) = (600., 345.);
-    const FJORD: (f32, f32) = (600., 399.);
-    const ANSWER: (f32, f32) = (374., 441.);
+    const COAST: (f32, f32) = (600., 311.);
+    const GLACIER: (f32, f32) = (600., 370.);
+    const FJORD: (f32, f32) = (600., 419.);
+    const ANSWER: (f32, f32) = (367., 457.);
     app.click(ANSWER.0, ANSWER.1);
     for (x, y) in [FJORD, GLACIER, COAST, GLACIER] {
         app.click(x, y);
     }
+    app.mouse(MouseMoveEvent {
+        position: point(px(GLACIER.0), px(GLACIER.1)),
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    });
     app.save_snapshot("question-picked.png", SIZE);
+    let (text, muted) = (crate::theme::text(), crate::theme::muted());
+    let mut inks = |y: Range<u32>| {
+        let text = app.shows(text, 345..485, y.clone());
+        (text, app.shows(muted, 345..485, y))
+    };
+    assert_eq!(inks(314..332), (false, true), "a resting description");
+    assert_eq!(inks(373..391), (true, false), "one under the pointer");
     assert_eq!(open_requests(&mut app), 1);
 
     app.click(ANSWER.0, ANSWER.1);
@@ -1472,7 +1529,7 @@ fn start_in_the_picked_worktree(app: &mut Harnessed, text: &str) -> ThreadMeta {
     send_from_home(app, text);
     let window = app.window;
     app.wait_until("the chat is on screen", |cx| {
-        window.read(cx).unwrap().active_thread().is_some()
+        window.read(cx).active_thread().is_some()
     });
     let (thread, _) = app.active().unwrap();
     app.cx.update(|cx| thread.read(cx).runtime().meta().clone())
@@ -1553,7 +1610,7 @@ fn a_chat_that_cannot_start_leaves_no_worktree() {
     let window = app.window;
     app.cx.update(|cx| {
         assert_eq!(home.read(cx).input_text(cx), "Fix it");
-        assert_eq!(window.read(cx).unwrap().problem(), None);
+        assert_eq!(window.read(cx).problem(), None);
     });
 }
 
@@ -1575,7 +1632,7 @@ fn a_chat_opened_while_a_worktree_is_made_stays_on_screen() {
         })
         .unwrap();
     app.wait_until("the new chat is listed", |cx| {
-        window.read(cx).unwrap().threads().len() == 2
+        window.read(cx).threads().len() == 2
     });
     let (shown, _) = app.active().unwrap();
     app.cx.update(|cx| {
@@ -1584,8 +1641,8 @@ fn a_chat_opened_while_a_worktree_is_made_stays_on_screen() {
     });
 }
 
-fn home_text(window: &WindowHandle<Workspace>, cx: &App) -> String {
-    let home = window.read(cx).unwrap().home();
+fn home_text(window: &AppWindow, cx: &App) -> String {
+    let home = window.read(cx).home();
     home.read(cx).input_text(cx)
 }
 
@@ -1597,10 +1654,10 @@ fn ask_to_delete(app: &mut Harnessed, id: &ThreadId) -> Fate {
         })
         .unwrap();
     app.wait_until("the worktree is looked at", |cx| {
-        window.read(cx).unwrap().fate_of_worktree().is_some()
+        window.read(cx).fate_of_worktree().is_some()
     });
     app.cx
-        .update(|cx| window.read(cx).unwrap().fate_of_worktree())
+        .update(|cx| window.read(cx).fate_of_worktree())
         .unwrap()
 }
 
@@ -1610,7 +1667,7 @@ fn deleting_a_chat_removes_its_worktree_unless_something_would_be_lost() {
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
     let repo = make_repository(&app);
     let window = app.window;
-    let count = |cx: &mut App| window.read(cx).unwrap().threads().len();
+    let count = |cx: &mut App| window.read(cx).threads().len();
 
     let clean = start_in_a_worktree(&mut app, "Nothing to keep");
     let path = clean.worktree.unwrap().path;
@@ -1673,7 +1730,7 @@ fn deleting_a_chat_removes_its_worktree_unless_something_would_be_lost() {
     std::fs::write(path.join("draft"), "half done").unwrap();
     app.press("enter");
     app.wait_until("it is said that the worktree was kept", |cx| {
-        let problem = window.read(cx).unwrap().problem();
+        let problem = window.read(cx).problem();
         problem.is_some_and(|problem| problem.contains("was kept"))
     });
     assert!(path.join("draft").is_file());
@@ -1941,7 +1998,7 @@ fn usage_is_read_when_its_screen_opens_and_lists_only_harnesses_that_report_it()
 
     app.press("escape");
     app.cx
-        .update(|cx| assert_eq!(window.read(cx).unwrap().dialog(), None));
+        .update(|cx| assert_eq!(window.read(cx).dialog(), None));
 }
 
 #[test]
@@ -2006,6 +2063,7 @@ fn the_default_permission_mode_is_chosen_in_settings_and_applies_to_each_new_cha
             home.reset_permission_mode(PermissionMode::FullAccess, cx)
         })
     });
+    app.press("escape");
     app.window
         .update(&mut app.cx, |workspace, window, cx| {
             workspace.new_chat(window, cx)
@@ -2032,6 +2090,11 @@ fn the_default_permission_mode_is_chosen_in_settings_and_applies_to_each_new_cha
         serde_json::from_slice(&std::fs::read(&settings_file).unwrap()).unwrap();
     assert_eq!(saved, serde_json::json!({ "permission_mode": "last_used" }));
 
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.open_settings(window, cx)
+        })
+        .unwrap();
     app.cx
         .update(|cx| settings.update(cx, |settings, cx| settings.open_permission_menu(cx)));
     app.save_snapshot("settings-permissions.png", SIZE);
@@ -2045,7 +2108,7 @@ fn a_new_chat_is_named_from_its_first_message() {
     let (thread, _) = app.start_chat("Show me the demo");
     let window = app.window;
     app.wait_until("the chat is named", |cx| {
-        window.read(cx).unwrap().threads()[0].title == "Replay demo"
+        window.read(cx).threads()[0].title == "Replay demo"
     });
     app.cx.update(|cx| {
         assert_eq!(thread.read(cx).runtime().meta().title, "Replay demo");
@@ -2237,7 +2300,7 @@ fn the_sidebar_hides_and_its_edge_can_be_dragged() {
         !thread.read(cx).runtime().transcript().requests().is_empty()
     });
     let window = app.window;
-    let sidebar = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).unwrap().sidebar());
+    let sidebar = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).sidebar());
     let settings_file = app._data.path().join("settings.json");
     let saved = |path: &std::path::Path| -> serde_json::Value {
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
@@ -2321,7 +2384,7 @@ fn a_hidden_sidebar_slides_out_from_the_left_edge() {
         !thread.read(cx).runtime().transcript().requests().is_empty()
     });
     let window = app.window;
-    let peek = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).unwrap().peek());
+    let peek = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).peek());
     let point = |x: f32| MouseMoveEvent {
         position: gpui::point(px(x), px(300.)),
         pressed_button: None,
@@ -2412,8 +2475,7 @@ fn a_hidden_sidebar_slides_out_from_the_left_edge() {
         .update(&mut app.cx, |workspace, _, cx| workspace.toggle_sidebar(cx))
         .unwrap();
     assert_eq!(peek(&mut app), Peek::Closed, "pinning replaces the peek");
-    app.cx
-        .update(|cx| assert!(!window.read(cx).unwrap().sidebar().1));
+    app.cx.update(|cx| assert!(!window.read(cx).sidebar().1));
 }
 
 #[test]
@@ -2425,7 +2487,7 @@ fn a_long_title_is_cut_in_the_middle() {
     app.start_chat("Show me the demo");
     let window = app.window;
     app.wait_until("the chat is named", |cx| {
-        window.read(cx).unwrap().threads()[0].title != "Show me the demo"
+        window.read(cx).threads()[0].title != "Show me the demo"
     });
     app.save_snapshot("long-title.png", SIZE);
 }
@@ -2455,7 +2517,7 @@ fn a_reply_that_arrives_while_away_is_marked_until_its_chat_is_opened() {
     };
     let unseen = |app: &mut Harnessed, id: &ThreadId| {
         let listed = app.cx.update(|cx| {
-            let threads = window.read(cx).unwrap().threads();
+            let threads = window.read(cx).threads();
             threads.iter().find(|meta| meta.id == *id).unwrap().unseen
         });
         let saved = app.store.list().unwrap();
@@ -2511,7 +2573,7 @@ fn a_double_click_on_the_title_bar_leaves_settings_open() {
     app.cx.run_until_parked();
     let is_open = |app: &mut Harnessed| {
         app.cx
-            .update(|cx| window.read(cx).unwrap().dialog() == Some(Dialog::Settings))
+            .update(|cx| window.read(cx).dialog() == Some(Dialog::Settings))
     };
 
     app.mouse(MouseDownEvent {
@@ -2549,10 +2611,7 @@ fn chats_move_between_sections_with_the_latest_change_on_top() {
         }
     });
     let window = app.window;
-    let sections = |app: &mut Harnessed| {
-        app.cx
-            .update(|cx| window.read(cx).unwrap().section_titles(cx))
-    };
+    let sections = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).section_titles(cx));
     let tick = || thread::sleep(Duration::from_millis(3));
     let start = |app: &mut Harnessed, title: &str| {
         tick();
@@ -2631,7 +2690,7 @@ fn a_chat_that_asks_is_ready_until_it_is_answered() {
     let (thread, _) = app.start_chat("Asks");
     let running = [vec![], vec!["Asks".to_owned()], vec![]];
     let ready = [vec!["Asks".to_owned()], vec![], vec![]];
-    let sections = move |cx: &mut App| window.read(cx).unwrap().section_titles(cx);
+    let sections = move |cx: &mut App| window.read(cx).section_titles(cx);
     assert_eq!(app.cx.update(sections), running);
     app.wait_until("it asks", |cx| {
         !thread.read(cx).runtime().transcript().requests().is_empty()
@@ -2694,7 +2753,7 @@ fn only_the_latest_running_chats_show_until_the_section_is_opened() {
         }
     });
     let window = app.window;
-    let shown = move |cx: &mut App| window.read(cx).unwrap().running_titles_shown(cx);
+    let shown = move |cx: &mut App| window.read(cx).running_titles_shown(cx);
     for index in 1..=7 {
         thread::sleep(Duration::from_millis(3));
         window
@@ -2715,8 +2774,8 @@ fn only_the_latest_running_chats_show_until_the_section_is_opened() {
 #[test]
 fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     const SIZE: (f32, f32) = (1100., 720.);
-    const ROW_TOP: f32 = 166.;
-    const ROW_PITCH: f32 = 59.;
+    const ROW_TOP: f32 = 157.;
+    const ROW_PITCH: f32 = 54.;
     let mut ids = Vec::new();
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |store| {
         for (title, updated_at) in [("First", 1), ("Second", 2), ("Third", 3)] {
@@ -2736,7 +2795,6 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
         app.cx.update(|cx| {
             window
                 .read(cx)
-                .unwrap()
                 .threads()
                 .iter()
                 .map(|meta| (meta.title.clone(), meta.is_completed()))
@@ -2812,8 +2870,7 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     });
 
     press(&mut app, MouseButton::Right, at(100., 0));
-    app.cx
-        .update(|cx| assert!(window.read(cx).unwrap().row_menu_open()));
+    app.cx.update(|cx| assert!(window.read(cx).row_menu_open()));
     app.save_snapshot("sidebar-row-menu.png", SIZE);
     press(
         &mut app,
@@ -2821,11 +2878,11 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
         at(150., 0) + gpui::point(px(0.), px(50.)),
     );
     app.cx
-        .update(|cx| assert!(window.read(cx).unwrap().asking_to_delete()));
+        .update(|cx| assert!(window.read(cx).asking_to_delete()));
     app.save_snapshot("delete-prompt.png", SIZE);
     app.press("escape");
     app.cx
-        .update(|cx| assert!(!window.read(cx).unwrap().asking_to_delete()));
+        .update(|cx| assert!(!window.read(cx).asking_to_delete()));
     assert_eq!(titles(&mut app).len(), 3, "cancelling keeps the chat");
 
     press(&mut app, MouseButton::Right, at(100., 1));
@@ -2922,14 +2979,14 @@ fn chats_are_searched_by_title_and_by_what_was_said() {
     let window = app.window;
     let found = |app: &mut Harnessed| -> Option<Vec<String>> {
         app.cx.update(|cx| {
-            let found = window.read(cx).unwrap().found()?;
+            let found = window.read(cx).found()?;
             Some(found.into_iter().map(|(title, _)| title).collect())
         })
     };
     let settle = |app: &mut Harnessed| {
         app.cx.advance_clock(Duration::from_millis(100));
         app.wait_until("the messages are read", |cx| {
-            !window.read(cx).unwrap().is_reading_messages()
+            !window.read(cx).is_reading_messages()
         });
     };
     let title = |app: &mut Harnessed| {
@@ -3003,7 +3060,7 @@ fn searching_with_the_sidebar_hidden_slides_it_out() {
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, search_store);
     with_app_keys(&mut app);
     let window = app.window;
-    let peek = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).unwrap().peek());
+    let peek = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).peek());
     let focused = |app: &mut Harnessed| {
         window
             .update(&mut app.cx, |workspace, window, cx| {
@@ -3071,7 +3128,7 @@ fn open_terminal(app: &mut Harnessed) -> Entity<crate::terminal_view::TerminalVi
     let window = app.window;
     let (panel, open) = app
         .cx
-        .update(|cx| window.read(cx).unwrap().active_panel())
+        .update(|cx| window.read(cx).active_panel())
         .expect("a chat is open");
     assert!(open, "Cmd+J opens the panel");
     app.press("t");
@@ -3138,7 +3195,7 @@ fn the_panel_opens_a_terminal_beside_the_chat_and_takes_the_keyboard() {
     app.wait_until(
         "the shell exits and the panel offers a terminal again",
         |cx| {
-            let (panel, _) = window.read(cx).unwrap().active_panel().unwrap();
+            let (panel, _) = window.read(cx).active_panel().unwrap();
             panel.read(cx).terminal().is_none()
         },
     );
@@ -3152,6 +3209,59 @@ fn the_panel_opens_a_terminal_beside_the_chat_and_takes_the_keyboard() {
             "closing the panel gives the composer the keyboard"
         )
     });
+}
+
+#[test]
+fn tab_goes_to_the_shell_and_leaves_the_keyboard_in_the_terminal() {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1280., 720.), |_| {});
+    with_app_keys(&mut app);
+    app.start_chat("Show me the demo");
+    let terminal = open_terminal(&mut app);
+
+    app.press("a tab b shift-tab c enter");
+    app.wait_until("the shell echoes both", |cx| {
+        let text = terminal.read(cx).terminal().text();
+        text.contains("a       b^[[Zc")
+    });
+}
+
+#[test]
+fn the_keyboard_stays_in_an_open_dialog() {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
+    with_app_keys(&mut app);
+    let (_, view) = app.start_chat("hi");
+    let window = app.window;
+    let dialog = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).dialog());
+    let typed_behind =
+        |app: &mut Harnessed| app.cx.update(|cx| view.read(cx).input_text(cx).to_string());
+
+    for leave in ["tab tab tab", "shift-tab shift-tab", "cmd-n", "cmd-j"] {
+        window
+            .update(&mut app.cx, |workspace, window, cx| {
+                workspace.open_settings(window, cx)
+            })
+            .unwrap();
+        app.cx.run_until_parked();
+        app.press(leave);
+        app.press("x");
+        assert!(app.active().is_some(), "{leave} leaves the chat on screen");
+        assert_eq!(typed_behind(&mut app), "", "after {leave}");
+        assert_eq!(dialog(&mut app), Some(Dialog::Settings));
+        app.press("escape");
+        assert_eq!(dialog(&mut app), None, "Escape still works after {leave}");
+    }
+
+    let id = app.cx.update(|cx| window.read(cx).threads()[0].id.clone());
+    window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.ask_to_delete(id, window, cx)
+        })
+        .unwrap();
+    app.press("tab tab x");
+    assert_eq!(typed_behind(&mut app), "", "after a question");
+    app.press("escape");
+    app.cx
+        .update(|cx| assert!(!window.read(cx).asking_to_delete()));
 }
 
 #[test]
@@ -3230,7 +3340,7 @@ fn the_panel_width_is_dragged_and_saved() {
     app.start_chat("Show me the demo");
     app.press("cmd-j");
     let window = app.window;
-    let width = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).unwrap().panel_width());
+    let width = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).panel_width());
     let edge = SIZE.0 - width(&mut app) + 2.;
     let y = px(400.);
     app.mouse(MouseDownEvent {
@@ -3272,7 +3382,7 @@ fn the_panel_holds_a_terminal_and_a_browser_in_tabs() {
     let window = app.window;
     let panel = app
         .cx
-        .update(|cx| window.read(cx).unwrap().active_panel())
+        .update(|cx| window.read(cx).active_panel())
         .unwrap()
         .0;
     app.window
@@ -3376,7 +3486,7 @@ fn an_agent_reaches_its_own_chats_browser_through_the_tool_socket() {
     );
     assert!(
         app.cx
-            .update(|cx| !window.read(cx).unwrap().active_panel().unwrap().1),
+            .update(|cx| !window.read(cx).active_panel().unwrap().1),
         "a refused call opens nothing"
     );
 
@@ -3387,7 +3497,7 @@ fn an_agent_reaches_its_own_chats_browser_through_the_tool_socket() {
     };
     assert!(text.contains("The browser could not start"), "{text}");
     app.cx.update(|cx| {
-        let (panel, open) = window.read(cx).unwrap().active_panel().unwrap();
+        let (panel, open) = window.read(cx).active_panel().unwrap();
         assert!(open, "the agent's call shows the panel");
         assert!(
             panel.read(cx).browser().is_some(),
@@ -3453,10 +3563,7 @@ fn a_sent_message_is_copied_and_edited_from_the_menu_under_it() {
         });
     };
     let window = app.window;
-    let asking = |app: &mut Harnessed| {
-        app.cx
-            .update(|cx| window.read(cx).unwrap().asking_to_edit())
-    };
+    let asking = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).asking_to_edit());
 
     app.save_snapshot("message-at-rest.png", SIZE);
     point_at(&mut app, RIGHT - 60., 91.);
@@ -3508,9 +3615,9 @@ fn a_sent_message_is_copied_and_edited_from_the_menu_under_it() {
 #[test]
 fn each_block_of_code_in_a_reply_has_its_own_copy_button() {
     const SIZE: (f32, f32) = (1100., 720.);
-    const COPY_X: f32 = 1013.;
-    const FIRST_Y: f32 = 200.;
-    const SECOND_Y: f32 = 288.;
+    const COPY_X: f32 = 1017.;
+    const FIRST_Y: f32 = 193.;
+    const SECOND_Y: f32 = 274.;
 
     let long = format!("cargo test {}", "--package polar-code ".repeat(8));
     let reply = format!(
@@ -3550,23 +3657,13 @@ fn each_block_of_code_in_a_reply_has_its_own_copy_button() {
 
 #[test]
 fn dragging_over_a_sent_message_selects_its_text() {
-    const SIZE: (f32, f32) = (840., 480.);
-    const RIGHT: f32 = 774.;
+    const SIZE: (f32, f32) = (1100., 480.);
+    const RIGHT: f32 = 1034.;
     const TEXT_Y: f32 = 73.;
     const SAID: &str = "run the app so i can test dragging";
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
-    let (thread, _) = app.start_chat(SAID);
-    let window = app
-        .cx
-        .open_window(size(px(SIZE.0), px(SIZE.1)), |window, cx| {
-            let dictation = cx.new(|_| {
-                crate::dictation::Dictation::new(None, Vec::new(), std::path::Path::new(""))
-            });
-            let view = cx.new(|cx| ThreadView::new(thread, dictation, window, cx));
-            view.update(cx, |view, cx| view.focus_input(window, cx));
-            crate::ui::window_root(view, window, cx)
-        })
-        .unwrap();
+    app.start_chat(SAID);
+    let window = app.window;
 
     for (scheme, name) in [
         (crate::theme::Scheme::Dark, "message-selected.png"),
@@ -3826,7 +3923,7 @@ fn the_quran_opens_beside_any_chat_and_keeps_its_place() {
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
     with_app_keys(&mut app);
     let window = app.window;
-    let quran = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).unwrap().open_quran());
+    let quran = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).open_quran());
 
     app.press("cmd-shift-r");
     let reader = quran(&mut app).expect("the Quran opens beside the home screen");
@@ -3866,10 +3963,7 @@ fn the_quran_opens_beside_any_chat_and_keeps_its_place() {
 
     app.press("cmd-j");
     assert!(quran(&mut app).is_none(), "Cmd+J closes what is beside");
-    let (_, panel_open) = app
-        .cx
-        .update(|cx| window.read(cx).unwrap().active_panel())
-        .unwrap();
+    let (_, panel_open) = app.cx.update(|cx| window.read(cx).active_panel()).unwrap();
     assert!(panel_open, "the chat's own panel is still there");
 }
 
@@ -3985,10 +4079,7 @@ fn quran_reader(
     app.cx.update(|cx| crate::ui::apply_theme(scheme, cx));
     app.press("cmd-shift-r");
     let window = app.window;
-    let reader = app
-        .cx
-        .update(|cx| window.read(cx).unwrap().open_quran())
-        .unwrap();
+    let reader = app.cx.update(|cx| window.read(cx).open_quran()).unwrap();
     app.settle_quran();
     (app, reader)
 }
@@ -4025,13 +4116,10 @@ impl Harnessed {
 fn a_saved_quran_is_renewed_while_the_reader_stays_closed() {
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1280., 900.), |_| {});
     let window = app.window;
-    let _workspace = app.cx.update(|cx| {
-        let workspace = window.entity(cx).unwrap();
-        window
-            .update(cx, |_, window, _| window.remove_window())
-            .unwrap();
-        workspace
-    });
+    let _workspace = app.cx.update(|cx| window.workspace(cx));
+    window
+        .update(&mut app.cx, |_, window, _| window.remove_window())
+        .unwrap();
     app.cx.run_until_parked();
     for (saved_days_ago, refreshes) in [(None, 0), (Some(0), 0), (Some(2), 1)] {
         app.quran.shelf().saved_days_ago = saved_days_ago;
@@ -4416,11 +4504,11 @@ fn stopping_keeps_the_queue_for_the_user_to_send_edit_or_remove() {
     assert_eq!(queued(&mut app, &thread).len(), 3);
     app.save_snapshot("queue-paused.png", SIZE);
 
-    const SEND: f32 = 945.;
-    const EDIT: f32 = 987.;
-    const REMOVE: f32 = 1015.;
-    const LAST_ROW: f32 = 550.;
-    const ROW_ABOVE: f32 = 518.;
+    const SEND: f32 = 953.;
+    const EDIT: f32 = 992.;
+    const REMOVE: f32 = 1019.;
+    const LAST_ROW: f32 = 564.;
+    const ROW_ABOVE: f32 = 532.;
     app.click(REMOVE, LAST_ROW);
     app.click(EDIT, ROW_ABOVE);
     assert_eq!(queued(&mut app, &thread), [("two".into(), false)]);

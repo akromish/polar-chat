@@ -1,5 +1,6 @@
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, SharedString, Subscription, Window, div, prelude::*,
+    Context, Entity, EventEmitter, FocusHandle, SharedString, Subscription, Window, div,
+    prelude::*, px,
 };
 use std::sync::Arc;
 
@@ -493,7 +494,7 @@ fn setting_name(title: &'static str, description: &'static str) -> gpui::Div {
         .child(title)
         .child(
             div()
-                .text_sm()
+                .text_size(px(theme::LABEL_SIZE))
                 .text_color(theme::muted())
                 .child(description),
         )

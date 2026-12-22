@@ -249,9 +249,10 @@ measured over plain white, black, yellow and blue desktops.
 ### Contrast
 
 Text meets 4.5:1 against whatever it sits on, in both palettes, including
-`muted` on `button` and `selected`. Lines and shapes that carry meaning,
-such as an accent border, meet 3:1. `border` is exempt: it separates, and
-nothing depends on seeing it.
+`muted` on `button` and `selected`. It does not on `button_hover`, so `muted`
+text on a button turns `text` under the pointer. Lines and shapes that carry
+meaning, such as an accent border, meet 3:1. `border` is exempt: it separates,
+and nothing depends on seeing it.
 
 A test in `theme.rs` holds the palettes to the 4.5:1 floor. It lists which
 role is drawn on which ground; a color that starts carrying text somewhere
@@ -270,10 +271,13 @@ Menlo. The Quran's Arabic alone is set in quran.com's fonts, which
 | Size | Weight | Used for |
 | --- | --- | --- |
 | 30 | Regular | The greeting on the home screen. Nothing else. |
-| 20 | Medium | The title of a screen or panel, such as Settings. How much of a limit is left, on the usage screen. |
-| 16 | Regular | The name of a setting. |
-| 14 | Regular | Transcript prose, the user's messages, the composer, controls, menus, sidebar rows, steps of work, descriptions. `theme::TEXT_SIZE`. |
-| 12 | Regular | The status line under a title, menu headings and descriptions, tool output, diffs, the terminal (on 16 px lines). |
+| 17.5 | Medium | The title of a screen or panel, such as Settings. How much of a limit is left, on the usage screen. |
+| 14 | Regular | Transcript prose, the user's messages, the composer (on 20 px lines), steps of work, a request's question, the title of the open chat, the name of a setting. `theme::TEXT_SIZE`. |
+| 13 | Regular | Controls, menus, fields of one line, sidebar rows, descriptions. `theme::LABEL_SIZE`. |
+| 12 | Regular | The status line under a title, menu headings and descriptions, tool output, diffs, the terminal (on 16 px lines). `theme::SMALL_SIZE`. |
+
+Nothing is smaller than 12. GPUI's own `text_sm` and `text_xs` are 12.25 and
+10.5 px here (see Space and layout), so a test keeps them out of the app.
 
 - Two weights: Regular and Medium. Medium names a thing: the app, the open
   chat, a tool, the question in a request, "Thinking". Bold appears only
@@ -292,6 +296,12 @@ Menlo. The Quran's Arabic alone is set in quran.com's fonts, which
 
 Spacing is in steps of 4 px. The steps in use are 2, 4, 6, 8, 12, 16, 24
 and 32.
+
+The steps, the radii and the sizes of icons and round buttons are GPUI's own
+(`px_3`, `rounded_md`, `size_4`), which it counts in rems. The app's rem is
+`theme::TEXT_SIZE`, 14 px and not 16, so the window shows them at seven eighths
+of the number in this guide: a step of 8 is 7 px, an icon of 16 is 14 px. Text
+sizes, and measures the code gives with `px(..)`, are as written.
 
 | Step | Where |
 | --- | --- |
@@ -369,7 +379,7 @@ larger. Use a dot where a quantity has a few fixed steps.
 - Drawn on a 24 grid with a 2-unit stroke, round caps and round joins, and
   no fill, apart from a dot where the drawing needs one. Keep the drawing
   within the middle 16 units.
-- Shown at 16 px, beside 14 px text, with a gap of 8. The chevron that
+- Shown at 16 px, beside 13 or 14 px text, with a gap of 8. The chevron that
   marks a picker is 12, and so is the mark on a 12 px status line.
 - One color, taken from `.text_color`: `muted` at rest and `text` under the
   pointer or on a filled button.
@@ -411,7 +421,7 @@ Each exists once, in `crates/app/src/ui/` or the file named, and is reused
 rather than redrawn.
 
 **Button** (`ui::button`). `button` fill, `button_hover` under the pointer,
-radius 6, 14 px text, padding 12 by 6. Buttons are neutral: the answer to a
+radius 6, 13 px text, padding 12 by 6. Buttons are neutral: the answer to a
 request is not colored by whether it allows or denies.
 
 **Round button** (`ui::round_button`). A 32 px circle holding one icon.
@@ -437,11 +447,11 @@ follows the choice. With no folders to offer, the picker is not drawn.
 A repo that uses git has the switch "New worktree" after its picker, off for
 every new chat. On, the line under the greeting says where the worktree starts
 instead of the path: "New worktree from main", and ", without the uncommitted
-changes" if there are any. While it is made, "Making the worktree…" in 14 px
+changes" if there are any. While it is made, "Making the worktree…" in 13 px
 `muted` takes the place of the pickers, the composer keeps the message and
 cannot be typed in, and Send becomes Stop. The mark does not pulse, because no
 harness is working. If starting fails, the reason stands under the pickers in
-14 px `danger`, as wide as the composer.
+13 px `danger`, as wide as the composer.
 
 **Slider** (`ui::slider`). A 150 by 20 `button` track, filled with `text`
 up to a 16 px knob, with a 4 px dot at each stop. The model's default level
@@ -468,8 +478,8 @@ with a question mark ("Delete “Second”?", "Edit this message?"); under it,
 one or two sentences in `muted` say what will happen. The buttons sit at the bottom right: "Cancel",
 then the action, which is `danger` text on the `button` fill and takes the
 `removed` fill under the pointer. Escape or a press on the scrim cancels;
-Return does the action. Deleting a chat with a worktree adds a paragraph on what
-happens to the worktree and why, and "Keep worktree" between the two buttons
+Return does the action. The keyboard stays in it, as in a modal. Deleting a
+chat with a worktree adds a paragraph on what happens to the worktree and why, and "Keep worktree" between the two buttons
 unless it stays anyway.
 
 **Polar scene** (`ui::polar_scene`). The one picture in the app, along the
@@ -581,7 +591,8 @@ until the turn ends, and not while a request is open.
 the composer. The question is in Medium and ends with a question mark. The
 answers are buttons in the order the harness gave them. A question's choices
 are full-width rows on `button`, one above the other, each with its
-description under it in `muted`; a click answers. When several may be picked,
+description under it in `muted`, which turns `text` under the pointer; a click
+answers. When several may be picked,
 a click puts an `accent` check at the row's right, and an "Answer" button
 under the rows sends them. It is there from the start, at half strength until
 something is picked, so that no row moves under the pointer. When the question
@@ -609,15 +620,16 @@ status, then completed chats in the same order under a 12 px `muted`
 "Completed".
 A chat found by a message shows it in place of its status line, cut to
 start just before the match, in `muted` with the found words in `text`; it
-opens at that message. Up and Down move a `hover` fill along the rows and
-Return opens that chat, leaving the results to try another. Escape or the
+opens at that message. Up and Down move an accent border, over a `hover`
+fill, along the rows and Return opens that chat, leaving the results to try
+another. Escape or the
 close button brings the list back. With nothing to show it says "No chats
 found".
 
 **Sidebar sections.** The chats stand in three sections: "Ready", "Running"
 and "Completed". A chat is running while its harness works. It is ready when
 it is your turn: the harness finished, failed, was stopped, or needs your
-answer. Each heading is 14 px `muted`, "Running" and "Completed" with how
+answer. Each heading is 13 px `muted`, "Running" and "Completed" with how
 many chats they have and "Ready" without, and a section with no chats is not
 drawn. In each, the chat whose status changed
 last is on top, so one that just finished tops "Ready" whenever it was
@@ -628,7 +640,7 @@ disclosure, like "Completed", closed when the app starts: the count tells how
 many there are, and open it lists them all, scrolling on its own past about
 half of the space it shares with "Ready".
 
-**Sidebar row.** A 14 px title cut short with an ellipsis two thirds of the way along (`ui::title_text`, as in the chat's header), so its start and end both show, with the time
+**Sidebar row.** A 13 px title cut short with an ellipsis two thirds of the way along (`ui::title_text`, as in the chat's header), so its start and end both show, with the time
 since its status last changed at its right in 12 px `muted`: "now", then minutes, hours and days
 ("9m", "3h", "2d"). Below, a 12 px status line with the harness's logo at
 its right. It is empty unless the chat is working, is waiting on an answer,
@@ -653,7 +665,7 @@ scrolls on its own. A new message in a completed chat brings it back to
 
 **Chat header.** The title in Medium, then the chat's repo if it has one, the
 branch of its worktree if it has one, and
-the harness's logo and what the chat runs on, all in 14 px `muted`, over a
+the harness's logo and what the chat runs on, all in 13 px `muted`, over a
 hairline. The repo and the branch are each cut short at 200. The transcript scrolls
 under the hairline with no fade. Its first message sits 24 below the
 hairline (16 above the row's own 8), and the last row ends 16 above the
@@ -672,7 +684,7 @@ chat": a row with the thing's icon, its name, a 12 px detail in `muted`
 
 **Tabs.** The panel's 48 px header is a row of tabs, one for each thing
 open, then the `+` that shows the list again. A tab is 28 high with radius
-6: the thing's 14 px icon in `muted`, its name in 14 px cut short with an
+6: the thing's 14 px icon in `muted`, its name in 13 px cut short with an
 ellipsis at 180 wide, and a 12 px close button. The current tab is
 `selected` with `text`; the others are `muted`, with `hover` and `text`
 under the pointer. A terminal is named by the title its shell sets, else
@@ -692,7 +704,7 @@ composer as a fenced block and sends nothing.
 under the app's content, so menus can still open over it. A 40 px toolbar
 over a hairline holds back, forward and reload (stop while loading) as
 28 px icon buttons, then the address field: a `surface` box with a border,
-radius 6 and 14 px text, with the accent border while it has the keyboard.
+radius 6 and 13 px text, with the accent border while it has the keyboard.
 A button that can do nothing has its icon in `border` and no hover. Before
 the first page, the body says what can be typed, in `muted`; a page that
 fails to load gets a problem banner under the toolbar, in WebKit's words.
@@ -770,7 +782,7 @@ hairline. No fill and no icon.
 **Usage** (`usage_view.rs`). A modal opened from the sidebar, above
 Settings; the button is there only if a harness reports usage. Each such
 harness has its logo and name in Medium, then a `surface` card with radius 6
-for each limit: its name, and how much is left as a 20 px figure. Beside
+for each limit: its name, and how much is left as a 17.5 px figure. Beside
 them is a 24 px bar with radius 6: what is left in `muted`, what is used as
 a slanted hatch of `button_hover` on `button`, the app's only pattern. A
 2 px `text` line, with 3 of `surface` either side to cut it out of the bar,
@@ -782,8 +794,10 @@ words, never by a color or an arrow alone: "Lasts until it resets" in
 `accent`: it is a quantity, not a warning or a choice.
 
 **Modal** (`ui::modal`). A `background` panel with a border, radius 12 and a shadow, over
-the scrim. It has a 20 px Medium title and a close button, and closes on
-Escape or on a press outside it. A body taller than the panel scrolls under
+the scrim. It has a 17.5 px Medium title and a close button, and closes on
+Escape or on a press outside it. The keyboard stays in it while it is open: Tab
+goes round its controls, and a shortcut that would move the keyboard elsewhere
+does nothing. A body taller than the panel scrolls under
 the title.
 
 **Focus.** Where the keyboard is shows as an accent border in place of the
@@ -835,14 +849,14 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 
 ## Where the app does not match yet
 
-Known differences between this guide and the app as of 2026-12-21. Remove
+Known differences between this guide and the app as of 2026-12-22. Remove
 an entry when it is fixed.
 
 1. **The app is not bundled.** The Dock icon is set by the app when it
    starts (`dock_icon.rs`), so it appears only while the app runs, and
    Finder has no icon to show. `AppIcon.icns` is ready for a bundle.
-2. **Reduced motion is not read from the system.** GPUI holds the working
-   mark still when `App::reduce_motion` is set, but nothing sets it from
-   the macOS setting.
-3. **Focus is not drawn.** The pickers and menus have no keyboard control
-   yet, so there is nothing for the focus rule to show.
+2. **Reduced motion is read only when the app starts.** A change to the macOS
+   setting while the app runs takes effect the next time it is opened.
+3. **Focus is drawn only in the search and address fields and on search
+   results.** The composer shows it by its cursor alone, and the pickers and
+   menus have no keyboard control yet.

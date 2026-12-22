@@ -94,7 +94,7 @@ pub fn frame<C: IntoElement>(
                         .group("drop-hint")
                         .flex_1()
                         .invisible()
-                        .text_sm()
+                        .text_size(px(theme::LABEL_SIZE))
                         .text_color(theme::accent())
                         .group_drag_over::<ExternalPaths>(DROP_ZONE, |hint| hint.visible())
                         .child(DROP_HINT),
@@ -121,7 +121,7 @@ pub fn picker(
         .py_1()
         .rounded_md()
         .cursor_pointer()
-        .text_sm()
+        .text_size(px(theme::LABEL_SIZE))
         .text_color(color)
         .hover(|style| style.bg(theme::button()))
         .children(lead.map(IntoElement::into_any_element))

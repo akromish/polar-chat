@@ -2,11 +2,14 @@ use std::path::PathBuf;
 
 use gpui::{
     App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, Image, SharedString,
-    Subscription, Window, div, prelude::*,
+    Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Enter, InputEvent, Textarea, TextareaState};
 
+use crate::theme;
+
 const MAX_ROWS: usize = 8;
+const LINE_HEIGHT: f32 = 20.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Submit {
@@ -112,6 +115,8 @@ impl Render for TextInput {
         let field = Textarea::new(&self.state)
             .appearance(false)
             .bordered(false)
+            .text_size(px(theme::TEXT_SIZE))
+            .line_height(px(LINE_HEIGHT))
             .disabled(self.locked)
             .on_paste(move |item, _, cx| {
                 let Some(event) = attachable(item) else {
