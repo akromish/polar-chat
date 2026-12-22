@@ -1,4 +1,5 @@
 mod assets;
+mod control;
 mod fitted_image;
 mod line_input;
 mod markdown;
@@ -21,14 +22,16 @@ use std::time::Duration;
 use gpui::AnyWindowHandle;
 use gpui::{
     AnyView, App, AppContext as _, Div, Easing, ElementId, Entity, ImageSource, Img, MouseButton,
-    MouseDownEvent, ObjectFit, Pixels, Point, Rgba, SharedString, Stateful, Svg, TextOverflow,
-    TimedTransformation, Transformation, Window, div, img, point, prelude::*, px, svg,
+    MouseDownEvent, ObjectFit, Pixels, Point, Rgba, Role, SharedString, Stateful, Svg,
+    TextOverflow, TimedTransformation, Toggled, Transformation, Window, div, img, point,
+    prelude::*, px, svg,
 };
 use gpui_component::theme::{Theme, ThemeMode};
 
 pub use assets::Assets;
+pub use control::{Control, control, icon_control, pane};
 pub use fitted_image::fitted_image;
-pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent};
+pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent, field_border};
 pub use markdown::{COPIED_FOR, Document, OpenFile, markdown};
 pub use menu::{Choice, Placement, menu, popup};
 pub use modal::{keep_focus, modal};
@@ -41,7 +44,7 @@ pub use slider::last_painted_slider;
 pub use slider::{SliderEvent, nearest_stop, slider, stop_position};
 pub use source_view::SourceView;
 pub use text_input::{Submit, TextInput, TextInputEvent};
-pub use tooltip::{shortcut_on_hover, tooltip, tooltip_with_shortcut};
+pub use tooltip::shortcut_on_hover;
 
 use crate::theme;
 
@@ -190,13 +193,18 @@ pub fn harness_logo(harness_id: &str) -> Option<Img> {
     Assets::has(&path).then(|| img(SharedString::from(path)).size_4().flex_none())
 }
 
-pub fn round_button(id: impl Into<ElementId>, glyph: Icon, prominent: bool) -> Stateful<Div> {
+pub fn round_button(
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    name: &'static str,
+    prominent: bool,
+) -> Control {
     let (fill, hover, ink) = match prominent {
         true => (theme::accent(), theme::accent(), theme::background()),
         false => (theme::button(), theme::button_hover(), theme::text()),
     };
-    div()
-        .id(id)
+    icon_control(id, Role::Button, name)
+        .when(prominent, Control::on_accent)
         .flex_none()
         .size_8()
         .flex()
@@ -205,7 +213,6 @@ pub fn round_button(id: impl Into<ElementId>, glyph: Icon, prominent: bool) -> S
         .rounded_full()
         .bg(fill)
         .hover(move |style| style.bg(hover))
-        .cursor_pointer()
         .child(icon(glyph).text_color(ink))
 }
 
@@ -245,20 +252,27 @@ pub fn after_sidebar_toggle(window: &Window) -> Pixels {
     sidebar_toggle_left(window) + px(ICON_BUTTON_SIZE + 8.)
 }
 
-pub fn icon_button(id: impl Into<ElementId>, glyph: Icon) -> Stateful<Div> {
-    icon_button_in(theme::muted(), id, glyph)
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    name: impl Into<SharedString>,
+) -> Control {
+    icon_button_in(theme::muted(), id, glyph, name)
 }
 
-pub fn icon_button_in(ink: Rgba, id: impl Into<ElementId>, glyph: Icon) -> Stateful<Div> {
-    div()
-        .id(id)
+pub fn icon_button_in(
+    ink: Rgba,
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    name: impl Into<SharedString>,
+) -> Control {
+    icon_control(id, Role::Button, name)
         .flex_none()
         .size(px(ICON_BUTTON_SIZE))
         .flex()
         .items_center()
         .justify_center()
         .rounded(px(theme::CONTROL_RADIUS))
-        .cursor_pointer()
         .hover(|style| style.bg(theme::hover()))
         .child(icon(glyph).text_color(ink))
 }
@@ -269,23 +283,25 @@ const SWITCH_WIDTH: f32 = 26.;
 const SWITCH_HEIGHT: f32 = 16.;
 const SWITCH_KNOB: f32 = 10.;
 
-pub fn switch(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+pub fn switch(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Control {
     let (outline, knob, ink) = match on {
         true => (theme::accent(), theme::accent(), theme::text()),
         false => (theme::muted(), theme::muted(), theme::muted()),
     };
-    div()
-        .id(id)
+    let label = label.into();
+    control(id, Role::Switch, label.clone())
+        .aria_toggled(Toggled::from(on))
         .flex_none()
         .flex()
         .items_center()
         .gap_1p5()
+        .with_room_for_focus()
         .py_0p5()
-        .cursor_pointer()
+        .rounded(px(theme::CONTROL_RADIUS))
         .text_size(px(theme::SMALL_SIZE))
         .text_color(ink)
         .hover(|style| style.text_color(theme::text()))
-        .child(label.into())
+        .child(label)
         .child(
             div()
                 .flex_none()
@@ -302,20 +318,19 @@ pub fn switch(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool
         )
 }
 
-pub fn icon_switch(id: impl Into<ElementId>, glyph: Icon, on: bool) -> Stateful<Div> {
+pub fn icon_switch(id: impl Into<ElementId>, glyph: Icon, name: &'static str, on: bool) -> Control {
     let (rest, ink) = match on {
         true => (theme::button(), theme::accent()),
         false => (theme::surface(), theme::muted()),
     };
-    div()
-        .id(id)
+    icon_control(id, Role::Switch, name)
+        .aria_toggled(Toggled::from(on))
         .flex_none()
         .size(px(ICON_BUTTON_SIZE))
         .flex()
         .items_center()
         .justify_center()
         .rounded(px(theme::CONTROL_RADIUS))
-        .cursor_pointer()
         .bg(rest)
         .hover(move |style| {
             style.bg(match on {
@@ -360,28 +375,34 @@ pub fn keep_double_click(event: &MouseDownEvent, _: &mut Window, cx: &mut App) {
     }
 }
 
-pub fn disclosure(id: impl Into<ElementId>, open: bool) -> Stateful<Div> {
-    disclosure_in(theme::muted(), id, open)
+pub fn disclosure(id: impl Into<ElementId>, name: impl Into<SharedString>, open: bool) -> Control {
+    disclosure_in(theme::muted(), id, name, open).with_room_for_focus()
 }
 
-pub fn disclosure_in(ink: Rgba, id: impl Into<ElementId>, open: bool) -> Stateful<Div> {
-    let glyph = match open {
-        true => Icon::ChevronDown,
-        false => Icon::ChevronRight,
+pub fn disclosure_in(
+    ink: Rgba,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    open: bool,
+) -> Control {
+    let (glyph, state) = match open {
+        true => (Icon::ChevronDown, "expanded"),
+        false => (Icon::ChevronRight, "collapsed"),
     };
-    div()
-        .id(id)
+    control(id, Role::DisclosureTriangle, name)
+        .aria_expanded(open)
+        .aria_value(state)
         .flex()
         .items_center()
         .gap_1p5()
         .py_1()
-        .cursor_pointer()
+        .rounded(px(theme::CONTROL_RADIUS))
         .text_color(ink)
         .hover(|style| style.text_color(theme::text()))
         .child(icon(glyph).size_3().text_color(ink))
 }
 
-pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Control {
     button_base(id, label).hover(|style| style.bg(theme::button_hover()))
 }
 
@@ -390,10 +411,19 @@ pub fn choice_button(
     label: impl Into<SharedString>,
     description: impl Into<SharedString>,
     picked: Option<bool>,
-) -> Stateful<Div> {
-    let description = description.into();
-    div()
-        .id(id)
+) -> Control {
+    let (label, description) = (label.into(), description.into());
+    let role = match picked {
+        Some(_) => Role::CheckBox,
+        None => Role::Button,
+    };
+    control(id, role, label.clone())
+        .when_some(picked, |choice, picked| {
+            choice.aria_toggled(Toggled::from(picked))
+        })
+        .when(!description.is_empty(), |choice| {
+            choice.aria_description(description.clone())
+        })
         .group("choice")
         .flex()
         .items_center()
@@ -403,7 +433,6 @@ pub fn choice_button(
         .rounded(px(theme::CONTROL_RADIUS))
         .bg(theme::button())
         .hover(|style| style.bg(theme::button_hover()))
-        .cursor_pointer()
         .text_size(px(theme::LABEL_SIZE))
         .child(
             div()
@@ -411,7 +440,7 @@ pub fn choice_button(
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(label.into())
+                .child(label)
                 .when(!description.is_empty(), |text| {
                     text.child(
                         div()
@@ -431,12 +460,16 @@ pub fn choice_button(
 
 pub fn segments<T: Copy + PartialEq + 'static>(
     id: &'static str,
+    name: &'static str,
     options: &[(T, &'static str)],
     chosen: T,
     on_choose: impl Fn(T, &mut Window, &mut App) + 'static,
-) -> Div {
+) -> Stateful<Div> {
     let on_choose = Rc::new(on_choose);
     div()
+        .id(id)
+        .role(Role::RadioGroup)
+        .aria_label(name)
         .flex()
         .flex_none()
         .p_0p5()
@@ -445,12 +478,11 @@ pub fn segments<T: Copy + PartialEq + 'static>(
         .bg(theme::button())
         .children(options.iter().enumerate().map(|(index, &(option, label))| {
             let on_choose = on_choose.clone();
-            div()
-                .id((id, index))
+            control((id, index), Role::RadioButton, label)
+                .aria_toggled(Toggled::from(option == chosen))
                 .px_3()
                 .py_1()
                 .rounded(px(theme::CONTROL_RADIUS))
-                .cursor_pointer()
                 .text_size(px(theme::LABEL_SIZE))
                 .map(|segment| match option == chosen {
                     true => segment.bg(theme::surface()),
@@ -463,30 +495,29 @@ pub fn segments<T: Copy + PartialEq + 'static>(
         }))
 }
 
-pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Control {
     button_base(id, label)
         .text_color(theme::danger())
         .hover(|style| style.bg(theme::removed()))
 }
 
-fn button_base(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
-    div()
-        .id(id)
+fn button_base(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Control {
+    let label = label.into();
+    control(id, Role::Button, label.clone())
         .flex_none()
         .px_3()
         .py_1p5()
         .rounded(px(theme::CONTROL_RADIUS))
         .bg(theme::button())
-        .cursor_pointer()
         .text_size(px(theme::LABEL_SIZE))
-        .child(label.into())
+        .child(label)
 }
 
 pub fn quiet_icon_button(
     id: impl Into<ElementId>,
     glyph: Icon,
     label: impl Into<SharedString>,
-) -> Stateful<Div> {
+) -> Control {
     quiet_icon_button_in(theme::muted(), id, glyph, label)
 }
 
@@ -495,21 +526,20 @@ pub fn quiet_icon_button_in(
     id: impl Into<ElementId>,
     glyph: Icon,
     label: impl Into<SharedString>,
-) -> Stateful<Div> {
-    div()
-        .id(id)
+) -> Control {
+    let label = label.into();
+    control(id, Role::Button, label.clone())
         .flex()
         .items_center()
         .gap_2()
         .px_3()
         .py_1p5()
         .rounded(px(theme::SMALL_RADIUS))
-        .cursor_pointer()
         .text_size(px(theme::LABEL_SIZE))
         .text_color(ink)
         .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
         .child(icon(glyph).text_color(ink))
-        .child(label.into())
+        .child(label)
 }
 
 pub fn key_hint(key: impl Into<SharedString>) -> Div {

@@ -1,0 +1,3 @@
+disallowed-methods = [
+    { path = "gpui::StatefulInteractiveElement::on_click", reason = "build it with ui::control, which gives it a name, a role and a place in the Tab order" },
+]

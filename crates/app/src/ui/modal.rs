@@ -1,24 +1,40 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, ElementId, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
-    SharedString, Window, div, prelude::*, px, relative,
+    AnyElement, App, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Role, SharedString,
+    Window, div, prelude::*, px, relative,
 };
 use gpui_base::FocusTrapElement;
 
-use super::{Icon, icon, title_bar_over_dialog};
+use super::{Icon, icon, icon_control, title_bar_over_dialog};
 use crate::theme;
 
-pub fn keep_focus(id: impl Into<ElementId>, focus: &FocusHandle, dialog: Div) -> AnyElement {
-    dialog.focus_trap(id, focus).into_any_element()
+pub fn keep_focus(
+    id: &'static str,
+    role: Role,
+    name: impl Into<SharedString>,
+    focus: &FocusHandle,
+    menu_open: bool,
+    dialog: Div,
+) -> impl StatefulInteractiveElement + IntoElement {
+    dialog
+        .id(id)
+        .role(role)
+        .aria_label(name)
+        .when(!menu_open, |dialog| {
+            dialog.a11y_synthetic_children(|dialog| dialog.parent_node().set_modal())
+        })
+        .focus_trap(id, focus)
 }
 
 pub fn modal(
     title: impl Into<SharedString>,
     focus: &FocusHandle,
+    menu_open: bool,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
     body: Div,
 ) -> AnyElement {
+    let title = title.into();
     let on_close = Rc::new(on_close);
     let header = div()
         .flex()
@@ -29,14 +45,12 @@ pub fn modal(
             div()
                 .text_xl()
                 .font_weight(FontWeight::MEDIUM)
-                .child(title.into()),
+                .child(title.clone()),
         )
         .child(
-            div()
-                .id("close-modal")
+            icon_control("close-modal", Role::Button, "Close")
                 .p_1p5()
                 .rounded(px(theme::CONTROL_RADIUS))
-                .cursor_pointer()
                 .hover(|style| style.bg(theme::button()))
                 .on_click({
                     let on_close = on_close.clone();
@@ -84,5 +98,5 @@ pub fn modal(
         .on_mouse_down(MouseButton::Left, move |_, window, cx| on_close(window, cx))
         .child(title_bar_over_dialog())
         .child(panel);
-    keep_focus("modal", focus, dialog)
+    keep_focus("modal", Role::Dialog, title, focus, menu_open, dialog).into_any_element()
 }

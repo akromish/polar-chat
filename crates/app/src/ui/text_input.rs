@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use gpui::{
-    App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, Image, SharedString,
-    Subscription, Window, div, prelude::*, px,
+    App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, Focusable, Image,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Enter, InputEvent, Textarea, TextareaState};
 
@@ -26,6 +26,7 @@ pub enum TextInputEvent {
 
 pub struct TextInput {
     state: Entity<TextareaState>,
+    name: SharedString,
     _changes: Subscription,
 }
 
@@ -38,9 +39,10 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let name = placeholder.into();
         let state = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder(placeholder)
+                .placeholder(name.clone())
                 .submit_on_enter(true)
                 .auto_grow(min_rows, MAX_ROWS)
         });
@@ -49,7 +51,20 @@ impl TextInput {
                 cx.emit(TextInputEvent::Changed);
             }
         });
-        Self { state, _changes }
+        Self {
+            state,
+            name,
+            _changes,
+        }
+    }
+
+    pub fn named(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.state.read(cx).focus_handle(cx).is_focused(window)
     }
 
     pub fn text(&self, cx: &App) -> String {
@@ -103,6 +118,7 @@ impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let input = cx.entity().downgrade();
         let field = Textarea::new(&self.state)
+            .aria_label(self.name.clone())
             .appearance(false)
             .bordered(false)
             .text_size(px(theme::TEXT_SIZE))

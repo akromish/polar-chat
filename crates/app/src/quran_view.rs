@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, HighlightStyle,
-    KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, Pixels, ScrollHandle,
+    KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, Pixels, Role, ScrollHandle,
     StyledText, Subscription, Task, WeakEntity, Window, canvas, div, list, prelude::*, px,
     relative,
 };
@@ -18,8 +18,8 @@ use crate::quran_fonts::QuranFonts;
 use crate::quran_keys::{KeysSaved, QuranKeys};
 use crate::theme;
 use crate::ui::{
-    self, Icon, LineInput, LineInputEvent, MushafLayout, MushafWord, Placement, disclosure, icon,
-    mushaf_text, popup, segments, selectable_text, title_bar,
+    self, Icon, LineInput, LineInputEvent, MushafLayout, MushafWord, Placement, control,
+    disclosure, icon, mushaf_text, pane, popup, segments, selectable_text, title_bar,
 };
 
 const TOOLBAR_HEIGHT: f32 = 44.;
@@ -39,6 +39,8 @@ const PLACE_PAUSE: Duration = Duration::from_secs(1);
 pub(crate) const LOOK_AGAIN: Duration = Duration::from_secs(60 * 60);
 const FONTS_AT_ONCE: usize = 8;
 const QURAN_COM: &str = "https://quran.com";
+const PROVIDED_BY: &str =
+    "Quran text, tajweed, translation and fonts provided by Quran Foundation, quran.com";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Reading {
@@ -595,30 +597,29 @@ impl QuranView {
             None => "Quran".into(),
         };
         let has_index = self.saved.is_some() && !self.shows_keys();
+        let heading = match has_index {
+            true => control("quran-index", Role::ComboBox, "Surah")
+                .aria_value(title.clone())
+                .rounded(px(theme::CONTROL_RADIUS))
+                .hover(|style| style.bg(theme::hover()))
+                .on_mouse_down(MouseButton::Left, ui::keep_double_click)
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_index(window, cx)))
+                .into_element(),
+            false => div().id("quran-title"),
+        };
         title_bar()
             .pl_2()
             .pr(px(TOGGLE_ROOM))
             .border_b_1()
             .border_color(theme::border())
             .child(
-                div()
-                    .id("quran-index")
+                heading
                     .min_w_0()
                     .flex()
                     .items_center()
                     .gap_2()
                     .px_2()
                     .py_1p5()
-                    .when(has_index, |title| {
-                        title
-                            .rounded(px(theme::CONTROL_RADIUS))
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme::hover()))
-                            .on_mouse_down(MouseButton::Left, ui::keep_double_click)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.toggle_index(window, cx)),
-                            )
-                    })
                     .child(icon(Icon::Book).text_color(theme::muted()))
                     .child(
                         div()
@@ -646,6 +647,7 @@ impl QuranView {
             .border_color(theme::border())
             .child(segments(
                 "quran-reading",
+                "Reading",
                 &Reading::ALL,
                 self.reading,
                 move |reading, _, cx| {
@@ -657,15 +659,13 @@ impl QuranView {
                     div()
                         .relative()
                         .child(
-                            div()
-                                .id("tajweed-key")
+                            control("tajweed-key", Role::Button, "Tajweed colors")
                                 .flex()
                                 .items_center()
                                 .gap_2()
                                 .px_3()
                                 .py_1p5()
                                 .rounded(px(theme::CONTROL_RADIUS))
-                                .cursor_pointer()
                                 .text_size(px(theme::LABEL_SIZE))
                                 .text_color(theme::muted())
                                 .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
@@ -701,8 +701,9 @@ impl QuranView {
                 1 => about(surah),
                 verse => format!("Verse {verse}"),
             };
-            let row = div()
-                .id(("surah", usize::from(surah.number)))
+            let name = format!("{}. {}, {detail}", surah.number, surah.name);
+            let row = control(("surah", usize::from(surah.number)), Role::Button, name)
+                .reached_by_arrows()
                 .flex_none()
                 .flex()
                 .items_center()
@@ -710,7 +711,6 @@ impl QuranView {
                 .px_3()
                 .py_1p5()
                 .rounded(px(theme::CONTROL_RADIUS))
-                .cursor_pointer()
                 .when(position == index.cursor, |row| row.bg(theme::selected()))
                 .when(position != index.cursor, |row| {
                     row.hover(|style| style.bg(theme::hover()))
@@ -995,7 +995,7 @@ impl QuranView {
             div()
                 .pt_1()
                 .child(
-                    disclosure(("notes", usize::from(first)), open)
+                    disclosure(("notes", usize::from(first)), label.clone(), open)
                         .text_size(px(theme::SMALL_SIZE))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.toggle_notes(first, row, cx);
@@ -1251,21 +1251,24 @@ fn credits() -> impl IntoElement {
         .text_color(theme::muted())
         .child("English: Saheeh International")
         .child(
-            div()
-                .id("quran-source")
-                .cursor_pointer()
+            control("quran-source", Role::Link, PROVIDED_BY)
+                .with_room_for_focus()
+                .rounded(px(theme::SMALL_RADIUS))
                 .hover(|style| style.text_color(theme::text()).underline())
                 .on_click(|_, _, cx| cx.open_url(QURAN_COM))
-                .child("Quran text, tajweed, translation and fonts provided by Quran Foundation, quran.com"),
+                .child(PROVIDED_BY),
         )
 }
 
 impl Render for QuranView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = div()
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                this.scroll_by_key(event, cx);
+        let view = pane("quran", Role::Region, "Quran", &self.focus_handle)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let presses_a_control =
+                    event.keystroke.key == "space" && !this.focus_handle.is_focused(window);
+                if !presses_a_control {
+                    this.scroll_by_key(event, cx);
+                }
             }))
             .flex()
             .flex_col()

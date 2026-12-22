@@ -3,8 +3,8 @@ use std::path::Path;
 
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FollowMode,
-    FontWeight, ListAlignment, ListOffset, ListState, SharedString, Subscription, Task, Window,
-    div, list, prelude::*, px, relative,
+    FontWeight, ListAlignment, ListOffset, ListState, Rgba, Role, SharedString, Subscription, Task,
+    Window, div, list, prelude::*, px, relative,
 };
 use polar_core::{
     Attachment, Choice, Decision, FileChange, FileLink, FollowUp, Group, Headline, Image, Item,
@@ -23,8 +23,8 @@ use crate::theme;
 use crate::thread::{Taken, Thread, ThreadEvent};
 use crate::ui::{
     self, Icon, LineInputEvent, OpenFile, Placement, SliderEvent, Submit, attachment_chip, button,
-    disclosure, harness_logo, icon, icon_button, markdown, popup, problem_banner, round_button,
-    selectable_text, title_bar, tooltip, working,
+    control, disclosure, harness_logo, icon, icon_button, markdown, popup, problem_banner,
+    round_button, selectable_text, title_bar, working,
 };
 
 pub struct ThreadView {
@@ -228,9 +228,7 @@ impl ThreadView {
         let pick = self.pick(cx);
         let trigger =
             model_menu::trigger("chat-model", &harness, &harness_name, &self.models, &pick)
-                .when(!self.model_menu_open, |trigger| {
-                    trigger.tooltip(tooltip("Model"))
-                })
+                .when(!self.model_menu_open, |trigger| trigger.hint("Model"))
                 .on_click(cx.listener(|this, _, window, cx| this.open_models(window, cx)));
         Some(
             div()
@@ -537,6 +535,10 @@ impl ThreadView {
     }
 
     fn render_fold(&self, turn: usize, fold: &Turn, open: bool, cx: &Context<Self>) -> AnyElement {
+        let name = match fold.summary.is_empty() {
+            true => fold.heading.clone(),
+            false => format!("{}, {}", fold.heading, fold.summary),
+        };
         let summary = (!fold.summary.is_empty()).then(|| {
             div()
                 .min_w_0()
@@ -546,7 +548,7 @@ impl ThreadView {
         div()
             .pt_1()
             .child(
-                disclosure(("fold", turn), open)
+                disclosure(("fold", turn), name, open)
                     .child(
                         div()
                             .flex_none()
@@ -586,11 +588,13 @@ impl ThreadView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let index = group.steps.start;
-        let line = disclosure(("group", index), open).on_click(cx.listener(
-            move |this, _: &ClickEvent, _, cx| {
-                this.toggle_group(&id, index, cx);
-            },
-        ));
+        let line = |name: String| {
+            disclosure(("group", index), name, open).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.toggle_group(&id, index, cx);
+                },
+            ))
+        };
         let runtime = self.thread.read(cx).runtime();
         let transcript = runtime.transcript();
         let items = transcript.items();
@@ -599,7 +603,7 @@ impl ThreadView {
             .current(items, is_waiting)
             .filter(|_| group.live && !open);
         let Some(step) = step else {
-            return line
+            return line(group.summary.clone())
                 .child(
                     div()
                         .min_w_0()
@@ -612,10 +616,11 @@ impl ThreadView {
         let headline = Headline::of(step, is_waiting(step), |name| runtime.tool_kind(name));
         let status = match &step.kind {
             ItemKind::ToolCall { status, .. } => {
-                tool_status(*status, transcript.request_for_item(&step.id))
+                ToolState::of(*status, transcript.request_for_item(&step.id))
             }
             _ => None,
         };
+        let name = step_name(&headline.action, &headline.subject, status);
         let thought = group.thought(items).map(|thought| {
             div()
                 .pl(px(DETAIL_INDENT))
@@ -628,9 +633,10 @@ impl ThreadView {
         div()
             .children(thought)
             .child(
-                line.child(step_label(headline.action))
+                line(name)
+                    .child(step_label(headline.action))
                     .child(step_input(headline.subject))
-                    .children(status),
+                    .children(status.map(ToolState::mark)),
             )
             .into_any_element()
     }
@@ -696,7 +702,7 @@ impl ThreadView {
                 };
                 div()
                     .child(
-                        disclosure(("thought", index), open)
+                        disclosure(("thought", index), label, open)
                             .child(label)
                             .on_click(toggle),
                     )
@@ -720,16 +726,17 @@ impl ThreadView {
                 changes,
                 ..
             } => {
-                let awaiting = transcript.request_for_item(&item.id);
+                let state = ToolState::of(*status, transcript.request_for_item(&item.id));
+                let subject = first_line(input);
                 let output = output
                     .as_deref()
                     .filter(|_| changes.is_empty() || *status == ToolStatus::Failed);
                 div()
                     .child(
-                        disclosure(("tool", index), open)
+                        disclosure(("tool", index), step_name(name, &subject, state), open)
                             .child(step_label(name.clone()))
-                            .child(step_input(first_line(input)))
-                            .children(tool_status(*status, awaiting))
+                            .child(step_input(subject))
+                            .children(state.map(ToolState::mark))
                             .on_click(toggle),
                     )
                     .when(open, |step| {
@@ -751,27 +758,27 @@ impl ThreadView {
         let runtime = self.thread.read(cx).runtime();
         let copied = self.copied.as_ref().is_some_and(|(copied, _)| copied == id);
         let copy = (!text.trim().is_empty()).then(|| {
-            let glyph = match copied {
-                true => Icon::Check,
-                false => Icon::Copy,
+            let (glyph, name) = match copied {
+                true => (Icon::Check, "Copied"),
+                false => (Icon::Copy, "Copy message"),
             };
             let (id, text) = (id.to_owned(), text.to_owned());
-            icon_button(SharedString::from(format!("copy-{id}")), glyph)
+            icon_button(SharedString::from(format!("copy-{id}")), glyph, name)
                 .size(px(MESSAGE_ACTION_SIZE))
                 .on_click(cx.listener(move |this, _, _, cx| this.copy_message(&id, &text, cx)))
         });
         let edit = runtime.can_rewind_to(id).then(|| {
-            let name = SharedString::from(format!("edit-{id}"));
+            let edit = SharedString::from(format!("edit-{id}"));
             let id = id.to_owned();
             match runtime.transcript().is_turn_active() {
-                true => div()
-                    .id(name)
+                true => control(edit, Role::Button, EDIT_MESSAGE)
+                    .unavailable()
                     .size(px(MESSAGE_ACTION_SIZE))
                     .flex()
                     .items_center()
                     .justify_center()
                     .child(icon(Icon::Pencil).text_color(theme::border())),
-                false => icon_button(name, Icon::Pencil)
+                false => icon_button(edit, Icon::Pencil, EDIT_MESSAGE)
                     .size(px(MESSAGE_ACTION_SIZE))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(ThreadViewEvent::EditRequested(id.clone()));
@@ -779,12 +786,16 @@ impl ThreadView {
             }
         });
         div()
+            .id(SharedString::from(format!("actions-{id}")))
+            .focusable()
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .h(px(MESSAGE_ACTION_SIZE))
             .mt(px(-4.))
             .flex()
             .gap_1()
-            .invisible()
-            .group_hover(USER_MESSAGE, |actions| actions.visible())
+            .opacity(0.)
+            .in_focus(|actions| actions.opacity(1.))
+            .group_hover(USER_MESSAGE, |actions| actions.opacity(1.))
             .children(copy)
             .children(edit)
     }
@@ -860,7 +871,7 @@ impl ThreadView {
             .when(several, |column| {
                 let answer = button("answer-picked", "Answer");
                 let answer = match labels.is_empty() {
-                    true => answer.opacity(0.5).cursor_default(),
+                    true => answer.unavailable().opacity(0.5),
                     false => answer.on_click(cx.listener(move |this, _, _, cx| {
                         let answer = Response::Answer(labels.clone());
                         this.answer(&request_id, answer, cx);
@@ -893,8 +904,14 @@ impl ThreadView {
             .iter()
             .enumerate()
             .map(|(index, request)| {
+                let heading = match &request.kind {
+                    RequestKind::Approval { title, .. } => format!("Allow {title}?"),
+                    RequestKind::Question { prompt, .. } => prompt.clone(),
+                };
                 let card = div()
                     .id(("request", index))
+                    .role(Role::Group)
+                    .aria_label(heading.clone())
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -905,11 +922,9 @@ impl ThreadView {
                     .bg(theme::surface());
                 match &request.kind {
                     RequestKind::Approval {
-                        title,
-                        detail,
-                        options,
+                        detail, options, ..
                     } => card
-                        .child(request_heading(format!("Allow {title}?")))
+                        .child(request_heading(heading))
                         .child(ui::scroll_box(
                             SharedString::from(format!("detail-{}", request.id)),
                             detail_max_height,
@@ -923,12 +938,9 @@ impl ThreadView {
                         .child(self.render_decisions(request, options, cx))
                         .into_any_element(),
                     RequestKind::Question {
-                        prompt,
-                        choices,
-                        several,
-                        ..
+                        choices, several, ..
                     } => card
-                        .child(request_heading(prompt.clone()))
+                        .child(request_heading(heading))
                         .when(!choices.is_empty(), |card| {
                             card.child(self.render_choices(request, choices, *several, cx))
                         })
@@ -1009,19 +1021,23 @@ impl ThreadView {
         let (edited, removed) = (entry.id.clone(), entry.id.clone());
         row.children(send)
             .child(
-                icon_button(("edit-queued", index), Icon::Pencil)
+                icon_button(("edit-queued", index), Icon::Pencil, "Edit waiting message")
                     .size(px(MESSAGE_ACTION_SIZE))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.edit_queued(&edited, window, cx);
                     })),
             )
             .child(
-                icon_button(("remove-queued", index), Icon::Close)
-                    .size(px(MESSAGE_ACTION_SIZE))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.thread
-                            .update(cx, |thread, cx| thread.remove_queued(&removed, cx));
-                    })),
+                icon_button(
+                    ("remove-queued", index),
+                    Icon::Close,
+                    "Remove waiting message",
+                )
+                .size(px(MESSAGE_ACTION_SIZE))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.thread
+                        .update(cx, |thread, cx| thread.remove_queued(&removed, cx));
+                })),
             )
             .into_any_element()
     }
@@ -1041,30 +1057,34 @@ impl ThreadView {
                 .pl_3()
                 .pr_1p5()
                 .child(
-                    div()
-                        .id(("show-background", index))
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .cursor_pointer()
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(panel::ShowBackground), cx);
-                        })
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(SharedString::from(task.label)),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_color(theme::muted())
-                                .child(IN_BACKGROUND),
-                        ),
+                    control(
+                        ("show-background", index),
+                        Role::Button,
+                        format!("{}, {IN_BACKGROUND}", task.label),
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .with_room_for_focus()
+                    .rounded(px(theme::CONTROL_RADIUS))
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(panel::ShowBackground), cx);
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(SharedString::from(task.label)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(theme::muted())
+                            .child(IN_BACKGROUND),
+                    ),
                 )
                 .child(
                     button(("stop-background", index), "Stop")
@@ -1175,12 +1195,15 @@ impl ThreadView {
             this.input.update(cx, |input, cx| input.submit(cx));
         });
         let sends = awaiting_typed_answer || !turn_active || self.input.read(cx).has_draft(cx);
-        let send = sends.then(|| round_button("send", Icon::ArrowUp, true).on_click(submit));
+        let send =
+            sends.then(|| round_button("send", Icon::ArrowUp, "Send", true).on_click(submit));
         let stops = turn_active && can_interrupt && !awaiting_typed_answer;
         let stop = stops.then(|| {
-            round_button("stop", Icon::Stop, false).on_click(cx.listener(|this, _, _, cx| {
-                this.thread.update(cx, |thread, cx| thread.interrupt(cx));
-            }))
+            round_button("stop", Icon::Stop, "Stop", false).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.thread.update(cx, |thread, cx| thread.interrupt(cx));
+                },
+            ))
         });
         let actions = send.into_iter().chain(stop);
 
@@ -1380,29 +1403,60 @@ fn request_heading(text: String) -> impl IntoElement {
         .child(SharedString::from(text))
 }
 
-fn tool_status(status: ToolStatus, awaiting: Option<&Request>) -> Option<AnyElement> {
-    let waiting = awaiting.map(|request| match request.kind {
-        RequestKind::Approval { .. } => "needs approval",
-        RequestKind::Question { .. } => "needs your answer",
-    });
-    let (label, color) = match status {
-        _ if waiting.is_some() => (waiting?, theme::accent()),
-        ToolStatus::Succeeded => return None,
-        ToolStatus::Running => {
-            return Some(working(px(12.), theme::muted()).into_any_element());
+#[derive(Clone, Copy)]
+struct ToolState {
+    label: &'static str,
+    color: Rgba,
+    working: bool,
+}
+
+impl ToolState {
+    fn of(status: ToolStatus, awaiting: Option<&Request>) -> Option<Self> {
+        let waiting = awaiting.map(|request| match request.kind {
+            RequestKind::Approval { .. } => "needs approval",
+            RequestKind::Question { .. } => "needs your answer",
+        });
+        let (label, color) = match (waiting, status) {
+            (Some(waiting), _) => (waiting, theme::accent()),
+            (None, ToolStatus::Succeeded) => return None,
+            (None, ToolStatus::Running) => ("running", theme::muted()),
+            (None, ToolStatus::Failed) => ("failed", theme::danger()),
+            (None, ToolStatus::Denied) => ("denied", theme::danger()),
+            (None, ToolStatus::Cancelled) => ("cancelled", theme::muted()),
+        };
+        Some(Self {
+            label,
+            color,
+            working: waiting.is_none() && status == ToolStatus::Running,
+        })
+    }
+
+    fn mark(self) -> AnyElement {
+        if self.working {
+            return working(px(12.), self.color).into_any_element();
         }
-        ToolStatus::Failed => ("failed", theme::danger()),
-        ToolStatus::Denied => ("denied", theme::danger()),
-        ToolStatus::Cancelled => ("cancelled", theme::muted()),
-    };
-    Some(
         div()
             .flex_none()
-            .text_color(color)
-            .child(label)
-            .into_any_element(),
-    )
+            .text_color(self.color)
+            .child(self.label)
+            .into_any_element()
+    }
 }
+
+fn step_name(action: &str, subject: &str, state: Option<ToolState>) -> String {
+    let mut name = action.to_owned();
+    if !subject.is_empty() {
+        name.push(' ');
+        name.push_str(subject);
+    }
+    if let Some(state) = state {
+        name.push_str(", ");
+        name.push_str(state.label);
+    }
+    name
+}
+
+const EDIT_MESSAGE: &str = "Edit message";
 
 const USER_MESSAGE: &str = "user-message";
 
@@ -1546,14 +1600,13 @@ fn render_tool_detail(
 
 fn render_change((step, nth): (usize, usize), change: &FileChange, working_dir: &Path) -> Div {
     let link = FileLink::new(Path::new(&change.path), working_dir);
-    let path = div()
-        .id(SharedString::from(format!("changed-{step}-{nth}")))
+    let id = SharedString::from(format!("changed-{step}-{nth}"));
+    let path = control(id, Role::Link, change.path.clone())
         .flex()
         .items_center()
         .gap_2()
         .px_3()
         .py_0p5()
-        .cursor_pointer()
         .hover(|path| path.underline())
         .on_click(move |_, window, cx| {
             window.dispatch_action(Box::new(OpenFile(link.clone())), cx);

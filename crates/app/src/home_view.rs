@@ -16,7 +16,7 @@ use crate::model_menu::{
 use crate::theme;
 use crate::ui::{
     Choice, Icon, LineInputEvent, Placement, SliderEvent, menu, polar_scene, popup, round_button,
-    switch, tooltip,
+    switch,
 };
 
 const NO_REPO: &str = "No repo";
@@ -210,10 +210,10 @@ impl HomeView {
         };
         let open = self.open_menu == Some(HomeMenu::Repo);
         let folder = paths::abbreviate_home(&self.draft.working_dir(&self.base));
-        let trigger = composer::picker("repo", None::<Div>, label, None, color)
+        let trigger = composer::picker("repo", "Repo", None::<Div>, label, None, color)
             .flex_shrink(1.)
             .min_w_0()
-            .when(!open, |trigger| trigger.tooltip(tooltip(folder)))
+            .when(!open, |trigger| trigger.hint(folder))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(HomeMenu::Repo, cx)));
         let wrapper = div().relative().flex().min_w_0().child(trigger);
         Some(wrapper.when(open, |wrapper| {
@@ -230,6 +230,7 @@ impl HomeView {
                 .chain(self.repos.iter().cloned().map(Some))
                 .collect();
             let list = menu(
+                "Repo",
                 Some("Repo"),
                 rows,
                 cx.listener(move |this, index: &usize, _, cx| {
@@ -255,7 +256,7 @@ impl HomeView {
             models,
             self.draft.pick(),
         )
-        .when(!open, |trigger| trigger.tooltip(tooltip("Model")))
+        .when(!open, |trigger| trigger.hint("Model"))
         .on_click(cx.listener(|this, _, window, cx| this.open_models(window, cx)));
         Some(div().relative().child(trigger).when(open, |wrapper| {
             let browsing = self.browsed(&current);
@@ -500,21 +501,22 @@ impl Render for HomeView {
         let repo = self.render_repo_picker(window, cx);
         let new_worktree = self.draft.source().is_some().then(|| {
             let wanted = self.draft.wants_worktree();
-            let (id, hint) = match wanted {
-                true => ("leave-worktree", "Start in the repo itself"),
-                false => ("new-worktree", "Start in a new worktree"),
+            let hint = match wanted {
+                true => "Start in the repo itself",
+                false => "Start in a new worktree",
             };
             div().px_1().child(
-                switch(id, NEW_WORKTREE, wanted)
-                    .tooltip(tooltip(hint))
+                switch("new-worktree", NEW_WORKTREE, wanted)
+                    .hint(hint)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_worktree(cx))),
             )
         });
         let harness = self.render_harness_picker(window, cx);
-        let action =
-            round_button("send", Icon::ArrowUp, true).on_click(cx.listener(|this, _, _, cx| {
+        let action = round_button("send", Icon::ArrowUp, "Send", true).on_click(cx.listener(
+            |this, _, _, cx| {
                 this.input.update(cx, |input, cx| input.submit(cx));
-            }));
+            },
+        ));
         let permission_mode = self.draft.offers_permission_modes().then(|| {
             composer::permission_picker(
                 self.draft.permission_mode(),

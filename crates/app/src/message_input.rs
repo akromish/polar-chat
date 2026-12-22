@@ -5,14 +5,16 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, Image, ImageFormat, KeyDownEvent,
-    PathPromptOptions, SharedString, Subscription, Task, Window, div, prelude::*, px,
+    PathPromptOptions, Role, SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 use polar_core::{Message, Upload, paths};
 use polar_speech::{Event, Recording};
 
 use crate::dictation::Dictation;
 use crate::theme;
-use crate::ui::{Icon, Submit, TextInput, TextInputEvent, attachment_chip, chip_image, icon};
+use crate::ui::{
+    Icon, Submit, TextInput, TextInputEvent, attachment_chip, chip_image, icon, icon_control,
+};
 
 const MODEL_READY: &str = "The speech model is ready. Press the microphone to dictate.";
 
@@ -395,29 +397,27 @@ impl MessageInput {
             .path()
             .and_then(Path::parent)
             .map(paths::abbreviate_home);
-        attachment_chip(
-            staged.preview.clone().map(chip_image),
-            staged.upload.name(),
-            folder,
-        )
-        .child(
-            div()
-                .id(("remove-attachment", index))
-                .group("remove-attachment")
-                .flex_none()
-                .p_1()
-                .rounded(px(theme::SMALL_RADIUS))
-                .cursor_pointer()
-                .hover(|style| style.bg(theme::button()))
-                .child(
-                    icon(Icon::Close)
-                        .size_3()
-                        .text_color(theme::muted())
-                        .group_hover("remove-attachment", |style| style.text_color(theme::text())),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.remove(index, cx))),
-        )
-        .into_any_element()
+        let name = staged.upload.name();
+        let remove = format!("Remove {name}");
+        attachment_chip(staged.preview.clone().map(chip_image), name, folder)
+            .child(
+                icon_control(("remove-attachment", index), Role::Button, remove)
+                    .group("remove-attachment")
+                    .flex_none()
+                    .p_1()
+                    .rounded(px(theme::SMALL_RADIUS))
+                    .hover(|style| style.bg(theme::button()))
+                    .child(
+                        icon(Icon::Close)
+                            .size_3()
+                            .text_color(theme::muted())
+                            .group_hover("remove-attachment", |style| {
+                                style.text_color(theme::text())
+                            }),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.remove(index, cx))),
+            )
+            .into_any_element()
     }
 }
 

@@ -5,7 +5,7 @@ use async_channel::Receiver;
 use gpui::{
     App, BorderStyle, Bounds, ClipboardItem, Context, DispatchPhase, EventEmitter, FocusHandle,
     FontStyle, FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Rgba, ScrollEvent, SharedString, StrikethroughStyle, Task,
+    MouseUpEvent, Pixels, Point, Rgba, Role, ScrollEvent, SharedString, StrikethroughStyle, Task,
     TextAlign, TextRun, UnderlineStyle, WeakEntity, Window, actions, canvas, div, fill, font,
     outline, point, prelude::*, px, size,
 };
@@ -418,6 +418,8 @@ impl Render for TerminalView {
 
         div()
             .id("terminal")
+            .role(Role::Terminal)
+            .aria_label("Terminal")
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle)
             .size_full()

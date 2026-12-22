@@ -37,26 +37,15 @@ impl Render for Tooltip {
     }
 }
 
-pub fn tooltip(label: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
-    let label = label.into();
-    move |_, cx| {
-        let label = label.clone();
-        cx.new(|_| Tooltip {
-            label,
-            shortcut: None,
-        })
-        .into()
-    }
-}
-
-pub fn tooltip_with_shortcut(
-    label: impl Into<SharedString>,
-    action: impl Action,
+pub fn tooltip(
+    label: SharedString,
+    action: Option<Box<dyn Action>>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView {
-    let label = label.into();
     move |window, cx| {
         let label = label.clone();
-        let shortcut = shortcut(&action, window);
+        let shortcut = action
+            .as_deref()
+            .and_then(|action| shortcut(action, window));
         cx.new(|_| Tooltip { label, shortcut }).into()
     }
 }

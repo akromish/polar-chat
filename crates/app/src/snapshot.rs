@@ -16,12 +16,14 @@ use polar_core::{
     FollowUp, Harness, HarnessEvent, HarnessId, HarnessRegistry, Item, ItemKind, Message, Model,
     PermissionChoice, PermissionMode, Request, RequestKind, Response, RunSettings, Section,
     Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
-    TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UsageLimit, now_millis,
+    TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UsageLimit, now_millis, snooze_choices,
 };
 use polar_harness_replay::ReplayHarness;
 use polar_quran::{
     Font, FontName, Keys, Library, PAGES, Problem, QuranSource, Saved, VerseKey, made_up,
 };
+
+mod accessibility;
 
 use crate::home_view::{HomeMenu, HomeView};
 use crate::message_input::MessageInput;
@@ -136,11 +138,18 @@ fn open_workspace_with_tools(
     let data = tempfile::tempdir().unwrap();
     let store = ThreadStore::open(data.path()).unwrap();
     seed(&store);
-    let mut registry = HarnessRegistry::default();
-    for harness in harnesses {
-        registry.register(harness);
-    }
-    let harnesses = registry;
+    let microphone = Arc::new(StandInMicrophone::default());
+    let quran = Arc::new(StandInQuran::default());
+    let options = WorkspaceOptions {
+        app_tools,
+        ..stand_in_options(
+            data.path(),
+            store.clone(),
+            harnesses,
+            quran.clone(),
+            microphone.clone(),
+        )
+    };
 
     let mut cx = HeadlessAppContext::with_platform(
         Arc::new(gpui_platform_apple::AppleTextSystem::new()),
@@ -148,59 +157,61 @@ fn open_workspace_with_tools(
         gpui_platform::current_headless_renderer,
     );
     cx.update(crate::ui::init);
-    let working_dir = data.path().join("workspace");
-    let settings_file = data.path().join("settings.json");
-    let theme = ThemeChoice::Dark;
-    let microphone = Arc::new(StandInMicrophone::default());
-    let dictation = microphone.clone();
-    let shelf = Arc::new(StandInQuran::default());
-    let quran = shelf.clone();
-    std::fs::create_dir_all(working_dir.join("jobradar")).unwrap();
     cx.update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Dark, cx));
     let window = cx
-        .open_window(size(px(window_size.0), px(window_size.1)), {
-            let store = store.clone();
+        .open_window(
+            size(px(window_size.0), px(window_size.1)),
             move |window, cx| {
-                let workspace = cx.new(|cx| {
-                    Workspace::new(
-                        WorkspaceOptions {
-                            store,
-                            harnesses,
-                            default_harness: None,
-                            working_dir,
-                            permission_mode: PermissionChoice::default(),
-                            theme,
-                            follow_up: FollowUp::default(),
-                            title_model: TitleChoice::HarnessDefault,
-                            sidebar_width: None,
-                            sidebar_hidden: false,
-                            panel_width: None,
-                            quran,
-                            quran_verse: None,
-                            quran_reading: None,
-                            terminal_command: Some(test_shell()),
-                            app_tools,
-                            dictation: Some(dictation),
-                            dictation_words: vec!["GPUI".into()],
-                            settings_file,
-                            startup_problem: None,
-                        },
-                        window,
-                        cx,
-                    )
-                });
+                let workspace = cx.new(|cx| Workspace::new(options, window, cx));
                 crate::ui::window_root(workspace, window, cx)
-            }
-        })
+            },
+        )
         .unwrap();
     cx.run_until_parked();
     Harnessed {
         microphone,
-        quran: shelf,
+        quran,
         cx,
         window: AppWindow(window.into()),
         store,
         _data: data,
+    }
+}
+
+fn stand_in_options(
+    data: &std::path::Path,
+    store: ThreadStore,
+    harnesses: Vec<Arc<dyn Harness>>,
+    quran: Arc<StandInQuran>,
+    microphone: Arc<StandInMicrophone>,
+) -> WorkspaceOptions {
+    let mut registry = HarnessRegistry::default();
+    for harness in harnesses {
+        registry.register(harness);
+    }
+    let working_dir = data.join("workspace");
+    std::fs::create_dir_all(working_dir.join("jobradar")).unwrap();
+    WorkspaceOptions {
+        store,
+        harnesses: registry,
+        default_harness: None,
+        working_dir,
+        permission_mode: PermissionChoice::default(),
+        theme: ThemeChoice::Dark,
+        follow_up: FollowUp::default(),
+        title_model: TitleChoice::HarnessDefault,
+        sidebar_width: None,
+        sidebar_hidden: false,
+        panel_width: None,
+        quran,
+        quran_verse: None,
+        quran_reading: None,
+        terminal_command: Some(test_shell()),
+        app_tools: None,
+        dictation: Some(microphone),
+        dictation_words: vec!["GPUI".into()],
+        settings_file: data.join("settings.json"),
+        startup_problem: None,
     }
 }
 
@@ -1415,8 +1426,8 @@ fn git(folder: &std::path::Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-fn make_repository(app: &Harnessed) -> PathBuf {
-    let repo = app._data.path().join("workspace").join("jobradar");
+fn make_repository(data: &std::path::Path) -> PathBuf {
+    let repo = data.join("workspace").join("jobradar");
     std::fs::write(repo.join("main.rs"), "fn main() {}\n").unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["add", "."]);
@@ -1483,7 +1494,7 @@ fn a_chat_starts_in_a_worktree_of_its_own_only_when_asked() {
     app.cx
         .update(|cx| assert!(!home.read(cx).offers_worktree(), "it has no git"));
 
-    let repo = make_repository(&app);
+    let repo = make_repository(app._data.path());
     std::fs::write(repo.join("notes"), "not committed").unwrap();
     new_chat(&mut app);
     app.wait_until("the repository is found", |cx| {
@@ -1546,7 +1557,7 @@ fn start_in_the_picked_worktree(app: &mut Harnessed, text: &str) -> ThreadMeta {
 #[test]
 fn a_message_sent_while_the_repo_is_looked_at_still_gets_its_worktree() {
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
-    make_repository(&app);
+    make_repository(app._data.path());
     pick_new_worktree(&mut app);
     let home = app.home();
     app.cx.update(|cx| {
@@ -1582,7 +1593,7 @@ fn wait_until_prepared(app: &mut Harnessed) {
 fn making_a_worktree_shows_in_the_chat_and_can_be_stopped_and_tried_again() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
-    let repo = make_repository(&app);
+    let repo = make_repository(app._data.path());
     let worktrees = repo.parent().unwrap().join(".polar-code");
     pick_new_worktree(&mut app);
     send_from_home(&mut app, "Fix it");
@@ -1610,7 +1621,7 @@ fn making_a_worktree_shows_in_the_chat_and_can_be_stopped_and_tried_again() {
 #[test]
 fn a_worktree_that_cannot_be_made_is_reported_in_the_chat_and_the_message_is_kept() {
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
-    let repo = make_repository(&app);
+    let repo = make_repository(app._data.path());
     std::fs::write(repo.parent().unwrap().join(".polar-code"), "").unwrap();
     pick_new_worktree(&mut app);
     send_from_home(&mut app, "Fix it");
@@ -1625,7 +1636,7 @@ fn a_worktree_that_cannot_be_made_is_reported_in_the_chat_and_the_message_is_kep
 #[test]
 fn a_harness_that_cannot_start_leaves_the_message_and_the_worktree_in_the_chat() {
     let mut app = open_workspace(Broken, (1100., 720.), |_| {});
-    make_repository(&app);
+    make_repository(app._data.path());
     pick_new_worktree(&mut app);
     send_from_home(&mut app, "Fix it");
     wait_until_prepared(&mut app);
@@ -1642,7 +1653,7 @@ fn a_harness_that_cannot_start_leaves_the_message_and_the_worktree_in_the_chat()
 #[test]
 fn another_chat_can_be_started_while_a_worktree_is_made() {
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
-    make_repository(&app);
+    make_repository(app._data.path());
     pick_new_worktree(&mut app);
     send_from_home(&mut app, "Fix it");
     let (first, _) = app.active().unwrap();
@@ -1675,7 +1686,7 @@ fn another_chat_can_be_started_while_a_worktree_is_made() {
 #[test]
 fn deleting_a_chat_while_its_worktree_is_made_leaves_no_worktree() {
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
-    let repo = make_repository(&app);
+    let repo = make_repository(app._data.path());
     pick_new_worktree(&mut app);
     send_from_home(&mut app, "Fix it");
     assert!(is_preparing(&mut app));
@@ -1712,7 +1723,7 @@ fn ask_to_delete(app: &mut Harnessed, id: &ThreadId) -> Fate {
 fn deleting_a_chat_removes_its_worktree_unless_something_would_be_lost() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
-    let repo = make_repository(&app);
+    let repo = make_repository(app._data.path());
     let window = app.window;
     let count = |cx: &mut App| window.read(cx).threads().len();
 
@@ -2517,7 +2528,7 @@ fn controls_say_what_they_do_and_their_shortcut_under_the_pointer() {
     const REPO: (f32, f32) = (600., 426.);
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
     app.cx.update(crate::bind_keys);
-    make_repository(&app);
+    make_repository(app._data.path());
     pick_new_worktree(&mut app);
     let hover = |app: &mut Harnessed, x: f32, y: f32| {
         app.mouse(MouseMoveEvent {
@@ -3205,7 +3216,8 @@ fn a_chat_is_snoozed_from_its_row_and_comes_back_on_top_when_it_wakes() {
     app.save_snapshot("sidebar-snooze-hover.png", SIZE);
     app.click(152., ROW + ROW_PITCH);
     let choices = offers(&mut app).expect("the clock opens the choices");
-    assert_eq!(choices.first(), Some(&"In 1 hour"));
+    let soonest = snooze_choices(&jiff::ZonedDateTime::now())[0].label;
+    assert_eq!(choices.first(), Some(&soonest));
     assert_eq!(choices.last(), Some(&"Until you wake it"));
     app.save_snapshot("sidebar-snooze-menu.png", SIZE);
     app.click(200., ROW + ROW_PITCH + 45.);
@@ -3631,6 +3643,72 @@ fn the_keyboard_stays_in_an_open_dialog() {
     app.press("escape");
     app.cx
         .update(|cx| assert!(!window.read(cx).asking_to_delete()));
+}
+
+#[test]
+fn the_control_with_the_keyboard_has_a_border_and_a_pressed_one_has_none() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    const DELETE_QUESTION: (Range<u32>, Range<u32>) = (380..720, 270..450);
+    for (scheme, name) in [
+        (crate::theme::Scheme::Dark, "dark"),
+        (crate::theme::Scheme::Light, "light"),
+    ] {
+        let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |store| {
+            for (age, title) in [(2, "Map the coast"), (1, "Pack the sledge")] {
+                let mut meta = ThreadMeta::new(
+                    ThreadId::generate(),
+                    title,
+                    HarnessId::new(ReplayHarness::ID),
+                    "/tmp/polar-focus".into(),
+                );
+                meta.updated_at = age;
+                store.save_meta(&meta).unwrap();
+            }
+        });
+        with_app_keys(&mut app);
+        app.cx.update(|cx| crate::ui::apply_theme(scheme, cx));
+        app.press("tab");
+        app.save_snapshot(&format!("focus-attach-{name}.png"), SIZE);
+        app.press("tab tab");
+        app.save_snapshot(&format!("focus-send-{name}.png"), SIZE);
+        app.press("tab");
+        app.save_snapshot(&format!("focus-picker-{name}.png"), SIZE);
+        app.press("tab tab tab tab tab tab tab");
+        app.save_snapshot(&format!("focus-row-{name}.png"), SIZE);
+
+        let accent = crate::theme::accent();
+        let id = app
+            .cx
+            .update(|cx| app.window.read(cx).threads()[0].id.clone());
+        app.window
+            .update(&mut app.cx, |workspace, window, cx| {
+                workspace.ask_to_delete(id, window, cx);
+            })
+            .unwrap();
+        app.cx.run_until_parked();
+        let (across, down) = DELETE_QUESTION;
+        assert!(!app.shows(accent, across.clone(), down.clone()));
+        app.press("tab");
+        app.save_snapshot(&format!("focus-question-{name}.png"), SIZE);
+        assert!(app.shows(accent, across, down));
+    }
+}
+
+#[test]
+fn a_button_without_words_shows_its_name_under_the_pointer() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    const ATTACH: (f32, f32) = (414., 387.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    let below = |app: &mut Harnessed| app.shows(crate::theme::text(), 416..480, 406..424);
+    assert!(!below(&mut app));
+    app.mouse(MouseMoveEvent {
+        position: point(px(ATTACH.0), px(ATTACH.1)),
+        ..Default::default()
+    });
+    app.cx.advance_clock(Duration::from_secs(1));
+    app.cx.run_until_parked();
+    app.save_snapshot("tooltip-attach.png", SIZE);
+    assert!(below(&mut app));
 }
 
 #[test]
