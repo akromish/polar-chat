@@ -9,6 +9,13 @@ use crate::theme;
 pub const LINE_INPUT_PADDING: f32 = 10.;
 const LINE_HEIGHT: f32 = 1.25;
 
+pub fn field_border(focused: bool) -> Rgba {
+    match focused {
+        true => theme::accent(),
+        false => theme::border(),
+    }
+}
+
 pub enum LineInputEvent {
     Submitted(String),
     Changed(String),

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, MouseButton, PathPromptOptions,
-    SharedString, Subscription, Window, actions, div, prelude::*, px,
+    Role, SharedString, Subscription, Window, actions, div, prelude::*, px,
 };
 use polar_core::{FileLink, files, paths};
 use polar_terminal::{Command, Options, Terminal};
@@ -13,7 +13,10 @@ use crate::file_view::FileView;
 use crate::terminal_view::{self, TerminalView, TerminalViewEvent};
 use crate::theme;
 use crate::thread::Thread;
-use crate::ui::{self, Icon, OpenFile, icon_button, problem_banner, quiet_icon_button, title_bar};
+use crate::ui::{
+    self, Icon, OpenFile, control, icon_button, icon_control, pane, problem_banner,
+    quiet_icon_button, title_bar,
+};
 
 actions!(
     panel,
@@ -28,6 +31,8 @@ actions!(
 );
 
 pub const PICKER_CONTEXT: &str = "SurfacePicker";
+
+const OPEN_BESIDE: &str = "Open beside this chat";
 pub const TOGGLE_ROOM: f32 = 48.;
 const TAB_MAX_WIDTH: f32 = 180.;
 const CHANGED_FILES_SHOWN: usize = 5;
@@ -492,8 +497,16 @@ impl Panel {
     fn render_tab(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let surface = &self.tabs[index].surface;
         let active = self.active == Some(index);
+        let label = surface.label(cx);
+        let close = format!("Close {label}");
+        let show = control("show-tab", Role::Tab, label.clone())
+            .aria_selected(active)
+            .covering()
+            .rounded_md()
+            .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)));
         div()
             .id(("tab", index))
+            .relative()
             .flex()
             .min_w_0()
             .max_w(px(TAB_MAX_WIDTH))
@@ -503,7 +516,6 @@ impl Panel {
             .pl_2()
             .pr_1()
             .rounded_md()
-            .cursor_pointer()
             .text_size(px(theme::LABEL_SIZE))
             .when(active, |tab| {
                 tab.bg(theme::selected()).text_color(theme::text())
@@ -513,7 +525,7 @@ impl Panel {
                     .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
             })
             .on_mouse_down(MouseButton::Left, ui::keep_double_click)
-            .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
+            .child(show)
             .child(match surface.agent_working(cx) {
                 true => ui::working(px(14.), theme::muted()).into_any_element(),
                 false => ui::icon(surface.icon())
@@ -521,10 +533,9 @@ impl Panel {
                     .text_color(theme::muted())
                     .into_any_element(),
             })
-            .child(div().flex_1().min_w_0().truncate().child(surface.label(cx)))
+            .child(div().flex_1().min_w_0().truncate().child(label))
             .child(
-                div()
-                    .id(("close-tab", index))
+                icon_control("close-tab", Role::Button, close)
                     .flex_none()
                     .size_5()
                     .flex()
@@ -558,13 +569,25 @@ impl Panel {
             .gap_1()
             .border_b_1()
             .border_color(theme::border())
-            .children(tabs)
             .when(!self.tabs.is_empty(), |header| {
-                header.child(
-                    icon_button("new-tab", Icon::Plus)
-                        .on_mouse_down(MouseButton::Left, ui::keep_double_click)
-                        .on_click(cx.listener(|this, _, window, cx| this.show_picker(window, cx))),
-                )
+                header
+                    .child(
+                        div()
+                            .id("tabs")
+                            .role(Role::TabList)
+                            .aria_label("Open in the panel")
+                            .min_w_0()
+                            .flex()
+                            .gap_1()
+                            .children(tabs),
+                    )
+                    .child(
+                        icon_button("new-tab", Icon::Plus, "New tab")
+                            .on_mouse_down(MouseButton::Left, ui::keep_double_click)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.show_picker(window, cx)),
+                            ),
+                    )
             })
             .child(div().flex_1())
             .when(can_add_to_chat, |header| {
@@ -589,15 +612,14 @@ impl Panel {
             detail,
             key,
         } = offer;
-        div()
-            .id(id)
+        control(id, Role::Button, name)
+            .aria_keyshortcuts(key)
             .flex()
             .items_center()
             .gap_2()
             .px_3()
             .py_2()
             .rounded_md()
-            .cursor_pointer()
             .hover(|row| row.bg(theme::hover()))
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
             .child(ui::icon(glyph).text_color(theme::muted()))
@@ -675,10 +697,8 @@ impl Panel {
         });
         let changed = self.render_changed_files(cx);
 
-        div()
-            .id("surfaces")
+        pane("surfaces", Role::Region, OPEN_BESIDE, &self.focus_handle)
             .key_context(PICKER_CONTEXT)
-            .track_focus(&self.focus_handle)
             .on_action(
                 cx.listener(|this, _: &OpenTerminal, window, cx| this.open_terminal(window, cx)),
             )
@@ -708,7 +728,7 @@ impl Panel {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(picker_heading("Open beside this chat"))
+                    .child(picker_heading(OPEN_BESIDE))
                     .child(terminal)
                     .child(browser)
                     .child(file)
@@ -728,15 +748,15 @@ impl Panel {
                 Ok(inside) => inside.display().to_string(),
                 Err(_) => paths::abbreviate_home(folder),
             };
-            div()
-                .id(("changed-file", index))
+            let file = paths::file_name(&link.path);
+            let name = format!("{file}, {folder}");
+            control(("changed-file", index), Role::Link, name)
                 .flex()
                 .items_center()
                 .gap_2()
                 .px_3()
                 .py_1p5()
                 .rounded_md()
-                .cursor_pointer()
                 .hover(|row| row.bg(theme::hover()))
                 .child(ui::icon(Icon::File).text_color(theme::muted()))
                 .child(
@@ -744,7 +764,7 @@ impl Panel {
                         .flex_none()
                         .max_w(px(TAB_MAX_WIDTH))
                         .truncate()
-                        .child(SharedString::from(paths::file_name(&link.path))),
+                        .child(SharedString::from(file)),
                 )
                 .child(
                     ui::title_text(folder)

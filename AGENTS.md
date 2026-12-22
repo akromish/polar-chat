@@ -390,6 +390,34 @@ turns and validates what it emits.
   `ui::keep_focus` (`ui::modal` already does), or Tab walks out of it into what
   is behind. An action that moves the focus, such as `Workspace::new_chat`,
   does nothing while a dialog or a question is open.
+- Whatever can be pressed is a `ui::control`, or a `ui::icon_control` if it is
+  only an icon. It needs a role and a name, which VoiceOver reads and an icon's
+  tooltip shows, and it gets its place in the Tab order and its focus border from
+  there. Clippy refuses `on_click` on anything else (`clippy.toml`). A part of
+  the window that takes the keyboard as a whole, such as the terminal, is a
+  `ui::pane`.
+- GPUI puts an element in the accessibility tree only if it has both an `.id`
+  and a `.role`. Two with the same id under the same parent panic in a debug
+  build once VoiceOver runs, and one of them is missing in a release build.
+- VoiceOver does not look inside a button. A row or a tab that can be opened and
+  has buttons of its own is therefore a plain element holding them side by side,
+  with the control that opens it laid over the row (`Control::covering`) before
+  the buttons.
+- accesskit does not tell macOS whether something is open or closed, so a
+  disclosure says it as its value (`ui::disclosure` does).
+- A popup is `deferred`, and GPUI hangs what is deferred from the window, not
+  from the dialog it opened in. A dialog is modal to VoiceOver only while no menu
+  of its own is open, or the menu could not be read. Tell `ui::modal` when one is.
+- `ui::control` does not take the keyboard when it is pressed with the mouse, so
+  the composer keeps it. If the control with the keyboard is no longer drawn, the
+  workspace's `recover_focus` gives it to the nearest thing around it that still
+  is, or to the composer.
+- `snapshot/accessibility.rs` reads the accessibility tree of every screen and
+  goes round it with Tab. A new screen, menu or state goes in there. The list a
+  check is given names what Tab leaves out: what cannot be used right now, and
+  what the arrow keys reach. The off-screen window of the other snapshot tests
+  cannot turn accessibility on, which is why these tests open a window of their
+  own, without pictures.
 - The off-screen window runs background work on the test's own thread. A test
   that wants to see a state while such work runs draws it with `save_frame`
   before anything else lets the work run.

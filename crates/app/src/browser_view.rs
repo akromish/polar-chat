@@ -4,13 +4,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow, bail};
 use gpui::{
     AnyElement, App, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable, NativeView,
-    SharedString, Subscription, Task, WeakEntity, Window, actions, div, prelude::*, px, rgb,
+    Role, SharedString, Subscription, Task, WeakEntity, Window, actions, div, prelude::*, px, rgb,
 };
 use polar_browser::{Action, BrowserEvent, Color, Page, WebView};
 use polar_mcp::{BrowserTool, Content, ToolOutput};
 
 use crate::theme;
-use crate::ui::{Icon, LineInput, LineInputEvent, icon};
+use crate::ui::{Control, Icon, LineInput, LineInputEvent, field_border, icon, icon_control, pane};
 
 actions!(browser, [FocusAddress, Reload, GoBack, GoForward]);
 
@@ -317,21 +317,21 @@ impl BrowserView {
         &self,
         id: &'static str,
         glyph: Icon,
+        name: &'static str,
         enabled: bool,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
-            .id(id)
+        icon_control(id, Role::Button, name)
             .flex_none()
             .size(px(NAV_BUTTON_SIZE))
             .flex()
             .items_center()
             .justify_center()
             .rounded_md()
+            .when(!enabled, Control::unavailable)
             .when(enabled, |button| {
                 button
-                    .cursor_pointer()
                     .hover(|style| style.bg(theme::hover()))
                     .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
             })
@@ -358,6 +358,7 @@ impl BrowserView {
             .child(self.nav_button(
                 "back",
                 Icon::ArrowLeft,
+                "Back",
                 ready && self.page.can_go_back,
                 |this, _, cx| this.go(WebView::back, cx),
                 cx,
@@ -365,6 +366,7 @@ impl BrowserView {
             .child(self.nav_button(
                 "forward",
                 Icon::ArrowRight,
+                "Forward",
                 ready && self.page.can_go_forward,
                 |this, _, cx| this.go(WebView::forward, cx),
                 cx,
@@ -373,6 +375,7 @@ impl BrowserView {
                 true => self.nav_button(
                     "stop",
                     Icon::Close,
+                    "Stop loading",
                     ready,
                     |this, _, cx| this.go(WebView::stop, cx),
                     cx,
@@ -380,6 +383,7 @@ impl BrowserView {
                 false => self.nav_button(
                     "reload",
                     Icon::Reload,
+                    "Reload",
                     ready && self.page.url.is_some(),
                     |this, _, cx| this.go(WebView::reload, cx),
                     cx,
@@ -396,10 +400,7 @@ impl BrowserView {
                     .ml_1()
                     .rounded_md()
                     .border_1()
-                    .border_color(match address_focused {
-                        true => theme::accent(),
-                        false => theme::border(),
-                    })
+                    .border_color(field_border(address_focused))
                     .bg(theme::surface())
                     .text_size(px(theme::LABEL_SIZE))
                     .child(self.address.clone()),
@@ -545,9 +546,8 @@ fn moved(
 
 impl Render for BrowserView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        pane("browser", Role::Region, "Browser", &self.focus_handle)
             .key_context(CONTEXT)
-            .track_focus(&self.focus_handle)
             .on_action(
                 cx.listener(|this, _: &FocusAddress, window, cx| this.focus_address(window, cx)),
             )

@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, Subscription, Task, Window, div, prelude::*, px,
+    App, Context, Div, Entity, EventEmitter, FontWeight, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 use polar_quran::{Keys, Problem, QuranSource};
 
@@ -97,21 +98,21 @@ fn refused() -> String {
     "quran.com refused these keys. Check both and save them again.".into()
 }
 
-fn field(input: &Entity<LineInput>) -> Div {
+fn field(input: &Entity<LineInput>, window: &Window, cx: &App) -> Div {
     div()
         .h(px(32.))
         .flex()
         .items_center()
         .rounded_md()
         .border_1()
-        .border_color(theme::border())
+        .border_color(ui::field_border(input.read(cx).is_focused(window, cx)))
         .bg(theme::surface())
         .text_size(px(theme::LABEL_SIZE))
         .child(input.clone())
 }
 
 impl Render for QuranKeys {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let save = match self.saving.is_some() {
             true => "Checking…",
             false => "Save keys",
@@ -132,8 +133,8 @@ impl Render for QuranKeys {
                  in Quran Foundation's Developer Console to get a client ID and a client \
                  secret. They are kept in this Mac's Keychain.",
             ))
-            .child(field(&self.client_id))
-            .child(field(&self.secret))
+            .child(field(&self.client_id, window, cx))
+            .child(field(&self.secret, window, cx))
             .children(self.problem.clone().map(|problem| {
                 div()
                     .text_size(px(theme::LABEL_SIZE))

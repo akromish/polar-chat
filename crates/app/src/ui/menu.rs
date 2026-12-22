@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, App, Div, ElementId, MouseDownEvent, Pixels, Point, SharedString, Stateful,
-    Window, anchored, deferred, div, point, prelude::*, px,
+    Anchor, AnyElement, App, Div, ElementId, MouseDownEvent, Pixels, Point, Role, SharedString,
+    Stateful, Toggled, Window, anchored, deferred, div, point, prelude::*, px,
 };
 
-use super::{Icon, icon};
+use super::{Control, Icon, control, icon};
 use crate::theme;
 
 pub struct Choice {
@@ -55,20 +55,32 @@ impl Choice {
     }
 }
 
-fn choice_row(id: impl Into<ElementId>, choice: Choice) -> Stateful<Div> {
+fn choice_row(id: impl Into<ElementId>, choice: Choice, exclusive: bool) -> Control {
     let label_color = match choice.danger {
         true => theme::danger(),
         false => theme::text(),
     };
-    div()
-        .id(id)
+    let name = match &choice.badge {
+        Some(badge) => format!("{}, {badge}", choice.label).into(),
+        None => choice.label.clone(),
+    };
+    let role = match exclusive {
+        true => Role::MenuItemRadio,
+        false => Role::MenuItem,
+    };
+    control(id, role, name)
+        .when(exclusive, |row| {
+            row.aria_toggled(Toggled::from(choice.selected))
+        })
+        .when_some(choice.description.clone(), |row, description| {
+            row.aria_description(description)
+        })
         .flex()
         .items_center()
         .gap_3()
         .px_2p5()
         .py_1()
         .rounded_md()
-        .cursor_pointer()
         .text_size(px(theme::LABEL_SIZE))
         .hover(|style| style.bg(theme::button()))
         .child(
@@ -108,18 +120,23 @@ fn choice_row(id: impl Into<ElementId>, choice: Choice) -> Stateful<Div> {
 const MENU_MAX_HEIGHT: f32 = 320.;
 
 pub fn menu(
+    name: &'static str,
     title: Option<&'static str>,
     choices: Vec<Choice>,
     on_pick: impl Fn(&usize, &mut Window, &mut App) + 'static,
-) -> Div {
+) -> Stateful<Div> {
     let on_pick = Rc::new(on_pick);
+    let exclusive = choices.iter().any(|choice| choice.selected);
     let rows = choices.into_iter().enumerate().map(|(index, choice)| {
         let on_pick = on_pick.clone();
-        choice_row(("choice", index), choice)
+        choice_row(("choice", index), choice, exclusive)
             .on_click(move |_, window, cx| on_pick(&index, window, cx))
     });
 
     div()
+        .id("menu")
+        .role(Role::Menu)
+        .aria_label(name)
         .flex()
         .flex_col()
         .min_w(px(200.))

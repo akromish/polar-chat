@@ -448,6 +448,31 @@ mod tests {
     }
 
     #[test]
+    fn the_focus_border_stands_out_from_everything_it_is_drawn_on() {
+        for (name, palette) in [("dark", &DARK), ("light", &LIGHT)] {
+            let grounds = [
+                palette.background,
+                palette.sidebar,
+                palette.surface,
+                palette.hover,
+                palette.selected,
+                palette.button,
+                palette.button_hover,
+                palette.user_bubble,
+                palette.added,
+                palette.removed,
+            ];
+            for ground in grounds {
+                let ratio = contrast(palette.accent, ground);
+                assert!(
+                    ratio >= 3.,
+                    "{name} focus border on #{ground:06x} is {ratio:.2}:1"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn home_screen_text_meets_the_contrast_floor_over_the_scene() {
         for (name, palette) in [("dark", &DARK), ("light", &LIGHT)] {
             let Scene {

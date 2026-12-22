@@ -1,0 +1,656 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use gpui::{
+    Bounds, KeyUpEvent, TestAppContext, TestDispatcher, VisualTestContext, WindowBounds,
+    WindowOptions,
+};
+use polar_core::FileLink;
+use serde_json::Value;
+
+use super::*;
+
+const SIZE: (f32, f32) = (1280., 1400.);
+const MOST_TAB_STOPS: usize = 200;
+
+struct Reader {
+    cx: VisualTestContext,
+    workspace: Entity<Workspace>,
+    quran: Arc<StandInQuran>,
+    data: tempfile::TempDir,
+}
+
+struct Node {
+    role: String,
+    name: String,
+    value: Option<String>,
+    parent: Option<String>,
+    is_clickable: bool,
+}
+
+impl Node {
+    fn is_control(&self) -> bool {
+        const NOT_CONTROLS: [&str; 11] = [
+            "Window",
+            "Dialog",
+            "AlertDialog",
+            "Group",
+            "Menu",
+            "RadioGroup",
+            "TabList",
+            "Document",
+            "Region",
+            "TextRun",
+            "Terminal",
+        ];
+        self.is_clickable || !NOT_CONTROLS.contains(&self.role.as_str())
+    }
+
+    fn is_dialog(&self) -> bool {
+        ["Dialog", "AlertDialog"].contains(&self.role.as_str())
+    }
+}
+
+struct Tree {
+    nodes: BTreeMap<String, Node>,
+    focus: Option<String>,
+    json: String,
+}
+
+impl Tree {
+    fn of(json: String) -> Self {
+        let tree: Value = serde_json::from_str(&json).unwrap();
+        let drawn = tree["nodes"].as_object().unwrap();
+        let id_of = |key: &str| drawn[key]["accesskit_id"].as_str().unwrap().to_owned();
+        let mut parents = BTreeMap::new();
+        for (key, node) in drawn {
+            for child in node["children"].as_array().into_iter().flatten() {
+                parents.insert(id_of(child.as_str().unwrap()), id_of(key));
+            }
+        }
+        let nodes = drawn.iter().map(|(key, node)| {
+            let id = id_of(key);
+            let aria = &node["aria"];
+            let text = |field: &str| aria[field].as_str().map(str::to_owned);
+            let actions = aria["on_action"].as_array().into_iter().flatten();
+            let read = Node {
+                role: text("role").unwrap(),
+                name: text("label").unwrap_or_default(),
+                value: text("value"),
+                parent: parents.get(&id).cloned(),
+                is_clickable: actions.clone().any(|action| action == "Click"),
+            };
+            (id, read)
+        });
+        Self {
+            nodes: nodes.collect(),
+            focus: tree["gpui_focus"].as_str().map(id_of),
+            json,
+        }
+    }
+
+    fn is_inside(&self, id: &str, is_ancestor: impl Fn(&str) -> bool) -> bool {
+        let mut at = self.nodes[id].parent.as_deref();
+        while let Some(parent) = at {
+            if is_ancestor(parent) {
+                return true;
+            }
+            at = self.nodes[parent].parent.as_deref();
+        }
+        false
+    }
+}
+
+fn open(harnesses: Vec<Arc<dyn Harness>>, seed: impl FnOnce(&ThreadStore)) -> Reader {
+    let data = tempfile::tempdir().unwrap();
+    let store = ThreadStore::open(data.path()).unwrap();
+    seed(&store);
+    let quran = Arc::new(StandInQuran::default());
+    let microphone = Arc::new(StandInMicrophone::default());
+    let options = stand_in_options(data.path(), store, harnesses, quran.clone(), microphone);
+
+    let text = Arc::new(gpui_platform_apple::AppleTextSystem::new());
+    let app = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text);
+    app.update(crate::ui::init);
+    app.update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Dark, cx));
+    let bounds = Bounds::new(point(px(0.), px(0.)), size(px(SIZE.0), px(SIZE.1)));
+    let shape = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        ..WindowOptions::default()
+    };
+    let opening = app.update(|cx| {
+        cx.open_window(shape, |window, cx| {
+            let workspace = cx.new(|cx| Workspace::new(options, window, cx));
+            crate::ui::window_root(workspace, window, cx)
+        })
+    });
+    let window = app.foreground_executor().block_test(opening).unwrap();
+    let workspace = app.read(|cx| crate::ui::window_content(window.into(), cx));
+    app.update(|cx| {
+        crate::bind_keys(cx);
+        crate::handle_workspace_actions(workspace.downgrade(), window.into(), cx);
+    });
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    Reader {
+        cx,
+        workspace,
+        quran,
+        data,
+    }
+}
+
+impl Reader {
+    fn tree(&mut self) -> Tree {
+        self.cx.run_until_parked();
+        self.cx.update(|window, cx| window.draw(cx).clear(cx));
+        let json = self.cx.update(|window, _| window.debug_a11y_tree_json());
+        Tree::of(json.unwrap())
+    }
+
+    fn act(&mut self, act: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>)) {
+        let workspace = self.workspace.clone();
+        self.cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| act(workspace, window, cx));
+        });
+        self.cx.run_until_parked();
+    }
+
+    fn wait_until(&mut self, what: &str, mut done: impl FnMut(&App) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            self.cx.run_until_parked();
+            if self.cx.update(|_, cx| done(cx)) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting until {what}");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn press(&mut self, keystrokes: &'static str) {
+        for keystroke in keystrokes.split(' ') {
+            self.cx.simulate_keystrokes(keystroke);
+            let keystroke = Keystroke::parse(keystroke).unwrap();
+            self.cx.simulate_event(KeyUpEvent { keystroke });
+        }
+        self.cx.run_until_parked();
+    }
+
+    fn click(&mut self, x: f32, y: f32) {
+        let position = point(px(x), px(y));
+        self.cx.simulate_click(position, Modifiers::default());
+    }
+
+    fn home(&mut self) -> Entity<HomeView> {
+        self.workspace
+            .read_with(&self.cx, |workspace, _| workspace.home())
+    }
+
+    fn start_chat(&mut self, text: &str) -> (Entity<Thread>, Entity<ThreadView>) {
+        let home = self.home();
+        self.cx.update(|window, cx| {
+            home.update(cx, |home, cx| home.type_and_submit(text, window, cx));
+        });
+        self.cx.run_until_parked();
+        self.chat()
+    }
+
+    fn chat(&mut self) -> (Entity<Thread>, Entity<ThreadView>) {
+        self.workspace.read_with(&self.cx, |workspace, _| {
+            let thread = workspace.active_thread().expect("a chat is on screen");
+            (thread, workspace.active_view().unwrap())
+        })
+    }
+
+    fn open_first_chat(&mut self) -> (Entity<Thread>, Entity<ThreadView>) {
+        self.act(|workspace, window, cx| {
+            let id = workspace.threads()[0].id.clone();
+            workspace.select(id, window, cx);
+        });
+        self.chat()
+    }
+
+    fn focused(&mut self) -> String {
+        let tree = self.tree();
+        let focus = tree.focus.expect("what has the keyboard is in the tree");
+        tree.nodes[&focus].name.clone()
+    }
+
+    fn tab_to(&mut self, name: &str) {
+        for _ in 0..MOST_TAB_STOPS {
+            self.press("tab");
+            if self.focused().split(", ").next() == Some(name) {
+                return;
+            }
+        }
+        panic!("Tab does not reach {name:?}");
+    }
+
+    fn names(&mut self, role: &str) -> Vec<String> {
+        let tree = self.tree();
+        let of_role = tree.nodes.values().filter(|node| node.role == role);
+        let mut names: Vec<String> = of_role.map(|node| node.name.clone()).collect();
+        names.sort();
+        names
+    }
+
+    fn tab_round(&mut self, screen: &str) -> BTreeSet<String> {
+        let mut round = BTreeSet::new();
+        for _ in 0..MOST_TAB_STOPS {
+            self.press("tab");
+            let tree = self.tree();
+            let focus = tree.focus.clone().unwrap_or_else(|| {
+                let reached: Vec<_> = round.iter().map(|id| &tree.nodes[id].name).collect();
+                panic!("{screen}: Tab lands on something without a role, after {reached:?}")
+            });
+            if !round.insert(focus) {
+                return round;
+            }
+        }
+        panic!("{screen}: Tab never comes back to where it started");
+    }
+
+    fn check(&mut self, screen: &str, beyond_tab: &[&str]) {
+        let round = self.tab_round(screen);
+        let tree = self.tree();
+        let dialog = tree.nodes.iter().find(|(_, node)| node.is_dialog());
+        let dialog = dialog.map(|(id, _)| id.clone());
+        let in_reach = |id: &str| match &dialog {
+            Some(dialog) => tree.is_inside(id, |at| at == dialog || tree.nodes[at].role == "Menu"),
+            None => true,
+        };
+        let mut skipped = Vec::new();
+        for (id, node) in &tree.nodes {
+            let Node { role, name, .. } = node;
+            if node.is_control() || round.contains(id) {
+                assert!(!name.trim().is_empty(), "{screen}: a {role} has no name");
+            }
+            if round.contains(id) {
+                assert!(in_reach(id), "{screen}: Tab leaves the dialog for {name:?}");
+            } else if node.is_control() && in_reach(id) {
+                skipped.push(name.as_str());
+            }
+        }
+        let mut beyond_tab = beyond_tab.to_vec();
+        skipped.sort_unstable();
+        beyond_tab.sort_unstable();
+        assert_eq!(skipped, beyond_tab, "{screen}: what Tab does not reach");
+    }
+}
+
+fn saved_chat(store: &ThreadStore, title: &str, updated_at: u64, kinds: Vec<ItemKind>) {
+    let id = ThreadId::generate();
+    let harness = HarnessId::new(ReplayHarness::ID);
+    let mut meta = ThreadMeta::new(id.clone(), title, harness, "/tmp/polar-reader".into());
+    meta.updated_at = updated_at;
+    store.save_meta(&meta).unwrap();
+    for (index, kind) in kinds.into_iter().enumerate() {
+        let id_of_item = format!("saved-{index}");
+        let item = Item {
+            id: id_of_item,
+            kind,
+        };
+        store.append_item(&id, &item).unwrap();
+    }
+}
+
+fn user_message(text: &str) -> ItemKind {
+    ItemKind::UserMessage {
+        text: text.into(),
+        attachments: Vec::new(),
+        sent_from: None,
+        steered: false,
+    }
+}
+
+const MODELS: [&str; 4] = ["Fable 5.2", "Haiku 5.5", "Opus 5.5, Default", "Sonnet 5.5"];
+
+#[test]
+fn the_home_screen_and_its_menus() {
+    let mut app = open(two_harnesses(), |_| {});
+    app.check("home", &[]);
+
+    let home = app.home();
+    for (menu, beyond_tab) in [
+        (HomeMenu::Repo, &[][..]),
+        (HomeMenu::Harness, &MODELS),
+        (HomeMenu::Permission, &[]),
+    ] {
+        home.update(&mut app.cx, |home, cx| home.open(Some(menu), cx));
+        app.check(&format!("home, {menu:?} menu"), beyond_tab);
+    }
+    home.update(&mut app.cx, |home, cx| home.open(None, cx));
+
+    make_repository(app.data.path());
+    home.update(&mut app.cx, |home, cx| {
+        home.pick_repo(Some("jobradar"), cx);
+    });
+    app.wait_until("the repository is found", |cx| {
+        home.read(cx).offers_worktree()
+    });
+    let file = app.data.path().join("route.csv");
+    std::fs::write(&file, "1,2").unwrap();
+    app.cx.update(|window, cx| {
+        let input = home.read(cx).input();
+        input.update(cx, |input, cx| input.attach_paths(&[file], window, cx));
+    });
+    app.check("home, a repository and a file", &[]);
+}
+
+#[test]
+fn settings_and_usage() {
+    let harness = WithUsage(|| Ok(vec![usage_limit("Session", 18., 201, 5)]));
+    let mut app = open(vec![Arc::new(harness)], |_| {});
+    app.act(|workspace, window, cx| workspace.open_settings(window, cx));
+    app.check("settings", &[]);
+    for name in ["Default harness", "Default permissions", "Title model"] {
+        app.tab_to(name);
+        app.press("space");
+        assert_eq!(app.names("Menu"), [name]);
+        app.check(&format!("settings, {name} menu"), &[]);
+        app.click(5., 700.);
+        assert!(app.names("Menu").is_empty(), "a press beside it closes it");
+    }
+
+    app.act(|workspace, window, cx| workspace.open_usage(window, cx));
+    app.check("usage", &[]);
+}
+
+#[test]
+fn a_chat_in_every_state() {
+    let gallery = ReplayHarness::from_jsonl(GALLERY_SCRIPT, Duration::ZERO).unwrap();
+    let mut app = open(vec![Arc::new(gallery)], |store| {
+        let reply = "A **reply** with [a link](https://example.com).\n\n```rust\nfn main() {}\n```";
+        saved_chat(
+            store,
+            "Every state",
+            1,
+            vec![
+                user_message("What did you find?"),
+                ItemKind::Reasoning {
+                    text: "I should look first.".into(),
+                },
+                ItemKind::AssistantMessage { text: reply.into() },
+                ItemKind::TurnTime { millis: 68_000 },
+            ],
+        );
+    });
+    let (thread, view) = app.open_first_chat();
+    app.check("chat at rest", &[]);
+
+    thread.update(&mut app.cx, |thread, cx| {
+        thread.send("Show me every state", cx);
+    });
+    app.wait_until("both requests are open", |cx| {
+        thread.read(cx).runtime().transcript().requests().len() == 2
+    });
+    thread.update(&mut app.cx, |thread, cx| {
+        thread.submit("And then this".into(), FollowUp::Queue, cx);
+    });
+    view.update(&mut app.cx, |view, cx| view.open_everything(cx));
+    app.check("chat with everything open", &[]);
+}
+
+#[test]
+fn a_question_with_several_answers() {
+    let mut app = open(vec![Arc::new(Quizmaster::default())], |_| {});
+    app.start_chat("Plan it");
+    app.check("question", &["Answer", "Edit message"]);
+    assert_eq!(
+        app.names("CheckBox"),
+        ["Coast", "Fjord", "Glacier"],
+        "each choice says that it can be picked with others"
+    );
+    app.tab_to("Coast");
+    app.press("space");
+    app.check("question, one picked", &["Edit message"]);
+}
+
+#[test]
+fn the_sidebar_in_every_section() {
+    let mut app = open(
+        vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],
+        |store| {
+            search_store(store);
+            saved_chat(store, "Later", 9, vec![user_message("lantern")]);
+        },
+    );
+    app.act(|workspace, _, cx| {
+        let later = workspace
+            .threads()
+            .iter()
+            .find(|meta| meta.title == "Later");
+        let id = later.unwrap().id.clone();
+        workspace.set_snoozed(&id, Some(Snooze::UntilWoken), cx);
+    });
+    app.check("sidebar", &[]);
+    app.press("cmd-k");
+    app.press("l a n t e r n");
+    let workspace = app.workspace.clone();
+    app.cx.executor().advance_clock(Duration::from_secs(1));
+    app.wait_until("the messages are read", |cx| {
+        !workspace.read(cx).is_reading_messages()
+    });
+    app.check("sidebar, searching", &[]);
+}
+
+#[test]
+fn the_panel_and_what_it_shows() {
+    let mut app = open(vec![Arc::new(Tester::default())], |_| {});
+    let (thread, _) = app.start_chat("Fix the log");
+    app.wait_until("the turn is over", |cx| {
+        !thread.read(cx).runtime().transcript().is_turn_active()
+    });
+    app.check("chat with work in the background", &[]);
+    app.press("cmd-j");
+    app.check("panel, nothing open", &[]);
+    let panel = app
+        .workspace
+        .read_with(&app.cx, |workspace, _| workspace.active_panel().unwrap().0);
+
+    let report = app.data.path().join("report.md");
+    std::fs::write(&report, REPORT).unwrap();
+    let link = FileLink::new(&report, app.data.path());
+    app.cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| panel.open_file(link, window, cx));
+    });
+    app.wait_until("the file is read", |cx| {
+        let file = panel.read(cx).file().unwrap();
+        file.read(cx).document().is_some()
+    });
+    app.check("panel, a file", &[]);
+
+    panel.update(&mut app.cx, |panel, cx| panel.open_background(cx));
+    app.check("panel, work in the background", &[]);
+
+    app.cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| panel.open_browser(window, cx));
+    });
+    app.check("panel, a browser", &["Back", "Forward", "Reload"]);
+
+    app.cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| panel.open_terminal(window, cx));
+    });
+    assert_eq!(app.names("Terminal"), ["Terminal"]);
+    assert_eq!(app.focused(), "Terminal");
+}
+
+#[test]
+fn the_quran_and_its_keys() {
+    let mut app = open(two_harnesses(), |_| {});
+    app.act(|workspace, window, cx| workspace.toggle_quran(window, cx));
+    let reader = app
+        .workspace
+        .read_with(&app.cx, |workspace, _| workspace.open_quran().unwrap());
+    app.wait_until("the Quran is open", |cx| reader.read(cx).is_open());
+    for reading in [Reading::Both, Reading::Arabic, Reading::English] {
+        reader.update(&mut app.cx, |reader, cx| reader.choose_reading(reading, cx));
+        app.check(&format!("Quran, {}", reading.key()), &[]);
+    }
+    reader.update(&mut app.cx, |reader, cx| reader.toggle_tajweed_key(cx));
+    app.check("Quran, colors explained", &[]);
+
+    const SECRET: &str = "never-to-be-read-aloud";
+    app.cx.update(|window, cx| {
+        reader.update(cx, |reader, cx| reader.add_keys(window, cx));
+    });
+    app.quran.shelf().problem = Some(Problem::Offline);
+    let form = reader.read_with(&app.cx, |reader, _| reader.keys_form().unwrap());
+    app.cx.update(|window, cx| {
+        form.update(cx, |form, cx| form.fill("reader", SECRET, window, cx));
+    });
+    app.check("Quran, keys", &[]);
+    let drawn = app.tree().json;
+    assert!(drawn.contains("Client ID"), "the form is on screen");
+    assert!(!drawn.contains(SECRET), "the secret is never read out");
+}
+
+fn asks_to_delete(app: &mut Reader) {
+    app.act(|workspace, window, cx| {
+        let id = workspace.threads()[0].id.clone();
+        workspace.ask_to_delete(id, window, cx);
+    });
+}
+
+fn chats(app: &mut Reader) -> usize {
+    app.workspace
+        .read_with(&app.cx, |workspace, _| workspace.threads().len())
+}
+
+#[test]
+fn return_deletes_a_chat_only_when_no_other_button_has_the_keyboard() {
+    let mut app = open(
+        vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],
+        |store| {
+            saved_chat(store, "First", 1, Vec::new());
+            saved_chat(store, "Second", 2, Vec::new());
+        },
+    );
+    asks_to_delete(&mut app);
+    app.check("delete question", &[]);
+
+    app.press("escape");
+    asks_to_delete(&mut app);
+    app.tab_to("Cancel");
+    app.press("enter");
+    assert_eq!(chats(&mut app), 2, "Return on Cancel cancels");
+    assert!(app.names("AlertDialog").is_empty());
+
+    asks_to_delete(&mut app);
+    app.tab_to("Delete");
+    app.press("enter");
+    assert_eq!(chats(&mut app), 1, "Return on Delete deletes one");
+
+    asks_to_delete(&mut app);
+    app.press("enter");
+    assert_eq!(chats(&mut app), 0, "Return deletes before Tab is pressed");
+}
+
+#[test]
+fn a_chat_is_completed_with_the_keyboard_alone() {
+    let mut app = open(
+        vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],
+        |store| {
+            saved_chat(store, "First", 1, Vec::new());
+            saved_chat(store, "Second", 2, Vec::new());
+        },
+    );
+    let completed = |app: &mut Reader| -> Vec<String> {
+        app.workspace.read_with(&app.cx, |workspace, _| {
+            let done = workspace
+                .threads()
+                .iter()
+                .filter(|meta| meta.is_completed());
+            done.map(|meta| meta.title.clone()).collect()
+        })
+    };
+    assert!(!app.names("Button").contains(&"Complete".to_owned()));
+
+    app.tab_to("Second");
+    app.press("tab");
+    assert_eq!(
+        app.focused(),
+        "Snooze",
+        "a row offers its actions once reached"
+    );
+    app.press("tab");
+    assert_eq!(app.focused(), "Complete");
+    app.press("space");
+    assert_eq!(completed(&mut app), ["Second"]);
+    assert!(
+        !app.focused().is_empty(),
+        "something still has the keyboard"
+    );
+
+    app.tab_to("First");
+    app.press("enter");
+    app.chat();
+    assert_eq!(app.focused(), "Message");
+}
+
+#[test]
+fn the_keyboard_goes_back_to_the_message_when_its_control_is_gone() {
+    let mut app = open(two_harnesses(), |_| {});
+    let file = app.data.path().join("route.csv");
+    std::fs::write(&file, "1,2").unwrap();
+    let home = app.home();
+    app.cx.update(|window, cx| {
+        let input = home.read(cx).input();
+        input.update(cx, |input, cx| input.attach_paths(&[file], window, cx));
+    });
+    app.tab_to("Remove route.csv");
+    app.press("enter");
+    let attached = |cx: &App| home.read(cx).input().read(cx).attached().len();
+    assert_eq!(app.cx.update(|_, cx| attached(cx)), 0);
+    assert_eq!(app.focused(), "Ask anything");
+}
+
+#[test]
+fn a_press_with_the_mouse_leaves_the_keyboard_in_the_message() {
+    const SIDEBAR_TOGGLE: (f32, f32) = (100., 24.);
+    const CHAT: (f32, f32) = (80., 175.);
+    let mut app = open(two_harnesses(), |store| {
+        saved_chat(store, "First", 1, Vec::new());
+    });
+    assert_eq!(app.focused(), "Ask anything");
+    let press = |button| MouseDownEvent {
+        button,
+        position: point(px(CHAT.0), px(CHAT.1)),
+        click_count: 1,
+        ..Default::default()
+    };
+    app.cx.simulate_event(press(MouseButton::Right));
+    let offers = app
+        .workspace
+        .read_with(&app.cx, |workspace, _| workspace.row_menu_offers());
+    assert!(offers.is_some(), "a right click opens the chat's menu");
+    assert_eq!(app.focused(), "Ask anything");
+    app.click(CHAT.0, 900.);
+    assert_eq!(app.focused(), "Ask anything");
+
+    app.click(SIDEBAR_TOGGLE.0, SIDEBAR_TOGGLE.1);
+    assert!(!app.names("Button").contains(&"New chat".to_owned()));
+    assert_eq!(app.focused(), "Ask anything");
+}
+
+#[test]
+fn the_reasoning_level_is_changed_with_the_arrow_keys() {
+    let mut app = open(two_harnesses(), |_| {});
+    let home = app.home();
+    home.update(&mut app.cx, |home, cx| {
+        home.open(Some(HomeMenu::Harness), cx);
+    });
+    let level = |app: &mut Reader| {
+        let tree = app.tree();
+        let slider = tree.nodes.values().find(|node| node.role == "Slider");
+        slider.unwrap().value.clone().unwrap()
+    };
+    app.tab_to("Reasoning");
+    assert_eq!(level(&mut app), "High");
+    app.press("left");
+    assert_eq!(level(&mut app), "Medium");
+    app.press("right right");
+    assert_eq!(level(&mut app), "Extra high");
+    assert_eq!(app.focused(), "Reasoning");
+}

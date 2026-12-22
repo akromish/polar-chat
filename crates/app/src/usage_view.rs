@@ -285,6 +285,7 @@ impl Render for UsageView {
         modal(
             "Usage",
             &self.focus,
+            false,
             move |_, cx| {
                 view.update(cx, |_, cx| cx.emit(UsageClosed)).ok();
             },

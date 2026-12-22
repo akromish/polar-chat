@@ -1,10 +1,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, DispatchPhase, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Window, canvas, div, prelude::*, px,
+    AccessibleAction, App, Bounds, DispatchPhase, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Role, SharedString, Window, canvas, div, prelude::*, px,
 };
 
+use super::{Control, control};
 use crate::theme;
 
 pub const SLIDER_WIDTH: f32 = 150.;
@@ -53,13 +54,21 @@ pub fn last_painted_slider() -> Option<Bounds<Pixels>> {
     LAST_PAINTED.with(std::cell::Cell::get)
 }
 
+fn stepped(position: f32, stops: usize, step: isize) -> SliderEvent {
+    let last = stops.saturating_sub(1);
+    let stop = nearest_stop(position, stops).saturating_add_signed(step);
+    SliderEvent::Released(stop_position(stop.min(last), stops))
+}
+
 pub fn slider(
+    name: &'static str,
+    value: impl Into<SharedString>,
     stops: usize,
     position: f32,
     marked: Option<usize>,
     dragging: bool,
     on_event: impl Fn(&SliderEvent, &mut Window, &mut App) + 'static,
-) -> Div {
+) -> Control {
     let knob_at = offset(position);
     let on_marked =
         marked.is_some_and(|stop| (offset(stop_position(stop, stops)) - knob_at).abs() < 0.5);
@@ -88,6 +97,13 @@ pub fn slider(
     });
 
     let on_event = Rc::new(on_event);
+    let step_by = {
+        let on_event = on_event.clone();
+        move |step: isize, window: &mut Window, cx: &mut App| {
+            on_event(&stepped(position, stops, step), window, cx)
+        }
+    };
+    let (raise, lower) = (step_by.clone(), step_by.clone());
     let mouse = canvas(
         |_, _, _| (),
         move |track, (), window, _| {
@@ -133,14 +149,33 @@ pub fn slider(
     .absolute()
     .size_full();
 
-    div()
+    control("slider", Role::Slider, name)
+        .aria_value(value)
+        .aria_numeric_value(nearest_stop(position, stops) as f64)
+        .aria_min_numeric_value(0.)
+        .aria_max_numeric_value(stops.saturating_sub(1) as f64)
+        .aria_numeric_value_step(1.)
+        .on_a11y_action(AccessibleAction::Increment, move |_, window, cx| {
+            raise(1, window, cx)
+        })
+        .on_a11y_action(AccessibleAction::Decrement, move |_, window, cx| {
+            lower(-1, window, cx)
+        })
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            let step = match event.keystroke.key.as_str() {
+                "left" | "down" => -1,
+                "right" | "up" => 1,
+                _ => return,
+            };
+            cx.stop_propagation();
+            step_by(step, window, cx);
+        })
         .relative()
         .flex_none()
         .w(px(SLIDER_WIDTH))
         .h(px(HEIGHT))
         .rounded_full()
         .bg(theme::button())
-        .cursor_pointer()
         .child(
             div()
                 .absolute()
@@ -193,6 +228,18 @@ mod tests {
         assert_eq!(nearest_stop(-1., 5), 0);
         assert_eq!(nearest_stop(0.7, 1), 0);
         assert_eq!(nearest_stop(0.7, 0), 0);
+    }
+
+    #[test]
+    fn a_step_lands_on_the_next_stop_and_stays_on_the_track() {
+        let after = |position, step| match stepped(position, 5, step) {
+            SliderEvent::Released(position) => position,
+            SliderEvent::Moved(_) => panic!("a step is a choice made"),
+        };
+        assert_eq!(after(0.25, 1), 0.5);
+        assert_eq!(after(0.25, -1), 0.);
+        assert_eq!(after(0., -1), 0.);
+        assert_eq!(after(1., 1), 1.);
     }
 
     #[test]

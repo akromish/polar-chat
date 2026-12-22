@@ -1,12 +1,14 @@
 use gpui::{
     App, ClickEvent, Div, DragMoveEvent, ElementId, Entity, ExternalPaths, InputEvent,
-    MouseDownEvent, Rgba, SharedString, Stateful, Window, div, prelude::*, px, relative,
+    MouseDownEvent, Rgba, Role, SharedString, Window, div, prelude::*, px, relative,
 };
 use polar_core::{Effort, PermissionMode};
 
 use crate::message_input::MessageInput;
 use crate::theme;
-use crate::ui::{Choice, Icon, Placement, icon, icon_button, icon_switch, menu, popup};
+use crate::ui::{
+    Choice, Control, Icon, Placement, control, icon, icon_button, icon_switch, menu, popup,
+};
 
 pub const CONTENT_WIDTH: f32 = 760.;
 
@@ -24,6 +26,8 @@ pub const HOME_WIDTH: f32 = 570.;
 const DROP_ZONE: &str = "drop-zone";
 
 const DROP_HINT: &str = "Drop to attach";
+
+const PERMISSION_MODE: &str = "Permission mode";
 
 pub fn drop_zone(area: Div, input: &Entity<MessageInput>) -> Div {
     let input = input.clone();
@@ -50,23 +54,28 @@ pub fn frame<C: IntoElement>(
 ) -> Div {
     let writing = input.read(cx);
     let dictate = writing.offers_dictation(cx).then(|| {
-        icon_switch("dictate", Icon::Microphone, writing.is_dictating())
-            .on_hover({
-                let input = input.clone();
-                move |hovered, _, cx| {
-                    if *hovered {
-                        input.read(cx).prepare_dictation(cx);
-                    }
+        icon_switch(
+            "dictate",
+            Icon::Microphone,
+            "Dictate",
+            writing.is_dictating(),
+        )
+        .on_hover({
+            let input = input.clone();
+            move |hovered, _, cx| {
+                if *hovered {
+                    input.read(cx).prepare_dictation(cx);
                 }
-            })
-            .on_click({
-                let input = input.clone();
-                move |_, window, cx| {
-                    input.update(cx, |input, cx| input.toggle_dictation(window, cx));
-                }
-            })
+            }
+        })
+        .on_click({
+            let input = input.clone();
+            move |_, window, cx| {
+                input.update(cx, |input, cx| input.toggle_dictation(window, cx));
+            }
+        })
     });
-    let attach = icon_button("attach", Icon::Paperclip).on_click({
+    let attach = icon_button("attach", Icon::Paperclip, "Attach files").on_click({
         let input = input.clone();
         move |_, window, cx| input.update(cx, |input, cx| input.choose_files(window, cx))
     });
@@ -106,13 +115,19 @@ pub fn frame<C: IntoElement>(
 
 pub fn picker(
     id: impl Into<ElementId>,
+    name: &'static str,
     lead: Option<impl IntoElement>,
     label: impl Into<SharedString>,
     detail: Option<SharedString>,
     color: Rgba,
-) -> Stateful<Div> {
-    div()
-        .id(id)
+) -> Control {
+    let label = label.into();
+    let current = match &detail {
+        Some(detail) => format!("{label}, {detail}").into(),
+        None => label.clone(),
+    };
+    control(id, Role::ComboBox, name)
+        .aria_value(current)
         .flex_none()
         .flex()
         .items_center()
@@ -120,12 +135,11 @@ pub fn picker(
         .px_2()
         .py_1()
         .rounded_md()
-        .cursor_pointer()
         .text_size(px(theme::LABEL_SIZE))
         .text_color(color)
         .hover(|style| style.bg(theme::button()))
         .children(lead.map(IntoElement::into_any_element))
-        .child(div().min_w_0().truncate().child(label.into()))
+        .child(div().min_w_0().truncate().child(label))
         .children(detail.map(|detail| div().text_color(theme::muted()).child(detail)))
         .child(icon(Icon::ChevronDown).size_3().text_color(theme::muted()))
 }
@@ -136,6 +150,16 @@ pub fn effort_label(effort: Effort) -> &'static str {
         Effort::Medium => "Med",
         Effort::High => "High",
         Effort::ExtraHigh => "Xhigh",
+        Effort::Max => "Max",
+    }
+}
+
+pub fn effort_name(effort: Effort) -> &'static str {
+    match effort {
+        Effort::Low => "Low",
+        Effort::Medium => "Medium",
+        Effort::High => "High",
+        Effort::ExtraHigh => "Extra high",
         Effort::Max => "Max",
     }
 }
@@ -171,6 +195,7 @@ pub fn permission_picker(
 ) -> Div {
     let trigger = picker(
         "permission-mode",
+        PERMISSION_MODE,
         None::<Div>,
         permission_label(current),
         None,
@@ -188,11 +213,16 @@ pub fn permission_picker(
                     .danger(*mode == PermissionMode::FullAccess)
             })
             .collect();
-        let list = menu(Some("Permission mode"), rows, move |index, window, cx| {
-            if let Some(mode) = choices.get(*index) {
-                on_pick(mode, window, cx);
-            }
-        });
+        let list = menu(
+            PERMISSION_MODE,
+            Some(PERMISSION_MODE),
+            rows,
+            move |index, window, cx| {
+                if let Some(mode) = choices.get(*index) {
+                    on_pick(mode, window, cx);
+                }
+            },
+        );
         wrapper.child(popup(Placement::AboveRight, list, window, on_dismiss))
     })
 }

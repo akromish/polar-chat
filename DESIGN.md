@@ -257,7 +257,8 @@ and nothing depends on seeing it.
 
 A test in `theme.rs` holds the palettes to the 4.5:1 floor. It lists which
 role is drawn on which ground; a color that starts carrying text somewhere
-new gets that pairing added there. Another holds every terminal color to
+new gets that pairing added there. One holds the focus border to 3:1 on every
+fill a control can have. Another holds every terminal color to
 the floor on the page and on `selection`, apart from the ones that serve
 as a ground in that palette: black in the dark one, white and bright white
 in the light one.
@@ -465,7 +466,7 @@ pickers in 13 px `danger`, as wide as the composer.
 up to a 16 px knob, with a 4 px dot at each stop. The model's default level
 is an 8 px `aurora` dot. When the knob rests on it, the knob itself is
 filled with `aurora` inside a 2 px `background` ring; anywhere else the
-knob is `background` with a 2 px `text` ring.
+knob is `background` with a 2 px `text` ring. The arrow keys move it a stop.
 
 **Switch** (`ui::switch`). A 12 px label, then a 26 by 16 track with a 1 px
 outline and no fill, holding a 10 px knob, for an option that is on or off:
@@ -488,7 +489,8 @@ with a question mark ("Delete “Second”?", "Edit this message?"); under it,
 one or two sentences in `muted` say what will happen. The buttons sit at the bottom right: "Cancel",
 then the action, which is `danger` text on the `button` fill and takes the
 `removed` fill under the pointer. Escape or a press on the scrim cancels;
-Return does the action. The keyboard stays in it, as in a modal. Deleting a
+Return does the action until Tab has moved to a button, and from then on
+presses that button. The keyboard stays in it, as in a modal. Deleting a
 chat with a worktree adds a paragraph on what happens to the worktree and why, and "Keep worktree" between the two buttons
 unless it stays anyway.
 
@@ -557,7 +559,7 @@ attached stands above the bubble, right-aligned: images first, shown whole
 with radius 8, then files as attachments. With no text there is no bubble.
 The text can be selected by dragging. Under the message, at its right edge,
 is a row of 24 px icon buttons that shows only while the pointer is over the
-message: copy, which turns into a check for two seconds, and edit
+message or the keyboard is on one of them: copy, which turns into a check for two seconds, and edit
 (`Icon::Pencil`). The row always takes its space, so nothing moves when it
 appears. Edit is in `border` and does nothing while a turn runs, and is left
 out where the chat cannot go back. It asks for confirmation, then the message
@@ -679,7 +681,8 @@ fill, and its word and icon turn `text`: the row under it is already
 needs the darker step to stand apart. A right click opens a menu with
 "Complete", "Snooze…" and "Delete" in `danger`, which asks for confirmation. A
 snoozed chat's has "Wake" first and no "Snooze…"; a completed chat's has
-"Reopen" and "Delete".
+"Reopen" and "Delete". The keyboard on a row, or on a button in it, shows the
+same buttons as the pointer does.
 
 **Snoozed chats.** For a chat to come back to later. The clock on its row, or
 "Snooze…" in its menu, opens a menu at the pointer: "In 1 hour", "In 3 hours",
@@ -880,8 +883,19 @@ goes round its controls, and a shortcut that would move the keyboard elsewhere
 does nothing. A body taller than the panel scrolls under
 the title.
 
-**Focus.** Where the keyboard is shows as an accent border in place of the
-neutral one. No glow and no outer ring.
+**Focus.** Everything that can be pressed can be reached with Tab. Where the
+keyboard is shows as an accent border inside the control's edge, in place of
+the neutral one if it has one, so nothing moves. No glow and no outer ring. It
+shows once a key has been pressed and never after a press with the mouse, which
+leaves the keyboard where it was. A control with neither a fill nor a border has
+4 px of room around its words for it. On the accent fill, where accent would not
+show, the send button has 2 px of `background` within its border. The composer
+and the terminal show the keyboard by their cursor alone.
+
+**Tooltip** (`ui::icon_control`). A button that is only an icon shows its name
+half a second after the pointer comes to rest on it: `surface`, a border, radius
+6, a shadow, 12 px `text`, padding 8 by 4. It holds the name and nothing else. A
+button with words has none.
 
 A new kind of transcript row follows the tool card or the assistant
 message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
@@ -896,6 +910,11 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 - Short, plain and literal. Say what a thing does, in the present tense:
   "Looks and plans. Changes nothing." That line is the model for the rest.
 - A button starts with its verb: "Allow", "Deny", "Allow for this session".
+- Every control has a name, also one that is only an icon. VoiceOver reads it,
+  and a tooltip shows it on an icon. It is the word the screen already uses, if
+  there is one, and says what the control does or picks, not how it looks:
+  "Attach files", "Permission mode". The button of one thing among several says
+  which: "Remove route.csv", "Close report.md".
 - A step's status is one lower-case word or two: "running", "done",
   "failed", "denied", "cancelled", "needs approval", "needs your answer". A
   waiting message's is "steering", and background work's is "running in
@@ -924,9 +943,9 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 - Paths, commands and code are shown exactly as they are, in mono.
 - What the panel offers is named for what it is: "Terminal", "Browser",
   "File", "Background work" ("Background" on its tab).
-  The panel itself is not named in the window; the empty panel says "Open
-  beside this chat". The menu bar says "Toggle Panel". The address field
-  says "Search or enter an address".
+  The panel itself is named only by its button, "Toggle panel", and by the
+  menu bar, "Toggle Panel"; the empty panel says "Open beside this chat". The
+  address field says "Search or enter an address".
 
 ## Where the app does not match yet
 
@@ -938,7 +957,9 @@ an entry when it is fixed.
    Finder has no icon to show. `AppIcon.icns` is ready for a bundle.
 2. **Reduced motion is read only when the app starts.** A change to the macOS
    setting while the app runs takes effect the next time it is opened.
-3. **Focus is drawn only in the search and address fields and on search
-   results.** The composer shows it by its cursor alone, and the pickers and
-   menus have no keyboard control yet, apart from the search in the model
-   picker.
+3. **Menus are only half usable from the keyboard.** Tab reaches their rows,
+   but the keyboard does not move into a menu when it opens, and Up, Down and
+   Escape do nothing in it, apart from the search in the model picker. "Delete"
+   and "Reopen" are only in the menu that a right click opens.
+4. **A long screen does not follow the keyboard.** Tab can reach a control that
+   is scrolled out of view, in Settings for example.

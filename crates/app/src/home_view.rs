@@ -208,7 +208,7 @@ impl HomeView {
             Some(repo) => (repo.to_owned(), theme::text()),
             None => (NO_REPO.to_owned(), theme::muted()),
         };
-        let trigger = composer::picker("repo", None::<Div>, label, None, color)
+        let trigger = composer::picker("repo", "Repo", None::<Div>, label, None, color)
             .flex_shrink(1.)
             .min_w_0()
             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(HomeMenu::Repo, cx)));
@@ -228,6 +228,7 @@ impl HomeView {
                 .chain(self.repos.iter().cloned().map(Some))
                 .collect();
             let list = menu(
+                "Repo",
                 Some("Repo"),
                 rows,
                 cx.listener(move |this, index: &usize, _, cx| {
@@ -502,10 +503,11 @@ impl Render for HomeView {
             )
         });
         let harness = self.render_harness_picker(window, cx);
-        let action =
-            round_button("send", Icon::ArrowUp, true).on_click(cx.listener(|this, _, _, cx| {
+        let action = round_button("send", Icon::ArrowUp, "Send", true).on_click(cx.listener(
+            |this, _, _, cx| {
                 this.input.update(cx, |input, cx| input.submit(cx));
-            }));
+            },
+        ));
         let permission_mode = self.draft.offers_permission_modes().then(|| {
             composer::permission_picker(
                 self.draft.permission_mode(),
