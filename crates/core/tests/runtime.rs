@@ -182,10 +182,12 @@ fn a_message_comes_back_when_its_worktree_is_stopped_or_fails() {
     assert_eq!(runtime.meta().unseen, None);
 
     runtime.send("Fix it").unwrap();
+    runtime.set_snoozed(Some(Snooze::UntilWoken));
     let prepared = runtime.worktree_made(Err(anyhow::anyhow!("The disk is full.")));
     assert_eq!(prepared.returned, Some("Fix it".into()));
     assert_eq!(prepared.problem.as_deref(), Some("The disk is full."));
     assert_eq!(runtime.meta().unseen, Some(Unseen::Failure));
+    assert_eq!(runtime.meta().snoozed, None, "a failure wakes the chat");
 
     let saved = fixture.store.list().unwrap().remove(0);
     assert!(saved.wants_worktree, "the next try makes one again");

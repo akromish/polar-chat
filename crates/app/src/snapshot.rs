@@ -3068,8 +3068,8 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
 #[test]
 fn a_chat_is_snoozed_from_its_row_and_comes_back_on_top_when_it_wakes() {
     const SIZE: (f32, f32) = (1100., 720.);
-    const ROW: f32 = 185.;
-    const ROW_PITCH: f32 = 59.;
+    const ROW: f32 = 175.;
+    const ROW_PITCH: f32 = 54.;
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |store| {
         for (index, title) in ["Third", "Second", "First", "Its time came"]
             .into_iter()
@@ -3128,7 +3128,7 @@ fn a_chat_is_snoozed_from_its_row_and_comes_back_on_top_when_it_wakes() {
 
     hover(&mut app, 80., ROW + ROW_PITCH);
     app.save_snapshot("sidebar-snooze-hover.png", SIZE);
-    app.click(144., ROW + ROW_PITCH);
+    app.click(152., ROW + ROW_PITCH);
     let choices = offers(&mut app).expect("the clock opens the choices");
     assert_eq!(choices.first(), Some(&"In 1 hour"));
     assert_eq!(choices.last(), Some(&"Until you wake it"));
@@ -3174,7 +3174,7 @@ fn a_chat_is_snoozed_from_its_row_and_comes_back_on_top_when_it_wakes() {
     app.cx
         .update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Light, cx));
     hover(&mut app, 80., ROW + ROW_PITCH);
-    hover(&mut app, 144., ROW + ROW_PITCH);
+    hover(&mut app, 152., ROW + ROW_PITCH);
     app.save_snapshot("sidebar-snooze-hover-light.png", SIZE);
     hover(&mut app, 80., last_row);
     hover(&mut app, 215., last_row);
@@ -5397,7 +5397,7 @@ fn background_work_is_followed_in_the_panel_until_after_it_ended() {
         );
     });
 
-    app.click(1210., 356.);
+    app.click(1210., 339.);
     app.cx.update(|cx| {
         let file = panel.read(cx).file().expect("the output opens as a file");
         assert_eq!(file.read(cx).label(), "tests.output");
@@ -5416,7 +5416,7 @@ fn background_work_is_followed_in_the_panel_until_after_it_ended() {
         assert_eq!(panel.tab_count(), 2);
     });
     app.cx.capture_screenshot(app.window.into()).unwrap();
-    app.click(1240., 106.);
+    app.click(1243., 103.);
     app.wait_until("clippy is stopped from its row", |cx| {
         let work = thread.read(cx).runtime().background();
         work.finished().any(|run| run.task.id == "clippy")

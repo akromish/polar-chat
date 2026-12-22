@@ -410,6 +410,9 @@ impl ThreadRuntime {
         self.stopping = false;
         self.queue_paused = true;
         self.meta.unseen = problem.as_ref().map(|_| Unseen::Failure);
+        if problem.is_some() {
+            self.meta.set_snoozed(None);
+        }
         self.meta.status_changed();
         let save_error = self
             .store
