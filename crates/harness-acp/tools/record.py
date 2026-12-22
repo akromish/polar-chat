@@ -142,7 +142,7 @@ class Session:
         return self.call("initialize", {
             "protocolVersion": 1,
             "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False},
-            "clientInfo": {"name": "polar-chat", "title": "Polar Chat", "version": "0.1.0"}})
+            "clientInfo": {"name": "polar-code", "title": "Polar Code", "version": "0.1.0"}})
 
     def open(self, resume=None):
         self.initialize()
@@ -180,7 +180,7 @@ class Session:
                 option = next(o["optionId"] for o in message["params"]["options"] if o["kind"] == wanted)
                 self.send({"id": message["id"], "result": {"outcome": {"outcome": "selected", "optionId": option}}})
             elif "id" in message and "method" in message:
-                self.send({"id": message["id"], "error": {"code": -32601, "message": "Polar Chat does not support this request."}})
+                self.send({"id": message["id"], "error": {"code": -32601, "message": "Polar Code does not support this request."}})
             update = message.get("params", {}).get("update", {})
             if update.get("sessionUpdate") == "agent_message_chunk" or update.get("status") == "in_progress":
                 self.steer(session)
@@ -257,7 +257,7 @@ def record(opencode, name, out_dir):
         lines = [json.dumps({"dir": direction, "line": message}) for direction, message in log
                  if message.get("params", {}).get("update", {}).get("sessionUpdate") != "available_commands_update"]
     text = "\n".join(lines) + "\n"
-    text = text.replace(work, WORK).replace(work.lstrip("/"), WORK.lstrip("/")).replace(ROOT, "/polar-chat")
+    text = text.replace(work, WORK).replace(work.lstrip("/"), WORK.lstrip("/")).replace(ROOT, "/polar-code")
     text = text.replace(os.path.expanduser("~"), "/home/user")
     user = os.path.basename(os.path.expanduser("~"))
     if user in text:

@@ -138,7 +138,7 @@ impl Terminal {
         command.cwd(&options.working_dir);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
-        command.env("TERM_PROGRAM", "polar-chat");
+        command.env("TERM_PROGRAM", "polar-code");
         command.env_remove("TERM_PROGRAM_VERSION");
         if std::env::var_os("LANG").is_none() {
             command.env("LANG", "en_US.UTF-8");

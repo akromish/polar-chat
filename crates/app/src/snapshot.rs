@@ -896,13 +896,13 @@ fn a_tool_image_of_any_shape_stays_whole_and_clear_of_the_next_row() {
 
 const RUNNING_STEPS_SCRIPT: &str = r#"
 {"type":"turn_started"}
-{"type":"item_completed","item":{"id":"say","kind":"assistant_message","text":"The new chat button points to polar-chat, so I'll start there."}}
+{"type":"item_completed","item":{"id":"say","kind":"assistant_message","text":"The new chat button points to polar-code, so I'll start there."}}
 {"type":"item_completed","item":{"id":"a","kind":"tool_call","name":"Bash","input":"cat AGENTS.md","output":"rules","status":"succeeded"}}
 {"type":"item_completed","item":{"id":"b","kind":"tool_call","name":"Bash","input":"grep -rn new_chat crates","output":"","status":"succeeded"}}
 {"type":"item_completed","item":{"id":"say-2","kind":"assistant_message","text":"Found it. Now I'll run the app."}}
 {"type":"item_completed","item":{"id":"c","kind":"tool_call","name":"Read","input":"Cargo.toml","output":"[workspace]","status":"succeeded"}}
 {"type":"item_completed","item":{"id":"think","kind":"reasoning","text":"I'm going to launch the app with cargo run in the background, after first checking whether another instance is already running against the same data."}}
-{"type":"item_started","item":{"id":"d","kind":"tool_call","name":"Bash","input":"pgrep -fl polar-chat","output":null,"status":"running"}}
+{"type":"item_started","item":{"id":"d","kind":"tool_call","name":"Bash","input":"pgrep -fl polar-code","output":null,"status":"running"}}
 "#;
 
 #[test]
@@ -2959,7 +2959,7 @@ fn an_agent_reaches_its_own_chats_browser_through_the_tool_socket() {
     let sockets = tempfile::tempdir().unwrap();
     let socket = sockets.path().join("tools.sock");
     let tools =
-        crate::app_tools::AppTools::start_at(socket.clone(), "/Applications/Polar Chat".into())
+        crate::app_tools::AppTools::start_at(socket.clone(), "/Applications/Polar Code".into())
             .unwrap();
     let mut app = open_workspace_with_tools(
         vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],
@@ -2981,7 +2981,7 @@ fn an_agent_reaches_its_own_chats_browser_through_the_tool_socket() {
         .expect("an open chat is offered the tools");
     let token =
         server.args[server.args.iter().position(|arg| arg == "--token").unwrap() + 1].clone();
-    assert_eq!(server.command, PathBuf::from("/Applications/Polar Chat"));
+    assert_eq!(server.command, PathBuf::from("/Applications/Polar Code"));
 
     let ask = |app: &mut Harnessed, token: &str| {
         let request = polar_mcp::Request {
@@ -3816,10 +3816,10 @@ fn a_lost_connection_is_said_and_can_be_tried_again() {
 }
 
 #[test]
-#[ignore = "downloads the Quran with the keys in this Mac's Keychain, or uses POLAR_CHAT_QURAN"]
+#[ignore = "downloads the Quran with the keys in this Mac's Keychain, or uses POLAR_CODE_QURAN"]
 fn live_the_quran_is_drawn_as_it_is_printed() {
     let empty = tempfile::tempdir().unwrap();
-    let folder = std::env::var_os("POLAR_CHAT_QURAN").map_or(empty.path().into(), PathBuf::from);
+    let folder = std::env::var_os("POLAR_CODE_QURAN").map_or(empty.path().into(), PathBuf::from);
     let library = Arc::new(Library::new(folder));
     let shots = [
         (

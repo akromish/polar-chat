@@ -9,7 +9,7 @@ use crate::recording::Session;
 use crate::resample::Resampler;
 use crate::worker::Source;
 
-const DENIED: &str = "Polar Chat may not use the microphone. Allow it in System Settings, under Privacy & Security, Microphone. If you started it from a terminal, allow the terminal.";
+const DENIED: &str = "Polar Code may not use the microphone. Allow it in System Settings, under Privacy & Security, Microphone. If you started it from a terminal, allow the terminal.";
 
 struct Microphone {
     _stream: cpal::Stream,

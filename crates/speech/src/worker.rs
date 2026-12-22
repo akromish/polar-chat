@@ -84,7 +84,7 @@ impl Worker {
             && let Command::Record(session, _) = refused.0
         {
             session.send(Event::Failed(
-                "Dictation stopped working. Restart Polar Chat to use it again.".into(),
+                "Dictation stopped working. Restart Polar Code to use it again.".into(),
             ));
         }
         recording

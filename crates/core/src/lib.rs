@@ -2,6 +2,7 @@ pub mod draft;
 pub mod event;
 pub mod fold;
 pub mod follow_up;
+pub mod former_name;
 pub mod harness;
 pub mod message;
 pub mod model;

@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Polar Chat listens while you dictate a message. The sound is turned into text on this Mac and is not kept.</string>
+	<string>Polar Code listens while you dictate a message. The sound is turned into text on this Mac and is not kept.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

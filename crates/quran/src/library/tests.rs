@@ -328,7 +328,7 @@ fn a_copy_older_than_a_week_is_removed_without_keys_but_not_without_a_connection
 fn live_every_word_of_quran_com_is_drawn_by_its_own_page() {
     let folder = tempfile::tempdir().unwrap();
     let library = Library::new(
-        std::env::var_os("POLAR_CHAT_QURAN")
+        std::env::var_os("POLAR_CODE_QURAN")
             .map_or_else(|| folder.path().to_owned(), PathBuf::from),
     );
     let saved = library.refresh().unwrap();

@@ -1,6 +1,6 @@
-# Polar Chat design language
+# Polar Code design language
 
-How Polar Chat looks, moves and speaks, and why. Use it when adding or
+How Polar Code looks, moves and speaks, and why. Use it when adding or
 changing anything a person sees.
 
 It sits beside two other files. `AGENTS.md` holds the rules of the code
@@ -12,7 +12,7 @@ value differs, `theme.rs` is right and this file needs updating.
 The app follows it, apart from the few places the last section lists.
 
 <p>
-  <img src="crates/app/assets/brand/app-icon.png" width="128" alt="The Polar Chat app icon">
+  <img src="crates/app/assets/brand/app-icon.png" width="128" alt="The Polar Code app icon">
 </p>
 
 ## The idea
@@ -20,7 +20,7 @@ The app follows it, apart from the few places the last section lists.
 Most of an iceberg is under the water. What shows is small, still and easy
 to read; what holds it up is out of sight, and there whenever you look.
 
-Polar Chat treats a harness's work the same way. The answer stands above the
+Polar Code treats a harness's work the same way. The answer stands above the
 line. The thoughts, commands and files that made it are folded beneath it,
 one click away. Harnesses, models and tools differ and keep changing; what
 is above the line keeps one form, whichever harness a chat runs on.
@@ -132,10 +132,10 @@ rm -r AppIcon.iconset
 - Do not draw the mark smaller than 16 px, apart from `ui::working` on a
   12 px status line, where a word always stands beside it or the row says
   what is running.
-- The name is "Polar Chat": two words, both capitalized. Beside the mark it
+- The name is "Polar Code": two words, both capitalized. Beside the mark it
   is set in the UI font at Medium weight, 8 from the mark, as a label is
   from its icon. In the window both are in `text`. There is no drawn
-  wordmark. `polar-chat` is the package and the binary, not the
+  wordmark. `polar-code` is the package and the binary, not the
   name.
 - The app icon is used whole, in its rounded square.
 - The mark is never rotated, mirrored, outlined, given a speech bubble or

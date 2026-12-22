@@ -4,13 +4,23 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-pub const DATA_DIR_ENV: &str = "POLAR_CHAT_DATA_DIR";
+pub const DATA_DIR_ENV: &str = "POLAR_CODE_DATA_DIR";
 
-const APP_DIR_NAME: &str = "Polar Chat";
+const APP_DIR_NAME: &str = "Polar Code";
+
+fn data_dir_override() -> Option<PathBuf> {
+    env::var_os(DATA_DIR_ENV)
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+}
+
+pub fn data_dir_is_overridden() -> bool {
+    data_dir_override().is_some()
+}
 
 pub fn data_dir() -> Result<PathBuf> {
-    if let Some(dir) = env::var_os(DATA_DIR_ENV).filter(|dir| !dir.is_empty()) {
-        return Ok(PathBuf::from(dir));
+    if let Some(dir) = data_dir_override() {
+        return Ok(dir);
     }
     let base = dirs::data_dir().context("this system has no user data folder")?;
     Ok(base.join(APP_DIR_NAME))
@@ -98,11 +108,11 @@ mod tests {
     #[test]
     fn visible_folders_leave_out_files_and_hidden_ones() {
         let folder = tempfile::tempdir().unwrap();
-        for name in ["polar-chat", "arc2zen", ".git"] {
+        for name in ["polar-code", "arc2zen", ".git"] {
             fs::create_dir(folder.path().join(name)).unwrap();
         }
         fs::write(folder.path().join("AGENTS.md"), "").unwrap();
-        assert_eq!(visible_folders(folder.path()), ["arc2zen", "polar-chat"]);
+        assert_eq!(visible_folders(folder.path()), ["arc2zen", "polar-code"]);
         assert!(visible_folders(&folder.path().join("missing")).is_empty());
     }
 

@@ -348,7 +348,7 @@ fn a_command_outside_the_sandbox_asks_and_can_be_allowed_for_good() {
         panic!("expected an approval");
     };
     assert_eq!(title, "this command");
-    assert!(detail.contains("touch /tmp/polar-chat-recording"));
+    assert!(detail.contains("touch /tmp/polar-code-recording"));
     assert!(detail.ends_with("It is outside the folder."));
     assert_eq!(
         options[..],

@@ -137,8 +137,8 @@ mod tests {
     #[test]
     #[ignore = "downloads and runs the real speech model"]
     fn live_speech_is_heard_while_it_is_spoken_and_written_down_after() {
-        let models = std::env::var_os("POLAR_CHAT_SPEECH_MODELS").map_or_else(
-            || std::env::temp_dir().join("polar-chat-speech"),
+        let models = std::env::var_os("POLAR_CODE_SPEECH_MODELS").map_or_else(
+            || std::env::temp_dir().join("polar-code-speech"),
             PathBuf::from,
         );
         let file = ModelFile::parakeet();

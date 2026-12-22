@@ -696,7 +696,7 @@ impl Workspace {
             .find(|id| id.as_str() == request.chat)
             .cloned()
         else {
-            call.answer(ToolOutput::error("This chat is not open in Polar Chat."));
+            call.answer(ToolOutput::error("This chat is not open in Polar Code."));
             return;
         };
         let admitted = self
@@ -2023,7 +2023,7 @@ impl Workspace {
             .gap_2()
             .font_weight(FontWeight::MEDIUM)
             .child(ui::mark().text_color(theme::text()))
-            .child("Polar Chat")
+            .child("Polar Code")
     }
 
     fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {

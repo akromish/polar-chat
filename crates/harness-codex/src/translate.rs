@@ -75,8 +75,8 @@ fn effort_from_cli(name: &str) -> Option<Effort> {
 pub fn initialize_params() -> Value {
     json!({
         "clientInfo": {
-            "name": "polar_chat",
-            "title": "Polar Chat",
+            "name": "polar_code",
+            "title": "Polar Code",
             "version": env!("CARGO_PKG_VERSION"),
         },
         "capabilities": { "experimentalApi": false, "requestAttestation": false },
@@ -935,7 +935,7 @@ impl Codex {
                 )
             }
             _ => {
-                return Output::message(failure(id, "Polar Chat does not support this request."));
+                return Output::message(failure(id, "Polar Code does not support this request."));
             }
         };
         let request_id = request_id(&id);

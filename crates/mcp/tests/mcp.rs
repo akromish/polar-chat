@@ -140,8 +140,8 @@ fn the_bridge_is_started_with_the_arguments_it_reads_back() {
         chat: "chat-1".into(),
         token: "secret".into(),
     };
-    let mut command = vec!["/Applications/Polar Chat".to_owned()];
+    let mut command = vec!["/Applications/Polar Code".to_owned()];
     command.extend(command_args(&args));
     assert_eq!(bridge_args(&command), Some(args));
-    assert_eq!(bridge_args(&["polar-chat".to_owned()]), None);
+    assert_eq!(bridge_args(&["polar-code".to_owned()]), None);
 }

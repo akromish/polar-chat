@@ -327,8 +327,8 @@ fn a_tool_that_needs_no_permission() {
         tool.kind,
         ItemKind::ToolCall {
             name: "Bash".into(),
-            input: "echo polar-chat-test".into(),
-            output: Some("polar-chat-test".into()),
+            input: "echo polar-code-test".into(),
+            output: Some("polar-code-test".into()),
             status: ToolStatus::Succeeded,
             changes: Vec::new(),
             images: Vec::new(),
@@ -338,7 +338,7 @@ fn a_tool_that_needs_no_permission() {
         event,
         HarnessEvent::ItemStarted { item }
             if item.id == tool.id
-                && matches!(&item.kind, ItemKind::ToolCall { status: ToolStatus::Running, input, .. } if input == "echo polar-chat-test")
+                && matches!(&item.kind, ItemKind::ToolCall { status: ToolStatus::Running, input, .. } if input == "echo polar-code-test")
     )));
     assert!(
         !events

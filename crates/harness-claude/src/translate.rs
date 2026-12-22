@@ -956,7 +956,7 @@ impl Translator {
                 "response": {
                     "subtype": "error",
                     "request_id": request_id,
-                    "error": "Polar Chat does not support this request.",
+                    "error": "Polar Code does not support this request.",
                 },
             }));
             return;

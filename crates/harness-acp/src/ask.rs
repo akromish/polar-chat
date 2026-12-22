@@ -13,7 +13,7 @@ use crate::translate::{initialize_params, models as listed};
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) fn scratch_folder(id: &HarnessId) -> Result<PathBuf> {
-    let folder = env::temp_dir().join("polar-chat-models").join(id.as_str());
+    let folder = env::temp_dir().join("polar-code-models").join(id.as_str());
     fs::create_dir_all(&folder).with_context(|| format!("creating {}", folder.display()))?;
     folder
         .canonicalize()

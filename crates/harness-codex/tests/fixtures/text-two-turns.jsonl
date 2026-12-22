@@ -1,4 +1,4 @@
-{"dir": "in", "line": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "polar_chat", "title": "Polar Chat", "version": "0.1.0"}, "capabilities": {"experimentalApi": false, "requestAttestation": false}}}}
+{"dir": "in", "line": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "polar_code", "title": "Polar Code", "version": "0.1.0"}, "capabilities": {"experimentalApi": false, "requestAttestation": false}}}}
 {"dir": "out", "line": {"id": 1, "result": {}}}
 {"dir": "in", "line": {"jsonrpc": "2.0", "method": "initialized", "params": {}}}
 {"dir": "in", "line": {"jsonrpc": "2.0", "id": 2, "method": "thread/start", "params": {"cwd": "/work", "model": "gpt-6.3-astra"}}}

@@ -1,7 +1,7 @@
-{"dir": "in", "line": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "polar_chat", "title": "Polar Chat", "version": "0.1.0"}, "capabilities": {"experimentalApi": false, "requestAttestation": false}}}}
+{"dir": "in", "line": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "polar_code", "title": "Polar Code", "version": "0.1.0"}, "capabilities": {"experimentalApi": false, "requestAttestation": false}}}}
 {"dir": "out", "line": {"id": 1, "result": {}}}
 {"dir": "in", "line": {"jsonrpc": "2.0", "method": "initialized", "params": {}}}
-{"dir": "in", "line": {"jsonrpc": "2.0", "id": 2, "method": "thread/start", "params": {"cwd": "/work", "model": "gpt-6.3-astra", "config": {"mcp_servers.polar": {"command": "/polar-chat/target/debug/examples/canned_tools", "args": []}}}}}
+{"dir": "in", "line": {"jsonrpc": "2.0", "id": 2, "method": "thread/start", "params": {"cwd": "/work", "model": "gpt-6.3-astra", "config": {"mcp_servers.polar": {"command": "/polar-code/target/debug/examples/canned_tools", "args": []}}}}}
 {"dir": "out", "line": {"id": 2, "result": {"model": "gpt-6.3-astra", "reasoningEffort": "high", "thread": {"id": "01a29a7f-1c86-7162-8ccc-dd4c9740bfc9"}}}}
 {"dir": "in", "line": {"jsonrpc": "2.0", "id": 3, "method": "turn/start", "params": {"threadId": "01a29a7f-1c86-7162-8ccc-dd4c9740bfc9", "input": [{"type": "text", "text": "Look twice.", "text_elements": []}], "model": "gpt-6.3-astra", "summary": "auto", "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandboxPolicy": {"type": "readOnly", "networkAccess": false}}}}
 {"dir": "out", "line": {"id": 3, "result": {"turn": {"id": "01a29a7f-1cb6-7bd2-840e-e6e5b354e313", "clientTurnId": null, "rootTurnId": "01a29a7f-1cb6-7bd2-840e-e6e5b354e313", "items": [], "itemsView": "notLoaded", "status": "inProgress", "error": null, "startedAt": null, "completedAt": null, "durationMs": null}}}}

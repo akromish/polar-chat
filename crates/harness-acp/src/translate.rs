@@ -64,8 +64,8 @@ pub fn initialize_params() -> Value {
             "terminal": false,
         },
         "clientInfo": {
-            "name": "polar-chat",
-            "title": "Polar Chat",
+            "name": "polar-code",
+            "title": "Polar Code",
             "version": env!("CARGO_PKG_VERSION"),
         },
     })
@@ -555,7 +555,7 @@ impl Acp {
     fn open_session(&mut self, agent: &Value) -> Output {
         if agent["protocolVersion"] != PROTOCOL_VERSION {
             let reason = format!(
-                "{} speaks a version of the Agent Client Protocol that Polar Chat does not.",
+                "{} speaks a version of the Agent Client Protocol that Polar Code does not.",
                 self.agent
             );
             return self.cannot_open(reason);
@@ -955,7 +955,7 @@ impl Protocol for Acp {
                 self.asked(id, &params)
             }
             Incoming::Request { id, .. } => {
-                Output::message(failure(id, "Polar Chat does not support this request."))
+                Output::message(failure(id, "Polar Code does not support this request."))
             }
         }
     }

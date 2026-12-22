@@ -86,7 +86,7 @@ fn serve_connection(stream: UnixStream, calls: Sender<Call>) {
                 }
                 answer
                     .recv_blocking()
-                    .unwrap_or_else(|_| ToolOutput::error("Polar Chat dropped the request."))
+                    .unwrap_or_else(|_| ToolOutput::error("Polar Code dropped the request."))
             }
             Err(error) => ToolOutput::error(format!("The request was not understood: {error}")),
         };
@@ -104,13 +104,13 @@ fn serve_connection(stream: UnixStream, calls: Sender<Call>) {
 
 pub fn call(path: &Path, request: &Request) -> Result<ToolOutput> {
     let mut stream = UnixStream::connect(path)
-        .with_context(|| format!("connecting to Polar Chat at {}", path.display()))?;
+        .with_context(|| format!("connecting to Polar Code at {}", path.display()))?;
     writeln!(stream, "{}", serde_json::to_string(request)?)?;
     stream.flush()?;
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line)?;
     if line.is_empty() {
-        return Err(anyhow!("Polar Chat closed the connection"));
+        return Err(anyhow!("Polar Code closed the connection"));
     }
     Ok(serde_json::from_str(&line)?)
 }

@@ -245,14 +245,14 @@ mod tests {
 
     #[test]
     fn the_first_message_is_sent_as_the_prompt_and_the_reply_cleaned() {
-        let namer = Namer::new("namer", Ok("\"Polar Chat titles.\""));
+        let namer = Namer::new("namer", Ok("\"Polar Code titles.\""));
         let title = generate(
             &namer,
             choice("small", Some(Effort::Medium)),
             "  can you add titles?  ",
         )
         .unwrap();
-        assert_eq!(title, "Polar Chat titles");
+        assert_eq!(title, "Polar Code titles");
 
         let asked = namer.asked.lock().unwrap();
         let [prompt] = &asked[..] else {

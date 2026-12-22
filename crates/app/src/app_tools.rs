@@ -24,7 +24,7 @@ fn new_token() -> Result<String> {
 
 impl AppTools {
     pub fn start() -> Result<(Self, Receiver<Call>)> {
-        let path = std::env::temp_dir().join(format!("polar-chat-{}.sock", std::process::id()));
+        let path = std::env::temp_dir().join(format!("polar-code-{}.sock", std::process::id()));
         let command = std::env::current_exe().context("finding this app's own program")?;
         Self::start_at(path, command)
     }

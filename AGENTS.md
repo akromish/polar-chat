@@ -1,4 +1,4 @@
-# Polar Chat agent instructions
+# Polar Code agent instructions
 
 ## Layout and boundaries
 
@@ -412,7 +412,7 @@ turns and validates what it emits.
 - GPUI is pre-1.0 and thinly documented. Read the crate source in
   `~/.cargo/registry/src/*/gpui-0.3.0` (start with `examples/`) instead of
   guessing an API.
-- After a UI change, run `cargo test -p polar-chat snapshot` and look at the
+- After a UI change, run `cargo test -p polar-code snapshot` and look at the
   images in `target/snapshots/`. Those tests can also press keys in the
   off-screen window (`press("h i enter")`), which is how to check keyboard
   behaviour.
@@ -529,8 +529,8 @@ turns and validates what it emits.
 - The live tests need the keys and are run by hand after a change to how the
   text is fetched or drawn:
   `cargo test -p polar-quran -- --ignored live_every_word` and
-  `cargo test -p polar-chat -- --ignored live_the_quran`. The second saves
-  `quran-live-*.png`; it downloads all the fonts unless `POLAR_CHAT_QURAN`
+  `cargo test -p polar-code -- --ignored live_the_quran`. The second saves
+  `quran-live-*.png`; it downloads all the fonts unless `POLAR_CODE_QURAN`
   names a folder that has them.
 - `Cargo.toml` optimizes the font crates in a dev build. Without it a new
   page takes about 0.2 seconds to draw, and scrolling stutters.
@@ -542,9 +542,9 @@ turns and validates what it emits.
   that declare `app_tools`. Claude Code gets it with `--mcp-config`, and
   sees the tools as `mcp__polar__browser_*`; its `tool_kind` counts them as
   web use.
-- The server is the app's own program run as `polar-chat mcp --socket …
+- The server is the app's own program run as `polar-code mcp --socket …
   --chat … --token …`. It speaks MCP on stdio and forwards each call over
-  a Unix socket in the temporary folder (`polar-chat-<pid>.sock`, mode
+  a Unix socket in the temporary folder (`polar-code-<pid>.sock`, mode
   600) to the running app. No network port is opened (decision 4).
 - Each chat gets its own random token. The app answers a call only for an
   open chat whose token it carries, and only with that chat's browser.
@@ -581,7 +581,7 @@ turns and validates what it emits.
   run the live test.
 - `cargo test -p polar-speech -- --ignored --nocapture live` runs the real
   model on a sentence spoken by macOS's `say`. It uses no quota, but
-  downloads 731 MB unless `POLAR_CHAT_SPEECH_MODELS` names a folder that
+  downloads 731 MB unless `POLAR_CODE_SPEECH_MODELS` names a folder that
   already has the model.
 - macOS ends a program that asks for the microphone without saying why, so
   `crates/app/build.rs` puts `Info.plist` into the program. It names no
@@ -599,6 +599,12 @@ turns and validates what it emits.
 
 ## Saved data
 
+- The app was called Polar Chat until 2026-12-21. `core`'s `former_name` runs
+  first at startup: it moves the data folder to the new name and leaves a link
+  at the old path, because saved chats hold absolute paths into it, and it
+  copies WebKit's stores, which are named after the program. The Keychain entry
+  keeps its old name, `polar-chat-quran-foundation`; renaming it would lose the
+  keys. These are the only places the old name may stay.
 - `meta.json` carries a `version`. Files written by older versions must keep
   loading; when the layout changes, add a test that parses the old shape.
 - `log.jsonl` is append-only. Never rewrite it in place. A rewind appends

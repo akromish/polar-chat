@@ -51,7 +51,7 @@ SCENARIOS = {
     },
     "command-always": {
         "turns": ["Touch a file outside."], "decision": 1,
-        "model": [{"call": ["exec_command", {"cmd": "touch /tmp/polar-chat-recording",
+        "model": [{"call": ["exec_command", {"cmd": "touch /tmp/polar-code-recording",
                    "sandbox_permissions": "require_escalated", "justification": "It is outside the folder."}]},
                   {"text": "Touched."}],
     },
@@ -195,7 +195,7 @@ class Session:
                 return message.get("result")
 
     def open(self, resume=None):
-        self.call("initialize", {"clientInfo": {"name": "polar_chat", "title": "Polar Chat", "version": "0.1.0"},
+        self.call("initialize", {"clientInfo": {"name": "polar_code", "title": "Polar Code", "version": "0.1.0"},
                                  "capabilities": {"experimentalApi": False, "requestAttestation": False}})
         self.send({"method": "initialized", "params": {}})
         params = {"cwd": self.work, "model": MODEL}
@@ -310,7 +310,7 @@ def record(codex, name, out_dir):
         session = Session(codex, scenario, home, work, log)
         thread = session.open() if "ask" not in scenario else None
         if "ask" in scenario:
-            session.call("initialize", {"clientInfo": {"name": "polar_chat", "title": "Polar Chat", "version": "0.1.0"},
+            session.call("initialize", {"clientInfo": {"name": "polar_code", "title": "Polar Code", "version": "0.1.0"},
                                         "capabilities": {"experimentalApi": False, "requestAttestation": False}})
             session.send({"method": "initialized", "params": {}})
             for method, params in scenario["ask"]:
@@ -342,7 +342,7 @@ def record(codex, name, out_dir):
             if cleaned is not None:
                 lines.append(json.dumps({"dir": direction, "line": cleaned}))
         text = "\n".join(lines) + "\n"
-    text = text.replace(work, WORK).replace(ROOT, "/polar-chat")
+    text = text.replace(work, WORK).replace(ROOT, "/polar-code")
     text = text.replace(os.path.expanduser("~"), "/home/user")
     user = os.path.basename(os.path.expanduser("~"))
     if user in text:

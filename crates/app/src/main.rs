@@ -32,7 +32,7 @@ use gpui::{
     WeakEntity, WindowBounds, WindowOptions, actions, prelude::*, px, size,
 };
 use gpui_platform::application;
-use polar_core::{HarnessId, HarnessRegistry, Settings, ThreadStore, paths};
+use polar_core::{HarnessId, HarnessRegistry, Settings, ThreadStore, former_name, paths};
 use polar_harness_acp::AcpHarness;
 use polar_harness_claude::ClaudeHarness;
 use polar_harness_codex::CodexHarness;
@@ -43,7 +43,7 @@ use polar_speech::Parakeet;
 use crate::workspace::{WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, Workspace, WorkspaceOptions};
 
 actions!(
-    polar_chat,
+    polar_code,
     [
         Quit,
         NewChat,
@@ -61,14 +61,14 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let Some(bridge) = polar_mcp::bridge_args(&args) {
         if let Err(error) = polar_mcp::run_bridge(bridge) {
-            eprintln!("Polar Chat's tool bridge stopped: {error:#}");
+            eprintln!("Polar Code's tool bridge stopped: {error:#}");
             std::process::exit(1);
         }
         return;
     }
     application().with_assets(ui::Assets).run(|cx: &mut App| {
         if let Err(error) = start(cx) {
-            eprintln!("Polar Chat could not start: {error:#}");
+            eprintln!("Polar Code could not start: {error:#}");
             cx.quit();
         }
     });
@@ -79,6 +79,8 @@ fn start(cx: &mut App) -> Result<()> {
     dock_icon::show();
 
     let data_dir = paths::data_dir()?;
+    former_name::move_data(&data_dir)?;
+    let browser_stores = former_name::copy_browser_stores();
     let store = ThreadStore::open(&data_dir)?;
 
     let settings_file = paths::settings_file(&data_dir);
@@ -99,6 +101,11 @@ fn start(cx: &mut App) -> Result<()> {
 
     let mut working_dir = settings.resolve_working_dir(&data_dir);
     let mut startup_problem = startup_problem;
+    if let Err(error) = browser_stores {
+        startup_problem = Some(SharedString::from(format!(
+            "The browser's sign-ins were not carried over: {error:#}"
+        )));
+    }
     let app_tools = match app_tools::AppTools::start() {
         Ok(tools) => Some(tools),
         Err(error) => {
@@ -148,7 +155,7 @@ fn start(cx: &mut App) -> Result<()> {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(WINDOW_MIN_WIDTH), px(WINDOW_MIN_HEIGHT))),
             titlebar: Some(TitlebarOptions {
-                title: Some("Polar Chat".into()),
+                title: Some("Polar Code".into()),
                 appears_transparent: true,
                 traffic_light_position: Some(ui::window_buttons_position()),
             }),
@@ -191,7 +198,7 @@ fn start(cx: &mut App) -> Result<()> {
     );
     cx.spawn(async move |cx| {
         if let Err(error) = opening.await {
-            eprintln!("Polar Chat could not open its window: {error:#}");
+            eprintln!("Polar Code could not open its window: {error:#}");
             cx.update(|cx| cx.quit());
         }
     })
@@ -200,7 +207,7 @@ fn start(cx: &mut App) -> Result<()> {
     cx.on_action(|_: &Quit, cx| cx.quit());
     bind_keys(cx);
     cx.set_menus([
-        Menu::new("Polar Chat").items([MenuItem::action("Quit Polar Chat", Quit)]),
+        Menu::new("Polar Code").items([MenuItem::action("Quit Polar Code", Quit)]),
         Menu::new("File").items([
             MenuItem::action("New Chat", NewChat),
             MenuItem::action("Search Chats", SearchChats),

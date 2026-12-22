@@ -17,7 +17,7 @@ fn the_app_started_as_a_bridge_speaks_mcp_and_forwards_calls() {
         request
     });
 
-    let mut bridge = Command::new(env!("CARGO_BIN_EXE_polar-chat"))
+    let mut bridge = Command::new(env!("CARGO_BIN_EXE_polar-code"))
         .args(["mcp", "--socket"])
         .arg(&socket)
         .args(["--chat", "chat-1", "--token", "secret"])

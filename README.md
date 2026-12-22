@@ -1,6 +1,6 @@
 <img src="crates/app/assets/brand/app-icon.png" width="112" alt="">
 
-# Polar Chat
+# Polar Code
 
 A native desktop chat app that sits on top of coding-agent harnesses such as
 Claude Code and Codex. It talks to the real CLIs, not to model APIs directly,
@@ -51,11 +51,15 @@ for Codex and OpenCode, which are offered when their CLI is found.
 
 ```sh
 git submodule update --init --depth 1
-cargo run -p polar-chat
+cargo run -p polar-code
 ```
 
-Threads and settings are stored in `~/Library/Application Support/Polar Chat`.
-Set `POLAR_CHAT_DATA_DIR` to use a different folder.
+Threads and settings are stored in `~/Library/Application Support/Polar Code`.
+Set `POLAR_CODE_DATA_DIR` to use a different folder.
+
+The app used to be called Polar Chat. The first start under the new name moves
+the old folder and leaves a link in its place, and copies the browser's
+sign-ins. `POLAR_CHAT_DATA_DIR` is no longer read.
 
 The app opens on its home screen, and "New chat" in the sidebar returns to
 it. Type there to start a chat. Under the composer are two menus. The first
@@ -177,7 +181,7 @@ the modes the chat's harness supports:
 | Approve for me | What the harness judges safe; the rest still asks |
 | Full access | Everything |
 
-The mode is passed to the harness, which is what enforces it; Polar Chat does
+The mode is passed to the harness, which is what enforces it; Polar Code does
 not second-guess it. A change applies to the running session at once, except in
 Codex, where it applies from your next message. OpenCode and other agents over
 the Agent Client Protocol have no such modes: they follow their own
@@ -286,13 +290,13 @@ what the app calls it:
 
 The Claude mark shown beside the Claude Code harness is a trademark of
 Anthropic, used only to label that harness; see
-`crates/app/assets/icons/NOTICE.md`. Polar Chat is not affiliated with
+`crates/app/assets/icons/NOTICE.md`. Polar Code is not affiliated with
 Anthropic.
 
 ## Development loop
 
 ```sh
-cargo check -p polar-chat          # type-check only
+cargo check -p polar-code          # type-check only
 cargo test -p polar-core           # logic tests, no UI
 cargo test --workspace             # everything, including the snapshot test
 ```

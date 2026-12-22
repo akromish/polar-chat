@@ -175,7 +175,7 @@ mod macos {
         #[test]
         #[ignore = "writes to this Mac's Keychain, and takes it out again"]
         fn live_the_newest_keys_are_the_ones_in_use() {
-            let service = format!("polar-chat-test-{}", std::process::id());
+            let service = format!("polar-code-test-{}", std::process::id());
             let keychain = Keychain {
                 service: service.clone(),
             };

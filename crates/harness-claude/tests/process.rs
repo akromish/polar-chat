@@ -201,7 +201,7 @@ fn the_apps_tools_are_offered_to_the_cli_as_an_mcp_server() {
         .start(SessionOptions {
             tools: Some(ToolServer {
                 name: APP_TOOL_SERVER.into(),
-                command: "/Applications/Polar Chat".into(),
+                command: "/Applications/Polar Code".into(),
                 args: vec!["mcp".into(), "--chat".into(), "c1".into()],
             }),
             ..fake.options()
@@ -218,7 +218,7 @@ fn the_apps_tools_are_offered_to_the_cli_as_an_mcp_server() {
         config,
         serde_json::json!({"mcpServers": {"polar": {
             "type": "stdio",
-            "command": "/Applications/Polar Chat",
+            "command": "/Applications/Polar Code",
             "args": ["mcp", "--chat", "c1"],
         }}})
     );
