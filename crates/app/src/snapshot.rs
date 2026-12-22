@@ -16,7 +16,7 @@ use polar_core::{
     FollowUp, Harness, HarnessEvent, HarnessId, HarnessRegistry, Item, ItemKind, Message, Model,
     PermissionChoice, PermissionMode, Request, RequestKind, Response, RunSettings, Section,
     Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
-    TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UsageLimit, now_millis,
+    TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UsageLimit, now_millis, snooze_choices,
 };
 use polar_harness_replay::ReplayHarness;
 use polar_quran::{
@@ -3130,7 +3130,8 @@ fn a_chat_is_snoozed_from_its_row_and_comes_back_on_top_when_it_wakes() {
     app.save_snapshot("sidebar-snooze-hover.png", SIZE);
     app.click(152., ROW + ROW_PITCH);
     let choices = offers(&mut app).expect("the clock opens the choices");
-    assert_eq!(choices.first(), Some(&"In 1 hour"));
+    let soonest = snooze_choices(&jiff::ZonedDateTime::now())[0].label;
+    assert_eq!(choices.first(), Some(&soonest));
     assert_eq!(choices.last(), Some(&"Until you wake it"));
     app.save_snapshot("sidebar-snooze-menu.png", SIZE);
     app.click(200., ROW + ROW_PITCH + 45.);
