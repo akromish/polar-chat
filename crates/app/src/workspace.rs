@@ -1595,7 +1595,7 @@ impl Workspace {
                 });
             }
         }
-        meta.unseen.map(|unseen| match unseen {
+        let unseen = meta.unseen.map(|unseen| match unseen {
             Unseen::Reply => RowStatus {
                 label: "New reply",
                 color: theme::sidebar_success(),
@@ -1606,6 +1606,15 @@ impl Workspace {
                 color: theme::sidebar_danger(),
                 working: false,
             },
+        });
+        unseen.or_else(|| {
+            let open = self.open.get(&meta.id)?;
+            let tasks = open.thread.read(cx).runtime().background();
+            (!tasks.is_empty()).then(|| RowStatus {
+                label: "Running in background",
+                color: theme::sidebar_muted(),
+                working: false,
+            })
         })
     }
 

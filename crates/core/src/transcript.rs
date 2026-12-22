@@ -115,7 +115,8 @@ impl Transcript {
         match event {
             HarnessEvent::SessionUpdated { .. }
             | HarnessEvent::PermissionModeChanged { .. }
-            | HarnessEvent::SteerTaken { .. } => {}
+            | HarnessEvent::SteerTaken { .. }
+            | HarnessEvent::BackgroundChanged { .. } => {}
             HarnessEvent::TurnStarted => self.turn_active = true,
             HarnessEvent::ItemStarted { item } => {
                 if !self.open.contains(&item.id) {

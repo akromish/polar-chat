@@ -218,6 +218,12 @@ pub enum TurnOutcome {
     Failed { message: String },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundTask {
+    pub id: String,
+    pub label: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HarnessEvent {
@@ -230,6 +236,7 @@ pub enum HarnessEvent {
     RequestResolved { request_id: String },
     PermissionModeChanged { mode: PermissionMode },
     SteerTaken { id: String },
+    BackgroundChanged { tasks: Vec<BackgroundTask> },
     TurnEnded { outcome: TurnOutcome },
 }
 

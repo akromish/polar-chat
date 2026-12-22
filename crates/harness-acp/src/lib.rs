@@ -74,6 +74,7 @@ impl Harness for AcpHarness {
             rewind: false,
             usage: false,
             steer: self.takes_steers,
+            background: false,
         }
     }
 

@@ -53,17 +53,25 @@ impl Layout {
         let running_from = turn_active.then(|| {
             items
                 .iter()
-                .rposition(|item| matches!(item.kind, ItemKind::UserMessage { steered: false, .. }))
+                .rposition(|item| {
+                    matches!(
+                        item.kind,
+                        ItemKind::UserMessage { steered: false, .. } | ItemKind::TurnTime { .. }
+                    )
+                })
                 .map_or(0, |index| index + 1)
         });
         let mut start = 0;
         for (index, item) in items.iter().enumerate() {
-            if matches!(item.kind, ItemKind::UserMessage { .. }) {
-                if running_from.is_none_or(|from| index < from) {
-                    layout.fold(items, start..index, &tool_kind);
-                }
-                start = index + 1;
+            let end = match item.kind {
+                ItemKind::UserMessage { .. } => index,
+                ItemKind::TurnTime { .. } => index + 1,
+                _ => continue,
+            };
+            if running_from.is_none_or(|from| index < from) {
+                layout.fold(items, start..end, &tool_kind);
             }
+            start = index + 1;
         }
         if !turn_active {
             layout.fold(items, start..items.len(), &tool_kind);
@@ -452,6 +460,26 @@ mod tests {
             places(&layout, 7),
             [Shown, Work(0), Shown, Shown, Shown, Shown, Shown]
         );
+    }
+
+    #[test]
+    fn a_turn_the_harness_starts_itself_leaves_the_reply_before_it_alone() {
+        let first = vec![user(), ran("Bash", "make"), says(), time(91_000)];
+        let running = layout([first.clone(), vec![ran("Read", "log")]].concat(), true);
+        assert_eq!(
+            places(&running, 5),
+            [Shown, Work(0), Shown, Hidden, Shown],
+            "the first turn stays folded while the second runs"
+        );
+
+        let second = vec![ran("Read", "log"), says(), time(4_000)];
+        let ended = layout([first, second].concat(), false);
+        assert_eq!(
+            places(&ended, 7),
+            [Shown, Work(0), Shown, Hidden, Work(1), Shown, Hidden]
+        );
+        assert_eq!(ended.turn(0).unwrap().heading, "Worked for 1m 31s");
+        assert_eq!(ended.turn(1).unwrap().heading, "Worked for 4s");
     }
 
     #[test]

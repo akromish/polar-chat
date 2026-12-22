@@ -75,6 +75,7 @@ impl Harness for ReplayHarness {
             rewind: true,
             usage: false,
             steer: true,
+            background: false,
         }
     }
 
@@ -404,6 +405,7 @@ fn for_turn(event: &HarnessEvent, turn: u32) -> HarnessEvent {
         | HarnessEvent::PermissionModeChanged { .. }
         | HarnessEvent::TurnStarted
         | HarnessEvent::SteerTaken { .. }
+        | HarnessEvent::BackgroundChanged { .. }
         | HarnessEvent::TurnEnded { .. } => {}
     }
     event

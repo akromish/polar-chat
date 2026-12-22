@@ -11,11 +11,11 @@ use gpui::{
     WindowHandle, point, px, size,
 };
 use polar_core::{
-    Attachment, Capabilities, Choice, Decision, Effort, FollowUp, Harness, HarnessEvent, HarnessId,
-    HarnessRegistry, Item, ItemKind, Message, Model, PermissionChoice, PermissionMode, Request,
-    RequestKind, Response, RunSettings, Session, SessionHandle, SessionOptions, ThemeChoice,
-    ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus, Unseen, UsageLimit,
-    now_millis,
+    Attachment, BackgroundTask, Capabilities, Choice, Decision, Effort, FollowUp, Harness,
+    HarnessEvent, HarnessId, HarnessRegistry, Item, ItemKind, Message, Model, PermissionChoice,
+    PermissionMode, Request, RequestKind, Response, RunSettings, Session, SessionHandle,
+    SessionOptions, ThemeChoice, ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle,
+    ToolStatus, TurnOutcome, Unseen, UsageLimit, now_millis,
 };
 use polar_harness_replay::ReplayHarness;
 use polar_quran::{
@@ -4019,4 +4019,136 @@ fn stopping_keeps_the_queue_for_the_user_to_send_edit_or_remove() {
         !thread.read(cx).runtime().transcript().is_turn_active()
     });
     assert_eq!(said(&mut app, &thread), ["first", "two"]);
+}
+
+#[derive(Clone, Default)]
+struct Tester {
+    events: Arc<Mutex<Option<async_channel::Sender<HarnessEvent>>>>,
+}
+
+impl Tester {
+    fn emit(&self, events: impl IntoIterator<Item = HarnessEvent>) {
+        let sender = self.events.lock().unwrap().clone().unwrap();
+        for event in events {
+            sender.try_send(event).unwrap();
+        }
+    }
+
+    fn listed(tasks: &[(&str, &str)]) -> HarnessEvent {
+        HarnessEvent::BackgroundChanged {
+            tasks: tasks
+                .iter()
+                .map(|(id, label)| BackgroundTask {
+                    id: (*id).into(),
+                    label: (*label).into(),
+                })
+                .collect(),
+        }
+    }
+
+    fn turn(id: &str, text: &str) -> [HarnessEvent; 4] {
+        let completed = |id: String, kind| HarnessEvent::ItemCompleted {
+            item: Item { id, kind },
+        };
+        [
+            HarnessEvent::TurnStarted,
+            completed(
+                format!("{id}-tool"),
+                ItemKind::ToolCall {
+                    name: "Bash".into(),
+                    input: "cargo test".into(),
+                    output: None,
+                    status: ToolStatus::Succeeded,
+                    changes: Vec::new(),
+                    images: Vec::new(),
+                },
+            ),
+            completed(
+                id.to_owned(),
+                ItemKind::AssistantMessage { text: text.into() },
+            ),
+            HarnessEvent::TurnEnded {
+                outcome: TurnOutcome::Completed,
+            },
+        ]
+    }
+}
+
+impl Harness for Tester {
+    fn id(&self) -> HarnessId {
+        HarnessId::new("tester")
+    }
+
+    fn name(&self) -> &str {
+        "Tester"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            background: true,
+            ..Capabilities::default()
+        }
+    }
+
+    fn start(&self, _: SessionOptions) -> anyhow::Result<SessionHandle> {
+        let (events, receiver) = async_channel::unbounded();
+        *self.events.lock().unwrap() = Some(events);
+        Ok(SessionHandle {
+            session: Box::new(self.clone()),
+            events: receiver,
+        })
+    }
+}
+
+impl Session for Tester {
+    fn send(&mut self, _: &Message) -> anyhow::Result<()> {
+        self.emit([Self::listed(&[
+            ("tests", "Run the workspace tests"),
+            ("clippy", "Check the whole workspace with clippy"),
+        ])]);
+        self.emit(Self::turn("first", "The fix is in. The tests still run."));
+        Ok(())
+    }
+
+    fn stop_background(&mut self, id: &str) -> anyhow::Result<()> {
+        assert_eq!(id, "clippy");
+        self.emit([Self::listed(&[("tests", "Run the workspace tests")])]);
+        Ok(())
+    }
+
+    fn respond(&mut self, _: &str, _: Response) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn interrupt(&mut self) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn set_permission_mode(&mut self, _: PermissionMode) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn background_work_is_shown_and_stopped_until_the_harness_reports_back() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    const LAST_STOP_ABOVE_BOTTOM: f32 = 139.;
+    let tester = Tester::default();
+    let mut app = open_workspace(tester.clone(), SIZE, |_| {});
+    let (thread, _) = app.start_chat("Fix the log");
+    let count = |cx: &App| thread.read(cx).runtime().background().len();
+    app.wait_until("the turn is over", |cx| {
+        count(cx) == 2 && !thread.read(cx).runtime().transcript().is_turn_active()
+    });
+    app.save_snapshot("background.png", SIZE);
+
+    app.click(1003., SIZE.1 - LAST_STOP_ABOVE_BOTTOM);
+    app.wait_until("one is stopped", |cx| count(cx) == 1);
+
+    tester.emit([Tester::listed(&[])]);
+    tester.emit(Tester::turn("second", "All the tests pass."));
+    app.wait_until("the harness reported back", |cx| {
+        count(cx) == 0 && thread.read(cx).runtime().transcript().items().len() == 7
+    });
+    app.save_snapshot("background-over.png", SIZE);
 }

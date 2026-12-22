@@ -481,6 +481,12 @@ message back in the composer. When the queue is paused, a first line in
 `muted` says so and how to go on. A message leaves the box when it appears in
 the transcript, where it looks like any other.
 
+**Background work.** What a harness left running after its turn, in a box
+like the waiting messages', above it. A row has the harness's own name for the
+work, cut at the end, "running in background" in `muted`, and a small "Stop"
+button. There is no working mark: the harness is not working, and what runs
+may be a server that never ends. The row goes when the work ends.
+
 **Attachment** (`ui::attachment_chip`). A `background` box with a border and
 radius 6: a 38 px square of the image, cropped to fill it, or `Icon::File`
 in `muted`; then the name, and under it the folder it is in, in 12 px
@@ -757,9 +763,11 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 - A button starts with its verb: "Allow", "Deny", "Allow for this session".
 - A step's status is one lower-case word or two: "running", "done",
   "failed", "denied", "cancelled", "needs approval", "needs your answer". A
-  waiting message's is "steering". A chat's status, in
+  waiting message's is "steering", and background work's is "running in
+  background". A chat's status, in
   the sidebar or at the end of the transcript, is a short phrase in
-  sentence case: "Diving…", "Needs your answer", "New reply".
+  sentence case: "Diving…", "Needs your answer", "New reply", "Running in
+  background".
 - An error says what happened, then what to do if there is something to
   do: "The harness stopped before finishing the turn." No apology, no
   "oops", no exclamation mark, no error code alone.

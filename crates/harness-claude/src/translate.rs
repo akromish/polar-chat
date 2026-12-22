@@ -5,9 +5,10 @@ use anyhow::{Result, anyhow, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use polar_core::{
-    APP_TOOL_SERVER, Choice, Decision, Effort, FileChange, HarnessEvent, Image, Item, ItemKind,
-    Message, Model, ModelChoice, PermissionMode, Prompt, Request, RequestKind, Response,
-    RunSettings, SessionRef, Toggle, ToolKind, ToolServer, ToolStatus, TurnOutcome, UsageLimit,
+    APP_TOOL_SERVER, BackgroundTask, Choice, Decision, Effort, FileChange, HarnessEvent, Image,
+    Item, ItemKind, Message, Model, ModelChoice, PermissionMode, Prompt, Request, RequestKind,
+    Response, RunSettings, SessionRef, Toggle, ToolKind, ToolServer, ToolStatus, TurnOutcome,
+    UsageLimit,
 };
 use serde_json::{Value, json};
 
@@ -497,6 +498,13 @@ impl Translator {
         })
     }
 
+    pub fn stop_background(id: &str) -> Value {
+        control_request(
+            &format!("polar-stop-{id}"),
+            json!({ "subtype": "stop_task", "task_id": id }),
+        )
+    }
+
     pub fn begin_turn(&mut self) -> Vec<HarnessEvent> {
         self.interrupt_requested = false;
         self.start_turn_if_needed()
@@ -741,6 +749,13 @@ impl Translator {
     }
 
     fn handle_system(&mut self, message: &Value, output: &mut Output) {
+        if message["subtype"] == "background_tasks_changed"
+            && let Some(tasks) = message["tasks"].as_array()
+        {
+            output.events.push(HarnessEvent::BackgroundChanged {
+                tasks: tasks.iter().filter_map(background_task).collect(),
+            });
+        }
         if message["subtype"] == "init"
             && let Some(session_id) = message["session_id"].as_str()
         {
@@ -1200,6 +1215,19 @@ impl Translator {
             .filter(|relative| !relative.is_empty())
             .unwrap_or(value)
     }
+}
+
+fn background_task(task: &Value) -> Option<BackgroundTask> {
+    let id = task["task_id"].as_str().filter(|id| !id.is_empty())?;
+    let description = task["description"].as_str().unwrap_or_default();
+    let label = description.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(BackgroundTask {
+        id: id.to_owned(),
+        label: match label.is_empty() {
+            true => "Background task".to_owned(),
+            false => label,
+        },
+    })
 }
 
 fn control_response(request_id: &str, response: Value) -> Value {

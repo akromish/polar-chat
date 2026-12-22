@@ -9,8 +9,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::event::{
-    Attachment, HarnessEvent, Image, ItemKind, PermissionMode, Response, SessionRef, ToolKind,
-    TurnOutcome,
+    Attachment, BackgroundTask, HarnessEvent, Image, ItemKind, PermissionMode, Response,
+    SessionRef, ToolKind, TurnOutcome,
 };
 use crate::follow_up::{FollowUp, Queued};
 use crate::harness::{Capabilities, Harness, Session, SessionHandle, SessionOptions, ToolServer};
@@ -29,6 +29,7 @@ pub struct ThreadRuntime {
     session: Option<Box<dyn Session>>,
     generation: u64,
     turn_started: Option<Instant>,
+    background: Vec<BackgroundTask>,
     deleted: bool,
     tools: Option<ToolServer>,
     stopping: bool,
@@ -83,6 +84,7 @@ impl ThreadRuntime {
             session: None,
             generation: 0,
             turn_started: None,
+            background: Vec::new(),
             deleted: false,
             tools: None,
         })
@@ -102,6 +104,20 @@ impl ThreadRuntime {
 
     pub fn is_working(&self) -> bool {
         self.transcript.is_turn_active() && self.transcript.requests().is_empty()
+    }
+
+    pub fn background(&self) -> &[BackgroundTask] {
+        match self.session {
+            Some(_) => &self.background,
+            None => &[],
+        }
+    }
+
+    pub fn stop_background(&mut self, id: &str) -> Result<()> {
+        match self.session.as_mut() {
+            Some(session) => session.stop_background(id),
+            None => Ok(()),
+        }
     }
 
     pub fn image_path(&self, file: &str) -> Option<PathBuf> {
@@ -579,6 +595,7 @@ impl ThreadRuntime {
             tools,
         })?;
         self.session = Some(session);
+        self.background.clear();
         self.generation += 1;
         Ok(SessionEvents {
             generation: self.generation,
@@ -636,6 +653,10 @@ impl ThreadRuntime {
                 }
                 meta_changed = true;
             }
+            HarnessEvent::TurnStarted => {
+                self.turn_started.get_or_insert_with(Instant::now);
+            }
+            HarnessEvent::BackgroundChanged { tasks } => self.background = tasks.clone(),
             HarnessEvent::SteerTaken { id } => {
                 let index = self.meta.queue.iter().position(|entry| entry.id == *id);
                 taken = index.map(|index| self.meta.queue.remove(index));

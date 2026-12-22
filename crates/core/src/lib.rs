@@ -18,8 +18,8 @@ pub mod usage;
 
 pub use draft::Draft;
 pub use event::{
-    Attachment, Choice, Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode,
-    Request, RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,
+    Attachment, BackgroundTask, Choice, Decision, FileChange, HarnessEvent, Image, Item, ItemKind,
+    PermissionMode, Request, RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,
 };
 pub use fold::{Group, Headline, Layout, Place, Turn, duration_label};
 pub use follow_up::{FollowUp, Queued};

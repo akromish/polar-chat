@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use polar_core::runtime::SessionEvents;
 use polar_core::{
-    Attachment, Capabilities, DEFAULT_TITLE, Decision, Effort, FollowUp, Harness, HarnessEvent,
-    HarnessId, Image, Item, ItemKind, Message, PermissionMode, Response, RunSettings,
+    Attachment, BackgroundTask, Capabilities, DEFAULT_TITLE, Decision, Effort, FollowUp, Harness,
+    HarnessEvent, HarnessId, Image, Item, ItemKind, Message, PermissionMode, Response, RunSettings,
     SessionHandle, SessionOptions, SessionRef, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore,
     ToolStatus, TurnOutcome, Unseen, Upload,
 };
@@ -299,6 +299,54 @@ fn interrupting_saves_what_was_streamed() {
         !text.is_empty() && text.len() < 100,
         "partial text: {text:?}"
     );
+}
+
+#[test]
+fn background_work_is_listed_while_its_session_lives_and_its_turn_is_timed() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let events = runtime.send("one").unwrap().events.unwrap();
+    pump(&mut runtime, &events, Decision::Accept);
+    let task = BackgroundTask {
+        id: "b1".into(),
+        label: "Run the tests".into(),
+    };
+    let listed = |tasks: &[BackgroundTask]| HarnessEvent::BackgroundChanged {
+        tasks: tasks.to_vec(),
+    };
+    let generation = events.generation;
+
+    runtime.handle_event(generation, listed(std::slice::from_ref(&task)));
+    assert_eq!(runtime.background(), std::slice::from_ref(&task));
+    assert!(!runtime.is_working(), "it may be a server left running");
+
+    let before = runtime.transcript().items().len();
+    let reply = Item {
+        id: "unprompted".into(),
+        kind: ItemKind::AssistantMessage {
+            text: "The tests pass.".into(),
+        },
+    };
+    for event in [
+        listed(&[]),
+        HarnessEvent::TurnStarted,
+        HarnessEvent::ItemCompleted { item: reply },
+        HarnessEvent::TurnEnded {
+            outcome: TurnOutcome::Completed,
+        },
+    ] {
+        runtime.handle_event(generation, event);
+    }
+    assert!(runtime.background().is_empty());
+    let [reply, time] = &runtime.transcript().items()[before..] else {
+        panic!("expected the reply and its time");
+    };
+    assert_eq!(reply.id, "unprompted");
+    assert!(matches!(time.kind, ItemKind::TurnTime { .. }), "{time:?}");
+
+    runtime.handle_event(generation, listed(&[task]));
+    runtime.session_closed(generation);
+    assert!(runtime.background().is_empty(), "it ended with the session");
 }
 
 #[test]

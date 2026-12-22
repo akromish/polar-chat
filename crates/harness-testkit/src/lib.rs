@@ -152,6 +152,23 @@ impl Validator {
                     return Err(format!("steer \"{id}\" was already taken"));
                 }
             }
+            HarnessEvent::BackgroundChanged { tasks } => {
+                if !self.capabilities.background {
+                    return Err(
+                        "the harness reported background work but does not declare background"
+                            .into(),
+                    );
+                }
+                let mut ids = HashSet::new();
+                for task in tasks {
+                    if task.id.is_empty() || task.label.trim().is_empty() {
+                        return Err(format!("background work needs an id and a label: {task:?}"));
+                    }
+                    if !ids.insert(&task.id) {
+                        return Err(format!("background work \"{}\" is listed twice", task.id));
+                    }
+                }
+            }
             HarnessEvent::TurnEnded { outcome } => {
                 needs_turn()?;
                 self.turn_active = false;
@@ -283,6 +300,7 @@ fn name(event: &HarnessEvent) -> &'static str {
         HarnessEvent::RequestResolved { .. } => "RequestResolved",
         HarnessEvent::PermissionModeChanged { .. } => "PermissionModeChanged",
         HarnessEvent::SteerTaken { .. } => "SteerTaken",
+        HarnessEvent::BackgroundChanged { .. } => "BackgroundChanged",
         HarnessEvent::TurnEnded { .. } => "TurnEnded",
     }
 }
@@ -426,7 +444,8 @@ fn first_answer(request: &Request) -> Response {
 mod tests {
     use super::*;
     use polar_core::{
-        Choice, Decision, FileChange, HarnessId, PermissionMode, Session, SessionRef, ToolStatus,
+        BackgroundTask, Choice, Decision, FileChange, HarnessId, PermissionMode, Session,
+        SessionRef, ToolStatus,
     };
 
     fn message(id: &str, text: &str) -> Item {
@@ -906,6 +925,44 @@ mod tests {
             assert!(error.contains(reason), "{error}");
         }
         rejects(vec![TurnStarted, taken()], "does not declare steer");
+    }
+
+    #[test]
+    fn background_work_is_listed_once_at_any_time_by_a_harness_that_declares_it() {
+        let listed = |tasks: &[(&str, &str)]| HarnessEvent::BackgroundChanged {
+            tasks: tasks
+                .iter()
+                .map(|(id, label)| BackgroundTask {
+                    id: (*id).into(),
+                    label: (*label).into(),
+                })
+                .collect(),
+        };
+        let declares_it = Capabilities {
+            background: true,
+            ..Capabilities::default()
+        };
+        assert_eq!(
+            validate(
+                &[
+                    TurnStarted,
+                    listed(&[("b1", "Run the tests")]),
+                    ended(Completed),
+                    listed(&[])
+                ],
+                declares_it
+            ),
+            Ok(())
+        );
+        for (tasks, reason) in [
+            (vec![("b1", "one"), ("b1", "two")], "listed twice"),
+            (vec![("b1", " ")], "needs an id and a label"),
+            (vec![("", "one")], "needs an id and a label"),
+        ] {
+            let error = validate(&[listed(&tasks)], declares_it).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        }
+        rejects(vec![listed(&[])], "does not declare background");
     }
 
     #[test]

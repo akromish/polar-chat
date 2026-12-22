@@ -162,6 +162,12 @@ impl Thread {
         }
     }
 
+    pub fn stop_background(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Err(error) = self.runtime.stop_background(id) {
+            self.report(error, cx);
+        }
+    }
+
     pub fn permission_choices(&self) -> Vec<PermissionMode> {
         self.runtime.capabilities().permission_modes.to_vec()
     }

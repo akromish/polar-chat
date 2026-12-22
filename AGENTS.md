@@ -86,6 +86,9 @@ turns and validates what it emits.
 15. A harness that declares `steer` reports each message it takes with
     `SteerTaken`: once, inside the turn the message was steered into. A
     message not reported when that turn ends was not read and never will be.
+16. A harness that declares `background` reports what runs outside its turns
+    with `BackgroundChanged`, at any time. Each report is the whole list, and
+    each entry has a label and an id that is in the list once.
 
 - Every adapter crate runs `assert_harness_contract` in its tests.
 - To change a rule, change the validator, its test and this list in the
@@ -277,6 +280,18 @@ turns and validates what it emits.
   reports it at the next step it sees, or at the end. After a stop OpenCode
   keeps an unread one in its history, so it counts as taken. No other ACP
   agent has been recorded doing this, so only OpenCode declares `steer`.
+- A harness may start a turn without a message, when work it left in the
+  background ends. The runtime times such a turn from its `TurnStarted`.
+- Background work (`BackgroundTask`) lives only as long as its session, so the
+  runtime drops the list with the session and never saves it. It does not make
+  a chat `is_working`: it may be a server that is meant to keep running.
+  `Session::stop_background` stops one; the harness's next list says so.
+- Claude Code sends the whole list in `background_tasks_changed` each time it
+  changes, so the adapter keeps no list of its own and does not read
+  `task_started` or `task_notification`. When a command ends by itself the CLI
+  starts a turn to report it; after `stop_task` it does not. An interrupt with
+  no turn running leaves background work alone. `record.py --background` and
+  `--stop-background` record this with `--local-api`.
 - Permission modes are this app's own four terms (`PermissionMode`). An
   adapter maps them to its harness's names and declares only the ones the
   harness really enforces. Never imitate a mode the harness lacks by
@@ -369,6 +384,8 @@ turns and validates what it emits.
   stretch of steps between two replies under another (`fold::Group`), also
   while the turn runs. Which rows are work and which form a group is decided by `core`'s `fold::Layout` from the items alone and
   is never saved; `thread_view.rs` only keeps what the reader has opened.
+  A turn ends at its `TurnTime` or at the next user message, so a turn the
+  harness started itself gets a line of its own.
   The rules: the answer is the turn's last assistant message, everything
   before it is work, the running turn is never folded as a whole, and an
   error is never hidden. A lone settled step gets no group line, and neither

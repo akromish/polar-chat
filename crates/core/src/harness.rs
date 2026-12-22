@@ -42,6 +42,7 @@ pub struct Capabilities {
     pub rewind: bool,
     pub usage: bool,
     pub steer: bool,
+    pub background: bool,
 }
 
 pub const APP_TOOL_SERVER: &str = "polar";
@@ -100,6 +101,10 @@ pub trait Session: Send {
 
     fn steer(&mut self, _id: &str, _message: &Message) -> Result<()> {
         bail!("This harness cannot take a message during a turn.")
+    }
+
+    fn stop_background(&mut self, _id: &str) -> Result<()> {
+        bail!("This harness cannot stop background work.")
     }
 
     fn respond(&mut self, request_id: &str, response: Response) -> Result<()>;

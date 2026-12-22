@@ -51,6 +51,7 @@ impl Harness for ClaudeHarness {
             rewind: true,
             usage: true,
             steer: true,
+            background: true,
         }
     }
 

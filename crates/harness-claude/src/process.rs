@@ -356,6 +356,10 @@ impl Session for ClaudeSession {
         self.shared.write(line)
     }
 
+    fn stop_background(&mut self, id: &str) -> Result<()> {
+        self.shared.write(Translator::stop_background(id))
+    }
+
     fn respond(&mut self, request_id: &str, response: Response) -> Result<()> {
         let mut translator = lock(&self.shared.translator);
         let (line, events) = translator.respond(request_id, &response)?;

@@ -19,6 +19,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     rewind: false,
     usage: false,
     steer: true,
+    background: true,
 };
 
 fn fixture(name: &str) -> String {
@@ -72,6 +73,10 @@ fn replay_with(name: &str, capabilities: Capabilities) -> Vec<HarnessEvent> {
                     .respond(request_id, &Response::Decision(decision))
                     .unwrap();
                 events.extend(resolved);
+            }
+            ("in", Some("control_request")) if line["request"]["subtype"] == "stop_task" => {
+                let id = line["request"]["task_id"].as_str().unwrap();
+                assert_eq!(Translator::stop_background(id)["request"], line["request"]);
             }
             ("in", Some("control_request")) if line["request"]["subtype"] == "interrupt" => {
                 let lines = translator.interrupt();
@@ -168,6 +173,10 @@ fn told(events: &[HarnessEvent]) -> Vec<String> {
                 other => panic!("unexpected {other:?}"),
             }),
             HarnessEvent::SteerTaken { id } => Some(format!("took {id}")),
+            HarnessEvent::BackgroundChanged { tasks } => {
+                let labels: Vec<&str> = tasks.iter().map(|task| task.label.as_str()).collect();
+                Some(format!("background {labels:?}"))
+            }
             HarnessEvent::TurnEnded { outcome } => Some(format!("{outcome:?}")),
             _ => None,
         })
@@ -198,6 +207,36 @@ fn a_steer_that_misses_the_reply_still_belongs_to_the_turn() {
             &format!("took {STEER}"),
             "said Reply 2.",
             "Completed"
+        ]
+    );
+}
+
+#[test]
+fn background_work_outlives_its_turn_and_its_end_starts_another() {
+    assert_eq!(
+        told(&replay("background")),
+        [
+            r#"background ["Run it"]"#,
+            "tool Succeeded",
+            "said Reply 2.",
+            "Completed",
+            "background []",
+            "said Reply 3.",
+            "Completed"
+        ]
+    );
+}
+
+#[test]
+fn stopped_background_work_starts_no_turn() {
+    assert_eq!(
+        told(&replay("background-stopped")),
+        [
+            r#"background ["Run it"]"#,
+            "tool Succeeded",
+            "said Reply 2.",
+            "Completed",
+            "background []"
         ]
     );
 }

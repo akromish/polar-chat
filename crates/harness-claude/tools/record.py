@@ -8,7 +8,8 @@ MCP servers, hooks, plugins and account details of whoever made it.
 
     record.py OUT.jsonl [--resume ID] [--deny] [--interrupt-after N]
               [--model NAME] [--effort LEVEL] [--seed DIR] [--attach NAME]... [--mcp-config JSON]
-              [--local-api [--local-tool COMMAND]] [--steer TEXT [--stop-steer]]
+              [--local-api [--local-tool COMMAND [--background [--stop-background]]]]
+              [--steer TEXT [--stop-steer]]
               PROMPT [PROMPT...]
 
 Questions Claude asks are answered with their first choice, or the first two
@@ -30,6 +31,10 @@ example `canned_tools` answers like them without an app:
 "Reply 1.", "Reply 2." and so on, for a recording of what the CLI itself does.
 It calls no model and leaves nothing in the recorder's Claude Code settings.
 With `--local-tool COMMAND` its first reply runs COMMAND in the shell.
+`--background` runs COMMAND in the background and records on until the CLI has
+answered its end with a turn of its own. `--stop-background` stops COMMAND once
+the first turn is over, the way the adapter does. COMMAND has to outlast that
+turn.
 
 `--steer TEXT` sends TEXT while the first turn runs, the way the adapter
 steers: once a tool has started, or else at the first piece of the reply.
@@ -60,7 +65,7 @@ Each line of the transcript is {"dir": "in" | "out" | "exit", "line": {...}}.
 Except where noted, this calls a real model and uses real quota. Keep
 prompts tiny.
 """
-import base64, http.server, json, os, shutil, subprocess, sys, tempfile, threading, time
+import base64, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 
 FAKE_SESSION = "00000000-0000-4000-8000-000000000001"
 WORK = "/work"
@@ -84,6 +89,7 @@ def with_attachments(prompt, work_dir, names):
 class LocalApi(http.server.BaseHTTPRequestHandler):
     replies = 0
     tool = None
+    background = False
     slow = False
 
     def log_message(self, *args):
@@ -111,7 +117,10 @@ class LocalApi(http.server.BaseHTTPRequestHandler):
         first = LocalApi.replies == 1
         if first and LocalApi.tool:
             block = {"type": "tool_use", "id": "toolu_local1", "name": "Bash", "input": {}}
-            call = json.dumps({"command": LocalApi.tool, "description": "Run it"})
+            call = {"command": LocalApi.tool, "description": "Run it"}
+            if LocalApi.background:
+                call["run_in_background"] = True
+            call = json.dumps(call)
             deltas, stop = [{"type": "input_json_delta", "partial_json": call}], "tool_use"
         else:
             block, stop = {"type": "text", "text": ""}, "end_turn"
@@ -149,7 +158,7 @@ def answered(tool_input):
     return dict(tool_input, answers=answers)
 
 def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mcp_config=None, attach=(), effort=None, extra_env=None,
-           steer=None, stop_steer=False):
+           steer=None, stop_steer=False, background=False, stop_background=False):
     cmd = ["claude", "--print", "--output-format", "stream-json", "--input-format", "stream-json",
            "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio",
            "--thinking-display", "summarized", "--model", model]
@@ -186,6 +195,7 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
     send_next()
     finished = False
     deltas, interrupted, steer_state = 0, False, "unsent" if steer else "completed"
+    task, task_over = None, not background
 
     def send_steer():
         send({"type": "user", "uuid": STEER_ID, "priority": "next", "message": {"role": "user", "content": steer},
@@ -225,7 +235,14 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
             if interrupt_after is not None and deltas >= interrupt_after and not interrupted:
                 interrupted = True
                 send({"type": "control_request", "request_id": "int-1", "request": {"subtype": "interrupt"}})
-        elif kind == "result":
+        elif kind == "system" and msg.get("subtype") == "background_tasks_changed":
+            task = msg["tasks"][0]["task_id"] if msg["tasks"] else task
+            task_over = task is not None and not msg["tasks"]
+        elif kind == "result" and not task_over:
+            if stop_background:
+                send({"type": "control_request", "request_id": "stop-1",
+                      "request": {"subtype": "stop_task", "task_id": task}})
+        elif kind == "result" or (kind == "control_response" and msg["response"].get("request_id") == "stop-1"):
             finished = True
         if finished and steer_state in ("completed", "cancelled"):
             finished = False
@@ -367,6 +384,9 @@ def sanitize_line(direction, msg):
     if direction == "in":
         return msg
     if kind == "system":
+        if msg.get("subtype") == "background_tasks_changed":
+            tasks = [keep(task, "task_id", "task_type", "description") for task in msg["tasks"]]
+            return dict(keep(msg, "type", "subtype", "session_id"), tasks=tasks)
         if msg.get("subtype") != "init":
             return None
         out = keep(msg, "type", "subtype", "session_id", "model", "permissionMode", "claude_code_version")
@@ -441,6 +461,7 @@ def sanitize(raw_path, out_path, work_dir):
     for path in sorted({work_dir, os.path.realpath(work_dir)}, key=len, reverse=True):
         text = text.replace(path, WORK)
     text = text.replace(home, "/home/user")
+    text = re.sub(r"/private/tmp/claude-\d+/[^/\"]+/", "/tmp/claude/", text)
     for session_id in session_ids:
         text = text.replace(session_id, FAKE_SESSION)
     user = os.path.basename(home)
@@ -485,6 +506,7 @@ def main():
     out_path = args.pop(0)
     resume, deny, interrupt_after, model, seed, mcp_config = None, False, None, "haiku", None, None
     attach, effort, local, steer, stop_steer = [], None, False, None, False
+    stop_background = False
     while args and args[0].startswith("--"):
         flag = args.pop(0)
         if flag == "--resume":
@@ -505,6 +527,10 @@ def main():
             local = True
         elif flag == "--local-tool":
             LocalApi.tool = args.pop(0)
+        elif flag == "--background":
+            LocalApi.background = True
+        elif flag == "--stop-background":
+            stop_background = True
         elif flag == "--steer":
             steer, LocalApi.slow = args.pop(0), True
         elif flag == "--stop-steer":
@@ -524,7 +550,7 @@ def main():
         raw_path = os.path.join(scratch, "raw.jsonl")
         extra_env = local_api(os.path.join(scratch, "config")) if local else None
         record(raw_path, work_dir, args, resume, deny, interrupt_after, model, mcp_config, attach, effort, extra_env,
-               steer, stop_steer)
+               steer, stop_steer, LocalApi.background, stop_background)
         sanitize(raw_path, out_path, work_dir)
 
 if __name__ == "__main__":

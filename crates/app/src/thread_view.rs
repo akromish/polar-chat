@@ -971,6 +971,61 @@ impl ThreadView {
             .into_any_element()
     }
 
+    fn render_background(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tasks = self.thread.read(cx).runtime().background().to_vec();
+        if tasks.is_empty() {
+            return None;
+        }
+        let rows = tasks.into_iter().enumerate().map(|(index, task)| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .min_h(px(QUEUE_ROW_HEIGHT))
+                .pl_3()
+                .pr_1p5()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(SharedString::from(task.label)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(theme::muted())
+                        .child(IN_BACKGROUND),
+                )
+                .child(
+                    button(("stop-background", index), "Stop")
+                        .px_2()
+                        .py_0p5()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.thread
+                                .update(cx, |thread, cx| thread.stop_background(&task.id, cx));
+                        })),
+                )
+        });
+        let rows: Vec<_> = rows.collect();
+        Some(
+            div()
+                .id("background")
+                .max_h(px(QUEUE_MAX_HEIGHT))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .py_1()
+                .rounded_md()
+                .border_1()
+                .border_color(theme::border())
+                .bg(theme::surface())
+                .text_sm()
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
     fn render_queue(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let runtime = self.thread.read(cx).runtime();
         let queue = runtime.queue().to_vec();
@@ -1178,6 +1233,7 @@ impl Render for ThreadView {
                         .pt_2()
                         .pb_3()
                         .children(self.render_requests(&requests, window, cx))
+                        .children(self.render_background(cx))
                         .children(self.render_queue(cx))
                         .child(self.render_composer(
                             turn_active,
@@ -1203,6 +1259,8 @@ const QUEUE_ROW_HEIGHT: f32 = 32.;
 const QUEUE_MAX_HEIGHT: f32 = 178.;
 
 const STEERING: &str = "steering";
+
+const IN_BACKGROUND: &str = "running in background";
 
 const QUEUE_PAUSED: &str = "Paused. Send one, or write a new message, to go on.";
 
