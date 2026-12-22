@@ -334,7 +334,7 @@ Fixed measures:
 | An attached image in the transcript | 320 by 240 at most, never enlarged |
 | An image a tool returned | 480 by 320 at most, never enlarged |
 | Round button | 32 |
-| Icon | 16 |
+| Icon | 16, the microphone 18 |
 
 The transcript column is the measure of the app. A new screen lines up with
 it or with the home column rather than choosing a width of its own.
@@ -360,9 +360,9 @@ A thing never has a larger radius than the thing that holds it.
 request. A 2 px rule down the left marks an aside: reasoning, a quotation.
 
 **Depth.** Three layers rest on one another with no shadow: sidebar, page,
-surface. Only what floats over the window casts one: a menu, a modal and
-the hidden sidebar when it slides out, with `shadow_lg`, a border, and for
-a modal the scrim. No surface in the window carries a gradient, and nothing
+surface. Only what floats over the window casts one: a menu, a modal,
+a tooltip and the hidden sidebar when it slides out, with `shadow_lg`, a
+border (but for the tooltip), and for a modal the scrim. No surface in the window carries a gradient, and nothing
 is translucent or blurred except the sidebar's glass.
 
 **Glass** (`glass.rs`). On macOS 26 and later the sidebar, while it is
@@ -857,6 +857,22 @@ these colors could be read as text.
 **Key hint** (`ui::key_hint`). The key that does a thing, in a 20 px
 bordered chip with radius 5 and 12 px `muted` text, at the right of the
 row it opens.
+
+**Shortcut under the pointer** (`ui::shortcut_on_hover`). "New chat" and
+"Search chats" show their shortcut at the right of the row while the pointer
+is over it, in 12 px `muted` with no chip. The search field shows none once it
+is in use.
+
+**Tooltip** (`ui::tooltip`, `ui::tooltip_with_shortcut`). For a control whose
+icon or label does not say all of it: the sidebar's button, the repo picker,
+"New worktree", the model picker and the microphone. After half a second under
+the pointer, one line of 12 px `background` text on a `text` fill, with radius
+6 and `shadow_lg`, so it stands out from every surface in both palettes. Its
+shortcut follows in `theme::muted_on_text`, the other palette's `muted`. It
+says what a click will do ("Hide sidebar", then "Show sidebar"), names what is
+chosen ("Model"), or gives what the label leaves out, such as the repo's path.
+A control with its menu open has none. Shortcuts are read from the key
+bindings, never written out.
 
 **Problem banner** (`ui::problem_banner`). One line of `danger` text over a
 hairline. No fill and no icon.

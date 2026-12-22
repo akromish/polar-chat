@@ -6,7 +6,9 @@ use polar_core::{Effort, PermissionMode};
 
 use crate::message_input::MessageInput;
 use crate::theme;
-use crate::ui::{Choice, Icon, Placement, icon, icon_button, icon_switch, menu, popup};
+use crate::ui::{
+    Choice, Icon, Placement, icon, icon_button, icon_switch, menu, popup, tooltip_with_shortcut,
+};
 
 pub const CONTENT_WIDTH: f32 = 760.;
 
@@ -50,7 +52,13 @@ pub fn frame<C: IntoElement>(
 ) -> Div {
     let writing = input.read(cx);
     let dictate = writing.offers_dictation(cx).then(|| {
-        icon_switch("dictate", Icon::Microphone, writing.is_dictating())
+        let dictating = writing.is_dictating();
+        let (id, hint) = match dictating {
+            true => ("finish-dictating", "Finish dictating"),
+            false => ("dictate", "Dictate"),
+        };
+        icon_switch(id, Icon::Microphone, dictating)
+            .tooltip(tooltip_with_shortcut(hint, crate::ToggleDictation))
             .on_hover({
                 let input = input.clone();
                 move |hovered, _, cx| {

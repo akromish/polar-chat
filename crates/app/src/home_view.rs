@@ -16,7 +16,7 @@ use crate::model_menu::{
 use crate::theme;
 use crate::ui::{
     Choice, Icon, LineInputEvent, Placement, SliderEvent, menu, polar_scene, popup, round_button,
-    switch,
+    switch, tooltip,
 };
 
 const NO_REPO: &str = "No repo";
@@ -208,11 +208,13 @@ impl HomeView {
             Some(repo) => (repo.to_owned(), theme::text()),
             None => (NO_REPO.to_owned(), theme::muted()),
         };
+        let open = self.open_menu == Some(HomeMenu::Repo);
+        let folder = paths::abbreviate_home(&self.draft.working_dir(&self.base));
         let trigger = composer::picker("repo", None::<Div>, label, None, color)
             .flex_shrink(1.)
             .min_w_0()
+            .when(!open, |trigger| trigger.tooltip(tooltip(folder)))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(HomeMenu::Repo, cx)));
-        let open = self.open_menu == Some(HomeMenu::Repo);
         let wrapper = div().relative().flex().min_w_0().child(trigger);
         Some(wrapper.when(open, |wrapper| {
             let none = Choice::new(NO_REPO)
@@ -245,6 +247,7 @@ impl HomeView {
         let harness = self.draft.harness()?;
         let current = harness.id();
         let models = self.draft.models(&current);
+        let open = self.open_menu == Some(HomeMenu::Harness);
         let trigger = model_menu::trigger(
             "harness",
             &current,
@@ -252,8 +255,8 @@ impl HomeView {
             models,
             self.draft.pick(),
         )
+        .when(!open, |trigger| trigger.tooltip(tooltip("Model")))
         .on_click(cx.listener(|this, _, window, cx| this.open_models(window, cx)));
-        let open = self.open_menu == Some(HomeMenu::Harness);
         Some(div().relative().child(trigger).when(open, |wrapper| {
             let browsing = self.browsed(&current);
             let browsing_name = self
@@ -496,8 +499,14 @@ impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let repo = self.render_repo_picker(window, cx);
         let new_worktree = self.draft.source().is_some().then(|| {
+            let wanted = self.draft.wants_worktree();
+            let (id, hint) = match wanted {
+                true => ("leave-worktree", "Start in the repo itself"),
+                false => ("new-worktree", "Start in a new worktree"),
+            };
             div().px_1().child(
-                switch("new-worktree", NEW_WORKTREE, self.draft.wants_worktree())
+                switch(id, NEW_WORKTREE, wanted)
+                    .tooltip(tooltip(hint))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_worktree(cx))),
             )
         });
