@@ -692,6 +692,17 @@ turns and validates what it emits.
   as a local server, loading in the browser. Started from a terminal, the
   permission belongs to the terminal.
 
+## The Mac app
+
+- `scripts/bundle-macos.sh` builds the release program and puts it in
+  `target/bundle/Polar Code.app`. It starts from `crates/app/Info.plist` and
+  adds what only a bundle needs, the bundle identifier among it, so the program
+  run by itself still has none.
+- WebKit names its data store after the bundle identifier, so the bundled app
+  and `cargo run` do not share the browser's sign-ins. Changing the identifier
+  loses the bundled app's sign-ins and its permissions.
+- Opened from Finder, the app gets macOS's short `PATH`, not the shell's.
+
 ## Tests
 
 - Add a test when it protects behaviour that the types and existing tests
