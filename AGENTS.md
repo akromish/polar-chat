@@ -573,6 +573,9 @@ turns and validates what it emits.
 - The Clear Quran (131) is not among the translations Content Sync offers.
   Saheeh International (20) is used. Quran Foundation must stay credited, and
   is at the end of every surah.
+- Quran Foundation's terms ask for a public privacy policy and terms of use:
+  `PRIVACY.md` and `TERMS.md`. Update them, and their date, in the same commit
+  as any change to what the app stores or sends.
 - The place is saved as `quran_verse` a second after it changes, and the
   reading as `quran_reading`.
 - The agent's browser tools never see the reader. They only take a browser

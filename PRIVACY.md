@@ -1,0 +1,107 @@
+# Privacy policy for Polar Code
+
+Effective and last updated: 2026-12-22
+
+Polar Code is a free, open-source Mac app by
+[akromish](https://github.com/akromish). It has no account and no server of its
+own. It has no analytics, crash reports or ads. The developer never receives
+your chats, files, reading or any other data from the app.
+
+It uses the Quran Foundation APIs, the source of [Quran.com](https://quran.com).
+It does not use QuranReflect. It is independent, and not an official app of
+Quran Foundation or of any other company named here.
+
+## What stays on your Mac
+
+These are in `~/Library/Application Support/Polar Code` unless noted:
+
+- **Chats**, with their attached images, and your **settings**, so you can
+  return to them.
+- **The Quran's text and fonts**, so it opens without a connection.
+- **The verse and reading you were last on**, so the reader can return there.
+  This can say something about your religion, which many laws treat as
+  sensitive. It is saved when you use the reader and is never sent to the
+  developer.
+- **Your Quran Foundation keys**, in the macOS Keychain, to download the Quran.
+- **The browser's cookies and website data**, in WebKit's own storage under
+  `~/Library`, so you stay signed in.
+- **The dictation model.** Speech becomes text on your Mac. The sound is never
+  saved or sent.
+
+If you back up or sync these folders, your backup service has a copy too. The
+app does not encrypt its files itself; FileVault, macOS's disk encryption, does
+if it is on.
+
+## What is sent, and to whom
+
+The app connects to others only for the features below, using HTTPS for the ones
+it contacts itself. Each of them sees your IP address and handles what it
+receives under its own policy.
+
+- **The coding agent you choose**, such as Claude Code, Codex or OpenCode. It
+  gets your messages, attachments and what its tools read, including pages it
+  opens in the app's browser. It passes these to the model provider you use it
+  with. Unless you turn titles off, the first message of a chat is also sent to
+  your default agent to name it.
+  See the policies of [Anthropic](https://www.anthropic.com/legal/privacy) and
+  [OpenAI](https://openai.com/policies/privacy-policy/), or of the provider you
+  set up.
+- **Quran Foundation**, when you use the Quran. It gets your keys, and requests
+  for the text, its corrections and the fonts. Once there is a copy, the app
+  asks for corrections about once a day while it runs. The page you are on is
+  not sent, but the first download starts with the fonts of the pages nearest
+  to it.
+  See [its privacy policy](https://quran.com/privacy).
+- **Hugging Face**, once, to download the dictation model when you first use
+  dictation. See [its privacy policy](https://huggingface.co/privacy).
+- **Websites you or your agent open** in the app's browser. Words typed in its
+  address bar that are not an address are searched on
+  [Google](https://policies.google.com/privacy).
+
+## What is never done
+
+The developer does not sell your data, build advertising profiles from it or
+train AI models on it, and has none of it to do so. The Quran reader's
+verse and reading are not given to the coding agent by the app. An agent you
+allow to read files on your Mac could read the app's files too.
+
+## Seeing and deleting your data
+
+The files are yours to open, copy or correct. To delete:
+
+- **A chat:** delete it in the app. This removes its folder. The coding agent
+  may keep its own history of the chat, on your Mac or with its provider; delete
+  that with the agent.
+- **The Quran and your place in it:** quit the app, delete the `quran` folder in
+  the app's folder, and remove `quran_verse` and `quran_reading` from
+  `settings.json`.
+- **Your Quran Foundation keys:** delete `polar-chat-quran-foundation` in
+  Keychain Access. You can also revoke them with Quran Foundation. The Quran's
+  text is deleted at the first sync attempt after the copy is a week old.
+- **Everything in the app's folder:** quit the app and delete
+  `~/Library/Application Support/Polar Code`.
+- **The browser's data:** quit the app and delete the items named `polar-code`,
+  and `polar-chat` from before the app was renamed, in `~/Library/WebKit` and
+  `~/Library/HTTPStorages`.
+
+The developer has no copy, so there is nothing to ask the developer to delete.
+For data held by a service above, ask that service.
+
+## Children
+
+Polar Code is not directed at children under 13.
+
+## Changes
+
+Changes are made in this file, with a new date at the top. Its
+[history](https://github.com/akromish/polar-code/commits/main/PRIVACY.md) shows
+every version.
+
+## Contact
+
+For questions about privacy, write to
+[polarcodegithub.headlamp626@passmail.net](mailto:polarcodegithub.headlamp626@passmail.net).
+
+You can also
+[open an issue on GitHub](https://github.com/akromish/polar-code/issues/new).
+Issues are public, so do not put personal details, keys or chats in one.
