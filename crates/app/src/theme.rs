@@ -44,7 +44,7 @@ struct GlassInks {
 }
 
 struct Scene {
-    sun: u32,
+    glow: u32,
     range: u32,
     water: u32,
     ice: u32,
@@ -109,7 +109,7 @@ const DARK: Palette = Palette {
         danger: 0xf89a91,
     },
     scene: Scene {
-        sun: 0x25221e,
+        glow: 0x302f2d,
         range: 0x1b1b1a,
         water: 0x121212,
         ice: 0x2a2a2a,
@@ -148,7 +148,7 @@ const LIGHT: Palette = Palette {
         danger: 0x8f241b,
     },
     scene: Scene {
-        sun: 0xf5ecdb,
+        glow: 0xf5ecdb,
         range: 0xf2f1ed,
         water: 0xf5f5f2,
         ice: 0xe9e9e6,
@@ -248,8 +248,8 @@ pub fn danger() -> Rgba {
     rgb(palette().danger)
 }
 
-pub fn scene_sun() -> Rgba {
-    rgb(palette().scene.sun)
+pub fn scene_glow() -> Rgba {
+    rgb(palette().scene.glow)
 }
 
 pub fn scene_range() -> Rgba {
@@ -447,13 +447,13 @@ mod tests {
     fn home_screen_text_meets_the_contrast_floor_over_the_scene() {
         for (name, palette) in [("dark", &DARK), ("light", &LIGHT)] {
             let Scene {
-                sun,
+                glow,
                 range,
                 water,
                 ice,
                 shade,
             } = palette.scene;
-            for ground in [sun, range, water, ice, shade] {
+            for ground in [glow, range, water, ice, shade] {
                 for ink in [palette.text, palette.muted, palette.accent, palette.danger] {
                     let ratio = contrast(ink, ground);
                     assert!(
