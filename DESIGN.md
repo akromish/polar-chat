@@ -867,7 +867,7 @@ is in use.
 icon or label does not say all of it: the sidebar's button, the repo picker,
 "New worktree", the model picker and the microphone. After half a second under
 the pointer, one line of 12 px `background` text on a `text` fill, with radius
-6 and `shadow_lg`, so it stands out from every surface in both palettes. Its
+8 and `shadow_lg`, so it stands out from every surface in both palettes. Its
 shortcut follows in `theme::muted_on_text`, the other palette's `muted`. It
 says what a click will do ("Hide sidebar", then "Show sidebar"), names what is
 chosen ("Model"), or gives what the label leaves out, such as the repo's path.
