@@ -429,8 +429,16 @@ in it.
 **Picker** (`composer::picker`). A label, an optional detail in `muted`,
 and a chevron, with no fill until the pointer is over it. It opens a menu.
 The pickers under the composer sit outside its frame, right-aligned. The
-model picker opens a wider panel, 400, built like a menu: models in a
-list, and under a hairline the reasoning slider and the model's switches.
+model picker opens a wider panel, 320, built like a menu: a 36 px search
+field, "Search models", over a hairline, then the models in a list, and under
+another hairline the reasoning slider and the model's switches, which go on a
+line of their own when they do not fit. Past 320 high the list scrolls under
+the field. It opens at the current model with the keyboard in the field, which
+has no accent border because nothing else in the panel takes typing. A model
+is found by the words in its name or its id. The list keeps its height while
+it is searched, so the field stays put, and says "No models found" when it is
+empty. Up and Down move the `button` fill, Return picks and closes, Escape
+closes, and the composer has the keyboard again.
 On the home screen the repo picker comes first: "No repo" in `muted`, or the
 repo's name in `text`. It starts on the last chat's choice. "No repo" tops its
 menu. A long repo name is cut short so that the row stays as wide as the
@@ -911,5 +919,6 @@ an entry when it is fixed.
 2. **Reduced motion is not read from the system.** GPUI holds the working
    mark still when `App::reduce_motion` is set, but nothing sets it from
    the macOS setting.
-3. **Focus is not drawn.** The pickers and menus have no keyboard control
-   yet, so there is nothing for the focus rule to show.
+3. **Focus is not drawn.** Apart from the search in the model picker, the
+   pickers and menus have no keyboard control yet, so there is nothing for
+   the focus rule to show.

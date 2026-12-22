@@ -2223,9 +2223,100 @@ fn a_chat_can_switch_model_and_level_on_its_own_harness() {
     assert_eq!(saved[0].model.as_deref(), Some("sonnet"));
     assert_eq!(saved[0].effort, Some(Effort::Low));
 
-    app.cx
-        .update(|cx| view.update(cx, |view, cx| view.open_model_menu(cx)));
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.open_models(window, cx));
+        })
+        .unwrap();
     app.save_snapshot("chat-models.png", SIZE);
+
+    app.press("f a b enter");
+    app.cx.update(|cx| {
+        let meta = thread.read(cx).runtime().meta();
+        assert_eq!(meta.model.as_deref(), Some("fable"));
+    });
+    app.press("h i");
+    app.cx
+        .update(|cx| assert_eq!(view.read(cx).input_text(cx), "hi"));
+}
+
+struct Crowded;
+
+impl Harness for Crowded {
+    fn id(&self) -> HarnessId {
+        HarnessId::new("crowded")
+    }
+
+    fn name(&self) -> &str {
+        "OpenCode"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
+
+    fn models(&self) -> anyhow::Result<Vec<Model>> {
+        Ok((0..300)
+            .map(|number| Model {
+                id: format!("router/maker-{}/model-{number}", number % 7),
+                name: format!("OpenRouter/Model {number} (latest)"),
+                description: String::new(),
+                is_default: number == 150,
+                efforts: Vec::new(),
+                default_effort: None,
+                toggles: Vec::new(),
+            })
+            .collect())
+    }
+
+    fn start(&self, _: SessionOptions) -> anyhow::Result<SessionHandle> {
+        anyhow::bail!("This stand-in starts nothing.")
+    }
+}
+
+#[test]
+fn a_long_list_of_models_stays_in_the_window_and_is_searched() {
+    const SIZE: (f32, f32) = (620., 480.);
+    let harnesses: Vec<Arc<dyn Harness>> = vec![Arc::new(Crowded), Arc::new(Lookalike)];
+    let mut app = open_workspace_with(harnesses, SIZE, |_| {});
+    let home = app.home();
+    let model = |app: &mut Harnessed| app.cx.update(|cx| home.read(cx).model_id().unwrap());
+    let open = |app: &mut Harnessed| {
+        app.window
+            .update(&mut app.cx, |_, window, cx| {
+                home.update(cx, |home, cx| home.open_models(window, cx));
+            })
+            .unwrap();
+        app.cx.run_until_parked();
+        app.cx.capture_screenshot(app.window.into()).unwrap();
+    };
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| {
+            home.select_harness(&HarnessId::new("crowded"), cx)
+        });
+    });
+    app.wait_until("the models are listed", |cx| {
+        home.read(cx).model_id().as_deref() == Some("router/maker-3/model-150")
+    });
+
+    open(&mut app);
+    app.save_snapshot("home-models-long.png", SIZE);
+    app.press("down down enter");
+    assert_eq!(model(&mut app), "router/maker-5/model-152");
+
+    open(&mut app);
+    app.press("2 9 9");
+    app.save_snapshot("home-models-search.png", SIZE);
+    app.press("enter");
+    assert_eq!(model(&mut app), "router/maker-5/model-299");
+
+    open(&mut app);
+    app.press("z z z enter");
+    app.save_snapshot("home-models-none.png", SIZE);
+    app.press("escape h i");
+    assert_eq!(model(&mut app), "router/maker-5/model-299");
+    app.cx
+        .update(|cx| assert_eq!(home.read(cx).input_text(cx), "hi"));
 }
 
 #[test]

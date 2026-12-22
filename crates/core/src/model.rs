@@ -2,6 +2,8 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::search::Query;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effort {
@@ -41,6 +43,12 @@ pub struct Model {
     pub efforts: Vec<Effort>,
     pub default_effort: Option<Effort>,
     pub toggles: Vec<Toggle>,
+}
+
+impl Model {
+    pub fn matches(&self, query: &Query) -> bool {
+        query.matches(&format!("{} {}", self.name, self.id))
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -225,5 +233,17 @@ mod tests {
         assert_eq!(pick.effort(&models), Some(Effort::High));
         pick.select_effort(&models, Effort::Low);
         assert_eq!(pick.effort(&models), Some(Effort::Low));
+    }
+
+    #[test]
+    fn a_model_is_found_by_words_from_its_name_and_its_id() {
+        let model = Model {
+            name: "OpenRouter/Claude Opus 5.6".into(),
+            ..model("openrouter/anthropic/claude-opus-5.6", false, &[], &[])
+        };
+        let finds = |text: &str| model.matches(&Query::parse(text).unwrap());
+        assert!(finds("opus claude"));
+        assert!(finds("anthropic 5.6"));
+        assert!(!finds("opus 4"));
     }
 }
