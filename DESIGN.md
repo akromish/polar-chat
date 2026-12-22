@@ -212,7 +212,7 @@ measured over plain white, black, yellow and blue desktops.
   `theme::aurora_on_text`, which is the one that shows there.
 - **One accent fill per screen.** Only the primary round button is filled
   with accent. Everything else that uses accent is a line or a word: a
-  switch that is on has an accent border and accent text, not a fill.
+  switch that is on has an accent outline and knob, not a filled track.
 - **Layers are told apart by lightness, then by a border.** In the dark
   palette a higher layer is lighter. Neighbouring layers differ by very
   little, so a surface on the page always carries a 1 px border.
@@ -437,11 +437,9 @@ follows the choice. With no folders to offer, the picker is not drawn.
 A repo that uses git has the switch "New worktree" after its picker, off for
 every new chat. On, the line under the greeting says where the worktree starts
 instead of the path: "New worktree from main", and ", without the uncommitted
-changes" if there are any. While it is made, "Making the worktree…" in 14 px
-`muted` takes the place of the pickers, the composer keeps the message and
-cannot be typed in, and Send becomes Stop. The mark does not pulse, because no
-harness is working. If starting fails, the reason stands under the pickers in
-14 px `danger`, as wide as the composer.
+changes" if there are any. Sending opens the chat at once and leaves the home
+screen free for another one. If starting fails, the reason stands under the
+pickers in 14 px `danger`, as wide as the composer.
 
 **Slider** (`ui::slider`). A 150 by 20 `button` track, filled with `text`
 up to a 16 px knob, with a 4 px dot at each stop. The model's default level
@@ -449,9 +447,11 @@ is an 8 px `aurora` dot. When the knob rests on it, the knob itself is
 filled with `aurora` inside a 2 px `background` ring; anywhere else the
 knob is `background` with a 2 px `text` ring.
 
-**Switch** (`ui::switch`). A small bordered chip with 12 px text and no fill,
-for an option that is on or off: one a harness declares, or "New worktree". Off, the border is `border`
-and the text `muted`. On, both are `accent`.
+**Switch** (`ui::switch`). A 12 px label, then a 26 by 16 track with a 1 px
+outline and no fill, holding a 10 px knob, for an option that is on or off:
+one a harness declares, or "New worktree". Off, the knob is at the left and
+label, outline and knob are `muted`. On, the knob is at the right, outline and
+knob are `accent` and the label is `text`.
 
 **Menu** (`ui::menu`). `surface`, a border, radius 8, a shadow, 4 of
 padding. A row has radius 6 and takes the `button` fill under the pointer.
@@ -551,6 +551,12 @@ line runs under it. The language is not named.
 working mark at 16 and "Diving…" in 14 px `muted`, at the left of the column,
 under whatever arrived last. It is there from the moment a message is sent
 until the turn ends, and not while a request is open.
+
+**Making a worktree.** While a chat's worktree is made, "Making the worktree…"
+stands in Diving's place under the message, and in the chat's sidebar row. After
+Stop it says "Removing the worktree…". The mark is left out, because no harness
+is working. If it is stopped or fails, the message goes back into the chat's
+composer, and a failure is told in the problem banner.
 
 **Work.** Everything a harness does on the way to its answer is a step: one
 `muted` line with a chevron (`ui::disclosure`), closed until clicked.

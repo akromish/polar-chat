@@ -13,6 +13,7 @@ use crate::event::{
     SessionRef, ToolKind, TurnOutcome,
 };
 use crate::follow_up::{FollowUp, Queued};
+use crate::git::Cancel;
 use crate::harness::{Capabilities, Harness, Session, SessionHandle, SessionOptions, ToolServer};
 use crate::message::{Message, Upload};
 use crate::model::RunSettings;
@@ -20,6 +21,7 @@ use crate::paths;
 use crate::store::ThreadStore;
 use crate::thread::{DEFAULT_TITLE, ThreadMeta, Unseen, title_from};
 use crate::transcript::{Change, Transcript};
+use crate::worktree::{Created, Order, Worktree};
 
 pub struct ThreadRuntime {
     meta: ThreadMeta,
@@ -34,6 +36,28 @@ pub struct ThreadRuntime {
     tools: Option<ToolServer>,
     stopping: bool,
     queue_paused: bool,
+    awaiting_worktree: Option<AwaitingWorktree>,
+}
+
+struct AwaitingWorktree {
+    message: Message,
+    item_id: String,
+    cancel: Cancel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preparing {
+    Making,
+    Removing,
+}
+
+#[derive(Debug, Default)]
+pub struct Prepared {
+    pub update: Update,
+    pub events: Option<SessionEvents>,
+    pub returned: Option<Message>,
+    pub problem: Option<String>,
+    pub left_over: Option<Worktree>,
 }
 
 struct RewindTarget {
@@ -53,6 +77,7 @@ pub struct Update {
 pub struct Sent {
     pub update: Update,
     pub events: Option<SessionEvents>,
+    pub worktree: Option<Order>,
 }
 
 #[derive(Debug)]
@@ -87,6 +112,7 @@ impl ThreadRuntime {
             background: Vec::new(),
             deleted: false,
             tools: None,
+            awaiting_worktree: None,
         })
     }
 
@@ -104,6 +130,21 @@ impl ThreadRuntime {
 
     pub fn is_working(&self) -> bool {
         self.transcript.is_turn_active() && self.transcript.requests().is_empty()
+    }
+
+    pub fn preparing(&self) -> Option<Preparing> {
+        let awaiting = self.awaiting_worktree.as_ref()?;
+        Some(match awaiting.cancel.is_cancelled() {
+            true => Preparing::Removing,
+            false => Preparing::Making,
+        })
+    }
+
+    pub fn can_interrupt(&self) -> bool {
+        match self.preparing() {
+            Some(preparing) => preparing == Preparing::Making,
+            None => self.capabilities().interrupt,
+        }
     }
 
     pub fn background(&self) -> &[BackgroundTask] {
@@ -229,6 +270,9 @@ impl ThreadRuntime {
     }
 
     pub fn delete(&mut self) -> Result<()> {
+        if let Some(awaiting) = self.awaiting_worktree.take() {
+            awaiting.cancel.cancel();
+        }
         self.session = None;
         self.deleted = true;
         self.store.delete(&self.meta.id)
@@ -261,7 +305,11 @@ impl ThreadRuntime {
         queued: Option<&str>,
     ) -> Result<Sent> {
         let sent_from = self.meta.session.clone();
-        let events = self.deliver(&message)?;
+        let events = match self.meta.wants_worktree {
+            true => None,
+            false => self.deliver(&message)?,
+        };
+        let returnable = self.meta.wants_worktree.then(|| message.clone());
         self.meta.queue.retain(|entry| Some(&*entry.id) != queued);
         self.queue_paused = false;
         self.stopping = false;
@@ -275,6 +323,16 @@ impl ThreadRuntime {
         if self.meta.title == DEFAULT_TITLE {
             self.meta.title = title;
         }
+        let worktree = returnable.map(|message| {
+            let cancel = Cancel::default();
+            let title = title_from(&message.headline());
+            self.awaiting_worktree = Some(AwaitingWorktree {
+                message,
+                item_id: item.id.clone(),
+                cancel: cancel.clone(),
+            });
+            Order::new(self.meta.working_dir.clone(), title, cancel)
+        });
         self.meta.set_completed(false);
         self.meta.unseen = None;
         self.meta.touch();
@@ -296,7 +354,68 @@ impl ThreadRuntime {
                 save_error,
             },
             events,
+            worktree,
         })
+    }
+
+    pub fn worktree_made(&mut self, made: Result<Created>) -> Prepared {
+        let Some(awaiting) = self.awaiting_worktree.take() else {
+            return Prepared {
+                left_over: made.ok().map(|created| created.worktree),
+                ..Prepared::default()
+            };
+        };
+        if awaiting.cancel.is_cancelled() {
+            return Prepared {
+                left_over: made.ok().map(|created| created.worktree),
+                ..self.take_back(awaiting, None)
+            };
+        }
+        let created = match made {
+            Ok(created) => created,
+            Err(error) => return self.take_back(awaiting, Some(format!("{error:#}"))),
+        };
+        self.meta.work_in(created.worktree, created.working_dir);
+        match self.deliver(&awaiting.message) {
+            Ok(events) => {
+                self.turn_started = Some(Instant::now());
+                Prepared {
+                    update: self.queue_changed(),
+                    events,
+                    problem: (!created.problems.is_empty()).then(|| created.problems.join(" ")),
+                    ..Prepared::default()
+                }
+            }
+            Err(error) => self.take_back(awaiting, Some(format!("{error:#}"))),
+        }
+    }
+
+    fn take_back(&mut self, awaiting: AwaitingWorktree, problem: Option<String>) -> Prepared {
+        let len_before = self.transcript.items().len();
+        self.transcript.withdraw(&awaiting.item_id);
+        self.turn_started = None;
+        self.stopping = false;
+        self.queue_paused = true;
+        self.meta.unseen = problem.as_ref().map(|_| Unseen::Failure);
+        self.meta.status_changed();
+        let save_error = self
+            .store
+            .append_rewind(&self.meta.id, &awaiting.item_id)
+            .and_then(|()| self.store.save_meta(&self.meta))
+            .err();
+        Prepared {
+            update: Update {
+                change: Change {
+                    len_before,
+                    ..Change::default()
+                },
+                meta_changed: true,
+                save_error,
+            },
+            returned: Some(awaiting.message),
+            problem,
+            ..Prepared::default()
+        }
     }
 
     pub fn queue(&self) -> &[Queued] {
@@ -308,7 +427,10 @@ impl ThreadRuntime {
     }
 
     pub fn can_steer(&self) -> bool {
-        self.transcript.is_turn_active() && !self.stopping && self.capabilities().steer
+        self.transcript.is_turn_active()
+            && self.awaiting_worktree.is_none()
+            && !self.stopping
+            && self.capabilities().steer
     }
 
     pub fn follow_up(&mut self, message: impl Into<Message>, how: FollowUp) -> Result<Update> {
@@ -356,6 +478,7 @@ impl ThreadRuntime {
         Ok(Sent {
             update: self.queue_changed(),
             events: None,
+            worktree: None,
         })
     }
 
@@ -739,6 +862,12 @@ impl ThreadRuntime {
     }
 
     pub fn interrupt(&mut self) -> Result<()> {
+        if let Some(awaiting) = &self.awaiting_worktree {
+            awaiting.cancel.cancel();
+            self.stopping = true;
+            self.queue_paused = true;
+            return Ok(());
+        }
         if !self.capabilities().interrupt {
             bail!("{} cannot stop a turn.", self.harness_name());
         }

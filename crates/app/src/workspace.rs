@@ -373,12 +373,8 @@ impl Workspace {
         }
         let _home_events =
             cx.subscribe_in(&home, window, |this, _, event: &HomeEvent, window, cx| {
-                let HomeEvent::Started {
-                    meta,
-                    message,
-                    problems,
-                } = event;
-                this.start_chat(meta.clone(), message.clone(), problems, window, cx);
+                let HomeEvent::Started { meta, message } = event;
+                this.start_chat(meta.clone(), message.clone(), window, cx);
             });
 
         let settings = cx.new(|cx| {
@@ -1022,20 +1018,17 @@ impl Workspace {
         &mut self,
         meta: ThreadMeta,
         message: Message,
-        problems: &[String],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let id = meta.id.clone();
-        let worktree = meta.worktree.clone();
-        let moved_on = worktree.is_some() && self.active.is_some();
+        let moved_on = meta.wants_worktree && self.active.is_some();
         let described = message.described();
         let open = match self.open_thread(meta, window, cx) {
             Ok(open) => open,
             Err(error) => {
                 let problem = format!("{error:#}").into();
                 self.home.update(cx, |home, cx| home.failed(problem, cx));
-                self.remove_worktree(worktree, cx);
                 return;
             }
         };
@@ -1046,14 +1039,7 @@ impl Workspace {
             let problem = open.thread.read(cx).problem();
             let problem = problem.unwrap_or_else(|| "The message could not be sent.".into());
             self.home.update(cx, |home, cx| home.failed(problem, cx));
-            drop(open);
-            self.remove_worktree(worktree, cx);
             return;
-        }
-        if !problems.is_empty() {
-            let problems = problems.join(" ");
-            open.thread
-                .update(cx, |thread, cx| thread.warn(problems, cx));
         }
         self.name_chat(&open.thread, &described, cx);
         self.home.update(cx, |home, cx| home.started(window, cx));
@@ -1130,6 +1116,11 @@ impl Workspace {
                     thread.update(cx, |thread, cx| thread.mark_seen(cx));
                 }
                 let meta = thread.read(cx).runtime().meta().clone();
+                if let Some(open) = this.open.get(&meta.id) {
+                    let working_dir = meta.working_dir.clone();
+                    open.panel
+                        .update(cx, |panel, cx| panel.work_in(working_dir, cx));
+                }
                 this.update_meta(meta);
             }
             cx.notify();
@@ -1419,17 +1410,18 @@ impl Workspace {
         cx.notify();
     }
 
+    fn worktree_of(&self, id: &ThreadId) -> Option<Worktree> {
+        let meta = self.threads.iter().find(|meta| meta.id == *id)?;
+        meta.worktree.clone()
+    }
+
     pub(crate) fn ask_to_delete(
         &mut self,
         id: ThreadId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let worktree = self
-            .threads
-            .iter()
-            .find(|meta| meta.id == id)
-            .and_then(|meta| meta.worktree.clone());
+        let worktree = self.worktree_of(&id);
         if let Some(worktree) = worktree.clone() {
             let looked = cx.background_spawn(async move { worktree.fate() });
             let asked_about = id.clone();
@@ -1472,12 +1464,13 @@ impl Workspace {
         cx.notify();
     }
 
-    fn confirm_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn confirm_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.asking.take() {
             Some(Question::Delete { chat, worktree }) => {
-                let worktree = worktree
-                    .filter(|doomed| !doomed.stays())
-                    .map(|doomed| doomed.worktree);
+                let worktree = match worktree {
+                    Some(doomed) => (!doomed.stays()).then_some(doomed.worktree),
+                    None => self.worktree_of(&chat),
+                };
                 self.delete(chat, worktree, window, cx);
             }
             Some(Question::Edit { chat, item_id }) => {
@@ -1740,7 +1733,15 @@ impl Workspace {
 
     fn row_status(&self, meta: &ThreadMeta, cx: &App) -> Option<RowStatus> {
         if let Some(open) = self.open.get(&meta.id) {
-            let transcript = open.thread.read(cx).runtime().transcript();
+            let runtime = open.thread.read(cx).runtime();
+            if let Some(preparing) = runtime.preparing() {
+                return Some(RowStatus {
+                    label: thread_view::preparing_label(preparing),
+                    color: theme::sidebar_muted(),
+                    working: false,
+                });
+            }
+            let transcript = runtime.transcript();
             if !transcript.requests().is_empty() {
                 return Some(RowStatus {
                     label: "Needs your answer",

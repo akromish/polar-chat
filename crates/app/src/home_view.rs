@@ -4,10 +4,7 @@ use gpui::{
     Context, Div, Entity, EventEmitter, SharedString, Subscription, Task, Window, div, prelude::*,
     px,
 };
-use polar_core::thread::title_from;
-use polar_core::{
-    Cancel, Draft, HarnessId, Message, Model, PermissionMode, Source, ThreadMeta, paths, worktree,
-};
+use polar_core::{Draft, HarnessId, Message, Model, PermissionMode, Source, ThreadMeta, paths};
 
 use crate::composer::{self, HOME_WIDTH};
 use crate::dictation::Dictation;
@@ -30,16 +27,7 @@ pub(crate) enum HomeMenu {
 }
 
 pub enum HomeEvent {
-    Started {
-        meta: ThreadMeta,
-        message: Message,
-        problems: Vec<String>,
-    },
-}
-
-struct Making {
-    cancel: Cancel,
-    _task: Task<()>,
+    Started { meta: ThreadMeta, message: Message },
 }
 
 pub struct HomeView {
@@ -55,7 +43,6 @@ pub struct HomeView {
     greeting_turn: usize,
     looking: Option<Task<()>>,
     waiting: Option<Message>,
-    making: Option<Making>,
     _submitted: Subscription,
 }
 
@@ -87,7 +74,6 @@ impl HomeView {
             greeting_turn: greeting::first_turn(),
             looking: None,
             waiting: None,
-            making: None,
             _submitted,
         };
         home.refresh(cx);
@@ -124,9 +110,6 @@ impl HomeView {
     }
 
     fn start(&mut self, message: Message, cx: &mut Context<Self>) {
-        if self.making.is_some() {
-            return;
-        }
         if self.looking.is_some() && self.draft.may_want_worktree() {
             self.waiting = Some(message);
             return;
@@ -135,70 +118,7 @@ impl HomeView {
             self.failed("No harness is available to chat with.".into(), cx);
             return;
         };
-        if self.draft.wants_worktree() {
-            self.make_worktree(meta, message, cx);
-            return;
-        }
-        cx.emit(HomeEvent::Started {
-            meta,
-            message,
-            problems: Vec::new(),
-        });
-    }
-
-    fn make_worktree(&mut self, mut meta: ThreadMeta, message: Message, cx: &mut Context<Self>) {
-        let cancel = Cancel::default();
-        let making = cx.background_spawn({
-            let cancel = cancel.clone();
-            let folder = meta.working_dir.clone();
-            let title = title_from(&message.headline());
-            async move {
-                let made = worktree::create(&folder, &title, &cancel);
-                match made {
-                    Ok(made) if cancel.is_cancelled() => {
-                        made.worktree.remove().ok();
-                        None
-                    }
-                    Err(_) if cancel.is_cancelled() => None,
-                    made => Some(made),
-                }
-            }
-        });
-        let _task = cx.spawn(async move |this, cx| {
-            let made = making.await;
-            this.update(cx, |this, cx| {
-                this.making = None;
-                this.input
-                    .update(cx, |input, cx| input.set_locked(false, cx));
-                match made {
-                    Some(Ok(made)) => {
-                        meta.work_in(made.worktree, made.working_dir);
-                        cx.emit(HomeEvent::Started {
-                            meta,
-                            message,
-                            problems: made.problems,
-                        });
-                    }
-                    Some(Err(error)) => this.failed(format!("{error:#}").into(), cx),
-                    None => {}
-                }
-                cx.notify();
-            })
-            .ok();
-        });
-        self.problem = None;
-        self.open_menu = None;
-        self.input
-            .update(cx, |input, cx| input.set_locked(true, cx));
-        self.making = Some(Making { cancel, _task });
-        cx.notify();
-    }
-
-    pub(crate) fn stop_making(&mut self, cx: &mut Context<Self>) {
-        if let Some(making) = &self.making {
-            making.cancel.cancel();
-        }
-        cx.notify();
+        cx.emit(HomeEvent::Started { meta, message });
     }
 
     fn toggle_worktree(&mut self, cx: &mut Context<Self>) {
@@ -406,11 +326,6 @@ impl HomeView {
     }
 
     #[cfg(test)]
-    pub(crate) fn is_making(&self) -> bool {
-        self.making.is_some()
-    }
-
-    #[cfg(test)]
     pub(crate) fn repo(&self) -> Option<&str> {
         self.draft.repo()
     }
@@ -511,30 +426,19 @@ impl HomeView {
 
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let making = self.making.as_ref().map(|making| making.cancel.clone());
-        let choosing = making.is_none();
-        let repo = self.render_repo_picker(window, cx).filter(|_| choosing);
-        let new_worktree = (choosing && self.draft.source().is_some()).then(|| {
+        let repo = self.render_repo_picker(window, cx);
+        let new_worktree = self.draft.source().is_some().then(|| {
             div().px_1().child(
                 switch("new-worktree", NEW_WORKTREE, self.draft.wants_worktree())
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_worktree(cx))),
             )
         });
-        let harness = self.render_harness_picker(window, cx).filter(|_| choosing);
-        let action = match choosing {
-            true => {
-                round_button("send", Icon::ArrowUp, true).on_click(cx.listener(|this, _, _, cx| {
-                    this.input.update(cx, |input, cx| input.submit(cx));
-                }))
-            }
-            false => round_button("stop", Icon::Stop, false)
-                .on_click(cx.listener(|this, _, _, cx| this.stop_making(cx))),
-        };
-        let progress = making.map(|cancel| match cancel.is_cancelled() {
-            true => "Removing the worktree\u{2026}",
-            false => "Making the worktree\u{2026}",
-        });
-        let permission_mode = (choosing && self.draft.offers_permission_modes()).then(|| {
+        let harness = self.render_harness_picker(window, cx);
+        let action =
+            round_button("send", Icon::ArrowUp, true).on_click(cx.listener(|this, _, _, cx| {
+                this.input.update(cx, |input, cx| input.submit(cx));
+            }));
+        let permission_mode = self.draft.offers_permission_modes().then(|| {
             composer::permission_picker(
                 self.draft.permission_mode(),
                 self.draft.permission_choices(),
@@ -569,16 +473,7 @@ impl Render for HomeView {
             .flex()
             .items_center()
             .gap_1()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .px_2()
-                    .py_1()
-                    .text_sm()
-                    .text_color(theme::muted())
-                    .children(progress),
-            )
+            .justify_end()
             .children(repo)
             .children(new_worktree)
             .children(harness)

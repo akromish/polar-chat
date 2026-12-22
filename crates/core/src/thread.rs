@@ -70,6 +70,8 @@ pub struct ThreadMeta {
     pub repo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<Worktree>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_worktree: bool,
     #[serde(default)]
     pub session: Option<SessionRef>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -111,6 +113,7 @@ impl ThreadMeta {
             working_dir,
             repo: None,
             worktree: None,
+            wants_worktree: false,
             session: None,
             rewound: false,
             permission_mode: PermissionMode::default(),
@@ -125,6 +128,7 @@ impl ThreadMeta {
 
     pub fn work_in(&mut self, worktree: Worktree, working_dir: PathBuf) {
         self.worktree = Some(worktree);
+        self.wants_worktree = false;
         self.working_dir = working_dir;
     }
 

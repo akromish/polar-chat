@@ -98,6 +98,11 @@ impl Transcript {
         }
     }
 
+    pub fn withdraw(&mut self, id: &str) {
+        self.cut_before(id);
+        self.turn_active = false;
+    }
+
     pub fn push_turn_time(&mut self, millis: u64) -> Item {
         let item = Item {
             id: new_item_id(),

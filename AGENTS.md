@@ -209,6 +209,13 @@ turns and validates what it emits.
   - It lives in `.polar-code/worktrees/<repo>/<name>` beside the repository:
     hidden from the repo picker, without spaces in the path, on the same disk
     so that copies are cheap, and under the same `AGENTS.md` as the repository.
+  - The chat makes it, not the home screen. `wants_worktree` in `meta.json`
+    says it is still to be made: the first message then waits in the runtime
+    (`preparing`) as a running turn, `Sent::worktree` is the `Order` to carry
+    out off the main thread, and `ThreadRuntime::worktree_made` takes the result
+    and starts the session. Stopped or failed, the message is withdrawn and goes
+    back to the chat's composer, and the next one sent tries again. If only the
+    harness fails to start, the chat keeps its worktree.
   - The branch is made first, in a step of its own, so undoing a failure never
     deletes a branch somebody else made. A failure or a stop undoes everything.
   - It starts from what is checked out. Nothing is fetched and uncommitted

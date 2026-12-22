@@ -231,26 +231,41 @@ pub fn icon_button_in(ink: Rgba, id: impl Into<ElementId>, glyph: Icon) -> State
         .child(icon(glyph).text_color(ink))
 }
 
+const SWITCH_WIDTH: f32 = 26.;
+const SWITCH_HEIGHT: f32 = 16.;
+const SWITCH_KNOB: f32 = 10.;
+
 pub fn switch(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    let (outline, knob, ink) = match on {
+        true => (theme::accent(), theme::accent(), theme::text()),
+        false => (theme::muted(), theme::muted(), theme::muted()),
+    };
     div()
         .id(id)
         .flex_none()
-        .px_2()
+        .flex()
+        .items_center()
+        .gap_1p5()
         .py_0p5()
-        .rounded_md()
-        .border_1()
         .cursor_pointer()
         .text_xs()
-        .when(on, |chip| {
-            chip.border_color(theme::accent())
-                .text_color(theme::accent())
-        })
-        .when(!on, |chip| {
-            chip.border_color(theme::border())
-                .text_color(theme::muted())
-                .hover(|style| style.text_color(theme::text()))
-        })
+        .text_color(ink)
+        .hover(|style| style.text_color(theme::text()))
         .child(label.into())
+        .child(
+            div()
+                .flex_none()
+                .w(px(SWITCH_WIDTH))
+                .h(px(SWITCH_HEIGHT))
+                .px(px(2.))
+                .flex()
+                .items_center()
+                .when(on, |track| track.justify_end())
+                .rounded_full()
+                .border_1()
+                .border_color(outline)
+                .child(div().size(px(SWITCH_KNOB)).rounded_full().bg(knob)),
+        )
 }
 
 pub fn icon_switch(id: impl Into<ElementId>, glyph: Icon, on: bool) -> Stateful<Div> {

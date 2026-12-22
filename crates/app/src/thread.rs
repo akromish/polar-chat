@@ -1,10 +1,14 @@
-use gpui::{Context, EventEmitter, SharedString, Task};
+use gpui::{AppContext, Context, EventEmitter, SharedString, Task};
 use polar_core::runtime::{Sent, SessionEvents};
-use polar_core::{FollowUp, Message, PermissionMode, Response, RunSettings, ThreadRuntime, Update};
+use polar_core::{
+    Created, FollowUp, Message, Order, PermissionMode, Response, RunSettings, ThreadRuntime,
+    Update, Worktree,
+};
 
 pub enum ThreadEvent {
     TranscriptChanged { updated: Vec<usize> },
     MetaChanged,
+    Returned(Message),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,11 +41,6 @@ impl Thread {
 
     pub fn problem(&self) -> Option<SharedString> {
         self.problem.clone()
-    }
-
-    pub fn warn(&mut self, problem: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.problem = Some(problem.into());
-        cx.notify();
     }
 
     pub fn submit(&mut self, message: Message, how: FollowUp, cx: &mut Context<Self>) -> Taken {
@@ -125,6 +124,9 @@ impl Thread {
                 if let Some(events) = sent.events {
                     self.pump(events, cx);
                 }
+                if let Some(order) = sent.worktree {
+                    self.make_worktree(order, cx);
+                }
                 self.publish(sent.update, cx);
                 true
             }
@@ -133,6 +135,46 @@ impl Thread {
                 false
             }
         }
+    }
+
+    fn make_worktree(&mut self, order: Order, cx: &mut Context<Self>) {
+        let making = cx.background_spawn(async move { order.carry_out() });
+        cx.spawn(async move |this, cx| {
+            let mut made = Some(making.await);
+            let left_over = this.update(cx, |this, cx| {
+                let made = made.take()?;
+                this.worktree_made(made, cx)
+            });
+            let left_over = match left_over {
+                Ok(left_over) => left_over,
+                Err(_) => made.and_then(|made| made.ok()).map(|made| made.worktree),
+            };
+            if let Some(worktree) = left_over {
+                cx.background_spawn(async move { worktree.remove() })
+                    .await
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn worktree_made(
+        &mut self,
+        made: anyhow::Result<Created>,
+        cx: &mut Context<Self>,
+    ) -> Option<Worktree> {
+        let prepared = self.runtime.worktree_made(made);
+        if let Some(events) = prepared.events {
+            self.pump(events, cx);
+        }
+        if let Some(problem) = prepared.problem {
+            self.problem = Some(problem.into());
+        }
+        self.publish(prepared.update, cx);
+        if let Some(message) = prepared.returned {
+            cx.emit(ThreadEvent::Returned(message));
+        }
+        prepared.left_over
     }
 
     pub fn rewind_to(&mut self, item_id: &str, cx: &mut Context<Self>) -> Option<Message> {
@@ -165,6 +207,7 @@ impl Thread {
         if let Err(error) = self.runtime.interrupt() {
             self.report(error, cx);
         }
+        cx.notify();
     }
 
     pub fn stop_background(&mut self, id: &str, cx: &mut Context<Self>) {

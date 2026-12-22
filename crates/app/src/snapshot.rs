@@ -1471,8 +1471,9 @@ fn a_chat_starts_in_a_worktree_of_its_own_only_when_asked() {
 fn start_in_the_picked_worktree(app: &mut Harnessed, text: &str) -> ThreadMeta {
     send_from_home(app, text);
     let window = app.window;
-    app.wait_until("the chat is on screen", |cx| {
-        window.read(cx).unwrap().active_thread().is_some()
+    app.wait_until("the chat works in its worktree", |cx| {
+        let thread = window.read(cx).unwrap().active_thread();
+        thread.is_some_and(|thread| thread.read(cx).runtime().meta().worktree.is_some())
     });
     let (thread, _) = app.active().unwrap();
     app.cx.update(|cx| thread.read(cx).runtime().meta().clone())
@@ -1495,98 +1496,137 @@ fn a_message_sent_while_the_repo_is_looked_at_still_gets_its_worktree() {
     assert!(meta.worktree.is_some());
 }
 
+fn composer_text(app: &mut Harnessed) -> String {
+    let (_, view) = app.active().unwrap();
+    app.cx.update(|cx| view.read(cx).input_text(cx))
+}
+
+fn is_preparing(app: &mut Harnessed) -> bool {
+    let (thread, _) = app.active().unwrap();
+    app.cx
+        .update(|cx| thread.read(cx).runtime().preparing().is_some())
+}
+
+fn wait_until_prepared(app: &mut Harnessed) {
+    let (thread, _) = app.active().unwrap();
+    app.wait_until("the worktree is dealt with", |cx| {
+        thread.read(cx).runtime().preparing().is_none()
+    });
+}
+
 #[test]
-fn making_a_worktree_can_be_stopped_and_keeps_the_message() {
+fn making_a_worktree_shows_in_the_chat_and_can_be_stopped_and_tried_again() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
     let repo = make_repository(&app);
     let worktrees = repo.parent().unwrap().join(".polar-code");
     pick_new_worktree(&mut app);
     send_from_home(&mut app, "Fix it");
-    let home = app.home();
-    app.save_frame("home-worktree-making.png", SIZE);
-    app.cx.update(|cx| {
-        home.update(cx, |home, cx| {
-            assert!(home.is_making());
-            home.stop_making(cx);
-        });
-    });
-    app.wait_until("it is undone", |cx| !home.read(cx).is_making());
-    assert!(app.active().is_none());
+    assert!(is_preparing(&mut app));
+    app.save_frame("chat-worktree-making.png", SIZE);
+    let (thread, _) = app.active().unwrap();
+    app.cx
+        .update(|cx| thread.update(cx, |thread, cx| thread.interrupt(cx)));
+    wait_until_prepared(&mut app);
     assert!(!worktrees.exists());
     assert_eq!(git(&repo, &["branch", "--format=%(refname:short)"]), "main");
+    assert_eq!(composer_text(&mut app), "Fix it");
     app.cx.update(|cx| {
-        let home = home.read(cx);
-        assert_eq!(home.input_text(cx), "Fix it");
-        assert_eq!(home.problem(), None);
-        assert!(home.wants_worktree());
+        let thread = thread.read(cx);
+        assert_eq!(thread.problem(), None);
+        assert!(thread.runtime().transcript().items().is_empty());
     });
+    app.press("enter");
+    app.wait_until("the second try works", |cx| {
+        thread.read(cx).runtime().meta().worktree.is_some()
+    });
+    assert_eq!(composer_text(&mut app), "");
 }
 
 #[test]
-fn a_worktree_that_cannot_be_made_is_reported_and_the_message_is_kept() {
+fn a_worktree_that_cannot_be_made_is_reported_in_the_chat_and_the_message_is_kept() {
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
     let repo = make_repository(&app);
     std::fs::write(repo.parent().unwrap().join(".polar-code"), "").unwrap();
     pick_new_worktree(&mut app);
     send_from_home(&mut app, "Fix it");
-    let home = app.home();
-    app.wait_until("it fails", |cx| home.read(cx).problem().is_some());
-    assert!(app.active().is_none());
+    wait_until_prepared(&mut app);
+    let (thread, _) = app.active().unwrap();
     app.cx
-        .update(|cx| assert_eq!(home.read(cx).input_text(cx), "Fix it"));
-    app.save_snapshot("home-worktree-failed.png", (1100., 720.));
+        .update(|cx| assert!(thread.read(cx).problem().is_some()));
+    assert_eq!(composer_text(&mut app), "Fix it");
+    app.save_snapshot("chat-worktree-failed.png", (1100., 720.));
 }
 
 #[test]
-fn a_chat_that_cannot_start_leaves_no_worktree() {
+fn a_harness_that_cannot_start_leaves_the_message_and_the_worktree_in_the_chat() {
     let mut app = open_workspace(Broken, (1100., 720.), |_| {});
+    make_repository(&app);
+    pick_new_worktree(&mut app);
+    send_from_home(&mut app, "Fix it");
+    wait_until_prepared(&mut app);
+    let (thread, _) = app.active().unwrap();
+    app.cx.update(|cx| {
+        let thread = thread.read(cx);
+        assert!(thread.problem().unwrap().contains("not installed"));
+        let worktree = thread.runtime().meta().worktree.as_ref().unwrap();
+        assert!(worktree.path.is_dir());
+    });
+    assert_eq!(composer_text(&mut app), "Fix it");
+}
+
+#[test]
+fn another_chat_can_be_started_while_a_worktree_is_made() {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
+    make_repository(&app);
+    pick_new_worktree(&mut app);
+    send_from_home(&mut app, "Fix it");
+    let (first, _) = app.active().unwrap();
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.new_chat(window, cx)
+        })
+        .unwrap();
+    app.save_frame("home-while-a-worktree-is-made.png", (1100., 720.));
+    let home = app.home();
+    app.cx.update(|cx| {
+        assert!(first.read(cx).runtime().preparing().is_some());
+        assert_eq!(home.read(cx).input_text(cx), "");
+        assert!(!home.read(cx).wants_worktree());
+    });
+    send_from_home(&mut app, "Something else");
+    let (second, _) = app.active().expect("the second chat is on screen");
+    assert_ne!(first.entity_id(), second.entity_id());
+    app.wait_until("the first chat works in its worktree", |cx| {
+        first.read(cx).runtime().meta().worktree.is_some()
+    });
+    let (shown, _) = app.active().unwrap();
+    assert_eq!(shown.entity_id(), second.entity_id());
+    app.cx.update(|cx| {
+        assert_eq!(second.read(cx).runtime().meta().worktree, None);
+        assert!(!first.read(cx).runtime().transcript().items().is_empty());
+    });
+}
+
+#[test]
+fn deleting_a_chat_while_its_worktree_is_made_leaves_no_worktree() {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
     let repo = make_repository(&app);
     pick_new_worktree(&mut app);
     send_from_home(&mut app, "Fix it");
-    let home = app.home();
-    app.wait_until("it fails", |cx| home.read(cx).problem().is_some());
-    app.wait_until("the worktree is gone", |_| {
+    assert!(is_preparing(&mut app));
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            let chat = workspace.threads()[0].id.clone();
+            workspace.ask_to_delete(chat, window, cx);
+            workspace.confirm_question(window, cx);
+            assert!(workspace.threads().is_empty());
+        })
+        .unwrap();
+    app.wait_until("nothing is left", |_| {
         !repo.parent().unwrap().join(".polar-code").exists()
     });
     assert_eq!(git(&repo, &["branch", "--format=%(refname:short)"]), "main");
-    let window = app.window;
-    app.cx.update(|cx| {
-        assert_eq!(home.read(cx).input_text(cx), "Fix it");
-        assert_eq!(window.read(cx).unwrap().problem(), None);
-    });
-}
-
-#[test]
-fn a_chat_opened_while_a_worktree_is_made_stays_on_screen() {
-    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
-    make_repository(&app);
-    let (first, _) = app.start_chat("Look around");
-    let first = app
-        .cx
-        .update(|cx| first.read(cx).runtime().meta().id.clone());
-    new_chat(&mut app);
-    pick_new_worktree(&mut app);
-    send_from_home(&mut app, "Fix it");
-    let window = app.window;
-    window
-        .update(&mut app.cx, |workspace, window, cx| {
-            workspace.select(first.clone(), window, cx)
-        })
-        .unwrap();
-    app.wait_until("the new chat is listed", |cx| {
-        window.read(cx).unwrap().threads().len() == 2
-    });
-    let (shown, _) = app.active().unwrap();
-    app.cx.update(|cx| {
-        assert_eq!(shown.read(cx).runtime().meta().id, first);
-        assert_eq!(home_text(&window, cx), "");
-    });
-}
-
-fn home_text(window: &WindowHandle<Workspace>, cx: &App) -> String {
-    let home = window.read(cx).unwrap().home();
-    home.read(cx).input_text(cx)
 }
 
 fn ask_to_delete(app: &mut Harnessed, id: &ThreadId) -> Fate {

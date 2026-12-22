@@ -7,8 +7,8 @@ use gpui::{
 };
 use polar_core::{
     Attachment, Choice, Decision, FileChange, FollowUp, Group, Headline, Image, Item, ItemKind,
-    Layout, Message, Model, ModelPick, PermissionMode, Place, Queued, Request, RequestKind,
-    Response, ThreadRuntime, ToolStatus, Transcript, Turn, paths,
+    Layout, Message, Model, ModelPick, PermissionMode, Place, Preparing, Queued, Request,
+    RequestKind, Response, ThreadRuntime, ToolStatus, Transcript, Turn, paths,
 };
 
 use crate::composer;
@@ -63,11 +63,17 @@ impl ThreadView {
         list_state.set_follow_mode(FollowMode::Tail);
         let input = cx.new(|cx| MessageInput::new("Message", 1, dictation, window, cx));
 
-        let transcript_changes = cx.subscribe(&thread, |this, _, event: &ThreadEvent, cx| {
-            if let ThreadEvent::TranscriptChanged { updated } = event {
-                this.sync_list(updated, cx);
-            }
-        });
+        let transcript_changes = cx.subscribe_in(
+            &thread,
+            window,
+            |this, _, event: &ThreadEvent, window, cx| match event {
+                ThreadEvent::TranscriptChanged { updated } => this.sync_list(updated, cx),
+                ThreadEvent::Returned(message) => this.input.update(cx, |input, cx| {
+                    input.put_back(message.clone(), window, cx);
+                }),
+                ThreadEvent::MetaChanged => {}
+            },
+        );
         let redraw = cx.observe(&thread, |_, _, cx| cx.notify());
         let submitted = cx.subscribe_in(
             &input,
@@ -440,12 +446,15 @@ impl ThreadView {
 
     fn render_item(&self, index: usize, cx: &Context<Self>) -> AnyElement {
         let row = self.render_row(index, cx);
-        let count = self.thread.read(cx).runtime().transcript().items().len();
+        let runtime = self.thread.read(cx).runtime();
+        let count = runtime.transcript().items().len();
         match index + 1 == count {
             true => div()
                 .pb(px(TRANSCRIPT_END))
                 .child(row)
-                .when(self.responding, |end| end.child(responding_row()))
+                .when(self.responding, |end| {
+                    end.child(responding_row(runtime.preparing()))
+                })
                 .into_any_element(),
             false => row,
         }
@@ -1157,7 +1166,7 @@ impl Render for ThreadView {
         );
         running_on.extend(runtime.meta().toggles.iter().cloned());
         let running_on = SharedString::from(running_on.join(" \u{b7} "));
-        let can_interrupt = runtime.capabilities().interrupt;
+        let can_interrupt = runtime.can_interrupt();
         let turn_active = runtime.transcript().is_turn_active();
         let is_empty = runtime.transcript().items().is_empty();
         let requests = runtime.transcript().requests().to_vec();
@@ -1271,7 +1280,14 @@ fn is_responding(transcript: &Transcript) -> bool {
     transcript.is_turn_active() && transcript.requests().is_empty()
 }
 
-fn responding_row() -> impl IntoElement {
+pub fn preparing_label(preparing: Preparing) -> &'static str {
+    match preparing {
+        Preparing::Making => "Making the worktree\u{2026}",
+        Preparing::Removing => "Removing the worktree\u{2026}",
+    }
+}
+
+fn responding_row(preparing: Option<Preparing>) -> impl IntoElement {
     div().w_full().flex().justify_center().child(
         composer::column().child(
             div()
@@ -1280,8 +1296,10 @@ fn responding_row() -> impl IntoElement {
                 .gap_2()
                 .py_2()
                 .text_color(theme::muted())
-                .child(working(px(16.), theme::muted()))
-                .child(DIVING),
+                .when(preparing.is_none(), |row| {
+                    row.child(working(px(16.), theme::muted()))
+                })
+                .child(preparing.map_or(DIVING, preparing_label)),
         ),
     )
 }

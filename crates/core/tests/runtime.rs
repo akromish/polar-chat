@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use polar_core::runtime::SessionEvents;
 use polar_core::{
-    Attachment, BackgroundTask, Capabilities, DEFAULT_TITLE, Decision, Effort, FollowUp, Harness,
-    HarnessEvent, HarnessId, Image, Item, ItemKind, Message, PermissionMode, Response, RunSettings,
-    SessionHandle, SessionOptions, SessionRef, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore,
-    ToolStatus, TurnOutcome, Unseen, Upload, Worktree,
+    Attachment, BackgroundTask, Capabilities, Created, DEFAULT_TITLE, Decision, Effort, FollowUp,
+    Harness, HarnessEvent, HarnessId, Image, Item, ItemKind, Message, PermissionMode, Preparing,
+    Response, RunSettings, SessionHandle, SessionOptions, SessionRef, ThreadId, ThreadMeta,
+    ThreadRuntime, ThreadStore, ToolStatus, TurnOutcome, Unseen, Upload, Worktree,
 };
 use polar_harness_replay::ReplayHarness;
 
@@ -117,6 +117,85 @@ fn a_worktree_that_is_gone_is_reported_with_its_way_back_and_not_created() {
     assert!(!path.exists());
     fixture.store.save_meta(&fixture.meta).unwrap();
     assert_eq!(fixture.store.list().unwrap()[0].worktree, Some(worktree));
+}
+
+fn created(fixture: &Fixture) -> Created {
+    let path = fixture.dir.path().join("fix-it");
+    fs::create_dir_all(&path).unwrap();
+    Created {
+        worktree: Worktree {
+            path: path.clone(),
+            source: "/work/app".into(),
+            branch: "polar/fix-it".into(),
+            base: "abc".into(),
+        },
+        working_dir: path,
+        problems: vec!["A submodule is missing.".into()],
+    }
+}
+
+#[test]
+fn a_message_waits_for_the_worktree_its_chat_wants() {
+    let mut fixture = fixture();
+    fixture.meta.wants_worktree = true;
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let sent = runtime.send("Fix it").unwrap();
+    assert!(sent.worktree.is_some() && sent.events.is_none());
+    assert_eq!(runtime.preparing(), Some(Preparing::Making));
+    assert!(fixture.store.list().unwrap()[0].wants_worktree);
+
+    runtime.follow_up("And this", FollowUp::Steer).unwrap();
+    assert!(!runtime.can_steer());
+    assert!(!runtime.queue()[0].steering);
+
+    let made = created(&fixture);
+    let prepared = runtime.worktree_made(Ok(made));
+    assert_eq!(prepared.problem.as_deref(), Some("A submodule is missing."));
+    assert_eq!(prepared.returned, None);
+    assert_eq!(runtime.preparing(), None);
+    let saved = &fixture.store.list().unwrap()[0];
+    assert!(saved.worktree.is_some() && !saved.wants_worktree);
+    let events = prepared.events.expect("the session starts now");
+    assert_eq!(
+        pump(&mut runtime, &events, Decision::Accept),
+        TurnOutcome::Completed
+    );
+    assert!(runtime.send_next().unwrap().unwrap().worktree.is_none());
+}
+
+#[test]
+fn a_message_comes_back_when_its_worktree_is_stopped_or_fails() {
+    let mut fixture = fixture();
+    fixture.meta.wants_worktree = true;
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+
+    runtime.send("Fix it").unwrap();
+    runtime.interrupt().unwrap();
+    assert_eq!(runtime.preparing(), Some(Preparing::Removing));
+    let made = created(&fixture);
+    let prepared = runtime.worktree_made(Ok(made));
+    assert_eq!(prepared.returned, Some("Fix it".into()));
+    assert_eq!(prepared.problem, None);
+    assert!(prepared.left_over.is_some());
+    assert!(!runtime.transcript().is_turn_active());
+    assert_eq!(runtime.meta().unseen, None);
+
+    runtime.send("Fix it").unwrap();
+    let prepared = runtime.worktree_made(Err(anyhow::anyhow!("The disk is full.")));
+    assert_eq!(prepared.returned, Some("Fix it".into()));
+    assert_eq!(prepared.problem.as_deref(), Some("The disk is full."));
+    assert_eq!(runtime.meta().unseen, Some(Unseen::Failure));
+
+    let saved = fixture.store.list().unwrap().remove(0);
+    assert!(saved.wants_worktree, "the next try makes one again");
+    let reopened = ThreadRuntime::open(saved, fixture.store.clone(), None).unwrap();
+    assert!(reopened.transcript().items().is_empty());
+
+    runtime.send("Fix it").unwrap();
+    runtime.delete().unwrap();
+    let made = created(&fixture);
+    assert!(runtime.worktree_made(Ok(made)).left_over.is_some());
+    assert!(fixture.store.list().unwrap().is_empty());
 }
 
 #[test]
