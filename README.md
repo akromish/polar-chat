@@ -140,7 +140,7 @@ Set one folder in `settings.json`, somewhere that contains your work:
 }
 ```
 
-A new chat has no repo: it starts in that folder, and you tell the agent where
+With no repo picked, a chat starts in that folder, and you tell the agent where
 to go in the conversation ("in jobradar, fix the login bug"). Nothing has to be
 picked before you can ask something. A short `AGENTS.md` in the folder, listing
 what each subfolder is, helps the agent find its way.
@@ -148,7 +148,8 @@ what each subfolder is, helps the agent find its way.
 To start inside one of the subfolders instead, pick it under the message box.
 Any subfolder can be picked, whether or not it uses git; hidden ones are left
 out. The agent and the chat's terminal then start there, and the chat keeps
-that repo for good. The next new chat has no repo again.
+that repo for good. The next new chat starts with the same choice, a repo or
+none, until you pick another.
 
 Until you set the folder, chats share an empty one of the app's own, so an
 agent does not start among your files.
@@ -224,8 +225,9 @@ Mac's Keychain.
 
 The first time, the reader downloads about 160 MB, nearly all of it fonts: the
 printed Quran has one for each page. You can read while they arrive. After
-that it opens without a connection, and asks quran.com for corrections once a
-day. If the keys are removed, the copy can be read for another week.
+that it opens without a connection. While the app runs, it asks quran.com for
+corrections once a day, also when the reader is closed. If the keys are
+removed, the copy can be read for another week and its text is then deleted.
 
 ## Usage
 

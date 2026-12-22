@@ -30,6 +30,7 @@ impl Draft {
             .chain(newest_first.iter().map(|meta| meta.harness.clone()))
             .find(|id| harnesses.get(id).is_some())
             .or_else(|| harnesses.iter().next().map(|harness| harness.id()));
+        let repo = newest_first.first().and_then(|meta| meta.repo.clone());
         let last_chat = newest_first
             .into_iter()
             .find(|meta| Some(&meta.harness) == harness.as_ref());
@@ -43,7 +44,7 @@ impl Draft {
                 [],
             ),
             wanted_mode: permission_mode,
-            repo: None,
+            repo,
         }
     }
 
@@ -152,6 +153,10 @@ impl Draft {
 
     pub fn select_repo(&mut self, repo: Option<String>) {
         self.repo = repo;
+    }
+
+    pub fn drop_repo_unless_in(&mut self, repos: &[String]) {
+        self.repo.take_if(|repo| !repos.contains(repo));
     }
 
     pub fn working_dir(&self, base: &Path) -> PathBuf {
@@ -299,10 +304,32 @@ mod tests {
     }
 
     #[test]
-    fn a_new_draft_has_no_repo_even_if_the_last_chat_had_one() {
+    fn it_starts_in_the_repo_of_the_newest_chat_whatever_its_harness() {
+        let in_repo = |created_at, repo: Option<&str>| {
+            let mut meta = chat("alpha", created_at);
+            meta.repo = repo.map(str::to_owned);
+            meta
+        };
+        let mut older = in_repo(100, Some("arc2zen"));
+        older.updated_at = 900;
+        let threads = [older.clone(), in_repo(200, Some("jobradar"))];
+        let draft = Draft::new(registry(), &threads, Some(HarnessId::new("beta")), Ask);
+        assert_eq!(draft.repo(), Some("jobradar"));
+
+        let threads = [older, in_repo(200, None)];
+        let draft = Draft::new(registry(), &threads, None, Ask);
+        assert_eq!(draft.repo(), None, "no repo is remembered like any other");
+    }
+
+    #[test]
+    fn a_repo_that_is_no_longer_offered_is_dropped() {
         let mut last = chat("alpha", 100);
         last.repo = Some("jobradar".into());
-        assert_eq!(Draft::new(registry(), &[last], None, Ask).repo(), None);
+        let mut draft = Draft::new(registry(), &[last], None, Ask);
+        draft.drop_repo_unless_in(&["arc2zen".into(), "jobradar".into()]);
+        assert_eq!(draft.repo(), Some("jobradar"));
+        draft.drop_repo_unless_in(&["arc2zen".into()]);
+        assert_eq!(draft.repo(), None);
     }
 
     #[test]

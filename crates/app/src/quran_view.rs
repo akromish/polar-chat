@@ -36,7 +36,7 @@ const LINE_STEP: f32 = 60.;
 const PAGE_STEP: f32 = 0.85;
 const OVERDRAW: f32 = 1000.;
 const PLACE_PAUSE: Duration = Duration::from_secs(1);
-const LOOK_AGAIN: Duration = Duration::from_secs(60 * 60);
+pub(crate) const LOOK_AGAIN: Duration = Duration::from_secs(60 * 60);
 const FONTS_AT_ONCE: usize = 8;
 const QURAN_COM: &str = "https://quran.com";
 

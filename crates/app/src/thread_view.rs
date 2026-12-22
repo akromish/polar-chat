@@ -244,6 +244,17 @@ impl ThreadView {
         self.list_state.logical_scroll_top().item_ix
     }
 
+    #[cfg(test)]
+    pub(crate) fn scroll_place(&self) -> (usize, gpui::Pixels) {
+        let top = self.list_state.logical_scroll_top();
+        (top.item_ix, top.offset_in_item)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn transcript_height(&self) -> gpui::Pixels {
+        self.list_state.viewport_bounds().size.height
+    }
+
     pub fn add_to_composer(&mut self, block: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| {
             input.append_paragraph(&format!("{block}\n"), window, cx);
@@ -807,10 +818,18 @@ impl ThreadView {
             })
     }
 
-    fn render_requests(&self, requests: &[Request], cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_requests(
+        &self,
+        requests: &[Request],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if requests.is_empty() {
             return None;
         }
+        let max_height = window.viewport_size().height * REQUESTS_MAX_SHARE;
+        let detail_max_height =
+            (max_height - px(REQUEST_FRAME_HEIGHT)).min(px(REQUEST_DETAIL_MAX_HEIGHT));
         let answered_by_typing = self
             .thread
             .read(cx)
@@ -839,13 +858,16 @@ impl ThreadView {
                         options,
                     } => card
                         .child(request_heading(format!("Allow {title}?")))
-                        .child(
+                        .child(ui::scroll_box(
+                            SharedString::from(format!("detail-{}", request.id)),
+                            detail_max_height,
                             div()
+                                .pr_3()
                                 .text_sm()
                                 .font_family(theme::MONO_FONT)
                                 .text_color(theme::muted())
                                 .child(SharedString::from(detail.clone())),
-                        )
+                        ))
                         .child(self.render_decisions(request, options, cx))
                         .into_any_element(),
                     RequestKind::Question {
@@ -875,12 +897,12 @@ impl ThreadView {
             .collect();
 
         Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .children(cards)
-                .into_any_element(),
+            ui::scroll_box(
+                "requests",
+                max_height,
+                div().flex().flex_col().gap_2().children(cards),
+            )
+            .into_any_element(),
         )
     }
 
@@ -1155,7 +1177,7 @@ impl Render for ThreadView {
                         .gap_3()
                         .pt_2()
                         .pb_3()
-                        .children(self.render_requests(&requests, cx))
+                        .children(self.render_requests(&requests, window, cx))
                         .children(self.render_queue(cx))
                         .child(self.render_composer(
                             turn_active,
@@ -1169,6 +1191,12 @@ impl Render for ThreadView {
             )
     }
 }
+
+const REQUESTS_MAX_SHARE: f32 = 0.45;
+
+const REQUEST_DETAIL_MAX_HEIGHT: f32 = 200.;
+
+const REQUEST_FRAME_HEIGHT: f32 = 100.;
 
 const QUEUE_ROW_HEIGHT: f32 = 32.;
 

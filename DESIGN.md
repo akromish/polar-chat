@@ -416,7 +416,8 @@ The pickers under the composer sit outside its frame, right-aligned. The
 model picker opens a wider panel, 400, built like a menu: models in a
 list, and under a hairline the reasoning slider and the model's switches.
 On the home screen the repo picker comes first: "No repo" in `muted`, or the
-repo's name in `text`. "No repo" tops its menu. The path under the greeting
+repo's name in `text`. It starts on the last chat's choice. "No repo" tops its
+menu. The path under the greeting
 follows the choice. With no folders to offer, the picker is not drawn.
 
 **Slider** (`ui::slider`). A 150 by 20 `button` track, filled with `text`
@@ -570,8 +571,9 @@ found".
 **Sidebar sections.** The chats stand in three sections: "Ready", "Running"
 and "Completed". A chat is running while its harness works. It is ready when
 it is your turn: the harness finished, failed, was stopped, or needs your
-answer. Each heading is 14 px `muted` with how many chats it has, and a
-section with no chats is not drawn. In each, the chat whose status changed
+answer. Each heading is 14 px `muted`, "Running" and "Completed" with how
+many chats they have and "Ready" without, and a section with no chats is not
+drawn. In each, the chat whose status changed
 last is on top, so one that just finished tops "Ready" whenever it was
 started. "Running" is pinned to the bottom, just above "Completed" and under
 the same hairline, and a long "Ready" scrolls on its own above it. It shows

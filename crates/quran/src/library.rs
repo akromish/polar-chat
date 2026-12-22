@@ -98,6 +98,11 @@ impl Library {
         })
     }
 
+    fn sign_in(&self) -> Result<Session, Problem> {
+        let keys = self.keys.read()?.ok_or(Problem::NoKeys)?;
+        self.service.sign_in(&keys)
+    }
+
     fn fetch(&self, session: &Session, changes: &Changes) -> Result<Quran, Problem> {
         std::thread::scope(|scope| {
             let core = scope.spawn(|| self.snapshot(session, changes, CORE));
@@ -143,9 +148,16 @@ impl QuranSource for Library {
     }
 
     fn refresh(&self) -> Result<Saved, Problem> {
-        let keys = self.keys.read()?.ok_or(Problem::NoKeys)?;
-        let session = self.service.sign_in(&keys)?;
         let saved = self.saved();
+        let session = match self.sign_in() {
+            Err(problem @ (Problem::NoKeys | Problem::KeysRefused)) => {
+                if saved.is_some_and(|saved| saved.is_expired()) {
+                    remove(&self.text_file())?;
+                }
+                return Err(problem);
+            }
+            session => session?,
+        };
         let since = saved.as_ref().map(|saved| saved.sync_token.as_str());
         let changes = self.service.changes(&session, RESOURCES, since)?;
         let is_withdrawn = |(group, _): (&str, &str)| {

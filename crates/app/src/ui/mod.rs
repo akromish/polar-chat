@@ -5,6 +5,7 @@ mod markdown;
 mod menu;
 mod modal;
 mod mushaf_text;
+mod scroll_box;
 mod selectable_text;
 mod slider;
 mod text_input;
@@ -26,6 +27,7 @@ pub use markdown::markdown;
 pub use menu::{Choice, Placement, menu, popup};
 pub use modal::modal;
 pub use mushaf_text::{MushafLayout, MushafWord, mushaf_text};
+pub use scroll_box::scroll_box;
 pub use selectable_text::selectable_text;
 #[cfg(test)]
 pub use slider::last_painted_slider;

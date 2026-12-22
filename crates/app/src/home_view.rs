@@ -78,6 +78,7 @@ impl HomeView {
 
     pub fn refresh(&mut self) {
         self.repos = paths::visible_folders(&self.base);
+        self.draft.drop_repo_unless_in(&self.repos);
         self.greeting = greeting::quip(greeting::local_hour(), self.greeting_turn);
         self.greeting_turn = self.greeting_turn.wrapping_add(1);
     }
@@ -95,7 +96,6 @@ impl HomeView {
 
     pub fn started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.problem = None;
-        self.draft.select_repo(None);
         self.input.update(cx, |input, cx| input.clear(window, cx));
         cx.notify();
     }

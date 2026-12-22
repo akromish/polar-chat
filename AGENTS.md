@@ -191,11 +191,13 @@ turns and validates what it emits.
   channel, but the adapter does not read the answers, so a refusal is not
   shown.
 - A chat works in the base folder (`working_dir` in the settings) or in one of
-  its visible subfolders, its `repo`. `None` is a full choice and what every
-  new chat starts with: never require a repo, warn about its absence or carry
-  one over from the last chat. Only the base folder is created when it is
-  missing; a repo that is gone is an error, because an empty folder in its
-  place would look like lost work. A chat cannot change its repo.
+  its visible subfolders, its `repo`. A new chat starts on the choice of the
+  chat created last. `None` is a full choice and is remembered like any other:
+  never require a repo or warn about its absence. A remembered repo whose
+  folder is gone is dropped when the home screen opens. Only the base folder is
+  created when it is missing; starting in a repo that is gone is an error,
+  because an empty folder in its place would look like lost work. A chat cannot
+  change its repo.
 - The rules for which model, level and switches are in effect live in
   `core`'s `ModelPick`, shared by the home screen's `Draft` and by a chat.
   The menu that shows them is `model_menu.rs`, shared by both screens; a
@@ -398,6 +400,10 @@ turns and validates what it emits.
   A button or tab placed inside the bar needs
   `.on_mouse_down(MouseButton::Left, ui::keep_double_click)`, or two quick
   clicks on it resize the window.
+- GPUI reports an element with `on_hover` as no longer hovered when the mouse
+  moves while a press on it is held. A button inside it that shows only on
+  hover, such as a row's Complete, must stop the press from reaching it, or
+  the button is gone before the release and the click is lost.
 - `ui::title_bar` moves the window itself, so the window is opened with
   `app_owns_titlebar_drag`. Without it AppKit drags the window too and logs
   "Window move completed without beginning". A screen with no
@@ -491,8 +497,10 @@ turns and validates what it emits.
 - `Library` keeps the copy in the data folder's `quran`: `quran.json` and
   `fonts/`. It asks for changes once a day. When there are any, it fetches
   everything again and builds it anew; it does not patch single records.
-  The terms ask for a sync at least every seven days, so without keys a copy
-  can be read for a week. Without a connection it can be read for longer.
+  The terms ask for a sync at least every seven days, so the workspace keeps
+  the copy current until the reader is opened, and the reader does after that.
+  Without keys a copy can be read for a week, then `refresh` deletes its text.
+  Without a connection it can be read for longer.
 - `content.rs` refuses the whole download unless it has all 114 surahs and
   6,236 verses, and every word of the mushaf is the word that `quran_core`
   has in that place. A refused download leaves the old copy alone. Do not

@@ -26,7 +26,7 @@ use crate::glass::{self, Glass};
 use crate::home_view::{HomeEvent, HomeView};
 use crate::message_input::MessageInput;
 use crate::panel::{Panel, PanelEvent};
-use crate::quran_view::{QuranEvent, QuranView};
+use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
 use crate::settings_view::{SavedChoices, SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
@@ -109,7 +109,7 @@ fn search_note(text: &'static str) -> Div {
         .child(text)
 }
 
-fn section_heading(label: &'static str, count: usize) -> Div {
+fn section_heading(label: &'static str) -> Div {
     div()
         .flex_none()
         .flex()
@@ -119,7 +119,6 @@ fn section_heading(label: &'static str, count: usize) -> Div {
         .text_sm()
         .text_color(theme::sidebar_muted())
         .child(label)
-        .child(SharedString::from(count.to_string()))
 }
 
 fn section_disclosure(label: &'static str, count: usize, open: bool) -> Stateful<Div> {
@@ -452,6 +451,7 @@ impl Workspace {
                 search_events,
             ],
         };
+        workspace.keep_quran_current(cx);
         workspace.apply_theme(window, cx);
         workspace.focus_home(window, cx);
         workspace.refresh_title_source(cx);
@@ -610,6 +610,23 @@ impl Workspace {
             false => self.focus_current(window, cx),
         }
         cx.notify();
+    }
+
+    fn keep_quran_current(&self, cx: &mut Context<Self>) {
+        let source = self.quran_source.clone();
+        cx.spawn(async move |this, cx| {
+            while let Ok(true) = this.update(cx, |this, _| this.quran.is_none()) {
+                let source = source.clone();
+                cx.background_spawn(async move {
+                    if source.saved().is_some_and(|saved| saved.is_due()) {
+                        source.refresh().ok();
+                    }
+                })
+                .await;
+                cx.background_executor().timer(LOOK_AGAIN).await;
+            }
+        })
+        .detach();
     }
 
     fn quran(&mut self, cx: &mut Context<Self>) -> Entity<QuranView> {
@@ -1499,12 +1516,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .pt_2()
-                .child(
-                    div()
-                        .flex_none()
-                        .px_2()
-                        .child(section_heading("Ready", rows.len())),
-                )
+                .child(div().flex_none().px_2().child(section_heading("Ready")))
                 .child(
                     div()
                         .id("ready-list")
@@ -1528,7 +1540,9 @@ impl Workspace {
     ) -> Option<Div> {
         let heading = match chats.len() {
             0 => return None,
-            1..=RUNNING_SHOWN_CLOSED => section_heading("Running", chats.len()).into_any_element(),
+            1..=RUNNING_SHOWN_CLOSED => section_heading("Running")
+                .child(SharedString::from(chats.len().to_string()))
+                .into_any_element(),
             count => section_disclosure("Running", count, self.running_open)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.running_open = !this.running_open;
@@ -1818,6 +1832,7 @@ impl Workspace {
                             .group_hover("complete", |style| style.text_color(theme::text())),
                     )
                     .child("Complete")
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         this.set_completed(&id, true, cx);

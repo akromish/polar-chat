@@ -294,6 +294,36 @@ fn a_copy_is_renewed_daily_and_kept_a_week_without_keys() {
 }
 
 #[test]
+fn a_copy_older_than_a_week_is_removed_without_keys_but_not_without_a_connection() {
+    let fake = Fake::new();
+    let save_aged = |days: u32| {
+        let synced_at = SystemTime::now() - DAY * days;
+        let saved = Saved::new(made_up::quran(), String::new(), synced_at);
+        let bytes = serde_json::to_vec(&saved).unwrap();
+        write(&fake.library.text_file(), &bytes).unwrap();
+    };
+    let unreachable = Library {
+        folder: fake.library.folder.clone(),
+        service: Service::at("http://127.0.0.1:1", "http://127.0.0.1:1", ""),
+        keys: Box::new(fake.keys.clone()),
+    };
+    save_aged(8);
+    assert_eq!(unreachable.refresh().err(), Some(Problem::Offline));
+    assert!(unreachable.saved().is_some());
+
+    fake.will_answer("/token", 401, json!({}));
+    assert_eq!(fake.library.refresh().err(), Some(Problem::KeysRefused));
+    assert!(fake.library.saved().is_none());
+
+    *fake.keys.0.lock().unwrap() = None;
+    for (days, is_kept) in [(6, true), (8, false)] {
+        save_aged(days);
+        assert_eq!(fake.library.refresh().err(), Some(Problem::NoKeys));
+        assert_eq!(fake.library.saved().is_some(), is_kept, "{days} days");
+    }
+}
+
+#[test]
 #[ignore = "downloads the Quran and its fonts with the keys in this Mac's Keychain"]
 fn live_every_word_of_quran_com_is_drawn_by_its_own_page() {
     let folder = tempfile::tempdir().unwrap();

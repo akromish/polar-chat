@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use gpui::{
     App, AppContext as _, ClipboardEntry, ClipboardItem, Entity, ExternalPaths, FileDropEvent,
     HeadlessAppContext, Image, ImageFormat, InputEvent as _, Keystroke, Modifiers, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, WindowHandle, point, px, size,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ScrollDelta, ScrollEvent,
+    WindowHandle, point, px, size,
 };
 use polar_core::{
     Attachment, Capabilities, Choice, Decision, Effort, FollowUp, Harness, HarnessEvent, HarnessId,
@@ -1007,6 +1008,83 @@ impl Session for Quiz {
     }
 }
 
+fn asks_about_long_commands(requests: usize) -> ReplayHarness {
+    let said: Vec<String> = (1..=60).map(|line| format!("Finding {line}.")).collect();
+    let command: Vec<String> = (1..=60).map(|line| format!("echo step {line}")).collect();
+    let message = serde_json::json!({
+        "id": "said", "kind": "assistant_message", "text": said.join("\n\n"),
+    });
+    let mut script = vec![
+        serde_json::json!({"type": "turn_started"}),
+        serde_json::json!({"type": "item_started", "item": message}),
+        serde_json::json!({"type": "item_completed", "item": message}),
+    ];
+    script.extend((0..requests).map(|index| {
+        serde_json::json!({"type": "request_opened", "request": {
+            "id": format!("long-{index}"),
+            "kind": "approval",
+            "title": "Bash",
+            "detail": command.join("\n"),
+            "options": ["accept", "decline"],
+        }})
+    }));
+    script.extend((0..requests).map(|index| {
+        serde_json::json!({"type": "request_resolved", "request_id": format!("long-{index}")})
+    }));
+    let lines: Vec<String> = script.iter().map(ToString::to_string).collect();
+    ReplayHarness::from_jsonl(&lines.join("\n"), Duration::ZERO).unwrap()
+}
+
+#[test]
+fn a_long_request_leaves_the_chat_in_view_and_its_buttons_in_reach() {
+    const ALLOW_ABOVE_BOTTOM: f32 = 178.;
+    for (name, size, least_transcript) in [
+        ("request-long.png", (1100., 716.), 180.),
+        ("request-long-small.png", (1100., 480.), 60.),
+    ] {
+        let mut app = open_workspace(asks_about_long_commands(1), size, |_| {});
+        let (thread, view) = app.start_chat("Check the coverage");
+        wait_for_a_request(&mut app, &thread);
+        app.save_snapshot(name, size);
+
+        let height = app.cx.update(|cx| view.read(cx).transcript_height());
+        assert!(height >= px(least_transcript), "{name}: {height:?}");
+
+        let scroll_at = |app: &mut Harnessed, y: f32, by: f32| {
+            app.mouse(ScrollEvent {
+                position: point(px(600.), px(y)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..Default::default()
+            });
+        };
+        let place = |app: &mut Harnessed| app.cx.update(|cx| view.read(cx).scroll_place());
+        let before = place(&mut app);
+        scroll_at(&mut app, size.1 - 200., -300.);
+        assert_eq!(place(&mut app), before, "{name}: only the command scrolls");
+        scroll_at(&mut app, 80., 200.);
+        assert_ne!(place(&mut app), before, "{name}: the chat still scrolls");
+        app.save_snapshot(&format!("scrolled-{name}"), size);
+
+        app.click(368., size.1 - ALLOW_ABOVE_BOTTOM);
+        app.wait_until("the request is allowed", |cx| {
+            thread.read(cx).runtime().transcript().requests().is_empty()
+        });
+    }
+}
+
+#[test]
+fn several_long_requests_share_the_space_of_one() {
+    const SIZE: (f32, f32) = (1100., 716.);
+    let mut app = open_workspace(asks_about_long_commands(3), SIZE, |_| {});
+    let (thread, view) = app.start_chat("Check the coverage");
+    app.wait_until("every request is open", |cx| {
+        thread.read(cx).runtime().transcript().requests().len() == 3
+    });
+    app.save_snapshot("requests-long.png", SIZE);
+    let height = app.cx.update(|cx| view.read(cx).transcript_height());
+    assert!(height >= px(180.), "{height:?}");
+}
+
 #[test]
 fn a_question_that_takes_several_choices_is_answered_with_all_that_are_picked() {
     const SIZE: (f32, f32) = (1100., 620.);
@@ -1128,7 +1206,7 @@ fn the_home_screen_offers_its_choices_in_menus() {
 }
 
 #[test]
-fn a_chat_starts_in_the_picked_repo_and_the_next_one_in_none() {
+fn a_chat_starts_in_the_picked_repo_and_so_does_the_next_one() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});
     let base = app._data.path().join("workspace");
@@ -1196,7 +1274,15 @@ fn a_chat_starts_in_the_picked_repo_and_the_next_one_in_none() {
     });
     app.save_snapshot("chat-in-a-repo.png", SIZE);
     new_chat(&mut app);
-    app.cx.update(|cx| assert_eq!(home.read(cx).repo(), None));
+    app.cx
+        .update(|cx| assert_eq!(home.read(cx).repo(), Some("jobradar")));
+
+    std::fs::remove_dir(base.join("jobradar")).unwrap();
+    new_chat(&mut app);
+    app.cx.update(|cx| {
+        assert_eq!(home.read(cx).repo(), None, "a repo that is gone is dropped");
+        assert_eq!(home.read(cx).problem(), None);
+    });
 }
 
 #[test]
@@ -2313,7 +2399,24 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
 
     hover(&mut app, at(100., 0));
     app.save_snapshot("sidebar-row-hover.png", SIZE);
-    press(&mut app, MouseButton::Left, at(215., 0));
+    app.mouse(MouseDownEvent {
+        button: MouseButton::Left,
+        position: at(215., 0),
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    app.mouse(MouseMoveEvent {
+        position: at(216., 0),
+        pressed_button: Some(MouseButton::Left),
+        modifiers: Modifiers::default(),
+    });
+    app.mouse(MouseUpEvent {
+        button: MouseButton::Left,
+        position: at(216., 0),
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    });
     assert!(app.active().is_none(), "completing does not open the chat");
     assert_eq!(
         titles(&mut app),
@@ -3502,6 +3605,26 @@ impl Harnessed {
         self.cx
             .update(|cx| reader.update(cx, |reader, cx| reader.choose_reading(reading, cx)));
         self.settle_quran();
+    }
+}
+
+#[test]
+fn a_saved_quran_is_renewed_while_the_reader_stays_closed() {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1280., 900.), |_| {});
+    let window = app.window;
+    let _workspace = app.cx.update(|cx| {
+        let workspace = window.entity(cx).unwrap();
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+        workspace
+    });
+    app.cx.run_until_parked();
+    for (saved_days_ago, refreshes) in [(None, 0), (Some(0), 0), (Some(2), 1)] {
+        app.quran.shelf().saved_days_ago = saved_days_ago;
+        app.cx.advance_clock(crate::quran_view::LOOK_AGAIN);
+        app.cx.run_until_parked();
+        assert_eq!(app.quran.shelf().refreshes, refreshes, "{saved_days_ago:?}");
     }
 }
 
