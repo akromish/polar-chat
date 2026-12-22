@@ -369,6 +369,13 @@ fn tool_statuses(items: &[Item]) -> Vec<ToolStatus> {
 }
 
 #[test]
+fn the_greeting_has_its_own_font() {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
+    let fonts = app.cx.update(|cx| cx.text_system().all_font_names());
+    assert!(fonts.iter().any(|name| name == crate::theme::GREETING_FONT));
+}
+
+#[test]
 fn workspace_with_a_replayed_chat() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
@@ -3647,14 +3654,14 @@ fn the_control_with_the_keyboard_has_a_border_and_a_pressed_one_has_none() {
         (crate::theme::Scheme::Light, "light"),
     ] {
         let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |store| {
-            for title in ["Map the coast", "Pack the sledge"] {
+            for (age, title) in [(2, "Map the coast"), (1, "Pack the sledge")] {
                 let mut meta = ThreadMeta::new(
                     ThreadId::generate(),
                     title,
                     HarnessId::new(ReplayHarness::ID),
                     "/tmp/polar-focus".into(),
                 );
-                meta.updated_at = 1;
+                meta.updated_at = age;
                 store.save_meta(&meta).unwrap();
             }
         });

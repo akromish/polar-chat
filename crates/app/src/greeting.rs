@@ -2,52 +2,52 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const LATE_NIGHT: &[&str] = &[
     "Burning the midnight oil?",
-    "Still up? Let's make it count.",
-    "The quiet hours. What's on your mind?",
+    "Still up? Let’s make it count.",
+    "The quiet hours. What’s on your mind?",
     "Night owl mode. What are we building?",
-    "Northern lights are out. What's next?",
+    "Northern lights are out. What’s next?",
 ];
 
 const EARLY_MORNING: &[&str] = &[
-    "Early start. What's first?",
-    "Coffee's on. What are we tackling?",
+    "Early start. What’s first?",
+    "Coffee’s on. What are we tackling?",
     "Up with the sun. Where do we begin?",
     "Fresh snow, fresh start. Where to?",
 ];
 
 const MORNING: &[&str] = &[
     "Good morning. What should we work on?",
-    "Morning. What's on the list today?",
-    "Let's get the day moving. Where to?",
-    "Clear skies this morning. What's first?",
+    "Morning. What’s on the list today?",
+    "Let’s get the day moving. Where to?",
+    "Clear skies this morning. What’s first?",
 ];
 
 const MIDDAY: &[&str] = &[
     "Midday check-in. What needs doing?",
-    "Halfway through the day. What's next?",
+    "Halfway through the day. What’s next?",
     "High noon. What are we working on?",
     "Lunch can wait. What are we building?",
 ];
 
 const AFTERNOON: &[&str] = &[
     "Good afternoon. What should we work on?",
-    "Afternoon push. What's next?",
-    "Plenty of day left. What's the plan?",
-    "Steady as a glacier. What's on deck?",
+    "Afternoon push. What’s next?",
+    "Plenty of day left. What’s the plan?",
+    "Steady as a glacier. What’s on deck?",
 ];
 
 const EVENING: &[&str] = &[
-    "Good evening. What's on your mind?",
+    "Good evening. What’s on your mind?",
     "Winding down, or just getting started?",
     "Evening session. What are we making?",
-    "The light's going amber. What's next?",
+    "The light’s going amber. What’s next?",
 ];
 
 const NIGHT: &[&str] = &[
     "Late shift. What should we work on?",
-    "Night's falling. One more thing?",
+    "Night’s falling. One more thing?",
     "Quiet evening. What are we building?",
-    "Stars are out. What's next?",
+    "Stars are out. What’s next?",
 ];
 
 pub fn quips_at(hour: i8) -> &'static [&'static str] {

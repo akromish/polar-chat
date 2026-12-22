@@ -265,14 +265,15 @@ in the light one.
 
 ## Type
 
-Two families. The UI font is the system's (San Francisco on macOS); the app
+Three families. The UI font is the system's (San Francisco on macOS); the app
 names none and lets GPUI choose. The mono font is `theme::MONO_FONT`,
-Menlo. The Quran's Arabic alone is set in quran.com's fonts, which
-`ui::mushaf_text` draws.
+Menlo. The greeting alone is in a serif, `theme::GREETING_FONT`: Newsreader in
+its display cut, a little lighter than Regular. The Quran's Arabic is set in
+quran.com's fonts, which `ui::mushaf_text` draws.
 
 | Size | Weight | Used for |
 | --- | --- | --- |
-| 30 | Regular | The greeting on the home screen. Nothing else. |
+| 32 | Regular | The greeting on the home screen, in the serif. Nothing else. `theme::GREETING_SIZE`. |
 | 17.5 | Medium | The title of a screen or panel, such as Settings. How much of a limit is left, on the usage screen. |
 | 14 | Regular | Transcript prose, the user's messages, the composer (on 20 px lines), steps of work, a request's question, the title of the open chat, the name of a setting. `theme::TEXT_SIZE`. |
 | 13 | Regular | Controls, menus, fields of one line, sidebar rows, descriptions. `theme::LABEL_SIZE`. |
@@ -299,11 +300,11 @@ Nothing is smaller than 12. GPUI's own `text_sm` and `text_xs` are 12.25 and
 Spacing is in steps of 4 px. The steps in use are 2, 4, 6, 8, 12, 16, 24
 and 32.
 
-The steps, the radii and the sizes of icons and round buttons are GPUI's own
-(`px_3`, `rounded_md`, `size_4`), which it counts in rems. The app's rem is
+The steps and the sizes of icons and round buttons are GPUI's own
+(`px_3`, `size_4`), which it counts in rems. The app's rem is
 `theme::TEXT_SIZE`, 14 px and not 16, so the window shows them at seven eighths
 of the number in this guide: a step of 8 is 7 px, an icon of 16 is 14 px. Text
-sizes, and measures the code gives with `px(..)`, are as written.
+sizes, radii, and measures the code gives with `px(..)`, are as written.
 
 | Step | Where |
 | --- | --- |
@@ -348,9 +349,10 @@ so do the icons. Corners are rounded, never cut or squared.
 
 | Radius | What |
 | --- | --- |
-| 6 | A control, a row, a tool card, a request. |
-| 8 | A menu, the user's bubble, the track of a segmented control. |
-| 12 | The composer, a modal panel. |
+| 5 | What sits inside a control: a key hint, a tab's close button, an attachment's image, a path in a reply. `theme::SMALL_RADIUS`. |
+| 8 | A control, a row, a field, a tab. `theme::CONTROL_RADIUS`. |
+| 10 | A card in the page: a tool card, a request, an attachment, a code block, an image. The track of a segmented control. `theme::CARD_RADIUS`. |
+| 14 | The composer, a menu, a modal panel, the user's bubble, the sidebar's card. `theme::PANEL_RADIUS`. |
 | Full | A round button, a dot. |
 
 A thing never has a larger radius than the thing that holds it.
@@ -396,7 +398,7 @@ larger. Use a dot where a quantity has a few fixed steps.
   hover transitions: a color under the pointer changes at once.
 - **The one spring is the hidden sidebar.** When the sidebar is hidden,
   the pointer at the window's left edge (the first 8 px) slides it out
-  over the page as a card, inset 6 with radius 8 and a shadow, on a
+  over the page as a card, inset 6 with radius 14 and a shadow, on a
   critically damped spring over 250 ms. It slides back in 150 ms on an
   ease, after the pointer has been off it for 150 ms. Leaving the window
   past the left edge keeps it out, because that is the pointer overshooting
@@ -423,7 +425,7 @@ Each exists once, in `crates/app/src/ui/` or the file named, and is reused
 rather than redrawn.
 
 **Button** (`ui::button`). `button` fill, `button_hover` under the pointer,
-radius 6, 13 px text, padding 12 by 6. Buttons are neutral: the answer to a
+radius 8, 13 px text, padding 12 by 6. Buttons are neutral: the answer to a
 request is not colored by whether it allows or denies.
 
 **Round button** (`ui::round_button`). A 32 px circle holding one icon.
@@ -474,8 +476,8 @@ one a harness declares, or "New worktree". Off, the knob is at the left and
 label, outline and knob are `muted`. On, the knob is at the right, outline and
 knob are `accent` and the label is `text`.
 
-**Menu** (`ui::menu`). `surface`, a border, radius 8, a shadow, 4 of
-padding. A row has radius 6 and takes the `button` fill under the pointer.
+**Menu** (`ui::menu`). `surface`, a border, radius 14, a shadow, 4 of
+padding. A row has radius 8 and takes the `button` fill under the pointer.
 The current choice carries an accent check at the right edge. A row may
 have a one-line description in 12 px `muted`, and a menu may have a heading
 in the same style. A risky row has `danger` text. A menu opened by a right
@@ -483,7 +485,7 @@ click has its top-left corner at the pointer. Past 320 high its rows scroll
 under the heading.
 
 **Confirmation.** Asked before a choice that cannot be undone. A modal: the
-scrim, then a 380 wide panel in `background` with a border, radius 12, a
+scrim, then a 380 wide panel in `background` with a border, radius 14, a
 shadow and 24 of padding. The question in Medium names the thing and ends
 with a question mark ("Delete “Second”?", "Edit this message?"); under it,
 one or two sentences in `muted` say what will happen. The buttons sit at the bottom right: "Cancel",
@@ -507,11 +509,11 @@ stays fainter than anything written on it, uses no accent, and takes no
 clicks. A chat has no scene, because the transcript is the content there. It
 is not the mark, and the mark is never cut from it.
 
-**Segmented control.** A `button` track with radius 8 and 2 of padding. The
+**Segmented control.** A `button` track with radius 10 and 2 of padding. The
 chosen segment is `surface` with `text`; the others are `muted`. For two to
 four exclusive choices that fit on a line.
 
-**Composer** (`composer::frame`). `surface`, a border, radius 12. The input
+**Composer** (`composer::frame`). `surface`, a border, radius 14. The input
 grows with its text up to eight rows. Its foot is one row, 32 high, with
 a paperclip (`Icon::Paperclip`) at the left that opens the file picker, and
 at the right the microphone and then the round button. It shows no status
@@ -532,7 +534,7 @@ sound level. What went wrong is a line of `danger` text in the same place.
 
 **Waiting messages.** What was sent while a harness works and has not been
 read stands between any request and the composer: one `surface` box with a
-border and radius 6, a 32 px row for each message, cut to one line. Past 178
+border and radius 10, a 32 px row for each message, cut to one line. Past 178
 high it scrolls. A small `Icon::Paperclip` in `muted` leads a message with
 attachments. A message on its way into the turn says "steering" in `muted`.
 Any other has a small button, "Steer" while the harness works and "Send" when
@@ -549,14 +551,14 @@ may be a server that never ends. The row goes when the work ends. A click on
 it opens the panel's "Background" tab.
 
 **Attachment** (`ui::attachment_chip`). A `background` box with a border and
-radius 6: a 38 px square of the image, cropped to fill it, or `Icon::File`
+radius 10: a 38 px square of the image, cropped to fill it, or `Icon::File`
 in `muted`; then the name, and under it the folder it is in, in 12 px
 `muted`, both cut in the middle. A pasted image has no folder. In the
 composer a 12 px close button takes it out again.
 
-**User message.** Right-aligned in a `user_bubble` with radius 8. What was
+**User message.** Right-aligned in a `user_bubble` with radius 14. What was
 attached stands above the bubble, right-aligned: images first, shown whole
-with radius 8, then files as attachments. With no text there is no bubble.
+with radius 10, then files as attachments. With no text there is no bubble.
 The text can be selected by dragging. Under the message, at its right edge,
 is a row of 24 px icon buttons that shows only while the pointer is over the
 message or the keyboard is on one of them: copy, which turns into a check for two seconds, and edit
@@ -567,7 +569,7 @@ returns to the composer, under anything already typed there.
 
 **Assistant message.** Prose on the page with no box, at the full width of
 the column, drawn by `ui::markdown`. A block of code in it is a `surface` box
-with a border and radius 6, in 12 px mono on 16 px lines, with 12 of padding.
+with a border and radius 10, in 12 px mono on 16 px lines, with 12 of padding.
 At its top right is a 24 px copy button, always shown, which turns into a
 check for two seconds. A single line stands level with the button, and no
 line runs under it. The language is not named.
@@ -592,7 +594,7 @@ composer, and a failure is told in the problem banner.
   input in 12 px mono, cut short with an ellipsis. A status appears at the
   right only when it is not plain success: the working mark while running,
   "needs approval" or "needs your answer" in `accent`, "failed" or "denied" in `danger`,
-  "cancelled". It opens to a `surface` card, radius 6, in 12 px mono: the
+  "cancelled". It opens to a `surface` card, radius 10, in 12 px mono: the
   whole input, then a diff or the output under a hairline. Output is at
   most 240 px high and scrolls inside the card. Above a diff stands the path
   of its file with a 14 px `Icon::File` in `muted`; it is underlined under the
@@ -634,7 +636,7 @@ back to 260.
 with that button's, reading "Search chats". At rest it is as quiet as the
 button: no fill, no border, `hover` under the pointer, on glass too, where
 its placeholder takes the glass's `muted`. With the keyboard, or
-with text in it, it is a `surface` box with radius 6 and a border, which is
+with text in it, it is a `surface` box with radius 8 and a border, which is
 `accent` while it has the keyboard; with text it also has a close button. Cmd+K goes to
 it, and slides a hidden sidebar out for as long as the field has the
 keyboard. While there is text, what it finds takes the place of the chats
@@ -733,7 +735,7 @@ centered and scrolls when it does not fit.
 
 **Tabs.** The panel's 48 px header is a row of tabs, one for each thing
 open, then the `+` that shows the list again. A tab is 28 high with radius
-6: the thing's 14 px icon in `muted`, its name in 13 px cut short with an
+8: the thing's 14 px icon in `muted`, its name in 13 px cut short with an
 ellipsis at 180 wide, and a 12 px close button. The current tab is
 `selected` with `text`; the others are `muted`, with `hover` and `text`
 under the pointer. A terminal is named by the title its shell sets, else
@@ -754,7 +756,7 @@ composer as a fenced block and sends nothing.
 under the app's content, so menus can still open over it. A 40 px toolbar
 over a hairline holds back, forward and reload (stop while loading) as
 28 px icon buttons, then the address field: a `surface` box with a border,
-radius 6 and 13 px text, with the accent border while it has the keyboard.
+radius 8 and 13 px text, with the accent border while it has the keyboard.
 A button that can do nothing has its icon in `border` and no hover. Before
 the first page, the body says what can be typed, in `muted`; a page that
 fails to load gets a problem banner under the toolbar, in WebKit's words.
@@ -856,7 +858,7 @@ these colors could be read as text.
 | Not pronounced | `#999999` | `#a5a5a5` |
 
 **Key hint** (`ui::key_hint`). The key that does a thing, in a 20 px
-bordered chip with radius 6 and 12 px `muted` text, at the right of the
+bordered chip with radius 5 and 12 px `muted` text, at the right of the
 row it opens.
 
 **Shortcut under the pointer** (`ui::shortcut_on_hover`). "New chat" and
@@ -868,7 +870,7 @@ is in use.
 that is only an icon, and for a control whose label does not say all of it: the
 repo picker, "New worktree" and the model picker. After half a second under the
 pointer, one line of 12 px `background` text on a `text` fill, with radius
-6 and `shadow_lg`, so it stands out from every surface in both palettes. Its
+8 and `shadow_lg`, so it stands out from every surface in both palettes. Its
 shortcut follows in `theme::muted_on_text`, the other palette's `muted`. It
 says what a click will do ("Attach files", "Hide sidebar", then "Show
 sidebar"), names what is chosen ("Model"), or gives what the label leaves out, such as the repo's path.
@@ -880,9 +882,9 @@ hairline. No fill and no icon.
 
 **Usage** (`usage_view.rs`). A modal opened from the sidebar, above
 Settings; the button is there only if a harness reports usage. Each such
-harness has its logo and name in Medium, then a `surface` card with radius 6
+harness has its logo and name in Medium, then a `surface` card with radius 10
 for each limit: its name, and how much is left as a 17.5 px figure. Beside
-them is a 24 px bar with radius 6: what is left in `muted`, what is used as
+them is a 24 px bar with radius 8: what is left in `muted`, what is used as
 a slanted hatch of `button_hover` on `button`, the app's only pattern. A
 2 px `text` line, with 3 of `surface` either side to cut it out of the bar,
 stands at how much time is left. A fill that ends before the line is being
@@ -892,7 +894,7 @@ words, never by a color or an arrow alone: "Lasts until it resets" in
 `danger`. At its right is when the limit resets. The bar is never
 `accent`: it is a quantity, not a warning or a choice.
 
-**Modal** (`ui::modal`). A `background` panel with a border, radius 12 and a shadow, over
+**Modal** (`ui::modal`). A `background` panel with a border, radius 14 and a shadow, over
 the scrim. It has a 17.5 px Medium title and a close button, and closes on
 Escape or on a press outside it. The keyboard stays in it while it is open: Tab
 goes round its controls, and a shortcut that would move the keyboard elsewhere

@@ -673,7 +673,7 @@ impl ThreadView {
                             .max_w(relative(0.8))
                             .px_3()
                             .py_2()
-                            .rounded_lg()
+                            .rounded(px(theme::PANEL_RADIUS))
                             .bg(theme::user_bubble())
                             .child(selectable_text(
                                 SharedString::from(format!("said-{}", item.id)),
@@ -916,7 +916,7 @@ impl ThreadView {
                     .flex_col()
                     .gap_2()
                     .p_3()
-                    .rounded_md()
+                    .rounded(px(theme::CARD_RADIUS))
                     .border_1()
                     .border_color(theme::accent())
                     .bg(theme::surface());
@@ -1068,7 +1068,7 @@ impl ThreadView {
                     .items_center()
                     .gap_2()
                     .with_room_for_focus()
-                    .rounded_md()
+                    .rounded(px(theme::CONTROL_RADIUS))
                     .on_click(|_, window, cx| {
                         window.dispatch_action(Box::new(panel::ShowBackground), cx);
                     })
@@ -1105,7 +1105,7 @@ impl ThreadView {
                 .flex()
                 .flex_col()
                 .py_1()
-                .rounded_md()
+                .rounded(px(theme::CARD_RADIUS))
                 .border_1()
                 .border_color(theme::border())
                 .bg(theme::surface())
@@ -1139,7 +1139,7 @@ impl ThreadView {
                 .flex()
                 .flex_col()
                 .py_1()
-                .rounded_md()
+                .rounded(px(theme::CARD_RADIUS))
                 .border_1()
                 .border_color(theme::border())
                 .bg(theme::surface())
@@ -1574,7 +1574,7 @@ fn render_tool_detail(
     div()
         .ml(px(DETAIL_INDENT))
         .mb_1()
-        .rounded_md()
+        .rounded(px(theme::CARD_RADIUS))
         .border_1()
         .border_color(theme::border())
         .bg(theme::surface())

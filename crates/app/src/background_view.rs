@@ -225,7 +225,7 @@ impl BackgroundView {
             .map(|path| self.render_output(run, path));
         div()
             .mb_2()
-            .rounded_md()
+            .rounded(px(theme::CARD_RADIUS))
             .border_1()
             .border_color(theme::border())
             .bg(theme::surface())
@@ -288,7 +288,7 @@ impl BackgroundView {
                                 .items_center()
                                 .gap_1p5()
                                 .with_room_for_focus()
-                                .rounded_md()
+                                .rounded(px(theme::SMALL_RADIUS))
                                 .hover(|link| link.text_color(theme::text()))
                                 .on_click(move |_, window, cx| {
                                     window.dispatch_action(Box::new(OpenFile(link.clone())), cx);

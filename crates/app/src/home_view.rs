@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gpui::{
     Context, Div, Entity, EventEmitter, SharedString, Subscription, Task, Window, div, prelude::*,
-    px,
+    px, relative,
 };
 use polar_core::{Draft, HarnessId, Message, Model, PermissionMode, Source, ThreadMeta, paths};
 
@@ -537,7 +537,14 @@ impl Render for HomeView {
             .flex_col()
             .items_center()
             .gap_2()
-            .child(div().text_size(px(30.)).text_center().child(self.greeting))
+            .child(
+                div()
+                    .font_family(theme::GREETING_FONT)
+                    .text_size(px(theme::GREETING_SIZE))
+                    .line_height(relative(1.25))
+                    .text_center()
+                    .child(self.greeting),
+            )
             .child(
                 div()
                     .max_w_full()

@@ -103,7 +103,7 @@ fn field(input: &Entity<LineInput>, window: &Window, cx: &App) -> Div {
         .h(px(32.))
         .flex()
         .items_center()
-        .rounded_md()
+        .rounded(px(theme::CONTROL_RADIUS))
         .border_1()
         .border_color(ui::field_border(input.read(cx).is_focused(window, cx)))
         .bg(theme::surface())

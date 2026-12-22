@@ -50,7 +50,7 @@ pub fn modal(
         .child(
             icon_control("close-modal", Role::Button, "Close")
                 .p_1p5()
-                .rounded_md()
+                .rounded(px(theme::CONTROL_RADIUS))
                 .hover(|style| style.bg(theme::button()))
                 .on_click({
                     let on_close = on_close.clone();
@@ -69,7 +69,7 @@ pub fn modal(
         .gap_2()
         .px_8()
         .py_6()
-        .rounded_xl()
+        .rounded(px(theme::PANEL_RADIUS))
         .border_1()
         .border_color(theme::border())
         .bg(theme::background())

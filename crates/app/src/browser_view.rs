@@ -328,7 +328,7 @@ impl BrowserView {
             .flex()
             .items_center()
             .justify_center()
-            .rounded_md()
+            .rounded(px(theme::CONTROL_RADIUS))
             .when(!enabled, Control::unavailable)
             .when(enabled, |button| {
                 button
@@ -398,7 +398,7 @@ impl BrowserView {
                     .items_center()
                     .px_2()
                     .ml_1()
-                    .rounded_md()
+                    .rounded(px(theme::CONTROL_RADIUS))
                     .border_1()
                     .border_color(field_border(address_focused))
                     .bg(theme::surface())

@@ -21,7 +21,7 @@ impl Render for Tooltip {
                 .gap_2()
                 .px_2()
                 .py_1()
-                .rounded_md()
+                .rounded(px(theme::CONTROL_RADIUS))
                 .bg(theme::text())
                 .shadow_lg()
                 .whitespace_nowrap()

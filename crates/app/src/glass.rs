@@ -21,7 +21,6 @@ mod macos {
     use super::INSET;
     use crate::theme::{self, Scheme};
 
-    const RADIUS: f32 = 14.;
     const FRAME: f32 = 40.;
 
     pub struct Glass {
@@ -47,7 +46,7 @@ mod macos {
                 return None;
             }
             let effect = NSGlassEffectView::new(main_thread);
-            effect.setCornerRadius(RADIUS.into());
+            effect.setCornerRadius(theme::PANEL_RADIUS.into());
             let pointer = NonNull::from(&*effect).cast();
             let view = unsafe { NativeView::new(pointer, window, cx) }.ok()?;
             let glass = Self { effect, view };
@@ -80,14 +79,14 @@ mod macos {
                     div()
                         .absolute()
                         .inset(px(INSET))
-                        .rounded(px(RADIUS))
+                        .rounded(px(theme::PANEL_RADIUS))
                         .bg(theme::glass_tint()),
                 )
                 .child(
                     div()
                         .absolute()
                         .inset(px(INSET - FRAME))
-                        .rounded(px(RADIUS + FRAME))
+                        .rounded(px(theme::PANEL_RADIUS + FRAME))
                         .border(px(FRAME))
                         .border_color(theme::background()),
                 )

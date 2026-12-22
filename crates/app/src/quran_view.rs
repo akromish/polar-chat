@@ -600,7 +600,7 @@ impl QuranView {
         let heading = match has_index {
             true => control("quran-index", Role::ComboBox, "Surah")
                 .aria_value(title.clone())
-                .rounded_md()
+                .rounded(px(theme::CONTROL_RADIUS))
                 .hover(|style| style.bg(theme::hover()))
                 .on_mouse_down(MouseButton::Left, ui::keep_double_click)
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_index(window, cx)))
@@ -665,7 +665,7 @@ impl QuranView {
                                 .gap_2()
                                 .px_3()
                                 .py_1p5()
-                                .rounded_md()
+                                .rounded(px(theme::CONTROL_RADIUS))
                                 .text_size(px(theme::LABEL_SIZE))
                                 .text_color(theme::muted())
                                 .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
@@ -710,7 +710,7 @@ impl QuranView {
                 .gap_3()
                 .px_3()
                 .py_1p5()
-                .rounded_md()
+                .rounded(px(theme::CONTROL_RADIUS))
                 .when(position == index.cursor, |row| row.bg(theme::selected()))
                 .when(position != index.cursor, |row| {
                     row.hover(|style| style.bg(theme::hover()))
@@ -758,7 +758,7 @@ impl QuranView {
                         .items_center()
                         .gap_2()
                         .px_2p5()
-                        .rounded_md()
+                        .rounded(px(theme::CONTROL_RADIUS))
                         .border_1()
                         .border_color(theme::accent())
                         .bg(theme::surface())
@@ -1228,7 +1228,7 @@ fn tajweed_key() -> impl IntoElement {
         .flex_col()
         .gap_1()
         .p_3()
-        .rounded_lg()
+        .rounded(px(theme::PANEL_RADIUS))
         .border_1()
         .border_color(theme::border())
         .bg(theme::surface())
@@ -1253,7 +1253,7 @@ fn credits() -> impl IntoElement {
         .child(
             control("quran-source", Role::Link, PROVIDED_BY)
                 .with_room_for_focus()
-                .rounded_md()
+                .rounded(px(theme::SMALL_RADIUS))
                 .hover(|style| style.text_color(theme::text()).underline())
                 .on_click(|_, _, cx| cx.open_url(QURAN_COM))
                 .child(PROVIDED_BY),

@@ -80,7 +80,7 @@ fn choice_row(id: impl Into<ElementId>, choice: Choice, exclusive: bool) -> Cont
         .gap_3()
         .px_2p5()
         .py_1()
-        .rounded_md()
+        .rounded(px(theme::CONTROL_RADIUS))
         .text_size(px(theme::LABEL_SIZE))
         .hover(|style| style.bg(theme::button()))
         .child(
@@ -142,7 +142,7 @@ pub fn menu(
         .min_w(px(200.))
         .max_w(px(300.))
         .p_1()
-        .rounded_lg()
+        .rounded(px(theme::PANEL_RADIUS))
         .border_1()
         .border_color(theme::border())
         .bg(theme::surface())

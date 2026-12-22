@@ -502,7 +502,7 @@ impl Panel {
         let show = control("show-tab", Role::Tab, label.clone())
             .aria_selected(active)
             .covering()
-            .rounded_md()
+            .rounded(px(theme::CONTROL_RADIUS))
             .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)));
         div()
             .id(("tab", index))
@@ -515,7 +515,7 @@ impl Panel {
             .gap_1p5()
             .pl_2()
             .pr_1()
-            .rounded_md()
+            .rounded(px(theme::CONTROL_RADIUS))
             .text_size(px(theme::LABEL_SIZE))
             .when(active, |tab| {
                 tab.bg(theme::selected()).text_color(theme::text())
@@ -541,7 +541,7 @@ impl Panel {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_md()
+                    .rounded(px(theme::SMALL_RADIUS))
                     .hover(|style| style.bg(theme::button_hover()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
@@ -619,7 +619,7 @@ impl Panel {
             .gap_2()
             .px_3()
             .py_2()
-            .rounded_md()
+            .rounded(px(theme::CONTROL_RADIUS))
             .hover(|row| row.bg(theme::hover()))
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
             .child(ui::icon(glyph).text_color(theme::muted()))
@@ -756,7 +756,7 @@ impl Panel {
                 .gap_2()
                 .px_3()
                 .py_1p5()
-                .rounded_md()
+                .rounded(px(theme::CONTROL_RADIUS))
                 .hover(|row| row.bg(theme::hover()))
                 .child(ui::icon(Icon::File).text_color(theme::muted()))
                 .child(

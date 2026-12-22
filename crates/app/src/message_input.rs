@@ -405,7 +405,7 @@ impl MessageInput {
                     .group("remove-attachment")
                     .flex_none()
                     .p_1()
-                    .rounded_md()
+                    .rounded(px(theme::SMALL_RADIUS))
                     .hover(|style| style.bg(theme::button()))
                     .child(
                         icon(Icon::Close)

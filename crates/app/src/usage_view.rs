@@ -135,14 +135,16 @@ fn bar(limit: &UsageLimit, now: u64) -> Div {
     div()
         .relative()
         .h(px(BAR_HEIGHT))
-        .rounded_md()
+        .rounded(px(theme::CONTROL_RADIUS))
         .overflow_hidden()
         .bg(theme::button())
-        .child(div().absolute().inset_0().rounded_md().bg(pattern_slash(
-            theme::button_hover(),
-            2.,
-            6.,
-        )))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(theme::CONTROL_RADIUS))
+                .bg(pattern_slash(theme::button_hover(), 2., 6.)),
+        )
         .child(
             div()
                 .absolute()
@@ -150,7 +152,7 @@ fn bar(limit: &UsageLimit, now: u64) -> Div {
                 .bottom_0()
                 .left_0()
                 .w(relative(left))
-                .rounded_md()
+                .rounded(px(theme::CONTROL_RADIUS))
                 .bg(theme::muted()),
         )
         .children(mark)
@@ -176,7 +178,7 @@ fn limit_card(limit: &UsageLimit, now: u64) -> Div {
         .items_center()
         .gap_6()
         .p_4()
-        .rounded_md()
+        .rounded(px(theme::CARD_RADIUS))
         .border_1()
         .border_color(theme::border())
         .bg(theme::surface())
