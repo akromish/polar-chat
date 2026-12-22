@@ -8,6 +8,7 @@ use crate::event::{PermissionMode, SessionRef, TurnOutcome};
 use crate::follow_up::Queued;
 use crate::harness::HarnessId;
 use crate::model::Effort;
+use crate::snooze::Snooze;
 use crate::worktree::Worktree;
 
 pub const DEFAULT_TITLE: &str = "New chat";
@@ -83,6 +84,8 @@ pub struct ThreadMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed: Option<Snooze>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unseen: Option<Unseen>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queue: Vec<Queued>,
@@ -118,6 +121,7 @@ impl ThreadMeta {
             updated_at: now,
             status_changed_at: None,
             completed_at: None,
+            snoozed: None,
             unseen: None,
             queue: Vec::new(),
         }
@@ -136,10 +140,26 @@ impl ThreadMeta {
         self.status_changed_at = Some(now_millis());
     }
 
-    pub fn in_status_since(&self) -> u64 {
+    pub fn in_status_since(&self, now: u64) -> u64 {
         self.completed_at
-            .or(self.status_changed_at)
+            .or(self.status_changed_at.max(self.woke_at(now)))
             .unwrap_or(self.updated_at)
+    }
+
+    pub fn section(&self, now: u64, is_working: bool) -> Section {
+        if self.is_completed() {
+            Section::Completed
+        } else if self.snoozed.is_some() && self.woke_at(now).is_none() {
+            Section::Snoozed
+        } else if is_working {
+            Section::Running
+        } else {
+            Section::Ready
+        }
+    }
+
+    pub fn woke_at(&self, now: u64) -> Option<u64> {
+        self.snoozed?.ended_at(now)
     }
 
     pub fn is_completed(&self) -> bool {
@@ -152,36 +172,64 @@ impl ThreadMeta {
         }
         self.status_changed();
         self.completed_at = self.status_changed_at.filter(|_| completed);
+        self.snoozed = None;
         self.unseen = None;
         true
     }
+
+    pub fn set_snoozed(&mut self, snoozed: Option<Snooze>) -> bool {
+        if self.is_completed() || snoozed == self.snoozed {
+            return false;
+        }
+        self.status_changed();
+        self.snoozed = snoozed;
+        true
+    }
+
+    pub fn mark_seen(&mut self, now: u64) -> bool {
+        let woke_at = self.woke_at(now);
+        if woke_at.is_some() {
+            self.status_changed_at = self.status_changed_at.max(woke_at);
+            self.snoozed = None;
+        }
+        self.unseen.take().is_some() || woke_at.is_some()
+    }
 }
 
-pub fn split_completed(threads: &[ThreadMeta]) -> (Vec<&ThreadMeta>, Vec<&ThreadMeta>) {
-    let mut latest_first: Vec<&ThreadMeta> = threads.iter().collect();
-    latest_first.sort_by_key(|meta| std::cmp::Reverse(meta.in_status_since()));
-    let (completed, open) = latest_first
-        .into_iter()
-        .partition(|meta| meta.is_completed());
-    (open, completed)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Ready,
+    Running,
+    Snoozed,
+    Completed,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Sections<'a> {
     pub ready: Vec<&'a ThreadMeta>,
     pub running: Vec<&'a ThreadMeta>,
+    pub snoozed: Vec<&'a ThreadMeta>,
     pub completed: Vec<&'a ThreadMeta>,
 }
 
 impl<'a> Sections<'a> {
-    pub fn of(threads: &'a [ThreadMeta], is_working: impl Fn(&ThreadId) -> bool) -> Self {
-        let (open, completed) = split_completed(threads);
-        let (running, ready) = open.into_iter().partition(|meta| is_working(&meta.id));
-        Self {
-            ready,
-            running,
-            completed,
+    pub fn of(threads: &'a [ThreadMeta], now: u64, is_working: impl Fn(&ThreadId) -> bool) -> Self {
+        let mut latest_first: Vec<&ThreadMeta> = threads.iter().collect();
+        latest_first.sort_by_key(|meta| std::cmp::Reverse(meta.in_status_since(now)));
+        let mut sections = Self::default();
+        for meta in latest_first {
+            let section = match meta.section(now, is_working(&meta.id)) {
+                Section::Ready => &mut sections.ready,
+                Section::Running => &mut sections.running,
+                Section::Snoozed => &mut sections.snoozed,
+                Section::Completed => &mut sections.completed,
+            };
+            section.push(meta);
         }
+        sections
+            .snoozed
+            .sort_by_key(|meta| meta.snoozed.map(Snooze::wakes_at));
+        sections
     }
 }
 
@@ -283,7 +331,8 @@ mod tests {
         assert_eq!(meta.title, "Show me the demo");
         assert!(!meta.is_completed());
         assert_eq!(meta.unseen, None);
-        assert_eq!(meta.in_status_since(), 2);
+        assert_eq!(meta.snoozed, None);
+        assert_eq!(meta.in_status_since(9), 2);
         assert!(meta.queue.is_empty());
         assert!(serde_json::to_value(&meta).unwrap().get("queue").is_none());
     }
@@ -298,6 +347,7 @@ mod tests {
         );
         let json = serde_json::to_value(&meta).unwrap();
         assert!(json.get("completed_at").is_none());
+        assert!(json.get("snoozed").is_none());
     }
 
     #[test]
@@ -321,9 +371,9 @@ mod tests {
         let titles = |list: Vec<&ThreadMeta>| -> Vec<String> {
             list.into_iter().map(|meta| meta.title.clone()).collect()
         };
-        let (open, completed) = split_completed(&threads);
-        assert_eq!(titles(open), ["open newest", "open older"]);
-        assert_eq!(titles(completed), ["done last", "done first"]);
+        let sections = Sections::of(&threads, 10, |_| false);
+        assert_eq!(titles(sections.ready), ["open newest", "open older"]);
+        assert_eq!(titles(sections.completed), ["done last", "done first"]);
     }
 
     #[test]
@@ -347,12 +397,13 @@ mod tests {
         ];
         threads[4].completed_at = Some(3);
         let working = [&threads[1].id, &threads[3].id, &threads[4].id];
-        let sections = Sections::of(&threads, |id| working.contains(&id));
+        let sections = Sections::of(&threads, 10, |id| working.contains(&id));
         assert_eq!(
             sections,
             Sections {
                 ready: vec![&threads[2], &threads[0]],
                 running: vec![&threads[3], &threads[1]],
+                snoozed: vec![],
                 completed: vec![&threads[4]],
             }
         );
@@ -374,8 +425,89 @@ mod tests {
         assert!(meta.set_completed(false));
         assert_eq!(meta.completed_at, None);
         assert!(
-            meta.in_status_since() >= completed_at.unwrap(),
+            meta.in_status_since(now_millis()) >= completed_at.unwrap(),
             "reopening is a status change"
         );
+    }
+
+    fn snoozed_chat(title: &str, snoozed: Snooze) -> ThreadMeta {
+        ThreadMeta {
+            status_changed_at: Some(1),
+            snoozed: Some(snoozed),
+            ..ThreadMeta::new(
+                ThreadId::generate(),
+                title,
+                HarnessId::new("replay"),
+                "/tmp/x".into(),
+            )
+        }
+    }
+
+    #[test]
+    fn snoozed_chats_stand_apart_until_their_time_and_then_top_ready() {
+        let mut threads = [
+            snoozed_chat("until woken", Snooze::UntilWoken),
+            snoozed_chat("later", Snooze::Until(90)),
+            snoozed_chat("soon, and working", Snooze::Until(50)),
+            snoozed_chat("changed last", Snooze::Until(50)),
+        ];
+        threads[3].snoozed = None;
+        threads[3].status_changed_at = Some(40);
+        let titles = |list: &[&ThreadMeta]| -> Vec<String> {
+            list.iter().map(|meta| meta.title.clone()).collect()
+        };
+        let at = |now: u64, working: bool| {
+            Sections::of(&threads, now, |id| working && *id == threads[2].id)
+        };
+
+        let before = at(49, true);
+        assert_eq!(titles(&before.ready), ["changed last"]);
+        assert!(before.running.is_empty(), "a snoozed chat works unseen");
+        assert_eq!(
+            titles(&before.snoozed),
+            ["soon, and working", "later", "until woken"],
+            "the next to wake is on top"
+        );
+
+        assert_eq!(titles(&at(50, true).running), ["soon, and working"]);
+        let after = at(50, false);
+        assert_eq!(titles(&after.ready), ["soon, and working", "changed last"]);
+        assert_eq!(titles(&after.snoozed), ["later", "until woken"]);
+    }
+
+    #[test]
+    fn a_chat_that_woke_keeps_its_place_once_it_is_seen() {
+        let mut meta = snoozed_chat("Chat", Snooze::Until(50));
+        assert!(!meta.mark_seen(49), "looking at it does not wake it");
+        assert_eq!(meta.section(49, false), Section::Snoozed);
+        assert_eq!(meta.woke_at(49), None);
+
+        assert_eq!(meta.woke_at(60), Some(50));
+        assert_eq!(meta.in_status_since(60), 50);
+        assert!(meta.mark_seen(60));
+        assert_eq!(meta.woke_at(60), None);
+        assert_eq!(meta.in_status_since(60), 50);
+        assert!(!meta.mark_seen(60));
+    }
+
+    #[test]
+    fn a_chat_is_never_both_snoozed_and_completed() {
+        let mut meta = snoozed_chat("Chat", Snooze::UntilWoken);
+        assert!(meta.set_completed(true));
+        assert_eq!(meta.snoozed, None);
+        assert!(!meta.set_snoozed(Some(Snooze::UntilWoken)));
+        assert_eq!(meta.section(9, false), Section::Completed);
+    }
+
+    #[test]
+    fn a_snooze_is_saved_with_its_end() {
+        for snoozed in [Snooze::Until(1_775_000_000_000), Snooze::UntilWoken] {
+            let meta = snoozed_chat("Chat", snoozed);
+            let saved = serde_json::to_string(&meta).unwrap();
+            assert_eq!(serde_json::from_str::<ThreadMeta>(&saved).unwrap(), meta);
+        }
+        let meta = snoozed_chat("Chat", Snooze::Until(7));
+        let json = serde_json::to_value(&meta).unwrap();
+        assert_eq!(json["snoozed"], serde_json::json!({ "until": 7 }));
     }
 }

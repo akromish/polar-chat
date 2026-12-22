@@ -231,14 +231,19 @@ The values are `ask` (the default), `accept_edits`, `auto` and `full_access`.
 ## Sidebar
 
 Chats are listed as "Ready" (your turn: finished, failed, stopped or waiting
-for your answer), "Running" and "Completed". In each, the chat whose status
-changed last is on top.
+for your answer), "Running", "Snoozed" and "Completed". In each, the chat whose
+status changed last is on top; in "Snoozed" it is the next one to wake.
+
+To put a chat away until later, point at its row and press the clock, or
+right-click it and choose "Snooze…". It comes back on top at the time you pick,
+or sooner if its harness asks something or fails, or you write to it. The
+harness keeps working in the meantime.
 
 ## Search
 
 "Search chats" under "New chat" (Cmd+K) finds chats by their title and by
-what was said in them, completed ones included. Up, Down and Return open a
-result; Escape brings the list back.
+what was said in them, snoozed and completed ones included. Up, Down and Return
+open a result; Escape brings the list back.
 
 ## Quran
 

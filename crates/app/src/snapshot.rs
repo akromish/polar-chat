@@ -13,8 +13,8 @@ use gpui::{
 use polar_core::{
     Attachment, BackgroundTask, Capabilities, Choice, Decision, Effort, Fate, FollowUp, Harness,
     HarnessEvent, HarnessId, HarnessRegistry, Item, ItemKind, Message, Model, PermissionChoice,
-    PermissionMode, Request, RequestKind, Response, RunSettings, Session, SessionHandle,
-    SessionOptions, ThemeChoice, ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle,
+    PermissionMode, Request, RequestKind, Response, RunSettings, Section, Session, SessionHandle,
+    SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle,
     ToolStatus, TurnOutcome, Unseen, UsageLimit, now_millis,
 };
 use polar_harness_replay::ReplayHarness;
@@ -2812,13 +2812,15 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     });
 
     press(&mut app, MouseButton::Right, at(100., 0));
-    app.cx
-        .update(|cx| assert!(window.read(cx).unwrap().row_menu_open()));
+    app.cx.update(|cx| {
+        let offers = window.read(cx).unwrap().row_menu_offers().unwrap();
+        assert_eq!(offers, ["Complete", "Snooze\u{2026}", "Delete"]);
+    });
     app.save_snapshot("sidebar-row-menu.png", SIZE);
     press(
         &mut app,
         MouseButton::Left,
-        at(150., 0) + gpui::point(px(0.), px(50.)),
+        at(150., 0) + gpui::point(px(0.), px(78.)),
     );
     app.cx
         .update(|cx| assert!(window.read(cx).unwrap().asking_to_delete()));
@@ -2832,7 +2834,7 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     press(
         &mut app,
         MouseButton::Left,
-        at(150., 1) + gpui::point(px(0.), px(50.)),
+        at(150., 1) + gpui::point(px(0.), px(78.)),
     );
     app.press("enter");
     assert!(app.active().is_none(), "deleting the open chat goes home");
@@ -2872,6 +2874,173 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     hover(&mut app, at(100., 0));
     hover(&mut app, at(215., 0));
     app.save_snapshot("sidebar-complete-hover-light.png", SIZE);
+}
+
+#[test]
+fn a_chat_is_snoozed_from_its_row_and_comes_back_on_top_when_it_wakes() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    const ROW: f32 = 185.;
+    const ROW_PITCH: f32 = 59.;
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |store| {
+        for (index, title) in ["Third", "Second", "First", "Its time came"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut meta = ThreadMeta::new(
+                ThreadId::generate(),
+                title,
+                HarnessId::new(ReplayHarness::ID),
+                "/tmp/polar-snooze".into(),
+            );
+            meta.updated_at = index as u64;
+            if title == "Its time came" {
+                meta.set_snoozed(Some(Snooze::Until(now_millis())));
+            }
+            store.save_meta(&meta).unwrap();
+        }
+    });
+    with_app_keys(&mut app);
+    let window = app.window;
+    let ready = |app: &mut Harnessed| {
+        app.cx.update(|cx| {
+            let [ready, ..] = window.read(cx).unwrap().section_titles(cx);
+            ready
+        })
+    };
+    let snoozed = |app: &mut Harnessed| {
+        let listed = app
+            .cx
+            .update(|cx| window.read(cx).unwrap().snoozed_titles(cx));
+        let saved = app.store.list().unwrap();
+        let saved = saved
+            .iter()
+            .filter(|meta| meta.section(now_millis(), false) == Section::Snoozed);
+        assert_eq!(
+            saved.count(),
+            listed.len(),
+            "the sidebar and the files agree"
+        );
+        listed
+    };
+    let offers = |app: &mut Harnessed| {
+        app.cx
+            .update(|cx| window.read(cx).unwrap().row_menu_offers())
+    };
+    let hover = |app: &mut Harnessed, x: f32, y: f32| {
+        app.mouse(MouseMoveEvent {
+            position: point(px(x), px(y)),
+            ..Default::default()
+        })
+    };
+
+    let everything = ["Its time came", "First", "Second", "Third"];
+    assert_eq!(ready(&mut app), everything);
+    app.save_snapshot("sidebar-woke-up.png", SIZE);
+    app.click(80., ROW);
+    let (woken, _) = app.active().expect("clicking the row opens it");
+    app.cx
+        .update(|cx| assert_eq!(woken.read(cx).runtime().meta().snoozed, None));
+    assert_eq!(ready(&mut app), everything, "opening it does not move it");
+
+    hover(&mut app, 80., ROW + ROW_PITCH);
+    app.save_snapshot("sidebar-snooze-hover.png", SIZE);
+    app.click(144., ROW + ROW_PITCH);
+    let choices = offers(&mut app).expect("the clock opens the choices");
+    assert_eq!(choices.first(), Some(&"In 1 hour"));
+    assert_eq!(choices.last(), Some(&"Until you wake it"));
+    app.save_snapshot("sidebar-snooze-menu.png", SIZE);
+    app.click(200., ROW + ROW_PITCH + 45.);
+    assert_eq!(offers(&mut app), None);
+    assert_eq!(snoozed(&mut app), ["First"]);
+    assert_eq!(ready(&mut app), ["Its time came", "Second", "Third"]);
+    let (still_open, _) = app.active().unwrap();
+    assert_eq!(still_open, woken, "snoozing does not open the chat");
+
+    app.mouse(MouseDownEvent {
+        button: MouseButton::Right,
+        position: point(px(80.), px(ROW + ROW_PITCH)),
+        click_count: 1,
+        ..Default::default()
+    });
+    app.click(120., ROW + ROW_PITCH + 48.);
+    assert_eq!(
+        offers(&mut app).unwrap().last(),
+        Some(&"Until you wake it"),
+        "the menu's Snooze leads to the same choices"
+    );
+    app.press("cmd-k");
+    window
+        .update(&mut app.cx, |workspace, _, cx| {
+            let second = workspace
+                .threads()
+                .iter()
+                .find(|meta| meta.title == "Second");
+            let second = second.unwrap().id.clone();
+            workspace.set_snoozed(&second, Some(Snooze::UntilWoken), cx);
+        })
+        .unwrap();
+    app.click(600., 300.);
+    assert_eq!(offers(&mut app), None);
+    assert_eq!(snoozed(&mut app), ["First", "Second"]);
+
+    app.save_snapshot("sidebar-snoozed.png", SIZE);
+    app.click(80., SIZE.1 - COMPLETED_HEADING_FROM_BOTTOM);
+    app.save_snapshot("sidebar-snoozed-open.png", SIZE);
+    let last_row = SIZE.1 - COMPLETED_HEADING_FROM_BOTTOM - 22.;
+    app.cx
+        .update(|cx| crate::ui::apply_theme(crate::theme::Scheme::Light, cx));
+    hover(&mut app, 80., ROW + ROW_PITCH);
+    hover(&mut app, 144., ROW + ROW_PITCH);
+    app.save_snapshot("sidebar-snooze-hover-light.png", SIZE);
+    hover(&mut app, 80., last_row);
+    hover(&mut app, 215., last_row);
+    app.save_snapshot("sidebar-wake-hover-light.png", SIZE);
+    app.click(215., last_row);
+    assert_eq!(snoozed(&mut app), ["First"]);
+    assert_eq!(
+        ready(&mut app),
+        ["Second", "Its time came", "Third"],
+        "a woken chat is on top"
+    );
+
+    app.press("cmd-k i r");
+    let found = app
+        .cx
+        .update(|cx| window.read(cx).unwrap().found().unwrap());
+    let found: Vec<String> = found.into_iter().map(|(title, _)| title).collect();
+    assert_eq!(found, ["Third", "First"], "snoozed chats are found last");
+    app.save_snapshot("search-snoozed-light.png", SIZE);
+}
+
+#[test]
+fn snoozed_and_completed_chats_share_the_bottom_of_the_sidebar() {
+    for (name, size) in [
+        ("sidebar-put-away-open.png", (1100., 720.)),
+        ("sidebar-put-away-open-short.png", (1100., 480.)),
+    ] {
+        let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), size, |store| {
+            for index in 1..=36 {
+                let mut meta = ThreadMeta::new(
+                    ThreadId::generate(),
+                    format!("Earlier {index}"),
+                    HarnessId::new(ReplayHarness::ID),
+                    "/tmp/polar-put-away".into(),
+                );
+                meta.updated_at = index;
+                match index % 3 {
+                    0 => meta.set_completed(true),
+                    1 => meta.set_snoozed(Some(Snooze::Until(now_millis() + index * 3_600_000))),
+                    _ => false,
+                };
+                store.save_meta(&meta).unwrap();
+            }
+        });
+        let completed = size.1 - COMPLETED_HEADING_FROM_BOTTOM;
+        app.click(80., completed - 40.);
+        app.save_snapshot(&format!("snoozed-only-{name}"), size);
+        app.click(80., completed);
+        app.save_snapshot(name, size);
+    }
 }
 
 fn search_store(store: &ThreadStore) {

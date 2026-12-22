@@ -677,13 +677,24 @@ turns and validates what it emits.
   activity, so it leaves `updated_at` alone; a new message reopens the
   chat. An open chat is completed through its runtime, never by saving
   `meta.json` beside it, or the runtime's next save puts the old state back.
+- `snoozed` in `meta.json` is a `Snooze`: until a time, or until woken. Nothing
+  is scheduled and nothing is written when the time comes. `ThreadMeta::woke_at`
+  compares it with the clock, so a chat whose time passed while the app was
+  closed is awake at the next start. A snooze that ran out stays in the file
+  until the chat is seen, which is how its row knows to say "Woke up". The
+  runtime ends one early when a request opens, a turn fails, or the user
+  writes or answers. A queued message going out by itself does not
+  (`SentBy::Queue`). Like completing, snoozing is not activity.
+- `ThreadMeta::section` alone decides whether a chat is ready, running, snoozed
+  or completed. Ask it instead of reading `completed_at` or `snoozed`, and pass
+  one `now` to everything drawn together.
 - A turn that ends sets `unseen` in `meta.json` (a reply or a failure; a
   turn the user stopped sets nothing). The runtime does not know what is on
   screen, so the workspace clears it with `mark_seen`: at once for the open
   chat, else when the chat is opened. Seeing is not activity either.
 - `status_changed_at` in `meta.json` is when a chat last started working,
-  stopped working, asked, was answered, or was completed or reopened. The
-  sidebar's sections (`core`'s `Sections`) are ordered by it through
+  stopped working, asked, was answered, or was completed, reopened, snoozed or
+  woken. The sidebar's sections (`core`'s `Sections`) are ordered by it through
   `ThreadMeta::in_status_since`, which falls back to `updated_at` for files
   from before it. Do not order the sidebar by `updated_at`, which is
   activity: only a message sent and a turn ended move it. Whether a chat is

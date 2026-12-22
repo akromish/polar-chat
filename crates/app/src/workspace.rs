@@ -12,9 +12,9 @@ use gpui::{
 };
 use polar_core::{
     Draft, Excerpt, Fate, FollowUp, HarnessId, HarnessRegistry, Matches, Message, MessageSearch,
-    Model, PermissionChoice, Query, Sections, Settings, ThemeChoice, ThreadId, ThreadMeta,
-    ThreadRuntime, ThreadStore, TitleChoice, Unseen, Worktree, age_label, now_millis, paths, title,
-    worktree,
+    Model, PermissionChoice, Query, Section, Sections, Settings, Snooze, SnoozeChoice, ThemeChoice,
+    ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, Unseen, Worktree, age_label,
+    now_millis, paths, snooze_choices, title, worktree,
 };
 use polar_mcp::{BrowserTool, Call, ToolOutput};
 use polar_quran::QuranSource;
@@ -92,7 +92,9 @@ const SEARCH_PAUSE: Duration = Duration::from_millis(80);
 
 const PROMPT_WIDTH: f32 = 380.;
 
-const COMPLETED_MAX_SHARE: f32 = 0.5;
+const PUT_AWAY_MAX_SHARE: f32 = 0.5;
+
+const PUT_AWAY_HEADING_HEIGHT: f32 = 40.;
 
 const RUNNING_MAX_SHARE: f32 = 0.55;
 
@@ -149,6 +151,29 @@ fn pinned_section(id: &'static str, heading: AnyElement, rows: Vec<Stateful<Div>
                 .pt_0p5()
                 .children(rows),
         )
+}
+
+fn row_button(id: &'static str, glyph: Icon, label: Option<&'static str>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .group(id)
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_1p5()
+        .rounded_md()
+        .text_xs()
+        .text_color(theme::sidebar_muted())
+        .hover(|style| style.bg(theme::button_hover()).text_color(theme::text()))
+        .child(
+            icon(glyph)
+                .size_3()
+                .text_color(theme::sidebar_muted())
+                .group_hover(id, |style| style.text_color(theme::text())),
+        )
+        .children(label)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 fn excerpt_text(excerpt: &Excerpt) -> StyledText {
@@ -229,6 +254,7 @@ pub struct Workspace {
     asking: Option<Question>,
     prompt_focus: FocusHandle,
     running_open: bool,
+    snoozed_open: bool,
     completed_open: bool,
     search_input: Entity<LineInput>,
     search_focused: bool,
@@ -249,6 +275,42 @@ struct Search {
 struct RowMenu {
     id: ThreadId,
     position: Point<Pixels>,
+    offers: Offers,
+}
+
+#[derive(Clone)]
+enum Offers {
+    Actions(&'static [RowAction]),
+    Snoozes(Vec<SnoozeChoice>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowAction {
+    Complete,
+    Reopen,
+    Snooze,
+    Wake,
+    Delete,
+}
+
+impl RowAction {
+    fn offered_in(section: Section) -> &'static [Self] {
+        match section {
+            Section::Ready | Section::Running => &[Self::Complete, Self::Snooze, Self::Delete],
+            Section::Snoozed => &[Self::Wake, Self::Complete, Self::Delete],
+            Section::Completed => &[Self::Reopen, Self::Delete],
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Complete => "Complete",
+            Self::Reopen => "Reopen",
+            Self::Snooze => "Snooze\u{2026}",
+            Self::Wake => "Wake",
+            Self::Delete => "Delete",
+        }
+    }
 }
 
 enum Question {
@@ -421,7 +483,11 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(AGE_REFRESH).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                let refreshed = this.update(cx, |this, cx| {
+                    this.mark_open_chat_seen(cx);
+                    cx.notify();
+                });
+                if refreshed.is_err() {
                     break;
                 }
             }
@@ -489,6 +555,7 @@ impl Workspace {
             asking: None,
             prompt_focus: cx.focus_handle(),
             running_open: false,
+            snoozed_open: false,
             completed_open: false,
             search_input,
             search_focused: false,
@@ -1294,7 +1361,7 @@ impl Workspace {
     }
 
     fn matches<'a>(&'a self, search: &'a Search) -> Matches<'a> {
-        Matches::of(&self.threads, &search.query, &search.excerpts)
+        Matches::of(&self.threads, &search.query, &search.excerpts, now_millis())
     }
 
     fn step_search(&mut self, step: isize, cx: &mut Context<Self>) {
@@ -1308,7 +1375,15 @@ impl Workspace {
             .min(last)
             .saturating_add_signed(step)
             .min(last);
-        let headings = usize::from(cursor >= matches.open.len());
+        let snoozed_from = matches.open.len();
+        let completed_from = snoozed_from + matches.snoozed.len();
+        let headings = [
+            (&matches.snoozed, snoozed_from),
+            (&matches.completed, completed_from),
+        ]
+        .into_iter()
+        .filter(|(group, from)| !group.is_empty() && cursor >= *from)
+        .count();
         self.search_scroll.scroll_to_item(cursor + headings);
         if let Some(search) = &mut self.search {
             search.cursor = cursor;
@@ -1379,17 +1454,51 @@ impl Workspace {
         }
     }
 
+    fn mark_open_chat_seen(&self, cx: &mut Context<Self>) {
+        if let Some(open) = self.active_open() {
+            open.thread.update(cx, |thread, cx| thread.mark_seen(cx));
+        }
+    }
+
     pub(crate) fn set_completed(&mut self, id: &ThreadId, completed: bool, cx: &mut Context<Self>) {
+        self.change_chat(
+            id,
+            |thread, cx| thread.set_completed(completed, cx),
+            |meta| meta.set_completed(completed),
+            cx,
+        );
+    }
+
+    pub(crate) fn set_snoozed(
+        &mut self,
+        id: &ThreadId,
+        snoozed: Option<Snooze>,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_chat(
+            id,
+            |thread, cx| thread.set_snoozed(snoozed, cx),
+            |meta| meta.set_snoozed(snoozed),
+            cx,
+        );
+    }
+
+    fn change_chat(
+        &mut self,
+        id: &ThreadId,
+        while_open: impl FnOnce(&mut Thread, &mut Context<Thread>),
+        while_closed: impl FnOnce(&mut ThreadMeta) -> bool,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(open) = self.open.get(id) {
-            open.thread
-                .update(cx, |thread, cx| thread.set_completed(completed, cx));
+            open.thread.update(cx, while_open);
             cx.notify();
             return;
         }
         let Some(meta) = self.threads.iter_mut().find(|meta| meta.id == *id) else {
             return;
         };
-        if !meta.set_completed(completed) {
+        if !while_closed(meta) {
             return;
         }
         if let Err(error) = self.store.save_meta(meta) {
@@ -1399,22 +1508,50 @@ impl Workspace {
     }
 
     fn open_row_menu(&mut self, id: ThreadId, position: Point<Pixels>, cx: &mut Context<Self>) {
-        self.row_menu = Some(RowMenu { id, position });
+        let Some(meta) = self.threads.iter().find(|meta| meta.id == id) else {
+            return;
+        };
+        let section = meta.section(now_millis(), self.is_working(&id, cx));
+        self.row_menu = Some(RowMenu {
+            id,
+            position,
+            offers: Offers::Actions(RowAction::offered_in(section)),
+        });
+        cx.notify();
+    }
+
+    fn open_snooze_menu(&mut self, id: ThreadId, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.row_menu = Some(RowMenu {
+            id,
+            position,
+            offers: Offers::Snoozes(snooze_choices(&jiff::ZonedDateTime::now())),
+        });
         cx.notify();
     }
 
     fn pick_from_row_menu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(RowMenu { id, .. }) = self.row_menu.take() else {
+        let Some(RowMenu {
+            id,
+            position,
+            offers,
+        }) = self.row_menu.take()
+        else {
             return;
         };
-        let completed = self
-            .threads
-            .iter()
-            .find(|meta| meta.id == id)
-            .is_some_and(ThreadMeta::is_completed);
-        match index {
-            0 => self.set_completed(&id, !completed, cx),
-            _ => self.ask_to_delete(id, window, cx),
+        match offers {
+            Offers::Snoozes(choices) => {
+                if let Some(choice) = choices.get(index) {
+                    self.set_snoozed(&id, Some(choice.snooze), cx);
+                }
+            }
+            Offers::Actions(actions) => match actions.get(index) {
+                Some(RowAction::Complete) => self.set_completed(&id, true, cx),
+                Some(RowAction::Reopen) => self.set_completed(&id, false, cx),
+                Some(RowAction::Snooze) => self.open_snooze_menu(id, position, cx),
+                Some(RowAction::Wake) => self.set_snoozed(&id, None, cx),
+                Some(RowAction::Delete) => self.ask_to_delete(id, window, cx),
+                None => {}
+            },
         }
         cx.notify();
     }
@@ -1537,8 +1674,11 @@ impl Workspace {
     }
 
     #[cfg(test)]
-    pub(crate) fn row_menu_open(&self) -> bool {
-        self.row_menu.is_some()
+    pub(crate) fn row_menu_offers(&self) -> Option<Vec<&'static str>> {
+        Some(match &self.row_menu.as_ref()?.offers {
+            Offers::Actions(actions) => actions.iter().map(|action| action.label()).collect(),
+            Offers::Snoozes(choices) => choices.iter().map(|choice| choice.label).collect(),
+        })
     }
 
     #[cfg(test)]
@@ -1623,11 +1763,13 @@ impl Workspace {
     }
 
     fn sections(&self, cx: &App) -> Sections<'_> {
-        Sections::of(&self.threads, |id| {
-            self.open
-                .get(id)
-                .is_some_and(|open| open.thread.read(cx).runtime().is_working())
-        })
+        Sections::of(&self.threads, now_millis(), |id| self.is_working(id, cx))
+    }
+
+    fn is_working(&self, id: &ThreadId, cx: &App) -> bool {
+        self.open
+            .get(id)
+            .is_some_and(|open| open.thread.read(cx).runtime().is_working())
     }
 
     #[cfg(test)]
@@ -1636,9 +1778,16 @@ impl Workspace {
             ready,
             running,
             completed,
+            ..
         } = self.sections(cx);
         [ready, running, completed]
             .map(|metas| metas.into_iter().map(|meta| meta.title.clone()).collect())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn snoozed_titles(&self, cx: &App) -> Vec<String> {
+        let snoozed = self.sections(cx).snoozed.into_iter();
+        snoozed.map(|meta| meta.title.clone()).collect()
     }
 
     #[cfg(test)]
@@ -1716,29 +1865,55 @@ impl Workspace {
         Some(pinned_section("running-list", heading, rows).max_h(relative(RUNNING_MAX_SHARE)))
     }
 
-    fn render_completed(
+    fn render_put_away(
         &self,
-        chats: &[&ThreadMeta],
+        snoozed: &[&ThreadMeta],
+        completed: &[&ThreadMeta],
         now: u64,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        if chats.is_empty() {
-            return None;
-        }
-        let heading = section_disclosure("Completed", chats.len(), self.completed_open)
+    ) -> Div {
+        let snoozed_heading = section_disclosure("Snoozed", snoozed.len(), self.snoozed_open)
             .on_click(cx.listener(|this, _, _, cx| {
-                this.completed_open = !this.completed_open;
+                this.snoozed_open = !this.snoozed_open;
                 cx.notify();
-            }))
-            .into_any_element();
-        let rows = match self.completed_open {
-            true => self.render_rows(chats, now, cx),
-            false => Vec::new(),
-        };
-        Some(pinned_section("completed-list", heading, rows).max_h(relative(COMPLETED_MAX_SHARE)))
+            }));
+        let completed_heading =
+            section_disclosure("Completed", completed.len(), self.completed_open).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.completed_open = !this.completed_open;
+                    cx.notify();
+                }),
+            );
+        let sections = [
+            ("snoozed-list", snoozed_heading, snoozed, self.snoozed_open),
+            (
+                "completed-list",
+                completed_heading,
+                completed,
+                self.completed_open,
+            ),
+        ]
+        .into_iter()
+        .filter(|(_, _, chats, _)| !chats.is_empty())
+        .map(|(id, heading, chats, open)| {
+            let rows = match open {
+                true => self.render_rows(chats, now, cx),
+                false => Vec::new(),
+            };
+            pinned_section(id, heading.into_any_element(), rows)
+                .flex_shrink(1.)
+                .min_h(px(PUT_AWAY_HEADING_HEIGHT))
+        })
+        .collect::<Vec<_>>();
+        div()
+            .flex_none()
+            .max_h(relative(PUT_AWAY_MAX_SHARE))
+            .flex()
+            .flex_col()
+            .children(sections)
     }
 
-    fn row_status(&self, meta: &ThreadMeta, cx: &App) -> Option<RowStatus> {
+    fn row_status(&self, meta: &ThreadMeta, now: u64, cx: &App) -> Option<RowStatus> {
         if let Some(open) = self.open.get(&meta.id) {
             let transcript = open.thread.read(cx).runtime().transcript();
             if !transcript.requests().is_empty() {
@@ -1768,7 +1943,12 @@ impl Workspace {
                 working: false,
             },
         });
-        unseen.or_else(|| {
+        let woke = meta.woke_at(now).map(|_| RowStatus {
+            label: "Woke up",
+            color: theme::sidebar_accent(),
+            working: false,
+        });
+        unseen.or(woke).or_else(|| {
             let open = self.open.get(&meta.id)?;
             let tasks = open.thread.read(cx).runtime().background();
             (!tasks.is_empty()).then(|| RowStatus {
@@ -1853,14 +2033,23 @@ impl Workspace {
             .is_focused(window, cx)
             .then(|| search.cursor.min(matches.len().saturating_sub(1)));
         let mut rows: Vec<AnyElement> = Vec::new();
-        for (index, found) in matches.open.iter().chain(&matches.completed).enumerate() {
-            if index == matches.open.len() {
-                rows.push(search_note("Completed").into_any_element());
+        let mut index = 0;
+        for (heading, group) in [
+            (None, &matches.open),
+            (Some("Snoozed"), &matches.snoozed),
+            (Some("Completed"), &matches.completed),
+        ] {
+            if !group.is_empty() {
+                rows.extend(heading.map(|heading| search_note(heading).into_any_element()));
             }
-            rows.push(
-                self.render_thread_row(found.meta, now, found.excerpt, cursor == Some(index), cx)
-                    .into_any_element(),
-            );
+            for found in group {
+                let under_cursor = cursor == Some(index);
+                rows.push(
+                    self.render_thread_row(found.meta, now, found.excerpt, under_cursor, cx)
+                        .into_any_element(),
+                );
+                index += 1;
+            }
         }
         if matches.is_empty() && search.reading.is_none() {
             rows.push(search_note("No chats found").into_any_element());
@@ -1895,6 +2084,7 @@ impl Workspace {
         let Sections {
             ready,
             running,
+            snoozed,
             completed,
         } = self.sections(cx);
         let list = match &self.search {
@@ -1926,9 +2116,9 @@ impl Workspace {
                 .children(self.render_running(&running, now, cx))
                 .into_any_element(),
         };
-        let completed_section = match self.search {
+        let put_away = match self.search {
             Some(_) => None,
-            None => self.render_completed(&completed, now, cx),
+            None => Some(self.render_put_away(&snoozed, &completed, now, cx)),
         };
 
         div()
@@ -1949,7 +2139,7 @@ impl Workspace {
             )
             .child(div().flex_none().mx_2().h_px().bg(theme::border()))
             .child(list)
-            .children(completed_section)
+            .children(put_away)
             .child(
                 div()
                     .flex_none()
@@ -1975,46 +2165,56 @@ impl Workspace {
         let id = meta.id.clone();
         let found_item = excerpt.map(|excerpt| excerpt.item_id.clone());
         let is_active = self.active.as_ref() == Some(&meta.id);
-        let offer_complete = !meta.is_completed() && self.hovered_row.as_ref() == Some(&meta.id);
+        let hovered = self.hovered_row.as_ref() == Some(&meta.id);
         let status = match excerpt {
             Some(_) => None,
-            None => self.row_status(meta, cx),
+            None => self.row_status(meta, now, cx),
         };
-        let corner = match offer_complete {
-            true => {
-                let id = id.clone();
+        let corner = match meta.section(now, self.is_working(&id, cx)) {
+            Section::Ready | Section::Running if hovered => {
+                let (snoozed, completed) = (id.clone(), id.clone());
                 div()
-                    .id("complete")
-                    .group("complete")
                     .flex_none()
                     .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_1p5()
-                    .rounded_md()
-                    .text_xs()
-                    .text_color(theme::sidebar_muted())
-                    .hover(|style| style.bg(theme::button_hover()).text_color(theme::text()))
                     .child(
-                        icon(Icon::Check)
-                            .size_3()
-                            .text_color(theme::sidebar_muted())
-                            .group_hover("complete", |style| style.text_color(theme::text())),
+                        row_button("snooze", Icon::Clock, None).on_click(cx.listener(
+                            move |this, event: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.open_snooze_menu(snoozed.clone(), event.position(), cx);
+                            },
+                        )),
                     )
-                    .child("Complete")
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        row_button("complete", Icon::Check, Some("Complete")).on_click(
+                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.set_completed(&completed, true, cx);
+                            }),
+                        ),
+                    )
+                    .into_any_element()
+            }
+            Section::Snoozed if hovered => {
+                let id = id.clone();
+                row_button("wake", Icon::Clock, Some("Wake"))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        this.set_completed(&id, true, cx);
+                        this.set_snoozed(&id, None, cx);
                     }))
                     .into_any_element()
             }
-            false => div()
-                .flex_none()
-                .text_xs()
-                .text_color(theme::sidebar_muted())
-                .child(SharedString::from(age_label(meta.in_status_since(), now)))
-                .into_any_element(),
+            section => {
+                let time = match (section, meta.snoozed) {
+                    (Section::Snoozed, Some(snooze)) => snooze.wake_label(now),
+                    _ => Some(age_label(meta.in_status_since(now), now)),
+                };
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(theme::sidebar_muted())
+                    .children(time)
+                    .into_any_element()
+            }
         };
         div()
             .id(ElementId::Name(format!("thread-{}", meta.id).into()))
@@ -2087,15 +2287,30 @@ impl Workspace {
     }
 
     fn render_row_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let RowMenu { id, position } = self.row_menu.clone()?;
-        let meta = self.threads.iter().find(|meta| meta.id == id)?;
-        let toggle = match meta.is_completed() {
-            true => "Reopen",
-            false => "Complete",
+        let RowMenu {
+            position, offers, ..
+        } = self.row_menu.clone()?;
+        let (title, choices) = match offers {
+            Offers::Actions(actions) => {
+                let choices = actions
+                    .iter()
+                    .map(|action| Choice::new(action.label()).danger(*action == RowAction::Delete));
+                (None, choices.collect())
+            }
+            Offers::Snoozes(snoozes) => {
+                let choices = snoozes.into_iter().map(|offered| {
+                    let choice = Choice::new(offered.label);
+                    match offered.when {
+                        Some(when) => choice.description(when),
+                        None => choice,
+                    }
+                });
+                (Some("Snooze"), choices.collect())
+            }
         };
         let list = menu(
-            None,
-            vec![Choice::new(toggle), Choice::new("Delete").danger(true)],
+            title,
+            choices,
             cx.listener(|this, index: &usize, window, cx| {
                 this.pick_from_row_menu(*index, window, cx)
             }),
