@@ -102,7 +102,7 @@ fn field(input: &Entity<LineInput>) -> Div {
         .h(px(32.))
         .flex()
         .items_center()
-        .rounded_md()
+        .rounded(px(theme::CONTROL_RADIUS))
         .border_1()
         .border_color(theme::border())
         .bg(theme::surface())

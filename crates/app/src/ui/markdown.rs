@@ -137,7 +137,7 @@ impl MarkdownPlugin for FileMentions {
                 .max_w_full()
                 .truncate()
                 .px_1()
-                .rounded_sm()
+                .rounded(px(theme::SMALL_RADIUS))
                 .bg(theme::button())
                 .font_family(theme::MONO_FONT)
                 .text_size(size)
@@ -238,7 +238,7 @@ fn code_block_style() -> StyleRefinement {
         .py_3()
         .pl_3()
         .pr(px(COPY_BUTTON_ROOM))
-        .rounded_md()
+        .rounded(px(theme::CARD_RADIUS))
         .text_size(px(CODE_SIZE))
         .line_height(px(CODE_LINE_HEIGHT))
 }

@@ -502,7 +502,7 @@ impl Panel {
             .gap_1p5()
             .pl_2()
             .pr_1()
-            .rounded_md()
+            .rounded(px(theme::CONTROL_RADIUS))
             .cursor_pointer()
             .text_size(px(theme::LABEL_SIZE))
             .when(active, |tab| {
@@ -530,7 +530,7 @@ impl Panel {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_md()
+                    .rounded(px(theme::SMALL_RADIUS))
                     .hover(|style| style.bg(theme::button_hover()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
@@ -596,7 +596,7 @@ impl Panel {
             .gap_2()
             .px_3()
             .py_2()
-            .rounded_md()
+            .rounded(px(theme::CONTROL_RADIUS))
             .cursor_pointer()
             .hover(|row| row.bg(theme::hover()))
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
@@ -735,7 +735,7 @@ impl Panel {
                 .gap_2()
                 .px_3()
                 .py_1p5()
-                .rounded_md()
+                .rounded(px(theme::CONTROL_RADIUS))
                 .cursor_pointer()
                 .hover(|row| row.bg(theme::hover()))
                 .child(ui::icon(Icon::File).text_color(theme::muted()))

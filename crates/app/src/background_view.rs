@@ -224,7 +224,7 @@ impl BackgroundView {
             .map(|path| self.render_output(run, path));
         div()
             .mb_2()
-            .rounded_md()
+            .rounded(px(theme::CARD_RADIUS))
             .border_1()
             .border_color(theme::border())
             .bg(theme::surface())

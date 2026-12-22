@@ -358,6 +358,13 @@ fn tool_statuses(items: &[Item]) -> Vec<ToolStatus> {
 }
 
 #[test]
+fn the_greeting_has_its_own_font() {
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
+    let fonts = app.cx.update(|cx| cx.text_system().all_font_names());
+    assert!(fonts.iter().any(|name| name == crate::theme::GREETING_FONT));
+}
+
+#[test]
 fn workspace_with_a_replayed_chat() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});

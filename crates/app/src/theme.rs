@@ -169,6 +169,18 @@ pub const LABEL_SIZE: f32 = 13.;
 
 pub const SMALL_SIZE: f32 = 12.;
 
+pub const GREETING_FONT: &str = "Polar Newsreader";
+
+pub const GREETING_SIZE: f32 = 32.;
+
+pub const SMALL_RADIUS: f32 = 5.;
+
+pub const CONTROL_RADIUS: f32 = 8.;
+
+pub const CARD_RADIUS: f32 = 10.;
+
+pub const PANEL_RADIUS: f32 = 14.;
+
 pub fn background() -> Rgba {
     rgb(palette().background)
 }
