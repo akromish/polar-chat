@@ -622,6 +622,9 @@ turns and validates what it emits.
   images in `target/snapshots/`. Those tests can also press keys in the
   off-screen window (`press("h i enter")`), which is how to check keyboard
   behaviour.
+- `Cargo.toml` optimizes `gpui_platform_apple` and the PNG crates in a dev build.
+  Every off-screen press and picture reads the whole window back pixel by pixel,
+  and without it the full test run takes more than twice as long.
 - The off-screen window runs timers and animations on a simulated clock:
   move it with `app.cx.advance_clock(..)`, never with `thread::sleep`. A
   screenshot taken right after a running animation shows the frame before;

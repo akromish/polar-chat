@@ -49,8 +49,17 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 debug = "line-tables-only"
 
 [profile.dev.package]
+adler2 = { opt-level = 3 }
+crc32fast = { opt-level = 3 }
+fdeflate = { opt-level = 3 }
+flate2 = { opt-level = 3 }
+gpui_platform_apple = { opt-level = 3 }
+image = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+png = { opt-level = 3 }
 polar-quran = { opt-level = 3 }
 read-fonts = { opt-level = 3 }
+simd-adler32 = { opt-level = 3 }
 skrifa = { opt-level = 3 }
 swash = { opt-level = 3 }
 zeno = { opt-level = 3 }

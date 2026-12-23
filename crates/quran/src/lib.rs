@@ -27,13 +27,13 @@ pub enum FontName {
     Page(u16),
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Quran {
     surahs: Vec<Surah>,
     centered_lines: HashSet<(u16, u16)>,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Surah {
     pub number: u8,
     pub name: String,
@@ -43,7 +43,7 @@ pub struct Surah {
     pub verses: Vec<Verse>,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Verse {
     pub number: u16,
     pub page: u16,
@@ -52,7 +52,7 @@ pub struct Verse {
     pub notes: Vec<String>,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Word {
     pub text: String,
     pub line: u16,

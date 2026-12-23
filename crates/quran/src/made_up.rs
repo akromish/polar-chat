@@ -9,6 +9,9 @@ const LONG_SURAH: u16 = 113;
 
 static SNAPSHOTS: LazyLock<Snapshots> = LazyLock::new(make);
 
+static QURAN: LazyLock<Quran> =
+    LazyLock::new(|| build(snapshots()).expect("the made-up Quran is whole"));
+
 #[derive(Clone)]
 pub struct Snapshots {
     pub core: Value,
@@ -120,5 +123,5 @@ pub fn build(snapshots: Snapshots) -> anyhow::Result<Quran> {
 }
 
 pub fn quran() -> Quran {
-    build(snapshots()).expect("the made-up Quran is whole")
+    QURAN.clone()
 }
