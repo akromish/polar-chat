@@ -58,9 +58,18 @@ itself uses, such as the module docstring `record.py` prints as its usage.
 
 ```sh
 cargo fmt --all
-cargo clippy --workspace --all-targets   # no warnings
-cargo test --workspace
+scripts/one-at-a-time.sh cargo clippy --workspace --all-targets   # no warnings
+scripts/one-at-a-time.sh cargo test --workspace
 ```
+
+Several chats work in worktrees of this repository at once, and one test run
+can keep every core busy. Start every `cargo build`, `check`, `clippy` and
+`test` through `scripts/one-at-a-time.sh`, also the ones named elsewhere in this
+file. It waits until no other worktree is running one, then runs the command.
+Run one after the other, not side by side. The wait can take minutes, so give
+the command a long time limit or run it in the background; do not go around the
+script because it waits. Do not start the app or a server through it: that
+would hold everyone else up until it quits.
 
 ## The harness contract
 
