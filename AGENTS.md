@@ -24,8 +24,8 @@
 - `crates/speech`: dictation. The microphone, the speech model's download, and
   Parakeet, which turns speech into text on this machine. No GPUI.
 - `crates/quran`: the Quran from quran.com: signing in, keeping a copy of the
-  text and fonts, drawing a font's glyphs, and finding a surah or verse. No
-  GPUI.
+  text and fonts, drawing a font's glyphs, finding a surah or verse, and
+  playing a word's recording. No GPUI.
 - `crates/app`: the GPUI window, and the only crate that depends on GPUI.
 
 Put logic in `core`, where it is tested without a window. In `app`,
@@ -729,9 +729,10 @@ turns and validates what it emits.
 
 ## The Quran
 
-- quran.com is the only source of the text, the tajweed, the translation and
-  the fonts. They come from Quran Foundation's Content Sync API and are
-  shown exactly as sent. Never correct, normalize or fill in any of it.
+- quran.com is the only source of the text, the tajweed, the translations, the
+  recordings and the fonts. The text and the translations come from Quran
+  Foundation's Content Sync API. All of it is shown exactly as sent. Never
+  correct, normalize or fill in any of it.
 - Never put any of it in this repository or into a build, tests included.
   Quran Foundation's terms count both as redistribution. The tests run on
   `made_up.rs`, whose words are not from the Quran.
@@ -748,8 +749,8 @@ turns and validates what it emits.
   Without keys a copy can be read for a week, then `refresh` deletes its text.
   Without a connection it can be read for longer.
 - `content.rs` refuses the whole download unless it has all 114 surahs and
-  6,236 verses, and every word of the mushaf is the word that `quran_core`
-  has in that place. A refused download leaves the old copy alone. Do not
+  6,236 verses, every word of the mushaf is the word that `quran_core` has in
+  that place, and every word has its translation. A refused download leaves the old copy alone. Do not
   loosen these checks to get past an error.
 - The Arabic is drawn with quran.com's own tajweed fonts (QCF V4), one for
   each of the 604 pages, about 160 MB together. The colors are in the font.
@@ -765,6 +766,23 @@ turns and validates what it emits.
 - The Arabic and English readings have one list row per page of the printed
   mushaf. Each row reports where its verses start, which is how the reader
   keeps its verse when the reading or the width changes.
+- A translator's notes are numbered from 1 in each verse. `Verse` keeps where
+  each one belongs and not its number, because the English reading runs verses
+  together and numbers the notes through each page.
+- A word's translation is Content Sync's `word_by_word_translations:59`. The
+  mark at the end of a verse has none, so it cannot be pressed.
+- A word's recording is not in Content Sync. It is
+  `wbw/<surah>_<verse>_<word>.mp3`, three digits each, which was checked against
+  the API's `audio_url` for all 77,429 words. It is fetched when the word is
+  pressed and kept in memory only. Quran Foundation's terms set conditions for
+  keeping recordings on disk, so do not add that without reading them. The API
+  does not say who recites, so the app does not either.
+- `Speaker` plays on a thread of its own, which owns the player. The reader
+  fetches first and plays after, and drops the fetch when another word is
+  pressed, so a slow answer is never heard over a later one.
+- `ui::mushaf_text` finds the word under the pointer and reports a `WordEvent`;
+  the reader keeps which word that is and draws `ui::word_hint` over it. What
+  moves the text must clear it, or the hint stays where the word was.
 - The Clear Quran (131) is not among the translations Content Sync offers.
   Saheeh International (20) is used. Quran Foundation must stay credited, and
   is at the end of every surah.

@@ -9,6 +9,12 @@ use gpui_base::FocusTrapElement;
 use super::{Icon, icon, icon_control, title_bar_over_dialog};
 use crate::theme;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelHeight {
+    Usual,
+    Tall,
+}
+
 pub fn keep_focus(
     id: &'static str,
     role: Role,
@@ -71,6 +77,7 @@ pub fn modal(
         title,
         focus,
         menu_open,
+        PanelHeight::Usual,
         move |window, cx| on_close(window, cx),
         content,
     )
@@ -80,15 +87,18 @@ pub fn modal_frame(
     name: impl Into<SharedString>,
     focus: &FocusHandle,
     menu_open: bool,
+    height: PanelHeight,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
     content: Div,
 ) -> AnyElement {
     let on_close = Rc::new(on_close);
     let panel = content
         .w(relative(0.8))
-        .h(relative(0.8))
         .max_w(px(860.))
-        .max_h(px(640.))
+        .map(|panel| match height {
+            PanelHeight::Usual => panel.h(relative(0.8)).max_h(px(640.)),
+            PanelHeight::Tall => panel.h(relative(0.9)),
+        })
         .rounded(px(theme::PANEL_RADIUS))
         .border_1()
         .border_color(theme::border())

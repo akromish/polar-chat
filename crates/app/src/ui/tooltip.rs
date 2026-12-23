@@ -1,11 +1,12 @@
 use gpui::{
-    Action, AnyView, App, AppContext as _, Context, Div, ElementId, Modifiers, Role, SharedString,
-    Stateful, Window, div, prelude::*, px,
+    Action, Anchor, AnyView, App, AppContext as _, Bounds, Context, Div, ElementId, Modifiers,
+    Pixels, Role, SharedString, Stateful, Window, anchored, deferred, div, prelude::*, px,
 };
 
 use crate::theme;
 
 const BELOW_POINTER: f32 = 16.;
+const EDGE_MARGIN: f32 = 8.;
 
 struct Tooltip {
     label: SharedString,
@@ -15,18 +16,10 @@ struct Tooltip {
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().pt(px(BELOW_POINTER)).child(
-            div()
+            bubble()
                 .flex()
                 .items_center()
                 .gap_2()
-                .px_2()
-                .py_1()
-                .rounded(px(theme::CONTROL_RADIUS))
-                .bg(theme::text())
-                .shadow_lg()
-                .whitespace_nowrap()
-                .text_size(px(theme::SMALL_SIZE))
-                .text_color(theme::background())
                 .child(self.label.clone())
                 .children(
                     self.shortcut
@@ -35,6 +28,39 @@ impl Render for Tooltip {
                 ),
         )
     }
+}
+
+fn bubble() -> Div {
+    div()
+        .px_2()
+        .py_1()
+        .rounded(px(theme::CONTROL_RADIUS))
+        .bg(theme::text())
+        .shadow_lg()
+        .whitespace_nowrap()
+        .text_size(px(theme::SMALL_SIZE))
+        .text_color(theme::background())
+}
+
+pub fn word_hint(
+    words: impl Into<SharedString>,
+    problem: Option<SharedString>,
+    over: Bounds<Pixels>,
+) -> impl IntoElement {
+    let hint = bubble()
+        .text_size(px(theme::TEXT_SIZE))
+        .child(words.into())
+        .children(problem.map(|problem| {
+            div()
+                .text_size(px(theme::SMALL_SIZE))
+                .text_color(theme::muted_on_text())
+                .child(problem)
+        }));
+    let placed = anchored()
+        .anchor(Anchor::BottomCenter)
+        .attach(over, Anchor::TopCenter)
+        .snap_to_window_with_margin(px(EDGE_MARGIN));
+    deferred(placed.child(hint))
 }
 
 pub fn tooltip(

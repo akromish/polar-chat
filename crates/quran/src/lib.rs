@@ -7,19 +7,21 @@ mod library;
 pub mod made_up;
 mod search;
 mod service;
+mod speaker;
 
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
 pub use font::{Drawing, Font, FontId, Glyph, Palette, Shaped};
-pub use key::VerseKey;
+pub use key::{VerseKey, WordKey};
 pub use keychain::{KeyStore, Keychain, Keys};
 pub use library::{Library, QuranSource, Saved};
 pub use search::Found;
 pub use service::Problem;
 
 pub const PAGES: u16 = 604;
+const SUPERSCRIPTS: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FontName {
@@ -49,13 +51,20 @@ pub struct Verse {
     pub page: u16,
     pub words: Vec<Word>,
     pub translation: String,
-    pub notes: Vec<String>,
+    pub notes: Vec<Note>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Note {
+    at: usize,
+    text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Word {
     pub text: String,
     pub line: u16,
+    pub meaning: Option<String>,
 }
 
 impl Quran {
@@ -76,8 +85,8 @@ impl Quran {
         &words[..words.len() - 1]
     }
 
-    pub fn translated_basmala(&self) -> String {
-        content::without_note_marks(&self.surahs[0].verses[0].translation)
+    pub fn translated_basmala(&self) -> &str {
+        &self.surahs[0].verses[0].translation
     }
 
     pub fn is_centered(&self, page: u16, line: u16) -> bool {
@@ -103,4 +112,34 @@ impl Surah {
     pub fn pages(&self) -> impl Iterator<Item = &[Verse]> {
         self.verses.chunk_by(|a, b| a.page == b.page)
     }
+}
+
+impl Verse {
+    pub fn marked_translation(&self, first_note: usize) -> String {
+        let mut marked = String::with_capacity(self.translation.len());
+        let mut written = 0;
+        for (number, note) in (first_note..).zip(&self.notes) {
+            marked.push_str(&self.translation[written..note.at]);
+            marked.push_str(&superscript(number));
+            written = note.at;
+        }
+        marked.push_str(&self.translation[written..]);
+        marked
+    }
+
+    pub fn numbered_notes(&self, first_note: usize) -> String {
+        let notes = (first_note..).zip(&self.notes);
+        let lines: Vec<_> = notes
+            .map(|(number, note)| format!("{} {}", superscript(number), note.text))
+            .collect();
+        lines.join("\n")
+    }
+}
+
+fn superscript(number: usize) -> String {
+    let digits = number.to_string().into_bytes();
+    digits
+        .into_iter()
+        .map(|digit| SUPERSCRIPTS[usize::from(digit - b'0')])
+        .collect()
 }

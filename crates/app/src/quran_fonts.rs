@@ -79,7 +79,7 @@ impl QuranFonts {
 
 #[cfg(test)]
 mod tests {
-    use polar_quran::{Keys, Saved, made_up};
+    use polar_quran::{Keys, Saved, WordKey, made_up};
 
     use super::*;
 
@@ -109,6 +109,12 @@ mod tests {
         fn download_font(&self, _: FontName) -> Result<(), Problem> {
             Ok(())
         }
+
+        fn recording(&self, _: WordKey) -> Result<Arc<[u8]>, Problem> {
+            Err(Problem::Offline)
+        }
+
+        fn play(&self, _: Arc<[u8]>) {}
     }
 
     #[test]

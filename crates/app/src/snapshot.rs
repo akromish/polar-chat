@@ -22,7 +22,7 @@ use polar_core::{
 };
 use polar_harness_replay::ReplayHarness;
 use polar_quran::{
-    Font, FontName, Keys, Library, PAGES, Problem, QuranSource, Saved, VerseKey, made_up,
+    Font, FontName, Keys, Library, PAGES, Problem, QuranSource, Saved, VerseKey, WordKey, made_up,
 };
 
 mod accessibility;
@@ -5363,7 +5363,7 @@ fn the_quran_is_enlarged_from_the_side_and_goes_back_there() {
         verse: 24,
     };
     const ENLARGE: (f32, f32) = (1218., 24.);
-    const SHRINK: (f32, f32) = (1046., 97.);
+    const SHRINK: (f32, f32) = (1046., 61.);
     let (mut app, reader) = open_quran_at(SIZE, crate::theme::Scheme::Dark, PLACE);
     let window = app.window;
     let is_large = |app: &mut Harnessed| {
@@ -5378,6 +5378,17 @@ fn the_quran_is_enlarged_from_the_side_and_goes_back_there() {
     assert!(is_large(&mut app));
     app.settle_quran();
     app.save_snapshot("quran-large.png", SIZE);
+    app.mouse(MouseMoveEvent {
+        position: point(px(921.), px(192.)),
+        ..Default::default()
+    });
+    app.settle_quran();
+    app.save_snapshot("quran-large-word.png", SIZE);
+    let pointed = app.cx.update(|cx| reader.read(cx).pointed());
+    assert_eq!(
+        pointed.map(|(key, _)| (key.verse, key.word)),
+        Some((PLACE, 1))
+    );
     app.cx
         .update(|cx| assert_eq!(reader.read(cx).place(), PLACE));
 
@@ -5417,6 +5428,7 @@ struct Shelf {
     problem: Option<Problem>,
     missing: HashSet<FontName>,
     refreshes: usize,
+    played: Vec<String>,
     library: Option<Arc<Library>>,
 }
 
@@ -5430,6 +5442,7 @@ impl Default for StandInQuran {
             problem: None,
             missing: HashSet::new(),
             refreshes: 0,
+            played: Vec::new(),
             library: None,
         }))
     }
@@ -5509,6 +5522,18 @@ impl QuranSource for StandInQuran {
                 Ok(())
             }
         }
+    }
+
+    fn recording(&self, word: WordKey) -> Result<Arc<[u8]>, Problem> {
+        match self.shelf().problem.clone() {
+            Some(problem) => Err(problem),
+            None => Ok(format!("{}:{}", word.verse, word.word).into_bytes().into()),
+        }
+    }
+
+    fn play(&self, recording: Arc<[u8]>) {
+        let word = String::from_utf8(recording.to_vec()).unwrap();
+        self.shelf().played.push(word);
     }
 }
 
@@ -5659,6 +5684,73 @@ fn the_quran_shows_a_verses_notes_and_ends_with_its_sources() {
     }
     app.save_snapshot("quran-end.png", SIZE);
     assert_eq!(place(&mut app).surah, 112, "scrolling stays in the surah");
+}
+
+#[test]
+fn a_word_shows_its_meaning_under_the_pointer_and_is_heard_when_pressed() {
+    const SIZE: (f32, f32) = (1280., 900.);
+    let place = VerseKey {
+        surah: 18,
+        verse: 1,
+    };
+    let point_at = |app: &mut Harnessed, x: f32, y: f32| {
+        app.mouse(MouseMoveEvent {
+            position: point(px(x), px(y)),
+            ..Default::default()
+        });
+        app.settle_quran();
+    };
+    for (scheme, reading, name) in [
+        (
+            crate::theme::Scheme::Dark,
+            Reading::Both,
+            "quran-word-both.png",
+        ),
+        (
+            crate::theme::Scheme::Light,
+            Reading::Arabic,
+            "quran-word-arabic.png",
+        ),
+    ] {
+        let (mut app, reader) = open_quran_at(SIZE, scheme, place);
+        app.read_quran(&reader, reading);
+        let pointed = |app: &mut Harnessed| app.cx.update(|cx| reader.read(cx).pointed());
+        assert_eq!(pointed(&mut app), None);
+
+        let right = SIZE.0 - 40.;
+        let words = (120..500).step_by(8).find_map(|y| {
+            point_at(&mut app, right, y as f32);
+            pointed(&mut app).filter(|(key, _)| key.verse == place)
+        });
+        let (first, bounds) = words.expect("a word of the first verse is under the pointer");
+        assert_eq!(first.word, 1, "a verse starts at the right");
+        app.save_snapshot(name, SIZE);
+
+        let y = f32::from(bounds.center().y);
+        point_at(&mut app, f32::from(bounds.left()) - 12., y);
+        let (second, bounds) = pointed(&mut app).expect("the next word is to its left");
+        assert_eq!((second.verse, second.word), (place, 2));
+
+        let x = f32::from(bounds.center().x);
+        app.click(x, y);
+        app.settle_quran();
+        assert_eq!(app.quran.shelf().played, ["18:1:2"]);
+
+        app.quran.shelf().problem = Some(Problem::Offline);
+        app.click(x, y);
+        app.settle_quran();
+        let problem = app.cx.update(|cx| reader.read(cx).word_problem());
+        assert_eq!(problem, Some(Problem::Offline));
+        app.save_snapshot(&name.replace(".png", "-offline.png"), SIZE);
+        assert_eq!(app.quran.shelf().played.len(), 1);
+
+        app.cx
+            .update(|cx| reader.update(cx, |reader, cx| reader.scroll(40., cx)));
+        app.settle_quran();
+        assert_eq!(pointed(&mut app), None, "a word that moved away is let go");
+        point_at(&mut app, 300., 450.);
+        assert_eq!(pointed(&mut app), None);
+    }
 }
 
 #[test]
@@ -5823,6 +5915,13 @@ fn live_the_quran_is_drawn_as_it_is_printed() {
             (1280., 900.),
             (4, 11),
         ),
+        (
+            "dark-notes",
+            crate::theme::Scheme::Dark,
+            Reading::English,
+            (1280., 1100.),
+            (44, 1),
+        ),
     ];
     for (name, scheme, reading, size, (surah, verse)) in shots {
         let (mut app, reader) = quran_reader(size, scheme, |shelf| {
@@ -5834,10 +5933,21 @@ fn live_the_quran_is_drawn_as_it_is_printed() {
             reader.update(cx, |reader, cx| {
                 reader.choose_reading(reading, cx);
                 reader.open_place(VerseKey { surah, verse }, cx);
+                if reading == Reading::English {
+                    reader.toggle_notes(verse, 1, cx);
+                }
             })
         });
         app.settle_quran();
         app.save_snapshot(&format!("quran-live-{name}.png"), size);
+        if reading != Reading::English {
+            app.mouse(MouseMoveEvent {
+                position: point(px(size.0 - 160.), px(size.1 / 2.)),
+                ..Default::default()
+            });
+            app.settle_quran();
+            app.save_snapshot(&format!("quran-live-{name}-word.png"), size);
+        }
     }
 }
 

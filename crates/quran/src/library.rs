@@ -1,7 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
@@ -11,13 +12,16 @@ use tempfile::NamedTempFile;
 
 use crate::content::{self, Snapshot};
 use crate::service::{Changes, Problem, Service, Session};
-use crate::{Font, FontName, KeyStore, Keychain, Keys, PAGES, Quran};
+use crate::speaker::Speaker;
+use crate::{Font, FontName, KeyStore, Keychain, Keys, PAGES, Quran, WordKey};
 
 const VERSION: u32 = 1;
-const RESOURCES: &str = "quran_core:1;mushafs:19;translations:20";
+const RESOURCES: &str = "quran_core:1;mushafs:19;translations:20;word_by_word_translations:59";
 const CORE: (&str, &str) = ("quran_core", "quran_core/1");
 const MUSHAF: (&str, &str) = ("mushafs", "mushafs/19");
 const TRANSLATION: (&str, &str) = ("translations", "translations/20");
+const MEANINGS: (&str, &str) = ("word_by_word_translations", "word_by_word_translations/59");
+const MOST_RECORDINGS: usize = 256;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const REFRESH_AFTER: Duration = DAY;
 const KEEP_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -29,6 +33,8 @@ pub trait QuranSource: Send + Sync {
     fn missing_fonts(&self) -> HashSet<FontName>;
     fn font(&self, name: FontName) -> Option<Font>;
     fn download_font(&self, name: FontName) -> Result<(), Problem>;
+    fn recording(&self, word: WordKey) -> Result<Arc<[u8]>, Problem>;
+    fn play(&self, recording: Arc<[u8]>);
 }
 
 #[derive(Serialize, Deserialize)]
@@ -76,14 +82,22 @@ pub struct Library {
     folder: PathBuf,
     service: Service,
     keys: Box<dyn KeyStore>,
+    recordings: Mutex<HashMap<WordKey, Arc<[u8]>>>,
+    speaker: Speaker,
 }
 
 impl Library {
     pub fn new(folder: PathBuf) -> Self {
+        Self::with(folder, Service::default(), Box::new(Keychain::default()))
+    }
+
+    fn with(folder: PathBuf, service: Service, keys: Box<dyn KeyStore>) -> Self {
         Self {
             folder,
-            service: Service::default(),
-            keys: Box::new(Keychain::default()),
+            service,
+            keys,
+            recordings: Mutex::default(),
+            speaker: Speaker::default(),
         }
     }
 
@@ -107,12 +121,14 @@ impl Library {
         std::thread::scope(|scope| {
             let core = scope.spawn(|| self.snapshot(session, changes, CORE));
             let mushaf = scope.spawn(|| self.snapshot(session, changes, MUSHAF));
+            let meanings = scope.spawn(|| self.snapshot(session, changes, MEANINGS));
             let translation = self.snapshot(session, changes, TRANSLATION);
             let stopped = || Problem::Failed("The download from quran.com stopped.".into());
             Ok(content::build(
                 core.join().map_err(|_| stopped())??,
                 mushaf.join().map_err(|_| stopped())??,
                 translation?,
+                meanings.join().map_err(|_| stopped())??,
             )
             .context("What quran.com sent is not whole, so it was not used")?)
         })
@@ -151,7 +167,7 @@ impl QuranSource for Library {
         let saved = self.saved();
         let session = match self.sign_in() {
             Err(problem @ (Problem::NoKeys | Problem::KeysRefused)) => {
-                if saved.is_some_and(|saved| saved.is_expired()) {
+                if saved.is_none_or(|saved| saved.is_expired()) {
                     remove(&self.text_file())?;
                 }
                 return Err(problem);
@@ -166,7 +182,10 @@ impl QuranSource for Library {
                 .find(|change| change.resource_group == group)
                 .is_some_and(|change| change.kind == "RESOURCE_DELETE")
         };
-        if [CORE, MUSHAF, TRANSLATION].into_iter().any(is_withdrawn) {
+        if [CORE, MUSHAF, TRANSLATION, MEANINGS]
+            .into_iter()
+            .any(is_withdrawn)
+        {
             remove(&self.text_file())?;
             return Err(Problem::Withdrawn);
         }
@@ -211,6 +230,28 @@ impl QuranSource for Library {
             ));
         }
         Ok(write(&self.font_file(name), &bytes)?)
+    }
+
+    fn recording(&self, word: WordKey) -> Result<Arc<[u8]>, Problem> {
+        let recordings = || {
+            self.recordings
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        if let Some(recording) = recordings().get(&word) {
+            return Ok(recording.clone());
+        }
+        let recording: Arc<[u8]> = self.service.recording(word)?.into();
+        let mut recordings = recordings();
+        if recordings.len() >= MOST_RECORDINGS {
+            recordings.clear();
+        }
+        recordings.insert(word, recording.clone());
+        Ok(recording)
+    }
+
+    fn play(&self, recording: Arc<[u8]>) {
+        self.speaker.play(recording);
     }
 }
 

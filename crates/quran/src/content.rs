@@ -3,12 +3,11 @@ use std::collections::HashMap;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
-use crate::{PAGES, Quran, Surah, Verse, Word};
+use crate::{Note, PAGES, Quran, Surah, Verse, Word};
 
 const SURAHS: usize = 114;
 const VERSES: usize = 6236;
-const NOTE_MARK: &str = "<sup foot_note=";
-const SUPERSCRIPTS: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+const NOTE_MARK: &str = "sup foot_note=";
 
 #[derive(Deserialize)]
 pub struct Snapshot<Record> {
@@ -78,7 +77,14 @@ struct FootNote {
     text: String,
 }
 
+#[derive(Deserialize)]
+pub struct WordMeaning {
+    word_id: u32,
+    text: Option<String>,
+}
+
 struct Placed {
+    id: u32,
     text: String,
     is_end: bool,
     position: u16,
@@ -90,6 +96,7 @@ pub fn build(
     core: Vec<CoreRecord>,
     mushaf: Vec<MushafRecord>,
     translation: Vec<TranslatedVerse>,
+    meanings: Vec<WordMeaning>,
 ) -> Result<Quran> {
     let mut surahs = Vec::with_capacity(SURAHS);
     let mut counts = Vec::with_capacity(SURAHS);
@@ -156,6 +163,14 @@ pub fn build(
         );
     }
 
+    let mut meaning_of = HashMap::with_capacity(meanings.len());
+    for WordMeaning { word_id, text } in meanings {
+        ensure!(
+            meaning_of.insert(word_id, text).is_none(),
+            "a word is translated twice"
+        );
+    }
+
     let mut last_place = (0, 0, 0);
     for (chapter, number, id) in verses {
         let key = format!("{chapter}:{number}");
@@ -175,16 +190,15 @@ pub fn build(
             .remove(&id)
             .with_context(|| format!("{key} has no translation"))?;
         let (translation, notes) = with_notes(&verse).with_context(|| key.clone())?;
+        let words = words
+            .into_iter()
+            .map(|word| with_meaning(word, &mut meaning_of))
+            .collect::<Result<_>>()
+            .with_context(|| key.clone())?;
         surah.verses.push(Verse {
             number,
             page,
-            words: words
-                .into_iter()
-                .map(|word| Word {
-                    text: word.text,
-                    line: word.place.1,
-                })
-                .collect(),
+            words,
             translation,
             notes,
         });
@@ -199,6 +213,23 @@ pub fn build(
     Ok(Quran {
         surahs,
         centered_lines,
+    })
+}
+
+fn with_meaning(word: Placed, meanings: &mut HashMap<u32, Option<String>>) -> Result<Word> {
+    let meaning = meanings.remove(&word.id).flatten();
+    let meaning = match word.is_end {
+        true => None,
+        false => Some(
+            meaning
+                .filter(|meaning| !meaning.trim().is_empty())
+                .with_context(|| format!("word {} has no translation", word.position))?,
+        ),
+    };
+    Ok(Word {
+        text: word.text,
+        line: word.place.1,
+        meaning,
     })
 }
 
@@ -238,6 +269,7 @@ fn words_by_verse(
             "word {word_id} of the mushaf is not that word of the Quran"
         );
         verses.entry(verse_id).or_default().push(Placed {
+            id: word_id,
             text,
             is_end,
             position: position_in_verse,
@@ -272,46 +304,43 @@ fn check_words(words: &[Placed], last_place: &mut (u16, u16, u16)) -> Result<u16
     Ok(page)
 }
 
-fn with_notes(verse: &TranslatedVerse) -> Result<(String, Vec<String>)> {
+fn with_notes(verse: &TranslatedVerse) -> Result<(String, Vec<Note>)> {
     let mut text = String::with_capacity(verse.text.len());
     let mut notes = Vec::new();
     let mut rest = verse.text.as_str();
-    while let Some((before, mark)) = rest.split_once(NOTE_MARK) {
+    while let Some((before, mark)) = rest.split_once('<') {
         text.push_str(before);
+        let Some(mark) = mark.strip_prefix(NOTE_MARK) else {
+            rest = after_tag(mark, &mut text);
+            continue;
+        };
         let (id, mark) = mark.split_once('>').context("a note's mark is cut off")?;
         let (number, after) = mark
             .split_once("</sup>")
             .context("a note's mark is cut off")?;
+        number
+            .parse::<u16>()
+            .context("a note's mark is no number")?;
         let id: u64 = id.trim_matches('"').parse()?;
         let note = verse
             .foot_notes
             .iter()
             .find(|note| note.id == id)
             .context("a note is missing")?;
-        let mark = superscript(number)?;
-        text.push_str(&mark);
-        notes.push(format!("{mark} {}", without_tags(&note.text)));
+        notes.push(Note {
+            at: text.len(),
+            text: without_tags(&note.text),
+        });
         rest = after;
     }
     text.push_str(rest);
-    let text = without_tags(&text);
+    let lead = text.len() - text.trim_start().len();
+    let text = text.trim().to_owned();
     ensure!(!text.is_empty(), "its translation is empty");
+    for note in &mut notes {
+        note.at = note.at.saturating_sub(lead).min(text.len());
+    }
     Ok((text, notes))
-}
-
-fn superscript(number: &str) -> Result<String> {
-    ensure!(!number.is_empty(), "a note has no number");
-    number
-        .chars()
-        .map(|digit| {
-            let digit = digit.to_digit(10).context("a note's mark is no number")?;
-            Ok(SUPERSCRIPTS[digit as usize])
-        })
-        .collect()
-}
-
-pub fn without_note_marks(text: &str) -> String {
-    text.replace(SUPERSCRIPTS, "")
 }
 
 fn without_tags(text: &str) -> String {
@@ -319,18 +348,22 @@ fn without_tags(text: &str) -> String {
     let mut rest = text;
     while let Some((before, tag)) = rest.split_once('<') {
         plain.push_str(before);
-        let Some((tag, after)) = tag.split_once('>') else {
-            plain.push('<');
-            plain.push_str(tag);
-            return plain.trim().to_owned();
-        };
-        if tag == "/p" || tag.starts_with("br") {
-            plain.push('\n');
-        }
-        rest = after;
+        rest = after_tag(tag, &mut plain);
     }
     plain.push_str(rest);
     plain.trim().to_owned()
+}
+
+fn after_tag<'a>(rest: &'a str, plain: &mut String) -> &'a str {
+    let Some((tag, after)) = rest.split_once('>') else {
+        plain.push('<');
+        plain.push_str(rest);
+        return "";
+    };
+    if tag == "/p" || tag.starts_with("br") {
+        plain.push('\n');
+    }
+    after
 }
 
 fn capitalized(word: &str) -> String {
@@ -434,25 +467,72 @@ mod tests {
     }
 
     #[test]
-    fn a_note_is_found_by_its_id_and_not_by_its_place() {
-        let verse: TranslatedVerse = serde_json::from_value(json!({
+    fn every_word_has_a_meaning_but_the_end_of_a_verse() {
+        let quran = built(|_| {}).unwrap();
+        for verse in quran.surahs().iter().flat_map(|surah| &surah.verses) {
+            let (end, words) = verse.words.split_last().unwrap();
+            assert!(end.meaning.is_none());
+            assert!(words.iter().all(|word| word.meaning.is_some()));
+        }
+        assert_eq!(
+            quran.surahs()[0].verses[0].words[1].meaning.as_deref(),
+            Some("meaning 2")
+        );
+
+        let missing = refusal(|snapshots| {
+            snapshots.meanings["records"]
+                .as_array_mut()
+                .unwrap()
+                .remove(1);
+        });
+        assert!(missing.contains("word 2 has no translation"), "{missing}");
+        let twice = refusal(|snapshots| {
+            snapshots.meanings["records"][1]["word_id"] = json!(1);
+        });
+        assert!(twice.contains("translated twice"), "{twice}");
+    }
+
+    fn noted() -> TranslatedVerse {
+        serde_json::from_value(json!({
             "verse_id": 1,
-            "text": "One,<sup foot_note=8>1</sup> two.<sup foot_note=\"7\">12</sup>",
+            "text": " One,<sup foot_note=8>1</sup> <i>two</i>.<sup foot_note=\"7\">2</sup>",
             "foot_notes": [
                 {"id": 7, "text": "<p>Second</p><p>note</p>"},
                 {"id": 8, "text": "First note"},
             ],
         }))
-        .unwrap();
-        let (text, notes) = with_notes(&verse).unwrap();
-        assert_eq!(text, "One,¹ two.¹²");
-        assert_eq!(notes, ["¹ First note", "¹² Second\nnote"]);
-        assert_eq!(without_note_marks(&text), "One, two.");
+        .unwrap()
+    }
+
+    #[test]
+    fn a_note_is_found_by_its_id_and_not_by_its_place() {
+        let (translation, notes) = with_notes(&noted()).unwrap();
+        assert_eq!(translation, "One, two.");
+        let texts: Vec<_> = notes.iter().map(|note| note.text.as_str()).collect();
+        assert_eq!(texts, ["First note", "Second\nnote"]);
 
         let lost = TranslatedVerse {
             foot_notes: Vec::new(),
-            ..verse
+            ..noted()
         };
         assert!(with_notes(&lost).is_err());
+        let mut unnumbered = noted();
+        unnumbered.text = unnumbered.text.replace(">2<", "><");
+        assert!(with_notes(&unnumbered).is_err());
+    }
+
+    #[test]
+    fn notes_are_numbered_from_where_the_page_has_got_to() {
+        let (translation, notes) = with_notes(&noted()).unwrap();
+        let verse = Verse {
+            number: 1,
+            page: 1,
+            words: Vec::new(),
+            translation,
+            notes,
+        };
+        assert_eq!(verse.marked_translation(1), "One,¹ two.²");
+        assert_eq!(verse.marked_translation(9), "One,⁹ two.¹⁰");
+        assert_eq!(verse.numbered_notes(9), "⁹ First note\n¹⁰ Second\nnote");
     }
 }

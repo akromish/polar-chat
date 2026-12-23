@@ -4872,7 +4872,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64",
+ "objc2 0.6.5",
+ "objc2-avf-audio",
  "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
  "objc2-security",
  "serde",
  "serde_json",

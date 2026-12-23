@@ -1,10 +1,16 @@
 use std::fmt;
 use std::str::FromStr;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct VerseKey {
     pub surah: u8,
     pub verse: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WordKey {
+    pub verse: VerseKey,
+    pub word: u16,
 }
 
 impl VerseKey {

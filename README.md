@@ -307,8 +307,11 @@ page by page. Letters are colored by tajweed; "Tajweed" says what each color
 means. Press the surah's name to find another by name or number, or a verse as
 `7:24`. The arrow keys, Space and Page Up and Down scroll.
 
-The text, the tajweed, the translation (Saheeh International) and the fonts
-come from [quran.com](https://quran.com), through Quran Foundation's API. It
+Point at an Arabic word to see what it means, and click it to hear it. The
+recording is fetched as you click, so hearing a word needs a connection.
+
+The text, the tajweed, the translations (Saheeh International, and one for each
+word), the recordings and the fonts come from [quran.com](https://quran.com), through Quran Foundation's API. It
 needs keys of your own: [request access](https://api-docs.quran.foundation/request-access/),
 then paste the client ID and client secret into the reader, which asks for
 them when they are missing. They are checked with quran.com and kept in your
@@ -415,8 +418,8 @@ to others. The [terms of use](TERMS.md) cover using the app.
 
 ## License
 
-[MIT](LICENSE). The Quran's text, translation and fonts are not part of this
-repository: the app downloads them from Quran Foundation, under
+[MIT](LICENSE). The Quran's text, translations, recordings and fonts are not
+part of this repository: the app downloads them from Quran Foundation, under
 [its terms](https://api-docs.quran.foundation/legal/developer-terms/). The
 greeting's font, Source Serif 4, is under the
 [SIL Open Font License](crates/app/assets/fonts/OFL.txt).

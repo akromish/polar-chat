@@ -17,6 +17,7 @@ pub struct Snapshots {
     pub core: Value,
     pub mushaf: Value,
     pub translation: Value,
+    pub meanings: Value,
 }
 
 fn verses_in(surah: u16) -> u16 {
@@ -48,6 +49,7 @@ fn make() -> Snapshots {
     let mut core = Vec::new();
     let mut mushaf = Vec::new();
     let mut translation = Vec::new();
+    let mut meanings = Vec::new();
     let (mut verse_id, mut word_id, mut page, mut place) = (0_u32, 0_u32, 0, 0);
     for surah in 1..=114 {
         let (name, arabic) = names(surah);
@@ -79,13 +81,17 @@ fn make() -> Snapshots {
                     "record_type": "word", "id": word_id, "verse_id": verse_id,
                     "position": position, "char_type_name": kind,
                 }));
+                meanings.push(json!({
+                    "word_id": word_id,
+                    "text": if kind == "end" { format!("({verse})") } else { format!("meaning {word_id}") },
+                }));
                 mushaf.push(json!({
                     "record_type": "mushaf_word", "word_id": word_id, "verse_id": verse_id,
                     "text": text, "char_type_name": kind, "page_number": page,
                     "line_number": 1 + (place - 1) / 7, "position_in_verse": position, "position_in_page": place,
                 }));
             }
-            let noted = verse == 1;
+            let noted = verse <= 2;
             translation.push(json!({
                 "verse_id": verse_id,
                 "text": format!(
@@ -100,6 +106,7 @@ fn make() -> Snapshots {
             }));
         }
     }
+    meanings.push(json!({"word_id": word_id + 1, "text": null}));
     mushaf.push(json!({
         "record_type": "mushaf_line", "page_number": 1, "line_number": 2, "line_type": "center",
     }));
@@ -108,6 +115,7 @@ fn make() -> Snapshots {
         core: snapshot(core),
         mushaf: snapshot(mushaf),
         translation: snapshot(translation),
+        meanings: snapshot(meanings),
     }
 }
 
@@ -119,6 +127,7 @@ pub fn build(snapshots: Snapshots) -> anyhow::Result<Quran> {
         records(snapshots.core)?,
         records(snapshots.mushaf)?,
         records(snapshots.translation)?,
+        records(snapshots.meanings)?,
     )
 }
 

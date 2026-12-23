@@ -52,11 +52,11 @@ impl Fake {
         keys.write(&Keys::new("reader", "s3cret").unwrap()).unwrap();
         let snapshots = made_up::snapshots();
         let fake = Self {
-            library: Library {
-                folder: folder.path().join("quran"),
-                service: Service::at(&format!("{address}/token"), &address, &address),
-                keys: Box::new(keys.clone()),
-            },
+            library: Library::with(
+                folder.path().join("quran"),
+                Service::at(&format!("{address}/token"), &address, &address),
+                Box::new(keys.clone()),
+            ),
             keys,
             answers,
             asked,
@@ -66,6 +66,11 @@ impl Fake {
         fake.will_answer("snapshots/quran_core/1", 200, snapshots.core);
         fake.will_answer("snapshots/mushafs/19", 200, snapshots.mushaf);
         fake.will_answer("snapshots/translations/20", 200, snapshots.translation);
+        fake.will_answer(
+            "snapshots/word_by_word_translations/59",
+            200,
+            snapshots.meanings,
+        );
         fake.will_answer("bootstrap=true", 200, all_created("first"));
         fake
     }
@@ -109,7 +114,7 @@ fn answer(stream: std::net::TcpStream, answers: &Answers, asked: &Mutex<Vec<Stri
         .map_or((404, String::new()), |(_, status, body)| {
             (*status, body.clone())
         });
-    if !path.starts_with("/token") {
+    if path.starts_with("/api") {
         assert!(head.contains("x-auth-token: t0ken") && head.contains("x-client-id: reader"));
     }
     asked.lock().unwrap().push(path);
@@ -134,8 +139,13 @@ fn page(mutations: Value, sync_token: &str) -> Value {
 }
 
 fn all_created(sync_token: &str) -> Value {
-    let created =
-        ["mushafs", "quran_core", "translations"].map(|group| change("RESOURCE_CREATE", group, 5));
+    let groups = [
+        "mushafs",
+        "quran_core",
+        "translations",
+        "word_by_word_translations",
+    ];
+    let created = groups.map(|group| change("RESOURCE_CREATE", group, 5));
     page(json!(created), sync_token)
 }
 
@@ -146,7 +156,7 @@ fn the_whole_text_is_fetched_once_and_then_only_when_it_changed() {
     let saved = fake.library.refresh().unwrap();
     assert!(saved.quran == made_up::quran());
     assert!(!saved.is_due() && !saved.is_expired());
-    assert_eq!(fake.snapshots_asked(), 3);
+    assert_eq!(fake.snapshots_asked(), 4);
     assert!(fake.library.saved().unwrap().quran == saved.quran);
 
     fake.will_answer("sync_token=first", 200, page(json!([]), "second"));
@@ -196,7 +206,7 @@ fn a_rejected_sync_token_starts_over() {
     fake.will_answer("bootstrap=true", 200, all_created("again"));
     fake.asked();
     assert_eq!(fake.library.refresh().unwrap().sync_token, "again");
-    assert_eq!(fake.snapshots_asked(), 3);
+    assert_eq!(fake.snapshots_asked(), 4);
 }
 
 #[test]
@@ -258,11 +268,11 @@ fn a_problem_with_the_keys_is_told_from_a_lost_connection() {
     *fake.keys.0.lock().unwrap() = None;
     assert_eq!(fake.library.refresh().err(), Some(Problem::NoKeys));
 
-    let unreachable = Library {
-        folder: fake.library.folder.clone(),
-        service: Service::at("http://127.0.0.1:1", "http://127.0.0.1:1", ""),
-        keys: Box::new(fake.keys.clone()),
-    };
+    let unreachable = Library::with(
+        fake.library.folder.clone(),
+        Service::at("http://127.0.0.1:1", "http://127.0.0.1:1", ""),
+        Box::new(fake.keys.clone()),
+    );
     fake.keys.write(&wrong).unwrap();
     assert_eq!(unreachable.refresh().err(), Some(Problem::Offline));
 }
@@ -277,6 +287,53 @@ fn a_font_that_is_not_the_page_asked_for_is_not_kept() {
     fs::write(&file, "not a font").unwrap();
     assert!(!fake.library.missing_fonts().contains(&page));
     assert!(fake.library.font(page).is_none());
+}
+
+#[test]
+fn a_word_is_fetched_by_its_place_and_only_once() {
+    let word = |word| WordKey {
+        verse: "2:255".parse().unwrap(),
+        word,
+    };
+    let fake = Fake::new();
+    fake.will_answer("/wbw/002_255_003.mp3", 200, json!("a page and no sound"));
+    assert!(matches!(
+        fake.library.recording(word(3)),
+        Err(Problem::Failed(_))
+    ));
+    let mut answers = fake.answers.lock().unwrap();
+    answers.insert(
+        0,
+        ("/wbw/002_255_003.mp3", 200, "ID3 a made-up sound".into()),
+    );
+    drop(answers);
+    fake.asked();
+    for _ in 0..2 {
+        let recording = fake.library.recording(word(3)).unwrap();
+        assert_eq!(&*recording, b"ID3 a made-up sound");
+    }
+    assert_eq!(fake.asked().len(), 1);
+    assert!(fake.library.recording(word(4)).is_err());
+}
+
+#[test]
+fn a_copy_from_before_words_had_meanings_is_fetched_again() {
+    let fake = Fake::new();
+    let file = fake.library.text_file();
+    let older = json!({
+        "version": 1, "resources": "quran_core:1;mushafs:19;translations:20",
+        "sync_token": "old", "synced_at": 1, "quran": {"surahs": [], "centered_lines": []},
+    });
+    write(&file, older.to_string().as_bytes()).unwrap();
+    assert!(fake.library.saved().is_none());
+    *fake.keys.0.lock().unwrap() = None;
+    assert_eq!(fake.library.refresh().err(), Some(Problem::NoKeys));
+    assert!(!file.exists(), "a copy that cannot be kept current goes");
+
+    fake.keys
+        .write(&Keys::new("reader", "s3cret").unwrap())
+        .unwrap();
+    assert!(fake.library.refresh().unwrap().quran == made_up::quran());
 }
 
 #[test]
@@ -302,11 +359,11 @@ fn a_copy_older_than_a_week_is_removed_without_keys_but_not_without_a_connection
         let bytes = serde_json::to_vec(&saved).unwrap();
         write(&fake.library.text_file(), &bytes).unwrap();
     };
-    let unreachable = Library {
-        folder: fake.library.folder.clone(),
-        service: Service::at("http://127.0.0.1:1", "http://127.0.0.1:1", ""),
-        keys: Box::new(fake.keys.clone()),
-    };
+    let unreachable = Library::with(
+        fake.library.folder.clone(),
+        Service::at("http://127.0.0.1:1", "http://127.0.0.1:1", ""),
+        Box::new(fake.keys.clone()),
+    );
     save_aged(8);
     assert_eq!(unreachable.refresh().err(), Some(Problem::Offline));
     assert!(unreachable.saved().is_some());

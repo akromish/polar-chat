@@ -9,11 +9,11 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::content::Snapshot;
-use crate::{FontName, Keys};
+use crate::{FontName, Keys, WordKey};
 
 const TOKEN_URL: &str = "https://oauth2.quran.foundation/oauth2/token";
 const CONTENT_URL: &str = "https://apis.quran.foundation/content";
-const FONTS_URL: &str = "https://verses.quran.foundation/fonts/quran";
+const FILES_URL: &str = "https://verses.quran.foundation";
 const PATHS: &str = "/api/v4/";
 const SCOPES: [&str; 2] = ["content", "content.sync.read"];
 const STALLED_AFTER: Duration = Duration::from_secs(60);
@@ -48,7 +48,7 @@ impl From<anyhow::Error> for Problem {
 pub struct Service {
     token_url: String,
     content_url: String,
-    fonts_url: String,
+    files_url: String,
     agent: ureq::Agent,
 }
 
@@ -116,16 +116,16 @@ impl From<ureq::Error> for Refusal {
 
 impl Default for Service {
     fn default() -> Self {
-        Self::at(TOKEN_URL, CONTENT_URL, FONTS_URL)
+        Self::at(TOKEN_URL, CONTENT_URL, FILES_URL)
     }
 }
 
 impl Service {
-    pub fn at(token_url: &str, content_url: &str, fonts_url: &str) -> Self {
+    pub fn at(token_url: &str, content_url: &str, files_url: &str) -> Self {
         Self {
             token_url: token_url.into(),
             content_url: content_url.into(),
-            fonts_url: fonts_url.into(),
+            files_url: files_url.into(),
             agent: ureq::Agent::config_builder()
                 .timeout_connect(Some(STALLED_AFTER))
                 .timeout_per_read(Some(STALLED_AFTER))
@@ -245,10 +245,26 @@ impl Service {
 
     pub fn font(&self, name: FontName) -> Result<Vec<u8>, Problem> {
         let path = match name {
-            FontName::SurahNames => "surah-names/v1/sura_names.ttf".into(),
-            FontName::Page(page) => format!("hafs/v4/colrv1/ttf/p{page}.ttf"),
+            FontName::SurahNames => "fonts/quran/surah-names/v1/sura_names.ttf".into(),
+            FontName::Page(page) => format!("fonts/quran/hafs/v4/colrv1/ttf/p{page}.ttf"),
         };
-        let response = self.agent.get(format!("{}/{path}", self.fonts_url)).call();
+        self.file(&path)
+    }
+
+    pub fn recording(&self, WordKey { verse, word }: WordKey) -> Result<Vec<u8>, Problem> {
+        let (surah, verse) = (verse.surah, verse.verse);
+        let recording = self.file(&format!("wbw/{surah:03}_{verse:03}_{word:03}.mp3"))?;
+        let is_mp3 = recording.starts_with(b"ID3") || recording.starts_with(&[0xff]);
+        match is_mp3 {
+            true => Ok(recording),
+            false => Err(Problem::Failed(
+                "quran.com sent something that is not a recording.".into(),
+            )),
+        }
+    }
+
+    fn file(&self, path: &str) -> Result<Vec<u8>, Problem> {
+        let response = self.agent.get(format!("{}/{path}", self.files_url)).call();
         Ok(whole(response.map_err(Refusal::from)?)?)
     }
 }

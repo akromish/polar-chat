@@ -1,6 +1,6 @@
 # Terms of use for Polar Code
 
-Effective and last updated: 2026-12-22
+Effective and last updated: 2026-12-23
 
 These terms cover using the Polar Code app. Its source code is under the
 [MIT license](LICENSE), and nothing here limits what that license allows.
@@ -15,8 +15,8 @@ These terms cover using the Polar Code app. Its source code is under the
 
 ## The Quran
 
-The Quran's text, tajweed, translation and fonts are provided by Quran
-Foundation, [quran.com](https://quran.com). They are not covered by the MIT
+The Quran's text, tajweed, translations, recordings and fonts are provided by
+Quran Foundation, [quran.com](https://quran.com). They are not covered by the MIT
 license. You download them with your own keys, under Quran Foundation's
 [developer terms](https://api-docs.quran.foundation/legal/developer-terms/),
 which you accept when you get those keys. Among other things, they say that you

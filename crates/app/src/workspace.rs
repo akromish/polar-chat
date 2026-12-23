@@ -786,6 +786,7 @@ impl Workspace {
             "Quran",
             &self.quran_focus,
             quran.read(cx).menu_open(),
+            ui::PanelHeight::Tall,
             move |window, cx| close(&(), window, cx),
             div().child(quran.clone()),
         ))

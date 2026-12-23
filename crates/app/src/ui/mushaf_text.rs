@@ -6,9 +6,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, AvailableSpace, Bounds, Corners, Element, ElementId, Global, GlobalElementId, Hsla,
-    InspectorElementId, LayoutId, Pixels, RenderImage, Rgba, SharedString, Size, Style, Window,
-    point, px, relative, size,
+    App, AvailableSpace, Bounds, Corners, CursorStyle, DispatchPhase, Edges, Element, ElementId,
+    Global, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, RenderImage, Rgba,
+    SharedString, Size, Style, Window, fill, point, px, relative, size,
 };
 use image::{Frame, RgbaImage};
 use polar_quran::{Font, FontId, Palette, Shaped};
@@ -19,6 +20,8 @@ const LINE_HEIGHT: f32 = 2.;
 const BASELINE: f32 = 1.32;
 const WORD_SPACE: f32 = 0.12;
 const LOOSEST_SPACE: f32 = 0.5;
+const HIGHLIGHT_ROOM: f32 = 0.1;
+const HIGHLIGHT_INSET: f32 = 0.1;
 const JOINING_TAIL: f32 = 0.8;
 const PRINTED_LINE: f32 = 17.;
 const PRINTED_SIZES: Range<f32> = 22. ..34.;
@@ -31,6 +34,14 @@ pub struct MushafWord {
     pub text: SharedString,
     pub line: u16,
     pub centered: bool,
+    pub can_be_pressed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WordEvent {
+    Entered(usize, Bounds<Pixels>),
+    Left(usize),
+    Pressed(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,12 +52,15 @@ pub enum MushafLayout {
 }
 
 type Placed = Box<dyn Fn(&[Pixels], Bounds<Pixels>, &mut Window, &mut App)>;
+type OnWord = Rc<dyn Fn(WordEvent, &mut App)>;
 
 pub struct MushafText {
     words: Rc<[MushafWord]>,
     size: f32,
     layout: MushafLayout,
     placed: Option<Placed>,
+    highlighted: Option<usize>,
+    on_word: Option<OnWord>,
 }
 
 pub fn mushaf_text(words: impl Into<Rc<[MushafWord]>>, size: f32) -> MushafText {
@@ -55,6 +69,8 @@ pub fn mushaf_text(words: impl Into<Rc<[MushafWord]>>, size: f32) -> MushafText 
         size,
         layout: MushafLayout::Start,
         placed: None,
+        highlighted: None,
+        on_word: None,
     }
 }
 
@@ -69,6 +85,16 @@ impl MushafText {
         placed: impl Fn(&[Pixels], Bounds<Pixels>, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.placed = Some(Box::new(placed));
+        self
+    }
+
+    pub fn highlighted(mut self, word: Option<usize>) -> Self {
+        self.highlighted = word;
+        self
+    }
+
+    pub fn on_word(mut self, on_word: impl Fn(WordEvent, &mut App) + 'static) -> Self {
+        self.on_word = Some(Rc::new(on_word));
         self
     }
 }
@@ -290,14 +316,109 @@ impl Shapes {
     }
 }
 
+struct PlacedWord {
+    index: usize,
+    bounds: Bounds<Pixels>,
+    space: f32,
+}
+
+impl Shapes {
+    fn visible_words(
+        &self,
+        lines: &Lines,
+        bounds: Bounds<Pixels>,
+        visible: Bounds<Pixels>,
+    ) -> Vec<PlacedWord> {
+        let line_height = px(lines.size * LINE_HEIGHT);
+        let mut words = Vec::new();
+        for (index, (line, fill)) in lines.lines.iter().enumerate() {
+            let top = bounds.top() + line_height * index as f32;
+            if top - line_height > visible.bottom() || top + line_height * 2. < visible.top() {
+                continue;
+            }
+            let (indent, space) = indent_and_space(&self.measured[line.clone()], *fill, lines);
+            let mut right = f32::from(bounds.right()) - lines.indent - indent;
+            for index in line.clone() {
+                let width = self.measured[index].width * lines.size;
+                let left = right - width;
+                words.push(PlacedWord {
+                    index,
+                    bounds: Bounds::new(point(px(left), top), size(px(width), line_height)),
+                    space,
+                });
+                right = left - space;
+            }
+        }
+        words
+    }
+}
+
 fn bytes_of(ink: Hsla) -> [u8; 3] {
     let ink = Rgba::from(ink);
     [ink.r, ink.g, ink.b].map(|channel| (channel * 255.).round() as u8)
 }
 
+pub struct Target {
+    word: usize,
+    bounds: Bounds<Pixels>,
+    hitbox: Hitbox,
+}
+
+impl MushafText {
+    fn follow_the_mouse(&self, targets: Vec<Target>, window: &mut Window) {
+        let Some(on_word) = self.on_word.clone() else {
+            return;
+        };
+        for target in &targets {
+            window.set_cursor_style(CursorStyle::PointingHand, &target.hitbox);
+        }
+        let targets: Rc<[Target]> = targets.into();
+        let highlighted = self.highlighted;
+        window.on_mouse_event({
+            let (targets, on_word) = (targets.clone(), on_word.clone());
+            move |_: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                let under = under_the_mouse(&targets, window);
+                let entered = under.filter(|target| Some(target.word) != highlighted);
+                match (entered, under, highlighted) {
+                    (Some(target), ..) => {
+                        on_word(WordEvent::Entered(target.word, target.bounds), cx);
+                    }
+                    (None, None, Some(word)) => on_word(WordEvent::Left(word), cx),
+                    _ => {}
+                }
+            }
+        });
+        window.on_mouse_event({
+            let on_word = on_word.clone();
+            move |_: &MouseExitEvent, _, _, cx| {
+                if let Some(word) = highlighted {
+                    on_word(WordEvent::Left(word), cx);
+                }
+            }
+        });
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                return;
+            }
+            if let Some(target) = under_the_mouse(&targets, window) {
+                on_word(WordEvent::Pressed(target.word), cx);
+            }
+        });
+    }
+}
+
+fn under_the_mouse<'a>(targets: &'a [Target], window: &Window) -> Option<&'a Target> {
+    targets
+        .iter()
+        .find(|target| target.hitbox.is_hovered(window))
+}
+
 impl Element for MushafText {
     type RequestLayoutState = Rc<Shapes>;
-    type PrepaintState = ();
+    type PrepaintState = Vec<Target>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -362,17 +483,38 @@ impl Element for MushafText {
         shapes: &mut Rc<Shapes>,
         window: &mut Window,
         cx: &mut App,
-    ) {
-        let Some(placed) = &self.placed else {
-            return;
-        };
-        let mut tops = Vec::with_capacity(self.words.len());
+    ) -> Vec<Target> {
         let fitted = shapes.fit(bounds.size.width, self.size, self.layout);
-        for (index, (line, _)) in fitted.1.lines.iter().enumerate() {
-            let top = px(fitted.1.size * LINE_HEIGHT * index as f32);
-            tops.extend(line.clone().map(|_| top));
+        let lines = &fitted.1;
+        if let Some(placed) = &self.placed {
+            let mut tops = Vec::with_capacity(self.words.len());
+            for (index, (line, _)) in lines.lines.iter().enumerate() {
+                let top = px(lines.size * LINE_HEIGHT * index as f32);
+                tops.extend(line.clone().map(|_| top));
+            }
+            placed(&tops, bounds, window, cx);
         }
-        placed(&tops, bounds, window, cx);
+        if self.on_word.is_none() {
+            return Vec::new();
+        }
+        shapes
+            .visible_words(lines, bounds, window.content_mask().bounds)
+            .into_iter()
+            .filter(|word| self.words[word.index].can_be_pressed)
+            .map(|word| {
+                let half_the_gaps = Edges {
+                    left: px(word.space / 2.),
+                    right: px(word.space / 2.),
+                    ..Edges::default()
+                };
+                let reach = word.bounds.extend(half_the_gaps);
+                Target {
+                    word: word.index,
+                    bounds: word.bounds,
+                    hitbox: window.insert_hitbox(reach, HitboxBehavior::Normal),
+                }
+            })
+            .collect()
     }
 
     fn paint(
@@ -381,52 +523,55 @@ impl Element for MushafText {
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         shapes: &mut Rc<Shapes>,
-        _: &mut (),
+        targets: &mut Vec<Target>,
         window: &mut Window,
         cx: &mut App,
     ) {
+        self.follow_the_mouse(std::mem::take(targets), window);
         let ink = bytes_of(window.text_style().color);
         let scale = window.scale_factor();
         let visible = window.content_mask().bounds;
         let fitted = shapes.fit(bounds.size.width, self.size, self.layout);
         let lines = &fitted.1;
-        let line_height = px(lines.size * LINE_HEIGHT);
         let mut images = Vec::new();
+        let mut highlight = None;
         let glyphs = cx.default_global::<Glyphs>();
         glyphs.paints += 1;
-        for (index, (line, fill)) in lines.lines.iter().enumerate() {
-            let top = bounds.top() + line_height * index as f32;
-            if top - line_height > visible.bottom() || top + line_height * 2. < visible.top() {
-                continue;
+        for word in shapes.visible_words(lines, bounds, visible) {
+            if self.highlighted == Some(word.index) {
+                highlight = Some(word.bounds.extend(Edges {
+                    left: px(HIGHLIGHT_ROOM * lines.size),
+                    right: px(HIGHLIGHT_ROOM * lines.size),
+                    top: px(-HIGHLIGHT_INSET * lines.size),
+                    bottom: px(-HIGHLIGHT_INSET * lines.size),
+                }));
             }
-            let (indent, space) = indent_and_space(&shapes.measured[line.clone()], *fill, lines);
-            let baseline = f32::from(top + px(lines.size * BASELINE)) * scale;
-            let mut right = f32::from(bounds.right()) - lines.indent - indent;
-            for word in line.clone() {
-                let shaped = &shapes.shaped[word];
-                let left = right - shaped.width * lines.size;
-                for glyph in &shaped.glyphs {
-                    let font = &self.words[word].font;
-                    let drawn = glyphs.image(font, glyph.id, lines.size * scale, ink);
-                    let Some(image) = drawn.image.clone() else {
-                        continue;
-                    };
-                    let x = ((left + glyph.x * lines.size) * scale).round() + drawn.left as f32;
-                    let y = baseline.round() - drawn.top as f32;
-                    let on_screen = |pixels: f32| px(pixels / scale);
-                    let place = Bounds {
-                        origin: point(on_screen(x), on_screen(y)),
-                        size: size(
-                            on_screen(drawn.size.0 as f32),
-                            on_screen(drawn.size.1 as f32),
-                        ),
-                    };
-                    images.push((place, image));
-                }
-                right = left - space;
+            let left = f32::from(word.bounds.left());
+            let baseline = f32::from(word.bounds.top() + px(lines.size * BASELINE)) * scale;
+            let font = &self.words[word.index].font;
+            for glyph in &shapes.shaped[word.index].glyphs {
+                let drawn = glyphs.image(font, glyph.id, lines.size * scale, ink);
+                let Some(image) = drawn.image.clone() else {
+                    continue;
+                };
+                let x = ((left + glyph.x * lines.size) * scale).round() + drawn.left as f32;
+                let y = baseline.round() - drawn.top as f32;
+                let on_screen = |pixels: f32| px(pixels / scale);
+                let place = Bounds {
+                    origin: point(on_screen(x), on_screen(y)),
+                    size: size(
+                        on_screen(drawn.size.0 as f32),
+                        on_screen(drawn.size.1 as f32),
+                    ),
+                };
+                images.push((place, image));
             }
         }
         let unused = glyphs.take_unused();
+        if let Some(highlight) = highlight {
+            let radius = px(theme::SMALL_RADIUS);
+            window.paint_quad(fill(highlight, theme::selected()).corner_radii(radius));
+        }
         for (place, image) in images {
             window
                 .paint_image(place, place, Corners::default(), image, 0, false)

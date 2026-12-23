@@ -4,13 +4,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, HighlightStyle,
-    KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, Pixels, Role, ScrollHandle,
-    StyledText, Subscription, Task, WeakEntity, Window, canvas, div, list, prelude::*, px,
-    relative,
+    AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight,
+    HighlightStyle, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, Pixels, Role,
+    ScrollHandle, StyledText, Subscription, Task, WeakEntity, Window, canvas, div, list,
+    prelude::*, px, relative,
 };
 use polar_quran::{
     Font, FontName, Found, Problem, Quran, QuranSource, Saved, Surah, Verse, VerseKey, Word,
+    WordKey,
 };
 
 use crate::panel::TOGGLE_ROOM;
@@ -18,9 +19,9 @@ use crate::quran_fonts::QuranFonts;
 use crate::quran_keys::{KeysSaved, QuranKeys};
 use crate::theme;
 use crate::ui::{
-    self, Icon, LineInput, LineInputEvent, MushafLayout, MushafWord, Placement, control,
-    disclosure, icon, icon_button, mushaf_text, pane, popup, segments, selectable_text, title_bar,
-    title_row,
+    self, Icon, LineInput, LineInputEvent, MushafLayout, MushafText, MushafWord, Placement,
+    WordEvent, control, disclosure, icon, icon_button, mushaf_text, pane, popup, segments,
+    selectable_text, title_bar, title_row,
 };
 
 const TOOLBAR_HEIGHT: f32 = 44.;
@@ -40,8 +41,7 @@ const PLACE_PAUSE: Duration = Duration::from_secs(1);
 pub(crate) const LOOK_AGAIN: Duration = Duration::from_secs(60 * 60);
 const FONTS_AT_ONCE: usize = 8;
 const QURAN_COM: &str = "https://quran.com";
-const PROVIDED_BY: &str =
-    "Quran text, tajweed, translation and fonts provided by Quran Foundation, quran.com";
+const PROVIDED_BY: &str = "Quran text, tajweed, translations, recordings and fonts provided by Quran Foundation, quran.com";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Reading {
@@ -96,6 +96,12 @@ struct Index {
     _events: Subscription,
 }
 
+struct PointedWord {
+    key: WordKey,
+    bounds: Bounds<Pixels>,
+    problem: Option<Problem>,
+}
+
 pub struct QuranView {
     source: Arc<dyn QuranSource>,
     saved: Option<Arc<Saved>>,
@@ -117,6 +123,8 @@ pub struct QuranView {
     index: Option<Index>,
     key_open: bool,
     large: bool,
+    pointed: Option<PointedWord>,
+    pronouncing: Option<Task<()>>,
     saving: Option<Task<()>>,
     focus_handle: FocusHandle,
 }
@@ -153,8 +161,32 @@ fn words_in(font: &Arc<Font>, quran: &Quran, page: u16, words: &[Word]) -> Vec<M
         text: word.text.clone().into(),
         line: word.line,
         centered: quran.is_centered(page, word.line),
+        can_be_pressed: word.meaning.is_some(),
     };
     words.iter().map(word).collect()
+}
+
+fn keys_of(verse: VerseKey, words: &[Word]) -> impl Iterator<Item = WordKey> {
+    (1..)
+        .zip(words)
+        .map(move |(word, _)| WordKey { verse, word })
+}
+
+fn spoken(
+    text: MushafText,
+    keys: Vec<WordKey>,
+    pointed: Option<WordKey>,
+    view: WeakEntity<QuranView>,
+) -> MushafText {
+    let highlighted = keys.iter().position(|&key| Some(key) == pointed);
+    text.highlighted(highlighted).on_word(move |event, cx| {
+        view.update(cx, |view, cx| match event {
+            WordEvent::Entered(word, bounds) => view.point_at(keys[word], bounds, cx),
+            WordEvent::Left(word) => view.point_away_from(keys[word], cx),
+            WordEvent::Pressed(word) => view.pronounce(keys[word], cx),
+        })
+        .ok();
+    })
 }
 
 fn surah_name(font: Option<Arc<Font>>, surah: &Surah, size: f32) -> Div {
@@ -166,6 +198,7 @@ fn surah_name(font: Option<Arc<Font>>, surah: &Surah, size: f32) -> Div {
                 text: format!("{:03}", surah.number).into(),
                 line: 1,
                 centered: false,
+                can_be_pressed: false,
             };
             name.child(mushaf_text([word], size))
         }
@@ -227,6 +260,8 @@ impl QuranView {
             index: None,
             key_open: false,
             large: false,
+            pointed: None,
+            pronouncing: None,
             saving: None,
             focus_handle: cx.focus_handle(),
         }
@@ -399,6 +434,7 @@ impl QuranView {
     }
 
     fn lay_out(&mut self) {
+        self.pointed = None;
         let is_unknown = |saved: &Arc<Saved>| saved.quran.verse(self.place).is_none();
         if self.saved.as_ref().is_some_and(is_unknown) {
             self.place = VerseKey::START;
@@ -495,12 +531,72 @@ impl QuranView {
             return;
         }
         self.turning_to = None;
+        self.pointed = None;
         let verse = self.verse_on_screen();
         if self.place.verse != verse {
             self.place.verse = verse;
             self.save_place_soon(cx);
         }
         cx.notify();
+    }
+
+    fn pointed_key(&self) -> Option<WordKey> {
+        self.pointed.as_ref().map(|pointed| pointed.key)
+    }
+
+    fn point_at(&mut self, key: WordKey, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        self.pointed = Some(PointedWord {
+            key,
+            bounds,
+            problem: None,
+        });
+        cx.notify();
+    }
+
+    fn point_away_from(&mut self, key: WordKey, cx: &mut Context<Self>) {
+        if self.pointed_key() == Some(key) {
+            self.pointed = None;
+            cx.notify();
+        }
+    }
+
+    fn pronounce(&mut self, key: WordKey, cx: &mut Context<Self>) {
+        let source = self.source.clone();
+        let recording = cx.background_spawn({
+            let source = source.clone();
+            async move { source.recording(key) }
+        });
+        self.pronouncing = Some(cx.spawn(async move |this, cx| {
+            let problem = match recording.await {
+                Ok(recording) => {
+                    source.play(recording);
+                    None
+                }
+                Err(problem) => Some(problem),
+            };
+            this.update(cx, |this, cx| {
+                let pointed = this.pointed.as_mut().filter(|pointed| pointed.key == key);
+                if let Some(pointed) = pointed {
+                    pointed.problem = problem;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn render_meaning(&self, quran: &Quran) -> Option<impl IntoElement + use<>> {
+        let pointed = self.pointed.as_ref()?;
+        let verse = quran.verse(pointed.key.verse)?;
+        let word = verse.words.get(usize::from(pointed.key.word) - 1)?;
+        Some(ui::word_hint(
+            word.meaning.clone()?,
+            pointed
+                .problem
+                .as_ref()
+                .map(|problem| problem.to_string().into()),
+            pointed.bounds,
+        ))
     }
 
     fn save_place_soon(&mut self, cx: &mut Context<Self>) {
@@ -595,7 +691,10 @@ impl QuranView {
     }
 
     pub(crate) fn set_large(&mut self, large: bool) {
-        self.large = large;
+        if self.large != large {
+            self.large = large;
+            self.pointed = None;
+        }
     }
 
     pub(crate) fn menu_open(&self) -> bool {
@@ -884,15 +983,18 @@ impl QuranView {
         let basmala = match (surah.opens_with_basmala, is_arabic) {
             (false, _) => None,
             (true, false) => {
-                let translated = prose().pt_4().child(quran.translated_basmala());
+                let translated = prose().pt_4().child(quran.translated_basmala().to_owned());
                 Some(translated.into_any_element())
             }
             (true, true) => {
                 let words = self
                     .font(FontName::Page(1), cx)
                     .map(|font| words_in(&font, quran, 1, quran.basmala()));
+                let keys = keys_of(VerseKey::START, quran.basmala()).collect();
+                let (pointed, view) = (self.pointed_key(), cx.weak_entity());
                 let words = words.map(|words| {
                     let basmala = mushaf_text(words, ARABIC_SIZE).layout(MushafLayout::Center);
+                    let basmala = spoken(basmala, keys, pointed, view);
                     div().pt_2().child(basmala).into_any_element()
                 });
                 words.or_else(|| Some(self.render_waiting(cx).into_any_element()))
@@ -963,7 +1065,9 @@ impl QuranView {
         let arabic = match self.font(FontName::Page(verse.page), cx) {
             Some(font) => {
                 let words = words_in(&font, quran, verse.page, &verse.words);
-                mushaf_text(words, ARABIC_SIZE).into_any_element()
+                let keys = keys_of(key, &verse.words).collect();
+                let text = mushaf_text(words, ARABIC_SIZE);
+                spoken(text, keys, self.pointed_key(), cx.weak_entity()).into_any_element()
             }
             None => self.render_waiting(cx).into_any_element(),
         };
@@ -981,7 +1085,7 @@ impl QuranView {
                 .child(arabic)
                 .child(prose().pt_2().child(selectable_text(
                     ("translation", usize::from(verse.number)),
-                    verse.translation.clone(),
+                    verse.marked_translation(1),
                     theme::selection(),
                 )))
                 .children(self.render_notes(std::slice::from_ref(verse), row, cx)),
@@ -1004,7 +1108,18 @@ impl QuranView {
             ),
             Reading::Both | Reading::Arabic => {
                 let text = match self.font(FontName::Page(page), cx) {
-                    Some(font) => arabic_page(&font, quran, verses, this).into_any_element(),
+                    Some(font) => {
+                        let mut keys = Vec::new();
+                        for verse in verses {
+                            let key = VerseKey {
+                                surah: self.place.surah,
+                                verse: verse.number,
+                            };
+                            keys.extend(keys_of(key, &verse.words));
+                        }
+                        let text = arabic_page(&font, quran, verses, this.clone());
+                        spoken(text, keys, self.pointed_key(), this).into_any_element()
+                    }
                     None => self.render_waiting(cx).into_any_element(),
                 };
                 (text, None)
@@ -1053,13 +1168,16 @@ impl QuranView {
                 )
                 .when(open, |notes| {
                     let noted = verses.iter().filter(|verse| !verse.notes.is_empty());
+                    let mut first_note = 1;
                     notes.children(noted.map(|verse| {
+                        let text = verse.numbered_notes(first_note);
+                        first_note += verse.notes.len();
                         prose()
                             .pt_1()
                             .text_color(theme::muted())
                             .child(selectable_text(
                                 ("note", usize::from(verse.number)),
-                                verse.notes.join("\n"),
+                                text,
                                 theme::selection(),
                             ))
                     }))
@@ -1199,7 +1317,7 @@ fn arabic_page(
     quran: &Quran,
     verses: &[Verse],
     view: WeakEntity<QuranView>,
-) -> impl IntoElement + use<> {
+) -> MushafText {
     let mut starts = Vec::with_capacity(verses.len());
     let mut words = Vec::new();
     for verse in verses {
@@ -1221,6 +1339,7 @@ fn english_page(verses: &[Verse], view: WeakEntity<QuranView>) -> impl IntoEleme
     let mut starts = Vec::with_capacity(verses.len());
     let mut text = String::new();
     let mut numbers = Vec::with_capacity(verses.len());
+    let mut first_note = 1;
     for verse in verses {
         if !text.is_empty() {
             text.push(' ');
@@ -1234,7 +1353,8 @@ fn english_page(verses: &[Verse], view: WeakEntity<QuranView>) -> impl IntoEleme
         };
         numbers.push((start..text.len(), number));
         text.push('\u{a0}');
-        text.push_str(&verse.translation);
+        text.push_str(&verse.marked_translation(first_note));
+        first_note += verse.notes.len();
     }
     let text = StyledText::new(text).with_highlights(numbers);
     let layout = text.layout().clone();
@@ -1342,6 +1462,10 @@ impl Render for QuranView {
             let index = index.map(|index| self.render_index(index, &saved, names, cx));
             return view.children(index);
         }
+        let meaning = match window.last_input_was_keyboard() {
+            true => None,
+            false => self.render_meaning(&saved.quran),
+        };
         view.child(self.render_toolbar(window, cx))
             .children(self.render_reminder(&saved, cx))
             .child(
@@ -1352,6 +1476,7 @@ impl Render for QuranView {
                 .flex_1()
                 .min_h_0(),
             )
+            .children(meaning)
     }
 }
 
@@ -1367,6 +1492,16 @@ impl QuranView {
 
     pub(crate) fn place(&self) -> VerseKey {
         self.place
+    }
+
+    pub(crate) fn pointed(&self) -> Option<(WordKey, Bounds<Pixels>)> {
+        self.pointed
+            .as_ref()
+            .map(|pointed| (pointed.key, pointed.bounds))
+    }
+
+    pub(crate) fn word_problem(&self) -> Option<Problem> {
+        self.pointed.as_ref()?.problem.clone()
     }
 
     pub(crate) fn top_verse(&self) -> u16 {

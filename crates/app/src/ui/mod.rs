@@ -35,8 +35,8 @@ pub use fitted_image::{ShowImage, full_image, open_image};
 pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent, field_border};
 pub use markdown::{COPIED_FOR, Document, OpenFile, markdown, set_reply_width};
 pub use menu::{Choice, Placement, menu, popup};
-pub use modal::{keep_focus, modal, modal_frame};
-pub use mushaf_text::{MushafLayout, MushafWord, mushaf_text};
+pub use modal::{PanelHeight, keep_focus, modal, modal_frame};
+pub use mushaf_text::{MushafLayout, MushafText, MushafWord, WordEvent, mushaf_text};
 pub use polar_scene::polar_scene;
 pub use scroll_box::scroll_box;
 pub use selectable_text::selectable_text;
@@ -45,7 +45,7 @@ pub use slider::last_painted_slider;
 pub use slider::{SliderEvent, nearest_stop, slider, stop_position};
 pub use source_view::SourceView;
 pub use text_input::{Submit, TextInput, TextInputEvent};
-pub use tooltip::{hinted_label, shortcut_on_hover};
+pub use tooltip::{hinted_label, shortcut_on_hover, word_hint};
 
 use crate::theme;
 

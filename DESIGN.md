@@ -337,6 +337,7 @@ Fixed measures:
 | Menu | 200 to 300 wide |
 | Menu with a search | 320 by 320, always |
 | Modal panel | 80% of the window, 860 by 640 at most |
+| The Quran, enlarged | 80% of the window's width, 860 at most, and 90% of its height |
 | Confirmation | 380 wide |
 | Attachment | 48 high, 240 wide at most |
 | An attached image in the transcript | 320 by 240 at most, never enlarged |
@@ -873,8 +874,9 @@ under it and comes back when it closes. The button at the window's top right
 closes it, as it would the panel.
 
 It always opens at the side. The button at its header's right, `Icon::Expand`,
-"Enlarge", shows it over the scrim at the size of a modal, with its own header
-in place of a modal's title. There the button is `Icon::Shrink`, "Show at the
+"Enlarge", shows it over the scrim as wide as a modal but taller, 90% of the
+window however high that is, because a page is read from top to bottom. It has
+its own header in place of a modal's title. There the button is `Icon::Shrink`, "Show at the
 side". It, Escape and a press outside put the Quran back at the side, at the same
 verse; Cmd+Shift+R closes it altogether. Its place at the side stays empty
 meanwhile, so nothing behind the scrim moves. Escape closes the list of surahs or
@@ -892,13 +894,20 @@ The text is a column at most 720 wide with 24 of padding, over hairlines.
 "Both" gives each verse a row: its number in 12 px `muted`, the Arabic, then
 the English. "Arabic" and "English" run the verses together, one row per page
 of the printed mushaf with its number in 12 px `muted`. A translator's notes
-are folded under the verse or page they belong to. A surah ends with a button
+are folded under the verse or page they belong to, and numbered from 1 in each. A surah ends with a button
 to the next one and the sources in 12 px `muted`.
 
 Arabic is 28 px on lines of 2, aligned right. The "Arabic" reading keeps the
 lines of the printed page, each reaching both edges, wherever they fit at 22
 to 34 px; in a narrower column the words flow at 28 px. The basmala is
 centered, as it is in print.
+
+**A word under the pointer** (`ui::word_hint`) takes a `selected` fill with
+radius 5 behind it, and its meaning stands over it at once, without a
+tooltip's wait: a tooltip's colors and shape, with 14 px text because it is
+there to be read. Pressing the word plays its recording. If that cannot be
+fetched, a 12 px line in `muted_on_text` under the meaning says why. The number
+at the end of a verse does nothing. Scrolling or a key takes the meaning away.
 
 *Without keys* there is nothing to read yet, so the page is the form that
 takes them: what they are for in `muted`, two 32 px fields, the second

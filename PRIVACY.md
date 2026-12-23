@@ -1,6 +1,6 @@
 # Privacy policy for Polar Code
 
-Effective and last updated: 2026-12-22
+Effective and last updated: 2026-12-23
 
 Polar Code is a free, open-source Mac app by
 [akromish](https://github.com/akromish). It has no account and no server of its
@@ -51,7 +51,9 @@ receives under its own policy.
   for the text, its corrections and the fonts. Once there is a copy, the app
   asks for corrections about once a day while it runs. The page you are on is
   not sent, but the first download starts with the fonts of the pages nearest
-  to it.
+  to it. When you click a word to hear it, the app asks for that word's
+  recording, which says which word it is. The recording is not saved on your
+  Mac: it is forgotten when the app quits.
   See [its privacy policy](https://quran.com/privacy).
 - **Hugging Face**, once, to download the dictation model when you first use
   dictation. See [its privacy policy](https://huggingface.co/privacy).
