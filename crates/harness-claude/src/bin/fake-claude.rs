@@ -30,7 +30,10 @@ fn main() {
     let transcript = fs::read_to_string(&path).expect("the transcript can be read");
     if let Ok(args_file) = env::var("FAKE_CLAUDE_ARGS_FILE") {
         let args: Vec<String> = env::args().skip(1).collect();
-        fs::write(args_file, args.join("\n")).expect("the arguments can be saved");
+        let unfinished = format!("{args_file}.unfinished");
+        fs::write(&unfinished, args.join("\n"))
+            .and_then(|()| fs::rename(unfinished, args_file))
+            .expect("the arguments can be saved");
     }
 
     let turns = split_into_turns(&transcript);
