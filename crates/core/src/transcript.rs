@@ -43,6 +43,10 @@ impl Transcript {
         self.turn_active
     }
 
+    pub fn is_open(&self, item_id: &str) -> bool {
+        self.open.iter().any(|open| open == item_id)
+    }
+
     pub fn requests(&self) -> &[Request] {
         &self.requests
     }
@@ -290,6 +294,7 @@ mod tests {
             kind: ItemKind::ToolCall {
                 name: "Read".into(),
                 input: "Cargo.toml".into(),
+                description: None,
                 output: None,
                 status,
                 changes: Vec::new(),

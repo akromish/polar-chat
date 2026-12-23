@@ -789,6 +789,7 @@ fn gallery_of_every_transcript_state() {
             ItemKind::ToolCall {
                 name: "Bash".into(),
                 input: "ls".into(),
+                description: None,
                 output: Some("Cargo.toml\ncrates".into()),
                 status: ToolStatus::Succeeded,
                 changes: Vec::new(),
@@ -797,6 +798,7 @@ fn gallery_of_every_transcript_state() {
             ItemKind::ToolCall {
                 name: "Read".into(),
                 input: "Cargo.toml".into(),
+                description: None,
                 output: Some("[workspace]".into()),
                 status: ToolStatus::Succeeded,
                 changes: Vec::new(),
@@ -928,6 +930,7 @@ fn a_tool_image_of_any_shape_stays_whole_and_clear_of_the_next_row() {
         let read = |input: &str, png: &[u8]| ItemKind::ToolCall {
             name: "Read".into(),
             input: input.into(),
+            description: None,
             output: None,
             status: ToolStatus::Succeeded,
             changes: Vec::new(),
@@ -1026,6 +1029,7 @@ fn every_image_in_a_chat_lights_up_and_opens_over_the_window() {
             ItemKind::ToolCall {
                 name: "Read".into(),
                 input: "green.png".into(),
+                description: None,
                 output: None,
                 status: ToolStatus::Succeeded,
                 changes: Vec::new(),
@@ -1156,6 +1160,33 @@ fn a_running_turn_keeps_each_stretch_of_steps_on_one_line() {
 
     app.click(400., 191.);
     assert_eq!(drawn_steps(&mut app), Vec::<usize>::new());
+}
+
+#[test]
+fn the_end_of_a_running_turn_says_what_is_happening_now() {
+    use polar_core::Now;
+
+    const SIZE: (f32, f32) = (1100., 420.);
+    const STARTED: &str = r#"{"type":"turn_started"}"#;
+    const SAID: &str = r#"{"type":"item_completed","item":{"id":"say","kind":"assistant_message","text":"I'll look at the README first."}}"#;
+    const WRITING: &str =
+        r#"{"type":"text_delta","item_id":"answer","delta":"Polar Code is a native desktop"}"#;
+    const STEP: &str = r#"{"type":"item_started","item":{"id":"a","kind":"tool_call","name":"Bash","input":"cat README.md","description":"Read the README, the decision headings and the basic numbers of the repository, then compare them with what the instructions for agents say about each of the crates","output":null,"status":"running"}}"#;
+    let scripts = [
+        ("now-between.png", vec![STARTED, SAID], Now::Between, 2),
+        ("now-writing.png", vec![STARTED, WRITING], Now::Writing, 2),
+        ("now-step.png", vec![STARTED, SAID, STEP], Now::Step, 3),
+    ];
+    for (picture, lines, expected, count) in scripts {
+        let harness = ReplayHarness::from_jsonl(&lines.join("\n"), Duration::ZERO).unwrap();
+        let mut app = open_workspace(harness, SIZE, |_| {});
+        let (thread, view) = app.start_chat("Tell me about this repository");
+        app.wait_until("the script has played", |cx| {
+            thread.read(cx).runtime().transcript().items().len() == count
+        });
+        app.save_snapshot(picture, SIZE);
+        assert_eq!(app.cx.update(|cx| view.read(cx).now()), Some(expected));
+    }
 }
 
 #[derive(Clone, Default)]
@@ -5958,6 +5989,7 @@ impl Tester {
                 ItemKind::ToolCall {
                     name: "Bash".into(),
                     input: "cargo test".into(),
+                    description: None,
                     output: None,
                     status: ToolStatus::Succeeded,
                     changes: Vec::new(),

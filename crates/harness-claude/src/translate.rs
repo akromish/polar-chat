@@ -908,6 +908,7 @@ impl Translator {
                         kind: ItemKind::ToolCall {
                             name: name.to_owned(),
                             input: self.summarize_input(&block["input"]),
+                            description: description_from_input(name, &block["input"]),
                             output: None,
                             status: ToolStatus::Running,
                             changes: self.changes_from_input(name, &block["input"]),
@@ -1323,6 +1324,13 @@ fn resolved(request_id: &str) -> HarnessEvent {
 
 fn block_item_id(message_id: &str, index: usize) -> String {
     format!("{message_id}/{index}")
+}
+
+fn description_from_input(tool: &str, input: &Value) -> Option<String> {
+    if tool.starts_with("mcp__") {
+        return None;
+    }
+    input["description"].as_str().map(str::to_owned)
 }
 
 fn prefixed(prefix: char, text: &str) -> Vec<String> {

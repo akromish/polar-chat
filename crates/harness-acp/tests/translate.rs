@@ -308,6 +308,11 @@ fn a_running_tool_already_says_what_it_does() {
         _ => None,
     });
     assert_eq!(started, Some("cat note.txt"));
+    let described: Vec<&str> = finished(&events)
+        .into_iter()
+        .filter_map(ItemKind::description)
+        .collect();
+    assert_eq!(described, ["Show"]);
 }
 
 #[test]

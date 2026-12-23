@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FollowMode,
@@ -9,9 +10,9 @@ use gpui::{
 };
 use polar_core::{
     Answer, Attachment, Choice, Decision, FileChange, FileLink, FollowUp, Group, HarnessId,
-    Headline, Image, Item, ItemKind, Layout, Message, Model, ModelPick, Moment, PermissionMode,
-    Place, Preparing, Queued, Request, RequestKind, Response, ThreadRuntime, ToolStatus,
-    Transcript, Turn, paths,
+    Headline, Image, Item, ItemKind, Layout, Message, Model, ModelPick, Moment, Now,
+    PermissionMode, Place, Preparing, Queued, Request, RequestKind, Response, ThreadRuntime,
+    ToolStatus, Turn, duration_label, paths,
 };
 
 use crate::composer;
@@ -24,8 +25,8 @@ use crate::theme;
 use crate::thread::{Taken, Thread, ThreadEvent};
 use crate::ui::{
     self, Icon, LineInputEvent, OpenFile, Submit, attachment_chip, button, compact_icon_button,
-    control, disclosure, harness_logo, hinted_label, icon, markdown, problem_banner, round_button,
-    selectable_text, title_bar, working,
+    control, disclosure, harness_logo, hinted_label, icon, live_disclosure, markdown,
+    problem_banner, round_button, selectable_text, title_bar, working,
 };
 
 pub type ModelLists = BTreeMap<HarnessId, Vec<Model>>;
@@ -47,7 +48,8 @@ pub struct ThreadView {
     open_groups: HashSet<String>,
     open_items: HashSet<String>,
     picked: HashMap<String, BTreeSet<usize>>,
-    responding: bool,
+    now: Option<Now>,
+    clock: Option<Task<()>>,
     copied: Option<(String, Task<()>)>,
     _subscriptions: [Subscription; 4],
 }
@@ -115,7 +117,8 @@ impl ThreadView {
             open_groups: HashSet::new(),
             open_items: HashSet::new(),
             picked: HashMap::new(),
-            responding: false,
+            now: None,
+            clock: None,
             copied: None,
             _subscriptions: [transcript_changes, redraw, submitted, searched],
         };
@@ -399,16 +402,21 @@ impl ThreadView {
         let layout = Layout::of(transcript.items(), transcript.is_turn_active(), |name| {
             runtime.tool_kind(name)
         });
-        let responding = is_responding(transcript);
+        let now = layout.now(transcript);
         let known = self.list_state.item_count();
         let moved = (0..known).any(|index| !layout.arranges_like(&self.layout, index));
         self.layout = layout;
         if moved {
             self.list_state.remeasure();
-        } else if responding != self.responding && known > 0 {
+        } else if now != self.now && known > 0 {
             self.list_state.remeasure_items(known - 1..known);
         }
-        self.responding = responding;
+        self.now = now;
+        match now {
+            None => self.clock = None,
+            Some(_) if self.clock.is_none() => self.clock = Some(redraw_each_second(cx)),
+            Some(_) => {}
+        }
     }
 
     fn toggle_turn(&mut self, turn: usize, cx: &mut Context<Self>) {
@@ -419,6 +427,11 @@ impl ThreadView {
             self.list_state.remeasure_items(fold.work.clone());
         }
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn now(&self) -> Option<Now> {
+        self.now
     }
 
     #[cfg(test)]
@@ -471,9 +484,16 @@ impl ThreadView {
             true => div()
                 .pb(px(TRANSCRIPT_END))
                 .child(row)
-                .when(self.responding, |end| {
-                    end.child(responding_row(runtime.preparing()))
-                })
+                .children(self.now.and_then(|now| {
+                    let words = match (runtime.preparing(), now) {
+                        (Some(preparing), _) => Some(preparing_label(preparing)),
+                        (None, Now::Step) => return None,
+                        (None, Now::Writing) => None,
+                        (None, Now::Between) => Some(DIVING),
+                    };
+                    let is_working = runtime.preparing().is_none();
+                    Some(now_row(words, is_working.then(|| runtime.now_for())))
+                }))
                 .into_any_element(),
             false => row,
         }
@@ -572,6 +592,7 @@ impl ThreadView {
     ) -> AnyElement {
         let index = group.steps.start;
         let line = |name: String| {
+            let id = id.clone();
             disclosure(("group", index), name, open).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
                     this.toggle_group(&id, index, cx);
@@ -585,7 +606,21 @@ impl ThreadView {
         let step = group
             .current(items, is_waiting)
             .filter(|_| group.live && !open);
+        let is_now = self.now == Some(Now::Step) && group.is_at_end(items);
+        let live_line = |name: String, words: Div| {
+            let id = id.clone();
+            let words = words.children(seconds(runtime.now_for()));
+            live_disclosure(("group", index), name, open, words).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.toggle_group(&id, index, cx);
+                },
+            ))
+        };
         let Some(step) = step else {
+            if is_now {
+                let (name, words) = step_words(Some(&group.summary), "", "", None);
+                return live_line(name, words).into_any_element();
+            }
             return line(group.summary.clone())
                 .child(
                     div()
@@ -603,7 +638,6 @@ impl ThreadView {
             }
             _ => None,
         };
-        let name = step_name(&headline.action, &headline.subject, status);
         let thought = group.thought(items).map(|thought| {
             div()
                 .pl(px(DETAIL_INDENT))
@@ -613,15 +647,22 @@ impl ThreadView {
                 .line_clamp(MAX_THOUGHT_LINES)
                 .child(SharedString::from(thought.replace("**", "")))
         });
-        div()
-            .children(thought)
-            .child(
-                line(name)
-                    .child(step_label(headline.action))
-                    .child(step_input(headline.subject))
-                    .children(status.map(ToolState::mark)),
-            )
-            .into_any_element()
+        let (name, words) = step_words(
+            headline.description.as_deref(),
+            &headline.action,
+            &headline.subject,
+            status,
+        );
+        let line = match is_now {
+            true => {
+                let outcome = status.filter(|status| !status.working);
+                live_line(name, words.children(outcome.map(ToolState::mark)))
+            }
+            false => line(name)
+                .child(words.flex_1())
+                .children(status.map(ToolState::mark)),
+        };
+        div().children(thought).child(line).into_any_element()
     }
 
     fn render_body(&self, index: usize, cx: &Context<Self>) -> Option<AnyElement> {
@@ -752,15 +793,15 @@ impl ThreadView {
                 ..
             } => {
                 let state = ToolState::of(*status, transcript.request_for_item(&item.id));
-                let subject = first_line(input);
+                let (spoken, words) =
+                    step_words(item.kind.description(), name, &first_line(input), state);
                 let output = output
                     .as_deref()
                     .filter(|_| changes.is_empty() || *status == ToolStatus::Failed);
                 div()
                     .child(
-                        disclosure(("tool", index), step_name(name, &subject, state), open)
-                            .child(step_label(name.clone()))
-                            .child(step_input(subject))
+                        disclosure(("tool", index), spoken, open)
+                            .child(words.flex_1())
                             .children(state.map(ToolState::mark))
                             .on_click(toggle),
                     )
@@ -1452,8 +1493,26 @@ const QUEUE_PAUSED: &str = "Paused. Send one, or write a new message, to go on."
 
 pub const DIVING: &str = "Diving\u{2026}";
 
-fn is_responding(transcript: &Transcript) -> bool {
-    transcript.is_turn_active() && transcript.requests().is_empty()
+const SHOW_SECONDS_FROM: u64 = 2;
+
+fn redraw_each_second(cx: &Context<ThreadView>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                return;
+            }
+        }
+    })
+}
+
+fn seconds_label(time: Duration) -> Option<String> {
+    let seconds = time.as_secs();
+    (seconds >= SHOW_SECONDS_FROM).then(|| duration_label(seconds * 1000))
+}
+
+fn seconds(time: Duration) -> Option<Div> {
+    seconds_label(time).map(|label| div().flex_none().child(SharedString::from(label)))
 }
 
 pub fn preparing_label(preparing: Preparing) -> &'static str {
@@ -1463,19 +1522,20 @@ pub fn preparing_label(preparing: Preparing) -> &'static str {
     }
 }
 
-fn responding_row(preparing: Option<Preparing>) -> impl IntoElement {
+fn now_row(words: Option<&'static str>, working_for: Option<Duration>) -> impl IntoElement {
     div().w_full().flex().justify_center().child(
         composer::column().child(
             div()
                 .flex()
                 .items_center()
-                .gap_2()
-                .py_2()
+                .gap_1p5()
+                .py_1()
                 .text_color(theme::muted())
-                .when(preparing.is_none(), |row| {
-                    row.child(working(px(16.), theme::muted()))
+                .when(working_for.is_some(), |row| {
+                    row.child(working(px(theme::COMPACT_ICON_SIZE), theme::muted()))
                 })
-                .child(preparing.map_or(DIVING, preparing_label)),
+                .children(words)
+                .children(working_for.and_then(seconds)),
         ),
     )
 }
@@ -1605,6 +1665,32 @@ fn ruled(body: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
+fn step_words(
+    description: Option<&str>,
+    action: &str,
+    subject: &str,
+    state: Option<ToolState>,
+) -> (String, Div) {
+    let line = div().min_w_0().flex().items_center().gap_1p5();
+    match description {
+        Some(description) => (
+            step_name(description, "", state),
+            line.child(step_description(description.to_owned())),
+        ),
+        None => (
+            step_name(action, subject, state),
+            line.child(step_label(action.to_owned()))
+                .when(!subject.is_empty(), |line| {
+                    line.child(step_input(subject.to_owned()))
+                }),
+        ),
+    }
+}
+
+fn step_description(text: String) -> impl IntoElement {
+    div().min_w_0().truncate().child(SharedString::from(text))
+}
+
 fn step_label(text: String) -> impl IntoElement {
     div()
         .flex_none()
@@ -1614,7 +1700,6 @@ fn step_label(text: String) -> impl IntoElement {
 
 fn step_input(text: String) -> impl IntoElement {
     div()
-        .flex_1()
         .min_w_0()
         .truncate()
         .font_family(theme::MONO_FONT)
@@ -1827,6 +1912,14 @@ fn render_image(index: usize, image: &Image, runtime: &ThreadRuntime) -> AnyElem
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_time_is_told_once_it_is_worth_telling() {
+        let label = |millis| seconds_label(Duration::from_millis(millis));
+        assert_eq!(label(1_999), None);
+        assert_eq!(label(2_999).as_deref(), Some("2s"));
+        assert_eq!(label(61_500).as_deref(), Some("1m 1s"));
+    }
 
     #[test]
     fn long_output_is_cut_by_lines_and_by_line_length() {

@@ -32,7 +32,7 @@ pub use event::{
     Request, RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,
 };
 pub use files::FileLink;
-pub use fold::{Answer, Group, Headline, Layout, Place, Turn, duration_label};
+pub use fold::{Answer, Group, Headline, Layout, Now, Place, Turn, duration_label};
 pub use follow_up::{FollowUp, Queued};
 pub use git::Cancel;
 pub use handoff::{Handoff, Parked};

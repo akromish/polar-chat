@@ -532,9 +532,40 @@ pub fn disclosure_in(
     name: impl Into<SharedString>,
     open: bool,
 ) -> Control {
-    let (glyph, state) = match open {
-        true => (Icon::ChevronDown, "expanded"),
-        false => (Icon::ChevronRight, "collapsed"),
+    disclosure_line(ink, id, name, open).child(chevron(ink, open))
+}
+
+pub fn live_disclosure(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    open: bool,
+    words: impl IntoElement,
+) -> Control {
+    let ink = theme::muted();
+    disclosure_line(ink, id, name, open)
+        .with_room_for_focus()
+        .child(working(px(theme::COMPACT_ICON_SIZE), ink))
+        .child(words)
+        .child(chevron(ink, open))
+}
+
+fn chevron(ink: Rgba, open: bool) -> Svg {
+    let glyph = match open {
+        true => Icon::ChevronDown,
+        false => Icon::ChevronRight,
+    };
+    icon(glyph).size(px(theme::SMALL_ICON_SIZE)).text_color(ink)
+}
+
+fn disclosure_line(
+    ink: Rgba,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    open: bool,
+) -> Control {
+    let state = match open {
+        true => "expanded",
+        false => "collapsed",
     };
     control(id, Role::DisclosureTriangle, name)
         .aria_expanded(open)
@@ -546,7 +577,6 @@ pub fn disclosure_in(
         .rounded(px(theme::CONTROL_RADIUS))
         .text_color(ink)
         .hover(|style| style.text_color(theme::text()))
-        .child(icon(glyph).size(px(theme::SMALL_ICON_SIZE)).text_color(ink))
 }
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Control {

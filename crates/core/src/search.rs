@@ -365,6 +365,7 @@ mod tests {
                 ItemKind::ToolCall {
                     name: "Read".into(),
                     input: "secret-path".into(),
+                    description: None,
                     output: Some("lantern".into()),
                     status: ToolStatus::Succeeded,
                     changes: Vec::new(),

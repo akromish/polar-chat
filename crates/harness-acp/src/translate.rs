@@ -916,6 +916,13 @@ impl ToolCall {
         (name.to_owned(), input)
     }
 
+    fn description(&self) -> Option<String> {
+        match self.kind.as_str() {
+            "execute" => self.input["description"].as_str().map(str::to_owned),
+            _ => None,
+        }
+    }
+
     fn question(&self) -> (String, String) {
         let (name, input) = self.describe();
         let title = match self.kind.as_str() {
@@ -931,6 +938,7 @@ impl ToolCall {
         ItemKind::ToolCall {
             name,
             input,
+            description: self.description(),
             output: match status {
                 ToolStatus::Denied => None,
                 _ => self.output.clone(),

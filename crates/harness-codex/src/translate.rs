@@ -780,6 +780,7 @@ impl Codex {
         Some(ItemKind::ToolCall {
             name,
             input,
+            description: None,
             output,
             status: match item["status"].as_str() {
                 Some("inProgress") => ToolStatus::Running,

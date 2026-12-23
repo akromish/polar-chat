@@ -398,6 +398,7 @@ fn a_tool_that_needs_no_permission() {
         ItemKind::ToolCall {
             name: "Bash".into(),
             input: "echo polar-code-test".into(),
+            description: Some("Echo the test string".into()),
             output: Some("polar-code-test".into()),
             status: ToolStatus::Succeeded,
             changes: Vec::new(),
@@ -635,6 +636,7 @@ fn a_write_that_is_declined() {
         ItemKind::ToolCall {
             name: "Write".into(),
             input: "hello.txt".into(),
+            description: None,
             output: None,
             status: ToolStatus::Denied,
             changes: vec![FileChange {

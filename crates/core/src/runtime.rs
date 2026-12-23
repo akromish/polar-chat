@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use async_channel::Receiver;
@@ -37,6 +37,7 @@ pub struct ThreadRuntime {
     session: Option<Box<dyn Session>>,
     generation: u64,
     turn_started: Option<Instant>,
+    now_started: Option<Instant>,
     background: BackgroundWork,
     deleted: bool,
     tools: Option<ToolServer>,
@@ -132,6 +133,7 @@ impl ThreadRuntime {
             session: None,
             generation: 0,
             turn_started: None,
+            now_started: None,
             background: BackgroundWork::default(),
             deleted: false,
             tools: None,
@@ -167,6 +169,11 @@ impl ThreadRuntime {
 
     pub fn is_working(&self) -> bool {
         self.transcript.is_turn_active() && self.transcript.requests().is_empty()
+    }
+
+    pub fn now_for(&self) -> Duration {
+        self.now_started
+            .map_or(Duration::ZERO, |started| started.elapsed())
     }
 
     pub fn preparing(&self) -> Option<Preparing> {
@@ -526,6 +533,7 @@ impl ThreadRuntime {
             .transcript
             .push_user_message(message.text, attachments, sent_from);
         self.turn_started = Some(Instant::now());
+        self.now_started = self.turn_started;
         if self.meta.title == DEFAULT_TITLE {
             self.meta.title = title;
         }
@@ -600,6 +608,7 @@ impl ThreadRuntime {
         match self.deliver(&awaiting.message) {
             Ok(events) => {
                 self.turn_started = Some(Instant::now());
+                self.now_started = self.turn_started;
                 Prepared {
                     update: self.queue_changed(),
                     events,
@@ -1070,7 +1079,22 @@ impl ThreadRuntime {
 
         let turn_ended = matches!(event, HarnessEvent::TurnEnded { .. });
         let was_working = self.is_working();
+        let len_before = self.transcript.items().len();
+        let moves_on = matches!(
+            &event,
+            HarnessEvent::TurnStarted
+                | HarnessEvent::RequestResolved { .. }
+                | HarnessEvent::ItemCompleted {
+                    item: Item {
+                        kind: ItemKind::AssistantMessage { .. },
+                        ..
+                    },
+                }
+        );
         let mut change = self.transcript.apply(event);
+        if moves_on || self.transcript.items().len() != len_before {
+            self.now_started = Some(Instant::now());
+        }
         if let Some(entry) = taken {
             let item = self
                 .transcript

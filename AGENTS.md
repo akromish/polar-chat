@@ -131,6 +131,14 @@ turns and validates what it emits.
 - A tool call can carry file changes (as a diff) and images. An adapter
   sends images inline; the runtime moves them to files in the thread's
   folder, so the transcript never holds image bytes.
+- A tool call can carry a `description`: one line the model wrote about it as
+  part of the call. Nothing asks a model for one. Claude Code sends it with
+  most commands and subagents, but in some sessions with none, and OpenCode
+  with commands; Codex sends none. `ItemKind::description` cleans it up, and
+  the step's line shows it instead of the input. It is the model's word for
+  what a command does, so an approval and an opened step always show the
+  command itself. An MCP tool's `description` is an argument like any other,
+  so the Claude adapter leaves it out.
 - A message (`core`'s `Message`) carries its text and its uploads: an image
   with its bytes, or a file or folder by path. An image is known by its
   bytes, never by its name, and only PNG, JPEG, GIF and WebP up to 30 MB
@@ -552,6 +560,10 @@ turns and validates what it emits.
   then names the current step (`Headline`), one waiting for approval first.
   Every group and step is closed until clicked. An open group is remembered
   by its first step's id, because groups are renumbered as a turn grows.
+- `Layout::now` decides what the end of a running turn shows (`Now`): the line of
+  the live group, a reply being written, or neither, which is the only time the
+  transcript says "Diving…". `ThreadRuntime::now_for` is how long that has been
+  so. The view draws itself again each second only while there is a `Now`.
 - Searching chats is `core`'s `search` module: `Query` says what matches,
   `Matches` puts the results in order, and `MessageSearch` reads the logs.
   It covers titles and what the user and the assistant said, not reasoning

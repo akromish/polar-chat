@@ -423,9 +423,9 @@ larger. Use a dot where a quantity has a few fixed steps.
 - A menu opens and closes at once.
 - **Work is shown under the water.** The one looping animation is the mark
   with its lines dimming to a quarter and back, every 1.8 seconds, eased at
-  both ends. The tip stays still. It appears beside the word "Diving…"
-  while a harness is working: at the end of the transcript and on the
-  chat's row in the sidebar. It also takes the place of a browser tab's
+  both ends. The tip stays still. It appears while a harness
+  is working: before what it is doing now at the end of the transcript, and
+  beside the word "Diving…" on the chat's row in the sidebar. It also takes the place of a browser tab's
   icon while the agent is using that page. It is in `muted`, like the word.
   It is not shown while a request is open, because then the harness is
   waiting, not working, and the request's accent border says so.
@@ -609,10 +609,20 @@ and time ("Dec 21, 2026, 7:10 PM"). A time under 12 hours old is told in hours,
 also across midnight. A reply in a turn that still runs has no row, and one
 whose turn was cut off has no time.
 
-**Diving.** While a harness works, the transcript ends with the
-working mark at 16 and "Diving…" in 14 px `muted`, at the left of the column,
-under whatever arrived last. It is there from the moment a message is sent
-until the turn ends, and not while a request is open.
+**What is happening now.** While a harness works, the transcript ends with one
+line in 14 px `muted` that begins with the working mark at 16. It is there from
+the moment a message is sent until the turn ends, and not while a request is
+open. It never says a thing twice, so what follows the mark depends on what
+there is to say:
+
+- *A step*: the line of the running steps itself, under "Work" below. The last
+  step stays until the next one starts, because most take less time than
+  the thinking between them.
+- *A reply being written*: nothing, since the reply is right above it.
+- *Neither yet*: "Diving…", so only between a message or a reply and what comes
+  next.
+
+After two seconds the time since that began follows: "12s", "1m 4s".
 
 **Making a worktree.** While a chat's worktree is made, "Making the worktree…"
 stands in Diving's place under the message, and in the chat's sidebar row. After
@@ -633,7 +643,10 @@ above the first message that went to it. It is not there before that message.
 - *A thought* reads "Thought" ("Thinking" while it is being written) and
   opens to its text in `muted`.
 - *A tool call* is the tool's name in Medium and the first line of its
-  input in 12 px mono, cut short with an ellipsis. A status appears at the
+  input in 12 px mono, cut short with an ellipsis. If the harness sent a
+  description of the call ("List the changed files"), that line stands there
+  alone instead, in the regular text and as the harness wrote it; the name and
+  the input are not shown beside it. A status appears at the
   right only when it is not plain success: the working mark while running,
   "needs approval" or "needs your answer" in `accent`, "failed" or "denied" in `danger`,
   "cancelled". It opens to a `surface` card, radius 10, in 12 px mono: the
@@ -645,8 +658,11 @@ above the first message that went to it. It is not there before that message.
 - *Steps in a row*, with no reply between them, share one line, closed
   until clicked: "Ran 2 commands, read 1 file". A lone step stands for
   itself. While the harness is on them the line names the current step
-  instead ("Running" in Medium, then the command in 12 px mono) with its
-  status at the right, and the latest thought stands above it in `muted`,
+  instead ("Running" in Medium, then the command in 12 px mono, or the
+  description if there is one). At the end of the transcript that is the line
+  that says what is happening now: the working mark stands where the chevron
+  was, and the time and the chevron follow the words. Otherwise its status is
+  at the right. The latest thought stands above it in `muted`,
   at most three lines. Open, the steps hang from a 1 px rule.
 - *An image* a tool returned, like one that was attached or is in a reply, opens
   as a full image when it is clicked. It is shown under its step, or under the line its

@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use crate::event::{Item, ItemKind, ToolKind, ToolStatus};
+use crate::transcript::Transcript;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
@@ -31,8 +32,16 @@ pub struct Answer {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Headline {
+    pub description: Option<String>,
     pub action: String,
     pub subject: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Now {
+    Step,
+    Writing,
+    Between,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -162,6 +171,27 @@ impl Layout {
         });
     }
 
+    pub fn now(&self, transcript: &Transcript) -> Option<Now> {
+        if !transcript.is_turn_active() || !transcript.requests().is_empty() {
+            return None;
+        }
+        let items = transcript.items();
+        if self
+            .groups
+            .last()
+            .is_some_and(|group| group.is_at_end(items))
+        {
+            return Some(Now::Step);
+        }
+        let is_writing = items.last().is_some_and(|item| {
+            matches!(item.kind, ItemKind::AssistantMessage { .. }) && transcript.is_open(&item.id)
+        });
+        Some(match is_writing {
+            true => Now::Writing,
+            false => Now::Between,
+        })
+    }
+
     pub fn place(&self, index: usize) -> Place {
         self.places.get(index).copied().unwrap_or(Place::Hidden)
     }
@@ -196,6 +226,10 @@ impl Layout {
 }
 
 impl Group {
+    pub fn is_at_end(&self, items: &[Item]) -> bool {
+        self.live && self.steps.end == items.len()
+    }
+
     pub fn current<'a>(
         &self,
         items: &'a [Item],
@@ -231,6 +265,7 @@ impl Headline {
         } = &step.kind
         else {
             return Headline {
+                description: None,
                 action: "Thinking".to_owned(),
                 subject: String::new(),
             };
@@ -250,6 +285,7 @@ impl Headline {
             ToolStatus::Denied | ToolStatus::Cancelled => name,
         };
         Headline {
+            description: step.kind.description().map(str::to_owned),
             action: action.to_owned(),
             subject: input.lines().next().unwrap_or_default().to_owned(),
         }
@@ -411,6 +447,7 @@ mod tests {
         ItemKind::ToolCall {
             name: name.into(),
             input: input.into(),
+            description: None,
             output: None,
             status,
             changes: Vec::new(),
@@ -818,6 +855,16 @@ mod tests {
         }
         assert_eq!(headline(None, &finished), "Ran ls");
 
+        let mut described = items.clone();
+        if let ItemKind::ToolCall { description, .. } = &mut described[3].kind {
+            *description = Some("Read the first file".into());
+        }
+        let step = group.current(&described, |_| false).unwrap();
+        assert_eq!(
+            Headline::of(step, false, kind_of).description.as_deref(),
+            Some("Read the first file")
+        );
+
         let thinking = [item(0, user()), item(1, thinks())];
         let layout = Layout::of(&thinking, true, kind_of);
         let step = layout
@@ -826,6 +873,55 @@ mod tests {
             .current(&thinking, |_| false)
             .unwrap();
         assert_eq!(Headline::of(step, false, kind_of).action, "Thinking");
+    }
+
+    #[test]
+    fn only_a_gap_between_steps_and_text_is_between() {
+        use crate::event::{HarnessEvent, Request, RequestKind};
+
+        let mut transcript = Transcript::default();
+        let now = |transcript: &Transcript| {
+            Layout::of(transcript.items(), transcript.is_turn_active(), kind_of).now(transcript)
+        };
+        assert_eq!(now(&transcript), None);
+        transcript.push_user_message("hi", Vec::new(), None);
+        assert_eq!(now(&transcript), Some(Now::Between));
+
+        let mut after = |event: HarnessEvent| {
+            transcript.apply(event);
+            now(&transcript)
+        };
+        let started = |id, kind| HarnessEvent::ItemStarted {
+            item: item(id, kind),
+        };
+        let completed = |id, kind| HarnessEvent::ItemCompleted {
+            item: item(id, kind),
+        };
+        assert_eq!(after(started(1, says())), Some(Now::Writing));
+        assert_eq!(after(completed(1, says())), Some(Now::Between));
+        assert_eq!(after(started(2, thinks())), Some(Now::Step));
+        let running = tool("Bash", "ls", ToolStatus::Running);
+        assert_eq!(after(started(3, running)), Some(Now::Step));
+        let request = Request {
+            id: "r".into(),
+            item_id: Some("i3".into()),
+            kind: RequestKind::Question {
+                prompt: "Go on?".into(),
+                choices: Vec::new(),
+                several: false,
+                typed: true,
+            },
+        };
+        assert_eq!(after(HarnessEvent::RequestOpened { request }), None);
+        let request_id = "r".into();
+        assert_eq!(
+            after(HarnessEvent::RequestResolved { request_id }),
+            Some(Now::Step)
+        );
+        assert_eq!(after(completed(3, ran("Bash", "ls"))), Some(Now::Step));
+        assert_eq!(after(started(4, says())), Some(Now::Writing));
+        let outcome = crate::event::TurnOutcome::Completed;
+        assert_eq!(after(HarnessEvent::TurnEnded { outcome }), None);
     }
 
     #[test]

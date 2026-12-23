@@ -483,6 +483,7 @@ mod tests {
             kind: ItemKind::ToolCall {
                 name: "Read".into(),
                 input: "file".into(),
+                description: None,
                 output: None,
                 status,
                 changes: Vec::new(),

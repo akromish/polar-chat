@@ -569,6 +569,7 @@ fn a_tool_call_shows_that_a_failed_turn_read_the_conversation() {
             kind: ItemKind::ToolCall {
                 name: "codex-shell".into(),
                 input: "ls".into(),
+                description: None,
                 output: None,
                 status: ToolStatus::Succeeded,
                 changes: Vec::new(),

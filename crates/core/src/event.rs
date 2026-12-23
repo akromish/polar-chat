@@ -43,6 +43,8 @@ pub enum ItemKind {
     ToolCall {
         name: String,
         input: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
         output: Option<String>,
         status: ToolStatus,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -119,6 +121,17 @@ impl ItemKind {
             ItemKind::AssistantMessage { text } | ItemKind::Reasoning { text } => Some(text),
             _ => None,
         }
+    }
+
+    pub fn description(&self) -> Option<&str> {
+        let ItemKind::ToolCall {
+            input, description, ..
+        } = self
+        else {
+            return None;
+        };
+        let line = description.as_deref()?.trim().lines().next()?.trim_end();
+        (line != input.trim()).then_some(line)
     }
 }
 
@@ -279,7 +292,31 @@ pub enum HarnessEvent {
 #[cfg(test)]
 mod tests {
     use super::PermissionMode::{self, AcceptEdits, Ask, FullAccess, Plan};
-    use super::{Attachment, FileChange, Item, ItemKind};
+    use super::{Attachment, FileChange, Item, ItemKind, ToolStatus};
+
+    #[test]
+    fn a_description_is_one_line_that_says_more_than_the_input() {
+        let described = |description: Option<&str>| {
+            ItemKind::ToolCall {
+                name: "Bash".into(),
+                input: "ls".into(),
+                description: description.map(str::to_owned),
+                output: None,
+                status: ToolStatus::Running,
+                changes: Vec::new(),
+                images: Vec::new(),
+            }
+            .description()
+            .map(str::to_owned)
+        };
+        assert_eq!(
+            described(Some("\n List the files \nand more")).as_deref(),
+            Some("List the files")
+        );
+        assert_eq!(described(None), None);
+        assert_eq!(described(Some(" \n ")), None);
+        assert_eq!(described(Some("ls")), None);
+    }
 
     #[test]
     fn a_mode_the_harness_lacks_resolves_to_its_first() {

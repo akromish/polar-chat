@@ -269,6 +269,7 @@ mod tests {
             ItemKind::ToolCall {
                 name: "Bash".into(),
                 input: "cargo test".into(),
+                description: None,
                 output: Some(output.into()),
                 status: ToolStatus::Failed,
                 changes: Vec::new(),
