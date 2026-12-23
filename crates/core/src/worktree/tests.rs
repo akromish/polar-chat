@@ -477,16 +477,45 @@ fn files_in_an_empty_submodule_folder_keep_the_worktree() {
 }
 
 #[test]
-fn submodules_that_cannot_be_fetched_do_not_stop_the_chat() {
+fn a_submodule_is_filled_from_the_original_without_its_remote() {
+    let desk = Desk::new();
+    let library = desk.repository("library");
+    let url = library.to_str().unwrap();
+    git(
+        &desk.app(),
+        &["submodule", "add", "-q", "--name", "a name", url, "lib"],
+    );
+    commit(&desk.app(), &[]);
+    let settings = git(&desk.app(), &["config", "--local", "--list"]);
+    fs::remove_dir_all(&library).unwrap();
+
+    let made = desk.create("Fix it");
+    assert_eq!(made.problems, Vec::<String>::new());
+    let copy = made.worktree.path.join("lib");
+    assert!(copy.join("src/main.rs").exists());
+    assert_eq!(git(&copy, &["config", "remote.origin.url"]), url);
+    assert_eq!(git(&desk.app(), &["config", "--local", "--list"]), settings);
+    assert_eq!(made.worktree.remove().unwrap(), NOTHING_LOST);
+}
+
+#[test]
+fn a_submodule_commit_the_original_lacks_is_left_to_its_remote() {
     let desk = Desk::new();
     let library = desk.repository("library");
     let url = library.to_str().unwrap();
     git(&desk.app(), &["submodule", "add", "-q", url, "lib"]);
     commit(&desk.app(), &[]);
-    fs::remove_dir_all(&library).unwrap();
+    commit(&library, &[("new", "")]);
+    let newer = git(&library, &["rev-parse", "HEAD"]);
+    let pin = format!("160000,{newer},lib");
+    git(&desk.app(), &["update-index", "--cacheinfo", &pin]);
+    git(&desk.app(), &["commit", "-q", "-m", "Move the pin"]);
+
     let made = desk.create("Fix it");
     assert!(made.problems[0].contains("submodules are not complete"));
     assert!(made.worktree.path.join("src/main.rs").exists());
+    git(&made.worktree.path, &["submodule", "update", "-q"]);
+    assert!(made.worktree.path.join("lib/new").exists());
 }
 
 #[test]
