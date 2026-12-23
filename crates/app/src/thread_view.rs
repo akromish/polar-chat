@@ -103,8 +103,9 @@ impl ThreadView {
             &input,
             window,
             |this, _, event: &MessageInputEvent, window, cx| {
-                let MessageInputEvent::Submitted(message, how) = event;
-                this.submit(message.clone(), *how, window, cx);
+                if let MessageInputEvent::Submitted(message, how) = event {
+                    this.submit(message.clone(), *how, window, cx);
+                }
             },
         );
 
@@ -543,7 +544,7 @@ impl ThreadView {
                         (None, Now::Between) => Some(DIVING),
                     };
                     let is_working = runtime.preparing().is_none();
-                    Some(now_row(words, is_working.then(|| runtime.now_for())))
+                    Some(now_row(words, is_working.then(|| runtime.turn_for())))
                 }))
                 .children(plan_card(&self.plan))
                 .into_any_element(),
@@ -661,7 +662,7 @@ impl ThreadView {
         let is_now = self.now == Some(Now::Step) && group.is_at_end(items);
         let live_line = |name: String, words: Div| {
             let id = id.clone();
-            let words = words.children(seconds(runtime.now_for()));
+            let words = words.children(seconds(runtime.turn_for()));
             live_disclosure(("group", index), name, open, words).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
                     this.toggle_group(&id, index, cx);

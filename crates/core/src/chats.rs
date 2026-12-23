@@ -146,11 +146,16 @@ pub fn find_chat<'a>(threads: &'a [ThreadMeta], wanted: &str) -> Result<&'a Thre
 pub enum Activity {
     #[default]
     Idle,
+    Background,
     Working,
     Asking,
 }
 
 impl Activity {
+    pub fn is_in_turn(self) -> bool {
+        matches!(self, Self::Working | Self::Asking)
+    }
+
     pub fn describe(self, meta: &ThreadMeta, now: u64) -> &'static str {
         match (self, meta.section(now, false), meta.unseen) {
             (Self::Working, ..) => "working",
@@ -158,6 +163,7 @@ impl Activity {
             (_, Section::Completed, _) => "completed",
             (_, Section::Snoozed, _) => "snoozed",
             (_, _, Some(Unseen::Failure)) => "its last turn failed",
+            (Self::Background, ..) => "idle, with work running in the background",
             (_, _, Some(Unseen::Reply)) => "idle, with a reply the user has not seen",
             _ => "idle",
         }

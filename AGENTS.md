@@ -328,7 +328,9 @@ turns and validates what it emits.
   The menu that shows them is the `ModelPicker` in `model_menu.rs`, shared by
   both screens: a screen gives it an `Offer` and carries out the `Change` it
   answers with. The search, the list and the
-  fixed size of that menu and of the repo menu are `search_menu.rs`.
+  frame of that menu and of the repo menu are `search_menu.rs`. The model menu's
+  height comes from all the harnesses it offers (`Offer::menu_height`), never from
+  the one that is looked at, or it would jump.
 - A harness that can say how much of its plan is used declares `usage` and
   answers `Harness::usage` with its limits (`UsageLimit`). The usage screen
   asks each time it opens, off the main thread. Pace is worked out in
@@ -410,7 +412,9 @@ turns and validates what it emits.
   runtime turns the harness's lists into runs with times (`BackgroundWork`),
   ends them all with the session, and keeps the last 20 that ended until the
   app quits. Nothing of it is saved. It does not make
-  a chat `is_working`: it may be a server that is meant to keep running.
+  a chat `is_working`, because no turn runs: the chat's `Activity` is then
+  `Background`. The sidebar keeps such a chat in "Running" until the work ends,
+  also if it is a server, but a report to another chat does not wait for it.
   `Session::stop_background` stops one; the harness's next list says so.
 - Claude Code sends the whole list in `background_tasks_changed` each time it
   changes, before the tool call that started a command has its result. That
@@ -493,9 +497,6 @@ turns and validates what it emits.
   off-screen pictures are drawn as on a Retina one.
 - Corners are `theme::SMALL_RADIUS`, `CONTROL_RADIUS`, `CARD_RADIUS` or
   `PANEL_RADIUS`, never GPUI's `rounded_md` and its like. A test enforces this.
-- The greeting's font is in `crates/app/assets/fonts/`, with its license and a
-  `NOTICE.md` that says how it was made. `ui::init` loads it, and it has a family
-  name of its own so that an installed Source Serif is never used instead.
 - What opens over the window and takes the keyboard goes through
   `ui::keep_focus` (`ui::modal` already does), or Tab walks out of it into what
   is behind. An action that moves the focus, such as `Workspace::new_chat`,
@@ -619,8 +620,8 @@ turns and validates what it emits.
   by its first step's id, because groups are renumbered as a turn grows.
 - `Layout::now` decides what the end of a running turn shows (`Now`): the line of
   the live group, a reply being written, or neither, which is the only time the
-  transcript says "Diving…". `ThreadRuntime::now_for` is how long that has been
-  so. The view draws itself again each second only while there is a `Now`.
+  transcript says "Diving…". The time beside it is `ThreadRuntime::turn_for`, how
+  long the whole turn has run. The view draws itself again each second only while there is a `Now`.
 - Searching chats is `core`'s `search` module: `Query` says what matches,
   `Matches` puts the results in order, and `MessageSearch` reads the logs.
   It covers titles and what the user and the assistant said, not reasoning
@@ -690,6 +691,26 @@ turns and validates what it emits.
   real window; off-screen it stays at its starting pose.
 - A new kind of transcript row, or a new state of one, goes into
   `fixtures/gallery.jsonl` so that it shows up in `gallery.png`.
+
+## Drafts
+
+The rules come from how T3 Code does it. `core`'s `unsent` module keeps the drafts,
+`home_view.rs` decides which one is written in, and `workspace/drafts.rs` draws the
+rows. `snapshot/drafts.rs` tests them. `core`'s `Draft` is something else: the
+choices on the home screen, which a draft keeps as its `Choices`.
+
+- The home screen writes on one `Page`. `HomeView::turn` goes to a blank one or to a
+  draft, and saves the one it leaves first. If that fails it stays where it is, so
+  what was written is never lost. Every way off the home screen goes through it.
+- A draft is saved half a second after a change (`KEEP_AFTER`), when it is left and
+  when the app quits. It is kept until it is sent, emptied or discarded; nothing
+  deletes it for being old.
+- It gets its repo, model, level, switches, permission mode and "New worktree" back.
+  A blank page starts over on the default permission mode, with no switches and no
+  worktree. If the draft's harness is gone, its mode is not used on another.
+- A recording that is still being written down when its page is left holds the page
+  back (`turning`) until the words are in, so they land in the right draft.
+- What is written in a chat's own composer is not a draft and is not saved.
 
 ## The terminal
 
@@ -1039,6 +1060,8 @@ the sidebar's rows. `core/tests/chats.rs` and `snapshot/chats.rs` test them.
   chat that has been deleted.
 - A user message in the log has an `origin` if the user did not write it: another
   chat, or the reports of several.
+- A draft is a folder in the data folder's `drafts`: `draft.json`, with a `version`,
+  and its images in `images`, like a chat's. An attached file or folder is only a path.
 - `queue` in `meta.json` holds the messages that wait to be sent, with their
   images already in the chat's `images` folder. Whether one was being steered
   is not saved: after a restart it is an ordinary waiting message.

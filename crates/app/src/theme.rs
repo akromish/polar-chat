@@ -179,9 +179,7 @@ pub const COMPACT_ICON_SIZE: f32 = 16.;
 
 pub const SMALL_ICON_SIZE: f32 = 14.;
 
-pub const GREETING_FONT: &str = "Polar Serif";
-
-pub const GREETING_SIZE: f32 = 32.;
+pub const GREETING_SIZE: f32 = 28.;
 
 pub const SMALL_RADIUS: f32 = 5.;
 

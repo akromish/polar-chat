@@ -53,12 +53,6 @@ use crate::theme;
 pub fn init(cx: &mut App) {
     thin_text::prefer();
     gpui_component::init(cx);
-    if let Err(error) = cx
-        .text_system()
-        .add_fonts(vec![assets::GREETING_FONT.into()])
-    {
-        eprintln!("The greeting's font could not be loaded: {error:#}");
-    }
 }
 
 pub fn apply_theme(scheme: theme::Scheme, cx: &mut App) {

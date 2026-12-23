@@ -647,7 +647,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let mut receivers = self.reports_owed_by(id);
-        let is_running = self.activity(id, cx) != Activity::Idle;
+        let is_running = self.activity(id, cx).is_in_turn();
         if is_running && !receivers.contains(id) {
             receivers.push(id.clone());
         }

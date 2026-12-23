@@ -23,6 +23,7 @@ pub mod store;
 pub mod thread;
 pub mod title;
 pub mod transcript;
+pub mod unsent;
 pub mod usage;
 pub mod worktree;
 
@@ -30,7 +31,7 @@ pub use background::{
     BackgroundEnd, BackgroundOutcome, BackgroundRun, BackgroundTask, BackgroundWork,
 };
 pub use chats::{Activity, CHAT_LINK, ChatRef, Origin, linked_chat, mention_at};
-pub use draft::Draft;
+pub use draft::{Choices, Draft};
 pub use event::{
     Attachment, Choice, Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode,
     Request, RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,
@@ -59,5 +60,6 @@ pub use thread::{
     DEFAULT_TITLE, Section, Sections, ThreadId, ThreadMeta, Unseen, age_label, now_millis,
 };
 pub use transcript::{Change, Transcript};
+pub use unsent::{Drafts, Reopened, Unsent};
 pub use usage::{Outlook, UsageLimit, countdown_label};
 pub use worktree::{Created, Fate, LeftAt, Order, SetAside, Source, Worktree};

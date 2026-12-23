@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use polar_core::runtime::SessionEvents;
 use polar_core::{
-    Attachment, BackgroundOutcome, BackgroundTask, Capabilities, Created, DEFAULT_TITLE, Decision,
-    Effort, FollowUp, Harness, HarnessEvent, HarnessId, Image, Item, ItemKind, Message,
+    Activity, Attachment, BackgroundOutcome, BackgroundTask, Capabilities, Created, DEFAULT_TITLE,
+    Decision, Effort, FollowUp, Harness, HarnessEvent, HarnessId, Image, Item, ItemKind, Message,
     PermissionMode, Preparing, Response, RunSettings, SessionHandle, SessionOptions, SessionRef,
     Snooze, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, ToolStatus, TurnOutcome, Unseen,
     Upload, Worktree, now_millis,
@@ -453,7 +453,8 @@ fn background_work_is_listed_while_its_session_lives_and_its_turn_is_timed() {
 
     runtime.handle_event(generation, listed(std::slice::from_ref(&task)));
     assert_eq!(running(&runtime), std::slice::from_ref(&task));
-    assert!(!runtime.is_working(), "it may be a server left running");
+    assert!(!runtime.is_working(), "no turn runs");
+    assert_eq!(runtime.activity(), Activity::Background);
 
     let before = runtime.transcript().items().len();
     let reply = Item {
@@ -486,8 +487,11 @@ fn background_work_is_listed_while_its_session_lives_and_its_turn_is_timed() {
     assert!(matches!(time.kind, ItemKind::TurnTime { .. }), "{time:?}");
 
     runtime.handle_event(generation, listed(&[task]));
-    runtime.session_closed(generation);
+    assert_eq!(runtime.activity(), Activity::Background);
+    let closed = runtime.session_closed(generation);
     assert!(runtime.background().is_idle(), "it ended with the session");
+    assert_eq!(runtime.activity(), Activity::Idle);
+    assert!(closed.meta_changed, "the sidebar orders by when it ended");
     let outcomes: Vec<_> = runtime
         .background()
         .finished()
@@ -496,6 +500,35 @@ fn background_work_is_listed_while_its_session_lives_and_its_turn_is_timed() {
     assert_eq!(outcomes.len(), 2);
     assert!(outcomes.contains(&BackgroundOutcome::Completed));
     assert!(outcomes.contains(&BackgroundOutcome::Stopped));
+}
+
+#[test]
+fn the_time_of_a_running_turn_does_not_start_again_with_each_step() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    assert_eq!(runtime.turn_for(), Duration::ZERO);
+    let generation = runtime.send("one").unwrap().events.unwrap().generation;
+    let mut before = Duration::ZERO;
+    let said = |id: &str| HarnessEvent::ItemCompleted {
+        item: Item {
+            id: id.into(),
+            kind: ItemKind::AssistantMessage { text: id.into() },
+        },
+    };
+    for event in [HarnessEvent::TurnStarted, said("first"), said("second")] {
+        std::thread::sleep(Duration::from_millis(2));
+        runtime.handle_event(generation, event);
+        let now = runtime.turn_for();
+        assert!(now >= before + Duration::from_millis(2), "{now:?}");
+        before = now;
+    }
+    runtime.handle_event(
+        generation,
+        HarnessEvent::TurnEnded {
+            outcome: TurnOutcome::Completed,
+        },
+    );
+    assert_eq!(runtime.turn_for(), Duration::ZERO);
 }
 
 #[test]

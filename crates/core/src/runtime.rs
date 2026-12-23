@@ -40,7 +40,6 @@ pub struct ThreadRuntime {
     session: Option<Box<dyn Session>>,
     generation: u64,
     turn_started: Option<Instant>,
-    now_started: Option<Instant>,
     background: BackgroundWork,
     deleted: bool,
     tools: Option<ToolServer>,
@@ -141,7 +140,6 @@ impl ThreadRuntime {
             session: None,
             generation: 0,
             turn_started: None,
-            now_started: None,
             background: BackgroundWork::default(),
             deleted: false,
             tools: None,
@@ -182,14 +180,15 @@ impl ThreadRuntime {
 
     pub fn activity(&self) -> Activity {
         match (self.transcript.requests(), self.transcript.is_turn_active()) {
+            ([], false) if !self.background.is_idle() => Activity::Background,
             ([], false) => Activity::Idle,
             ([], true) => Activity::Working,
             _ => Activity::Asking,
         }
     }
 
-    pub fn now_for(&self) -> Duration {
-        self.now_started
+    pub fn turn_for(&self) -> Duration {
+        self.turn_started
             .map_or(Duration::ZERO, |started| started.elapsed())
     }
 
@@ -569,7 +568,6 @@ impl ThreadRuntime {
             self.transcript
                 .push_user_message(message.text, attachments, sent_from, message.origin);
         self.turn_started = Some(Instant::now());
-        self.now_started = self.turn_started;
         self.meta.title = title;
         let worktree = work.map(|work| {
             let cancel = Cancel::default();
@@ -678,7 +676,6 @@ impl ThreadRuntime {
         match self.deliver(&noted) {
             Ok(events) => {
                 self.turn_started = Some(Instant::now());
-                self.now_started = self.turn_started;
                 Prepared {
                     update: self.queue_changed(),
                     events,
@@ -1112,6 +1109,9 @@ impl ThreadRuntime {
 
     fn drop_session(&mut self) {
         self.session = None;
+        if self.activity() == Activity::Background {
+            self.meta.status_changed();
+        }
         self.background.end_all(now_millis());
     }
 
@@ -1183,9 +1183,10 @@ impl ThreadRuntime {
         if generation != self.generation || self.session.is_none() {
             return Update::default();
         }
+        let ends_background = !self.background.is_idle();
         self.drop_session();
         if !self.transcript.is_turn_active() {
-            return Update::default();
+            return self.meta_update(ends_background);
         }
         self.apply(HarnessEvent::TurnEnded {
             outcome: TurnOutcome::Failed {
@@ -1198,6 +1199,7 @@ impl ThreadRuntime {
         let image_error = self.keep_images(&mut event).err();
         let mut meta_changed = false;
         let mut taken = None;
+        let was = self.activity();
         if let HarnessEvent::TurnEnded { outcome } = &event
             && std::mem::take(&mut self.carries_history)
             && was_read(self.transcript.last_turn(), outcome)
@@ -1252,30 +1254,14 @@ impl ThreadRuntime {
         }
 
         let turn_ended = matches!(event, HarnessEvent::TurnEnded { .. });
-        let was_working = self.is_working();
-        let len_before = self.transcript.items().len();
-        let moves_on = matches!(
-            &event,
-            HarnessEvent::TurnStarted
-                | HarnessEvent::RequestResolved { .. }
-                | HarnessEvent::ItemCompleted {
-                    item: Item {
-                        kind: ItemKind::AssistantMessage { .. },
-                        ..
-                    },
-                }
-        );
         let mut change = self.transcript.apply(event);
-        if moves_on || self.transcript.items().len() != len_before {
-            self.now_started = Some(Instant::now());
-        }
         if let Some(entry) = taken {
             let item =
                 self.transcript
                     .push_steered_message(entry.text, entry.attachments, entry.origin);
             change.finished.push(item);
         }
-        if turn_ended || was_working != self.is_working() {
+        if turn_ended || was != self.activity() {
             self.meta.status_changed();
             meta_changed = true;
         }
