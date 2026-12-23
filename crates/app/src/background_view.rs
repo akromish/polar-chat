@@ -7,7 +7,9 @@ use gpui::{
     Subscription, Task, WeakEntity, Window, div, prelude::*, px,
 };
 use polar_core::files::{self, Stamp, Tail};
-use polar_core::{BackgroundOutcome, BackgroundRun, FileLink, duration_label, now_millis};
+use polar_core::{
+    BackgroundOutcome, BackgroundRun, FileLink, ThreadId, duration_label, now_millis,
+};
 
 use crate::theme;
 use crate::thread::Thread;
@@ -38,6 +40,7 @@ struct Reading {
 
 pub struct BackgroundView {
     thread: Entity<Thread>,
+    of_another_chat: bool,
     open: HashSet<u64>,
     seen: HashSet<u64>,
     outputs: HashMap<u64, Output>,
@@ -51,6 +54,7 @@ impl BackgroundView {
         let _thread = cx.observe(&thread, |this, _, cx| this.follow(cx));
         let mut view = Self {
             thread,
+            of_another_chat: false,
             open: HashSet::new(),
             seen: HashSet::new(),
             outputs: HashMap::new(),
@@ -61,6 +65,28 @@ impl BackgroundView {
         view.follow(cx);
         view.look_now(cx);
         view
+    }
+
+    pub fn of_another_chat(thread: Entity<Thread>, cx: &mut Context<Self>) -> Self {
+        Self {
+            of_another_chat: true,
+            ..Self::new(thread, cx)
+        }
+    }
+
+    pub fn chat(&self, cx: &App) -> ThreadId {
+        self.thread.read(cx).runtime().meta().id.clone()
+    }
+
+    pub fn label(&self, cx: &App) -> SharedString {
+        match self.of_another_chat {
+            true => format!(
+                "Background of {}",
+                self.thread.read(cx).runtime().meta().title
+            )
+            .into(),
+            false => "Background".into(),
+        }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {

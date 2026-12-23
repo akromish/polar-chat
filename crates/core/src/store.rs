@@ -49,6 +49,13 @@ impl ThreadStore {
         Ok(threads)
     }
 
+    pub fn load_meta(&self, id: &ThreadId) -> Option<ThreadMeta> {
+        let bytes = fs::read(self.thread_dir(id).join(META_FILE)).ok()?;
+        serde_json::from_slice::<ThreadMeta>(&bytes)
+            .ok()
+            .filter(|meta| meta.version <= META_VERSION)
+    }
+
     pub fn save_meta(&self, meta: &ThreadMeta) -> Result<()> {
         let path = self.thread_dir(&meta.id).join(META_FILE);
         write_atomically(&path, &serde_json::to_vec_pretty(meta)?)

@@ -169,6 +169,7 @@ pub fn menu(
 
 #[derive(Clone, Copy)]
 pub enum Placement {
+    AboveLeft,
     AboveRight,
     BelowRight,
     Pointer(Point<Pixels>),
@@ -188,6 +189,11 @@ pub fn popup(
         .occlude()
         .on_any_mouse_down(on_dismiss);
     let (holder, anchor, content) = match placement {
+        Placement::AboveLeft => (
+            div().top_0().left_0(),
+            Anchor::BottomLeft,
+            div().pb(px(GAP)).child(content),
+        ),
         Placement::AboveRight => (
             div().top_0().right_0(),
             Anchor::BottomRight,

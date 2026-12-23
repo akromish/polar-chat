@@ -10,12 +10,13 @@ use polar_browser::{Action, BrowserEvent, Color, Page, WebView};
 use polar_mcp::{BrowserTool, Content, ToolOutput};
 
 use crate::theme;
-use crate::ui::{Control, Icon, LineInput, LineInputEvent, field_border, icon, icon_control, pane};
+use crate::ui::{
+    self, Control, Icon, LineInput, LineInputEvent, field_border, icon, icon_control, pane,
+};
 
 actions!(browser, [FocusAddress, Reload, GoBack, GoForward]);
 
 pub const CONTEXT: &str = "Browser";
-const TOOLBAR_HEIGHT: f32 = 40.;
 const NAV_BUTTON_SIZE: f32 = 28.;
 const SETTLE: Duration = Duration::from_millis(250);
 const POLL: Duration = Duration::from_millis(100);
@@ -346,15 +347,8 @@ impl BrowserView {
         let ready = self.engine.is_some();
         let loading = self.page.loading;
         let address_focused = self.address.read(cx).is_focused(window, cx);
-        div()
-            .flex_none()
-            .h(px(TOOLBAR_HEIGHT))
-            .flex()
-            .items_center()
+        ui::toolbar()
             .gap_1()
-            .px_2()
-            .border_b_1()
-            .border_color(theme::border())
             .child(self.nav_button(
                 "back",
                 Icon::ArrowLeft,

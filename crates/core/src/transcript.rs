@@ -1,3 +1,4 @@
+use crate::chats::Origin;
 use crate::event::{
     Attachment, HarnessEvent, Item, ItemKind, Request, RequestKind, SessionRef, ToolStatus,
     TurnOutcome,
@@ -88,6 +89,7 @@ impl Transcript {
         text: impl Into<String>,
         attachments: Vec<Attachment>,
         sent_from: Option<SessionRef>,
+        origin: Option<Origin>,
     ) -> Item {
         let item = Item {
             id: new_item_id(),
@@ -96,6 +98,7 @@ impl Transcript {
                 attachments,
                 sent_from,
                 steered: false,
+                origin,
             },
         };
         self.items.push(item.clone());
@@ -103,7 +106,12 @@ impl Transcript {
         item
     }
 
-    pub fn push_steered_message(&mut self, text: String, attachments: Vec<Attachment>) -> Item {
+    pub fn push_steered_message(
+        &mut self,
+        text: String,
+        attachments: Vec<Attachment>,
+        origin: Option<Origin>,
+    ) -> Item {
         let item = Item {
             id: new_item_id(),
             kind: ItemKind::UserMessage {
@@ -111,6 +119,7 @@ impl Transcript {
                 attachments,
                 sent_from: None,
                 steered: true,
+                origin,
             },
         };
         self.items.push(item.clone());
@@ -355,7 +364,7 @@ mod tests {
     fn streams_text_then_completes_the_item() {
         let mut transcript = Transcript::default();
         assert!(!transcript.is_turn_active());
-        transcript.push_user_message("hi", Vec::new(), None);
+        transcript.push_user_message("hi", Vec::new(), None, None);
         assert!(
             transcript.is_turn_active(),
             "running as soon as the user sends"

@@ -8,6 +8,7 @@ use polar_core::{
     Draft, HarnessId, Message, Model, PermissionMode, Query, Source, ThreadMeta, paths,
 };
 
+use crate::chat_menu::KnownChats;
 use crate::composer::{self, HOME_WIDTH};
 use crate::dictation::Dictation;
 use crate::greeting;
@@ -70,10 +71,11 @@ impl HomeView {
         draft: Draft,
         base: PathBuf,
         dictation: Entity<Dictation>,
+        known: Entity<KnownChats>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| MessageInput::new("Ask anything", 2, dictation, window, cx));
+        let input = cx.new(|cx| MessageInput::new("Ask anything", 2, dictation, known, window, cx));
         let submitted = cx.subscribe(&input, |this, _, event: &MessageInputEvent, cx| {
             let MessageInputEvent::Submitted(message, _) = event;
             this.start(message.clone(), cx);

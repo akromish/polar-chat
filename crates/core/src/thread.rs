@@ -27,6 +27,12 @@ impl ThreadId {
         Self(uuid::Uuid::now_v7().to_string())
     }
 
+    pub fn parse(text: &str) -> Option<Self> {
+        const HYPHENATED: usize = 36;
+        let id = uuid::Uuid::parse_str(text).ok()?;
+        (text.len() == HYPHENATED).then(|| Self(id.to_string()))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -96,6 +102,10 @@ pub struct ThreadMeta {
     pub unseen: Option<Unseen>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queue: Vec<Queued>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reports_to: Vec<ThreadId>,
 }
 
 fn first_meta_version() -> u32 {
@@ -134,6 +144,8 @@ impl ThreadMeta {
             snoozed: None,
             unseen: None,
             queue: Vec::new(),
+            parent: None,
+            reports_to: Vec::new(),
         }
     }
 
@@ -197,6 +209,34 @@ impl ThreadMeta {
         true
     }
 
+    pub fn set_reports_to(&mut self, receiver: &ThreadId) -> bool {
+        let is_new = !self.reports_to.contains(receiver);
+        if is_new {
+            self.reports_to.push(receiver.clone());
+        }
+        is_new
+    }
+
+    pub fn forget_report_to(&mut self, receiver: &ThreadId) -> bool {
+        let owed = self.reports_to.len();
+        self.reports_to.retain(|other| other != receiver);
+        self.reports_to.len() != owed
+    }
+
+    pub fn reported_to(&mut self, receiver: &ThreadId) -> bool {
+        if self.reports_to == [receiver.clone()] && self.unseen == Some(Unseen::Reply) {
+            self.unseen = None;
+        }
+        self.forget_report_to(receiver)
+    }
+
+    pub fn rename(&mut self, title: &str) -> bool {
+        let title = title_from(title);
+        let changed = self.title != title;
+        self.title = title;
+        changed
+    }
+
     pub fn mark_seen(&mut self, now: u64) -> bool {
         let woke_at = self.woke_at(now);
         if woke_at.is_some() {
@@ -224,8 +264,12 @@ pub struct Sections<'a> {
 }
 
 impl<'a> Sections<'a> {
-    pub fn of(threads: &'a [ThreadMeta], now: u64, is_working: impl Fn(&ThreadId) -> bool) -> Self {
-        let mut latest_first: Vec<&ThreadMeta> = threads.iter().collect();
+    pub fn of(
+        threads: impl IntoIterator<Item = &'a ThreadMeta>,
+        now: u64,
+        is_working: impl Fn(&ThreadId) -> bool,
+    ) -> Self {
+        let mut latest_first: Vec<&ThreadMeta> = threads.into_iter().collect();
         latest_first.sort_by_key(|meta| std::cmp::Reverse(meta.in_status_since(now)));
         let mut sections = Self::default();
         for meta in latest_first {
@@ -345,7 +389,11 @@ mod tests {
         assert_eq!(meta.snoozed, None);
         assert_eq!(meta.in_status_since(9), 2);
         assert!(meta.queue.is_empty());
-        assert!(serde_json::to_value(&meta).unwrap().get("queue").is_none());
+        assert_eq!((&meta.parent, meta.reports_to.len()), (&None, 0));
+        let written = serde_json::to_value(&meta).unwrap();
+        for left_out in ["queue", "parent", "reports_to"] {
+            assert!(written.get(left_out).is_none(), "{left_out}");
+        }
     }
 
     #[test]

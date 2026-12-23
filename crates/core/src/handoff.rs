@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::chats::sender;
 use crate::event::{Attachment, Item, ItemKind, SessionRef, ToolStatus, TurnOutcome};
 use crate::harness::HarnessId;
 
@@ -125,17 +126,24 @@ impl History<'_> {
     fn said(&self, item: &Item) -> Option<String> {
         match &item.kind {
             ItemKind::UserMessage {
-                text, attachments, ..
+                text,
+                attachments,
+                origin,
+                ..
             } => {
                 let attached = attachments.iter().filter_map(|attachment| {
                     let path = match attachment {
                         Attachment::Image { file, .. } => (self.image_path)(file)?,
                         Attachment::File { path } => path.clone(),
+                        Attachment::Chat(chat) => {
+                            return Some(format!("\nRefers to the chat {chat}"));
+                        }
                     };
                     Some(format!("\nAttached: {}", path.display()))
                 });
                 Some(format!(
-                    "[user]\n{}{}",
+                    "[{}]\n{}{}",
+                    sender(origin.as_ref()),
                     text.trim(),
                     attached.collect::<String>()
                 ))
@@ -170,7 +178,7 @@ fn by_importance(items: &[Item]) -> Vec<usize> {
     order
 }
 
-fn tool_call(item: &Item) -> Option<String> {
+pub(crate) fn tool_call(item: &Item) -> Option<String> {
     let ItemKind::ToolCall {
         name,
         input,
@@ -208,7 +216,7 @@ fn tool_call(item: &Item) -> Option<String> {
     Some(text)
 }
 
-fn excerpt(text: &str, max: usize) -> String {
+pub(crate) fn excerpt(text: &str, max: usize) -> String {
     let length = text.chars().count();
     if length <= max {
         return text.to_owned();
@@ -255,6 +263,7 @@ mod tests {
                 attachments: Vec::new(),
                 sent_from: None,
                 steered: false,
+                origin: None,
             },
         )
     }

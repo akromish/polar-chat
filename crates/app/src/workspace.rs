@@ -1,29 +1,37 @@
+mod beside;
+mod chat_tools;
+mod families;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use anyhow::Context as _;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, DispatchPhase, Div, ElementId,
-    Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, Role, ScrollHandle,
-    SharedString, Stateful, StyledText, Subscription, Task, Window, canvas, div, ease_in_out,
-    prelude::*, px, relative,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, ClipboardItem, Context, DispatchPhase,
+    Div, ElementId, Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, Role,
+    ScrollHandle, SharedString, Stateful, StyledText, Subscription, Task, Window, canvas, div,
+    ease_in_out, prelude::*, px, relative,
 };
+use polar_core::delegation::Outline;
 use polar_core::{
-    Draft, Excerpt, Fate, FileLink, FollowUp, HarnessId, HarnessRegistry, Matches, Message,
-    MessageSearch, Model, PermissionChoice, Query, Section, Sections, Settings, Snooze,
+    ChatRef, Draft, Excerpt, Fate, FileLink, FollowUp, HarnessId, HarnessRegistry, Matches,
+    Message, MessageSearch, Model, PermissionChoice, Query, Section, Sections, Settings, Snooze,
     SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice,
-    Unseen, Worktree, age_label, files, now_millis, paths, snooze_choices, title, worktree,
+    Unseen, Worktree, age_label, delegation, files, now_millis, paths, snooze_choices, title,
+    worktree,
 };
 use polar_mcp::{AppTool, Call, ToolOutput};
 use polar_quran::QuranSource;
 use polar_speech::Dictate;
 use polar_terminal::Command;
 
+use self::families::Families;
 use crate::app_tools::AppTools;
-use crate::composer;
+use crate::chat_menu::KnownChats;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
 use crate::home_view::{HomeEvent, HomeView};
@@ -48,6 +56,7 @@ const MAIN_MIN_WIDTH: f32 = 420.;
 const PANEL_WIDTH: f32 = 480.;
 const PANEL_MIN_WIDTH: f32 = 320.;
 const PANEL_MAX_WIDTH: f32 = 960.;
+const PANEL_BORDER: f32 = 1.;
 pub const WINDOW_MIN_WIDTH: f32 = SIDEBAR_MIN_WIDTH + MAIN_MIN_WIDTH;
 pub const WINDOW_MIN_HEIGHT: f32 = 480.;
 const RESIZE_HANDLE_WIDTH: f32 = 6.;
@@ -101,6 +110,12 @@ const PUT_AWAY_HEADING_HEIGHT: f32 = 40.;
 const RUNNING_MAX_SHARE: f32 = 0.55;
 
 const RUNNING_SHOWN_CLOSED: usize = 2;
+
+const ASKS: &str = "Asks";
+
+const SUBAGENTS_STAY: &str = "Its subagents stay as chats of their own.";
+
+const CHAT_IS_GONE: &str = "That chat has been deleted.";
 
 const NEW_CHAT: &str = "new-chat";
 const SEARCH_CHATS: &str = "search-chats";
@@ -234,6 +249,7 @@ pub struct Workspace {
     active: Option<ThreadId>,
     home: Entity<HomeView>,
     dictation: Entity<Dictation>,
+    known_chats: Entity<KnownChats>,
     settings: Entity<SettingsView>,
     usage: Entity<UsageView>,
     dialog: Option<Dialog>,
@@ -268,6 +284,9 @@ pub struct Workspace {
     image_focus: FocusHandle,
     quran_focus: FocusHandle,
     row_focus: HashMap<ThreadId, FocusHandle>,
+    was_beside: Option<ThreadId>,
+    outlines: HashMap<ThreadId, Option<Outline>>,
+    subagents_clock: Option<Task<()>>,
     running_open: bool,
     snoozed_open: bool,
     completed_open: bool,
@@ -305,15 +324,18 @@ enum RowAction {
     Reopen,
     Snooze,
     Wake,
+    CopyLink,
     Delete,
 }
 
 impl RowAction {
     fn offered_in(section: Section) -> &'static [Self] {
         match section {
-            Section::Ready | Section::Running => &[Self::Complete, Self::Snooze, Self::Delete],
-            Section::Snoozed => &[Self::Wake, Self::Complete, Self::Delete],
-            Section::Completed => &[Self::Reopen, Self::Delete],
+            Section::Ready | Section::Running => {
+                &[Self::Complete, Self::Snooze, Self::CopyLink, Self::Delete]
+            }
+            Section::Snoozed => &[Self::Wake, Self::Complete, Self::CopyLink, Self::Delete],
+            Section::Completed => &[Self::Reopen, Self::CopyLink, Self::Delete],
         }
     }
 
@@ -323,6 +345,7 @@ impl RowAction {
             Self::Reopen => "Reopen",
             Self::Snooze => "Snooze\u{2026}",
             Self::Wake => "Wake",
+            Self::CopyLink => "Copy link",
             Self::Delete => "Delete",
         }
     }
@@ -376,9 +399,35 @@ impl Doomed {
 }
 
 struct RowStatus {
-    label: &'static str,
+    label: SharedString,
+    brief: Option<&'static str>,
     color: Rgba,
     working: bool,
+}
+
+impl RowStatus {
+    fn new(label: impl Into<SharedString>, color: Rgba) -> Self {
+        Self {
+            label: label.into(),
+            brief: None,
+            color,
+            working: false,
+        }
+    }
+
+    fn briefly(self, brief: &'static str) -> Self {
+        Self {
+            brief: Some(brief),
+            ..self
+        }
+    }
+
+    fn working(self) -> Self {
+        Self {
+            working: true,
+            ..self
+        }
+    }
 }
 
 struct OpenThread {
@@ -443,7 +492,11 @@ impl Workspace {
             async move { worktree::finish_removals(&base) }
         })
         .detach();
-        let home = cx.new(|cx| HomeView::new(draft, working_dir, dictation.clone(), window, cx));
+        let known_chats = cx.new(|_| KnownChats::default());
+        let home = cx.new(|cx| {
+            let (dictation, known_chats) = (dictation.clone(), known_chats.clone());
+            HomeView::new(draft, working_dir, dictation, known_chats, window, cx)
+        });
         for harness in harnesses.iter() {
             let id = harness.id();
             let harness = harness.clone();
@@ -507,7 +560,7 @@ impl Workspace {
             loop {
                 cx.background_executor().timer(AGE_REFRESH).await;
                 let refreshed = this.update(cx, |this, cx| {
-                    this.mark_open_chat_seen(cx);
+                    this.mark_shown_chats_seen(cx);
                     cx.notify();
                 });
                 if refreshed.is_err() {
@@ -542,6 +595,7 @@ impl Workspace {
             active: None,
             home,
             dictation,
+            known_chats,
             settings,
             usage,
             dialog: None,
@@ -575,6 +629,9 @@ impl Workspace {
             problem: startup_problem.or(list_problem),
             hovered_row: None,
             row_focus: HashMap::new(),
+            was_beside: None,
+            outlines: HashMap::new(),
+            subagents_clock: None,
             row_menu: None,
             asking: None,
             prompt_focus: cx.focus_handle(),
@@ -898,6 +955,10 @@ impl Workspace {
         }
         let tool = match AppTool::parse(&request.tool, &request.arguments) {
             Ok(AppTool::Browser(tool)) => tool,
+            Ok(AppTool::Chat(tool)) => {
+                self.answer_chat_tool(call, id, tool, window, cx);
+                return;
+            }
             Ok(AppTool::OpenFile { path, line }) => {
                 self.open_file_for_agent(call, id, path, line, window, cx);
                 return;
@@ -977,10 +1038,6 @@ impl Workspace {
         });
     }
 
-    pub fn show_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_in_panel(window, cx, |panel, _, cx| panel.open_background(cx));
-    }
-
     fn open_in_panel(
         &mut self,
         window: &mut Window,
@@ -1008,6 +1065,11 @@ impl Workspace {
     #[cfg(test)]
     pub(crate) fn tool_server_for(&mut self, chat: &ThreadId) -> Option<polar_core::ToolServer> {
         self.app_tools.as_mut()?.for_chat(chat).ok()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn thread(&self, id: &ThreadId) -> Option<Entity<Thread>> {
+        self.open.get(id).map(|open| open.thread.clone())
     }
 
     #[cfg(test)]
@@ -1242,7 +1304,7 @@ impl Workspace {
         if self.dialog.is_some() || self.asking.is_some() {
             return;
         }
-        self.composer(cx)
+        self.composer_in_use(window, cx)
             .update(cx, |input, cx| input.toggle_dictation(window, cx));
     }
 
@@ -1355,47 +1417,69 @@ impl Workspace {
         let quran_open = self.quran_open;
         let follow_up = self.follow_up;
         let view = cx.new(|cx| {
-            let mut view = ThreadView::new(thread.clone(), self.dictation.clone(), window, cx);
+            let (dictation, known_chats) = (self.dictation.clone(), self.known_chats.clone());
+            let mut view = ThreadView::new(thread.clone(), dictation, known_chats, window, cx);
             view.set_models(models, cx);
             view.set_follow_up(follow_up);
             view.set_sidebar_hidden(sidebar_hidden, cx);
             view.set_panel_open(quran_open, cx);
             view
         });
-        let thread_events = cx.subscribe(&thread, |this, thread, event: &ThreadEvent, cx| {
-            if let ThreadEvent::MetaChanged = event {
-                if this.active.as_ref() == Some(&thread.read(cx).runtime().meta().id) {
-                    thread.update(cx, |thread, cx| thread.mark_seen(cx));
+        let thread_events = cx.subscribe_in(
+            &thread,
+            window,
+            |this, thread, event: &ThreadEvent, window, cx| {
+                if let ThreadEvent::Stopped = event {
+                    let id = thread.read(cx).runtime().meta().id.clone();
+                    this.stop_subagents(&id, cx);
                 }
-                let meta = thread.read(cx).runtime().meta().clone();
-                if let Some(open) = this.open.get(&meta.id) {
-                    let working_dir = meta.working_dir.clone();
-                    open.panel
-                        .update(cx, |panel, cx| panel.work_in(working_dir, cx));
+                if let ThreadEvent::MetaChanged = event {
+                    if this.is_on_screen(&thread.read(cx).runtime().meta().id, cx) {
+                        thread.update(cx, |thread, cx| thread.mark_seen(cx));
+                    }
+                    let meta = thread.read(cx).runtime().meta().clone();
+                    if let Some(open) = this.open.get(&meta.id) {
+                        let working_dir = meta.working_dir.clone();
+                        open.panel
+                            .update(cx, |panel, cx| panel.work_in(working_dir, cx));
+                    }
+                    let id = meta.id.clone();
+                    this.update_meta(meta);
+                    this.look_for_reports(&id, window, cx);
                 }
-                this.update_meta(meta);
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
         let view_events = cx.subscribe_in(
             &view,
             window,
-            move |this, _, event: &ThreadViewEvent, window, cx| {
-                let ThreadViewEvent::EditRequested(item_id) = event;
-                let question = Question::Edit {
-                    chat: id.clone(),
-                    item_id: item_id.clone(),
-                };
-                this.ask(question, window, cx);
+            move |this, _, event: &ThreadViewEvent, window, cx| match event {
+                ThreadViewEvent::EditRequested(item_id) => {
+                    let question = Question::Edit {
+                        chat: id.clone(),
+                        item_id: item_id.clone(),
+                    };
+                    this.ask(question, window, cx);
+                }
+                ThreadViewEvent::StopRequested(subagent) => {
+                    this.stop_chat(subagent, cx);
+                }
+                ThreadViewEvent::ShowBackground => this.show_background(&id, window, cx),
+                ThreadViewEvent::ShowSubagents => this.show_subagents(window, cx),
+                ThreadViewEvent::OpenOnPage => this.select(id.clone(), window, cx),
             },
         );
         let panel = cx.new(|cx| Panel::new(thread.clone(), self.terminal_command.clone(), cx));
         let panel_events = cx.subscribe_in(&panel, window, {
             let view = view.downgrade();
-            move |_, _, event: &PanelEvent, window, cx| {
-                let PanelEvent::AddToChat(block) = event;
-                view.update(cx, |view, cx| view.add_to_composer(block, window, cx))
-                    .ok();
+            move |this, _, event: &PanelEvent, window, cx| match event {
+                PanelEvent::AddToChat(block) => {
+                    view.update(cx, |view, cx| view.add_to_composer(block, window, cx))
+                        .ok();
+                }
+                PanelEvent::StopRequested(subagent) => {
+                    this.stop_chat(subagent, cx);
+                }
             }
         });
         Ok(OpenThread {
@@ -1407,20 +1491,34 @@ impl Workspace {
         })
     }
 
+    fn ensure_open(
+        &mut self,
+        id: &ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<Entity<Thread>> {
+        if let Some(open) = self.open.get(id) {
+            return Ok(open.thread.clone());
+        }
+        let meta = self.threads.iter().find(|meta| meta.id == *id).cloned();
+        let meta = meta.context("This chat has been deleted.")?;
+        let title = meta.title.clone();
+        let open = self
+            .open_thread(meta, window, cx)
+            .with_context(|| format!("Could not open \"{title}\""))?;
+        let thread = open.thread.clone();
+        self.open.insert(id.clone(), open);
+        Ok(thread)
+    }
+
     pub(crate) fn select(&mut self, id: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.open.contains_key(&id) {
-            let Some(meta) = self.threads.iter().find(|meta| meta.id == id).cloned() else {
-                return;
-            };
-            let title = meta.title.clone();
-            match self.open_thread(meta, window, cx) {
-                Ok(open) => self.open.insert(id.clone(), open),
-                Err(error) => {
-                    self.problem = Some(format!("Could not open \"{title}\": {error:#}").into());
-                    cx.notify();
-                    return;
-                }
-            };
+        if !self.threads.iter().any(|meta| meta.id == id) {
+            return;
+        }
+        if let Err(error) = self.ensure_open(&id, window, cx) {
+            self.problem = Some(format!("{error:#}").into());
+            cx.notify();
+            return;
         }
         if let Some(open) = self.open.get(&id) {
             open.thread.update(cx, |thread, cx| thread.mark_seen(cx));
@@ -1430,6 +1528,7 @@ impl Workspace {
         if self.active.as_ref() != Some(&id) {
             self.leave_dictation(cx);
         }
+        self.problem.take_if(|problem| problem == CHAT_IS_GONE);
         self.active = Some(id);
         cx.notify();
     }
@@ -1675,12 +1774,6 @@ impl Workspace {
         }
     }
 
-    fn mark_open_chat_seen(&self, cx: &mut Context<Self>) {
-        if let Some(open) = self.active_open() {
-            open.thread.update(cx, |thread, cx| thread.mark_seen(cx));
-        }
-    }
-
     pub(crate) fn set_completed(&mut self, id: &ThreadId, completed: bool, cx: &mut Context<Self>) {
         self.change_chat(
             id,
@@ -1712,7 +1805,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Some(open) = self.open.get(id) {
-            open.thread.update(cx, while_open);
+            let thread = open.thread.clone();
+            thread.update(cx, while_open);
+            self.update_meta(thread.read(cx).runtime().meta().clone());
             cx.notify();
             return;
         }
@@ -1732,7 +1827,9 @@ impl Workspace {
         let Some(meta) = self.threads.iter().find(|meta| meta.id == id) else {
             return;
         };
-        let section = meta.section(now_millis(), self.is_working(&id, cx));
+        let families = self.families(cx);
+        let is_running = families.is_running(&id, self.activity(&id, cx));
+        let section = meta.section(families.now, is_running);
         self.row_menu = Some(RowMenu {
             id,
             position,
@@ -1770,11 +1867,19 @@ impl Workspace {
                 Some(RowAction::Reopen) => self.set_completed(&id, false, cx),
                 Some(RowAction::Snooze) => self.open_snooze_menu(id, position, cx),
                 Some(RowAction::Wake) => self.set_snoozed(&id, None, cx),
+                Some(RowAction::CopyLink) => self.copy_link(&id, cx),
                 Some(RowAction::Delete) => self.ask_to_delete(id, window, cx),
                 None => {}
             },
         }
         cx.notify();
+    }
+
+    fn copy_link(&self, id: &ThreadId, cx: &mut Context<Self>) {
+        if let Some(meta) = self.threads.iter().find(|meta| meta.id == *id) {
+            let link = ChatRef::from(meta).link();
+            cx.write_to_clipboard(ClipboardItem::new_string(link));
+        }
     }
 
     fn worktree_of(&self, id: &ThreadId) -> Option<Worktree> {
@@ -1870,6 +1975,7 @@ impl Workspace {
             .find(|meta| meta.id == id)
             .map(|meta| meta.title.clone())
             .unwrap_or_default();
+        let receivers = self.reports_owed_by(&id);
         if let Some(tools) = &mut self.app_tools {
             tools.forget(&id);
         }
@@ -1881,7 +1987,10 @@ impl Workspace {
             Ok(()) => {
                 self.threads.retain(|meta| meta.id != id);
                 self.row_focus.remove(&id);
+                self.close_tabs_of(&id, window, cx);
                 self.remove_worktree(worktree, cx);
+                self.forget_reports_to(&id, cx);
+                self.deliver_reports(receivers, window, cx);
             }
             Err(error) => {
                 self.problem = Some(format!("Could not delete \"{title}\": {error:#}").into());
@@ -1986,16 +2095,6 @@ impl Workspace {
         }
     }
 
-    fn sections(&self, cx: &App) -> Sections<'_> {
-        Sections::of(&self.threads, now_millis(), |id| self.is_working(id, cx))
-    }
-
-    fn is_working(&self, id: &ThreadId, cx: &App) -> bool {
-        self.open
-            .get(id)
-            .is_some_and(|open| open.thread.read(cx).runtime().is_working())
-    }
-
     #[cfg(test)]
     pub(crate) fn section_titles(&self, cx: &App) -> [Vec<String>; 3] {
         let Sections {
@@ -2003,20 +2102,20 @@ impl Workspace {
             running,
             completed,
             ..
-        } = self.sections(cx);
+        } = self.sections(&self.families(cx), cx);
         [ready, running, completed]
             .map(|metas| metas.into_iter().map(|meta| meta.title.clone()).collect())
     }
 
     #[cfg(test)]
     pub(crate) fn snoozed_titles(&self, cx: &App) -> Vec<String> {
-        let snoozed = self.sections(cx).snoozed.into_iter();
+        let snoozed = self.sections(&self.families(cx), cx).snoozed.into_iter();
         snoozed.map(|meta| meta.title.clone()).collect()
     }
 
     #[cfg(test)]
     pub(crate) fn running_titles_shown(&self, cx: &App) -> Vec<String> {
-        let running = self.sections(cx).running;
+        let running = self.sections(&self.families(cx), cx).running;
         running[..self.running_shown(running.len())]
             .iter()
             .map(|meta| meta.title.clone())
@@ -2030,27 +2129,14 @@ impl Workspace {
         }
     }
 
-    fn render_rows(
-        &self,
-        chats: &[&ThreadMeta],
-        now: u64,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<Stateful<Div>> {
-        chats
-            .iter()
-            .map(|meta| self.render_thread_row(meta, now, None, false, window, cx))
-            .collect()
-    }
-
     fn render_ready(
         &self,
         chats: &[&ThreadMeta],
-        now: u64,
+        families: &Families,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let rows = self.render_rows(chats, now, window, cx);
+        let rows = self.render_rows(chats, families, window, cx);
         (!rows.is_empty()).then(|| {
             div()
                 .min_h_0()
@@ -2076,7 +2162,7 @@ impl Workspace {
     fn render_running(
         &self,
         chats: &[&ThreadMeta],
-        now: u64,
+        families: &Families,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
@@ -2093,7 +2179,7 @@ impl Workspace {
                 .into_any_element(),
         };
         let shown = &chats[..self.running_shown(chats.len())];
-        let rows = self.render_rows(shown, now, window, cx);
+        let rows = self.render_rows(shown, families, window, cx);
         Some(pinned_section("running-list", heading, rows).max_h(relative(RUNNING_MAX_SHARE)))
     }
 
@@ -2101,7 +2187,7 @@ impl Workspace {
         &self,
         snoozed: &[&ThreadMeta],
         completed: &[&ThreadMeta],
-        now: u64,
+        families: &Families,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -2130,7 +2216,7 @@ impl Workspace {
         .filter(|(_, _, chats, _)| !chats.is_empty())
         .map(|(id, heading, chats, open)| {
             let rows = match open {
-                true => self.render_rows(chats, now, window, cx),
+                true => self.render_rows(chats, families, window, cx),
                 false => Vec::new(),
             };
             pinned_section(id, heading.into_any_element(), rows)
@@ -2146,56 +2232,45 @@ impl Workspace {
             .children(sections)
     }
 
-    fn row_status(&self, meta: &ThreadMeta, now: u64, cx: &App) -> Option<RowStatus> {
+    fn row_status(&self, meta: &ThreadMeta, families: &Families, cx: &App) -> Option<RowStatus> {
+        let under = families.under(&meta.id);
         if let Some(open) = self.open.get(&meta.id) {
             let runtime = open.thread.read(cx).runtime();
             if let Some(preparing) = runtime.preparing() {
-                return Some(RowStatus {
-                    label: thread_view::preparing_label(preparing),
-                    color: theme::sidebar_muted(),
-                    working: false,
-                });
+                return Some(
+                    RowStatus::new(
+                        thread_view::preparing_label(preparing),
+                        theme::sidebar_muted(),
+                    )
+                    .briefly("Starting\u{2026}"),
+                );
             }
             let transcript = runtime.transcript();
             if !transcript.requests().is_empty() {
-                return Some(RowStatus {
-                    label: "Needs your answer",
-                    color: theme::sidebar_accent(),
-                    working: false,
-                });
+                return Some(
+                    RowStatus::new("Needs your answer", theme::sidebar_accent()).briefly(ASKS),
+                );
             }
-            if transcript.is_turn_active() {
-                return Some(RowStatus {
-                    label: thread_view::DIVING,
-                    color: theme::sidebar_muted(),
-                    working: true,
-                });
+            if transcript.is_turn_active() && !under.is_asking() {
+                return Some(RowStatus::new(thread_view::DIVING, theme::sidebar_muted()).working());
             }
         }
+        if let Some(status) = under.status() {
+            return Some(status);
+        }
         let unseen = meta.unseen.map(|unseen| match unseen {
-            Unseen::Reply => RowStatus {
-                label: "New reply",
-                color: theme::sidebar_success(),
-                working: false,
-            },
-            Unseen::Failure => RowStatus {
-                label: "Failed",
-                color: theme::sidebar_danger(),
-                working: false,
-            },
+            Unseen::Reply => RowStatus::new("New reply", theme::sidebar_success()),
+            Unseen::Failure => RowStatus::new("Failed", theme::sidebar_danger()),
         });
-        let woke = meta.woke_at(now).map(|_| RowStatus {
-            label: "Woke up",
-            color: theme::sidebar_accent(),
-            working: false,
-        });
+        let woke = meta
+            .woke_at(families.now)
+            .map(|_| RowStatus::new("Woke up", theme::sidebar_accent()));
         unseen.or(woke).or_else(|| {
             let open = self.open.get(&meta.id)?;
             let work = open.thread.read(cx).runtime().background();
-            (!work.is_idle()).then(|| RowStatus {
-                label: "Running in background",
-                color: theme::sidebar_muted(),
-                working: false,
+            (!work.is_idle()).then(|| {
+                RowStatus::new("Running in background", theme::sidebar_muted())
+                    .briefly("In background")
             })
         })
     }
@@ -2280,7 +2355,7 @@ impl Workspace {
     fn render_found(
         &self,
         search: &Search,
-        now: u64,
+        families: &Families,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -2305,7 +2380,7 @@ impl Workspace {
                 rows.push(
                     self.render_thread_row(
                         found.meta,
-                        now,
+                        families,
                         found.excerpt,
                         under_cursor,
                         window,
@@ -2352,16 +2427,16 @@ impl Workspace {
             .on_sidebar()
             .on_click(cx.listener(|this, _, window, cx| this.toggle_quran(window, cx)));
 
-        let now = now_millis();
+        let families = self.families(cx);
         let Sections {
             ready,
             running,
             snoozed,
             completed,
-        } = self.sections(cx);
+        } = self.sections(&families, cx);
         let list = match &self.search {
             Some(search) => self
-                .render_found(search, now, window, cx)
+                .render_found(search, &families, window, cx)
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
@@ -2383,14 +2458,14 @@ impl Workspace {
                         .min_h_0()
                         .flex()
                         .flex_col()
-                        .children(self.render_ready(&ready, now, window, cx)),
+                        .children(self.render_ready(&ready, &families, window, cx)),
                 )
-                .children(self.render_running(&running, now, window, cx))
+                .children(self.render_running(&running, &families, window, cx))
                 .into_any_element(),
         };
         let put_away = match self.search {
             Some(_) => None,
-            None => Some(self.render_put_away(&snoozed, &completed, now, window, cx)),
+            None => Some(self.render_put_away(&snoozed, &completed, &families, window, cx)),
         };
 
         div()
@@ -2426,10 +2501,53 @@ impl Workspace {
             )
     }
 
+    fn is_at_hand(&self, id: &ThreadId, window: &Window, cx: &App) -> bool {
+        let focus = self.row_focus.get(id);
+        let has_keyboard = focus.is_some_and(|focus| focus.contains_focused(window, cx));
+        has_keyboard || self.hovered_row.as_ref() == Some(id)
+    }
+
+    fn row_frame(
+        &self,
+        id: &ThreadId,
+        under_cursor: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let is_active = self.active.as_ref() == Some(id);
+        div()
+            .id(ElementId::Name(format!("thread-{id}").into()))
+            .when_some(self.row_focus.get(id), |row, focus| row.track_focus(focus))
+            .relative()
+            .rounded(px(theme::CONTROL_RADIUS))
+            .when(is_active, |row| row.bg(theme::selected()))
+            .when(!is_active, |row| {
+                row.when(under_cursor, |row| row.bg(theme::hover()))
+                    .hover(|style| style.bg(theme::hover()))
+            })
+            .on_hover({
+                let id = id.clone();
+                cx.listener(move |this, hovered: &bool, _, cx| {
+                    match *hovered {
+                        true => this.hovered_row = Some(id.clone()),
+                        false if this.hovered_row.as_ref() == Some(&id) => this.hovered_row = None,
+                        false => return,
+                    }
+                    cx.notify();
+                })
+            })
+            .on_mouse_down(MouseButton::Right, {
+                let id = id.clone();
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.open_row_menu(id.clone(), event.position, cx);
+                })
+            })
+    }
+
     fn render_thread_row(
         &self,
         meta: &ThreadMeta,
-        now: u64,
+        families: &Families,
         excerpt: Option<&Excerpt>,
         under_cursor: bool,
         window: &Window,
@@ -2437,22 +2555,22 @@ impl Workspace {
     ) -> Stateful<Div> {
         let id = meta.id.clone();
         let found_item = excerpt.map(|excerpt| excerpt.item_id.clone());
+        let now = families.now;
         let is_active = self.active.as_ref() == Some(&meta.id);
-        let focus = self.row_focus.get(&meta.id);
-        let has_keyboard = focus.is_some_and(|focus| focus.contains_focused(window, cx));
-        let at_hand = has_keyboard || self.hovered_row.as_ref() == Some(&meta.id);
+        let at_hand = self.is_at_hand(&meta.id, window, cx);
         let status = match excerpt {
             Some(_) => None,
-            None => self.row_status(meta, now, cx),
+            None => self.row_status(meta, families, cx),
         };
-        let section = meta.section(now, self.is_working(&id, cx));
+        let is_running = families.is_running(&id, self.activity(&id, cx));
+        let section = meta.section(now, is_running);
         let time = match (section, meta.snoozed) {
             (Section::Snoozed, Some(snooze)) => snooze.wake_label(now),
             _ => Some(age_label(meta.in_status_since(now), now)),
         };
         let told = match excerpt {
             Some(excerpt) => Some(excerpt.text.clone()),
-            None => status.as_ref().map(|status| status.label.to_owned()),
+            None => status.as_ref().map(|status| status.label.to_string()),
         };
         let name = [
             Some(meta.title.clone()),
@@ -2510,36 +2628,9 @@ impl Workspace {
                     this.open_at(id.clone(), found_item.clone(), window, cx)
                 }))
         };
-        div()
-            .id(ElementId::Name(format!("thread-{}", meta.id).into()))
-            .when_some(focus, |row, focus| row.track_focus(focus))
-            .relative()
+        self.row_frame(&id, under_cursor, cx)
             .px_3()
             .py_2()
-            .rounded(px(theme::CONTROL_RADIUS))
-            .when(is_active, |row| row.bg(theme::selected()))
-            .when(!is_active, |row| {
-                row.when(under_cursor, |row| row.bg(theme::hover()))
-                    .hover(|style| style.bg(theme::hover()))
-            })
-            .on_hover({
-                let id = id.clone();
-                cx.listener(move |this, hovered: &bool, _, cx| {
-                    match *hovered {
-                        true => this.hovered_row = Some(id.clone()),
-                        false if this.hovered_row.as_ref() == Some(&id) => this.hovered_row = None,
-                        false => return,
-                    }
-                    cx.notify();
-                })
-            })
-            .on_mouse_down(MouseButton::Right, {
-                let id = id.clone();
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.open_row_menu(id.clone(), event.position, cx);
-                })
-            })
             .child(open)
             .child(
                 div()
@@ -2639,8 +2730,12 @@ impl Workspace {
             Question::Delete { worktree, .. } => worktree.as_ref(),
             Question::Edit { .. } => None,
         };
+        let mut leaves_subagents = false;
         let (question, consequence, action) = match self.asking.as_ref()? {
             Question::Delete { chat, .. } => {
+                leaves_subagents = delegation::subagents_of(chat, &self.threads)
+                    .next()
+                    .is_some();
                 let title = &self.threads.iter().find(|meta| meta.id == *chat)?.title;
                 (
                     format!("Delete \u{201c}{title}\u{201d}?"),
@@ -2657,11 +2752,16 @@ impl Workspace {
             ),
         };
         let question = SharedString::from(question);
-        let doomed_consequence = doomed.map(|doomed| SharedString::from(doomed.consequence()));
-        let description = match &doomed_consequence {
-            Some(doomed) => format!("{consequence} {doomed}"),
-            None => consequence.to_owned(),
-        };
+        let more = [
+            leaves_subagents.then(|| SUBAGENTS_STAY.to_owned()),
+            doomed.map(Doomed::consequence),
+        ];
+        let more: Vec<String> = more.into_iter().flatten().collect();
+        let description = [consequence.to_owned()]
+            .into_iter()
+            .chain(more.clone())
+            .collect::<Vec<_>>()
+            .join(" ");
         let panel = div()
             .w(px(PROMPT_WIDTH))
             .flex()
@@ -2681,7 +2781,7 @@ impl Workspace {
             )
             .child(div().text_color(theme::muted()).child(consequence))
             .children(
-                doomed_consequence
+                more.into_iter()
                     .map(|consequence| div().text_color(theme::muted()).child(consequence)),
             )
             .child(
@@ -3051,6 +3151,9 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_search_focus(window, cx);
         self.follow_rows(cx);
+        self.known_chats
+            .update(cx, |known, _| known.refresh(&self.threads));
+        self.follow_beside(window, cx);
         let on_glass = self.glass_shown().is_some();
         theme::set_sidebar_on_glass(on_glass);
         let quran_is_large = self.quran_is_large();
@@ -3065,11 +3168,26 @@ impl Render for Workspace {
             None => 0.,
         };
         let page_width = self.width_beside_sidebar(window) - beside_page;
-        ui::set_reply_width(composer::column_room(page_width));
         let main = div().relative().flex_1().min_w_0().h_full();
-        let main = match self.active_open().map(|open| open.view.clone()) {
-            Some(view) => {
-                view.update(cx, |view, _| view.set_page_width(page_width));
+        if let Some(beside) = self.view_beside(cx) {
+            let family = self.family_of(&beside.read(cx).chat(cx), cx);
+            beside.update(cx, |view, _| {
+                view.set_beside(true);
+                view.set_page_width(beside_page - PANEL_BORDER);
+                view.set_family(family);
+            });
+        }
+        let shown = self.active_open();
+        let main = match shown.map(|open| (open.view.clone(), open.panel.clone())) {
+            Some((view, panel)) => {
+                let family = self.active.as_ref().map(|id| self.family_of(id, cx));
+                let family = family.unwrap_or_default();
+                panel.update(cx, |panel, _| panel.set_family(family.clone()));
+                view.update(cx, |view, _| {
+                    view.set_beside(false);
+                    view.set_page_width(page_width);
+                    view.set_family(family);
+                });
                 main.child(view)
             }
             None => main

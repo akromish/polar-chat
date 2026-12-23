@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::chats::Origin;
 use crate::event::Attachment;
 use crate::message::{Message, Upload};
 use crate::transcript::new_item_id;
@@ -27,6 +28,8 @@ pub struct Queued {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
     #[serde(skip)]
     pub steering: bool,
     #[serde(skip)]
@@ -39,6 +42,7 @@ impl Queued {
             id: new_item_id(),
             text: message.text,
             attachments,
+            origin: message.origin,
             steering: false,
             uploads: message.uploads,
         }

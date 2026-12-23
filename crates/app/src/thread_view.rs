@@ -4,19 +4,21 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FollowMode,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FollowMode,
     FontWeight, ListAlignment, ListOffset, ListState, Rgba, Role, SharedString, Stateful,
     Subscription, Task, Window, div, list, prelude::*, px, relative,
 };
 use polar_core::{
-    Answer, Attachment, Choice, Decision, FileChange, FileLink, FollowUp, Group, HarnessId,
-    Headline, Image, Item, ItemKind, Layout, Message, Model, ModelPick, Moment, Now,
-    PermissionMode, Place, Preparing, Queued, Request, RequestKind, Response, ThreadRuntime,
-    ToolStatus, Turn, duration_label, paths,
+    Activity, Answer, Attachment, Choice, Decision, FileChange, FileLink, FollowUp, Group,
+    HarnessId, Headline, Image, Item, ItemKind, Layout, Message, Model, ModelPick, Moment, Now,
+    Origin, PermissionMode, Place, Preparing, Queued, Request, RequestKind, Response, ThreadId,
+    ThreadMeta, ThreadRuntime, ToolStatus, Turn, duration_label, paths,
 };
 
+use crate::chat_menu::KnownChats;
 use crate::composer;
 use crate::dictation::Dictation;
+use crate::family::{self, Family};
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::panel;
@@ -25,7 +27,7 @@ use crate::theme;
 use crate::thread::{Taken, Thread, ThreadEvent};
 use crate::ui::{
     self, Icon, LineInputEvent, OpenFile, Submit, attachment_chip, button, compact_icon_button,
-    control, disclosure, harness_logo, hinted_label, icon, live_disclosure, markdown,
+    control, disclosure, harness_logo, hinted_label, icon, icon_button, live_disclosure, markdown,
     problem_banner, round_button, selectable_text, title_bar, working,
 };
 
@@ -40,6 +42,9 @@ pub struct ThreadView {
     sidebar_hidden: bool,
     panel_open: bool,
     page_width: f32,
+    beside: bool,
+    family: Family,
+    known: Entity<KnownChats>,
     follow_up: FollowUp,
     model_picker: ModelPicker,
     models: Rc<ModelLists>,
@@ -56,6 +61,10 @@ pub struct ThreadView {
 
 pub enum ThreadViewEvent {
     EditRequested(String),
+    StopRequested(ThreadId),
+    ShowBackground,
+    ShowSubagents,
+    OpenOnPage,
 }
 
 impl EventEmitter<ThreadViewEvent> for ThreadView {}
@@ -64,13 +73,17 @@ impl ThreadView {
     pub fn new(
         thread: Entity<Thread>,
         dictation: Entity<Dictation>,
+        known: Entity<KnownChats>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let item_count = thread.read(cx).runtime().transcript().items().len();
         let list_state = ListState::new(item_count, ListAlignment::Top, px(1000.));
         list_state.set_follow_mode(FollowMode::Tail);
-        let input = cx.new(|cx| MessageInput::new("Message", 1, dictation, window, cx));
+        let id = thread.read(cx).runtime().meta().id.clone();
+        let input = cx.new(|cx| {
+            MessageInput::new("Message", 1, dictation, known.clone(), window, cx).in_chat(id)
+        });
 
         let transcript_changes = cx.subscribe_in(
             &thread,
@@ -80,7 +93,7 @@ impl ThreadView {
                 ThreadEvent::Returned(message) => this.input.update(cx, |input, cx| {
                     input.put_back(message.clone(), window, cx);
                 }),
-                ThreadEvent::MetaChanged => {}
+                ThreadEvent::MetaChanged | ThreadEvent::Stopped => {}
             },
         );
         let redraw = cx.observe(&thread, |_, _, cx| cx.notify());
@@ -109,6 +122,9 @@ impl ThreadView {
             sidebar_hidden: false,
             panel_open: false,
             page_width: 0.,
+            beside: false,
+            family: Family::default(),
+            known,
             follow_up: FollowUp::default(),
             model_picker,
             models: Rc::default(),
@@ -133,6 +149,36 @@ impl ThreadView {
 
     pub fn set_page_width(&mut self, width: f32) {
         self.page_width = width;
+    }
+
+    pub fn set_beside(&mut self, beside: bool) {
+        self.beside = beside;
+    }
+
+    pub fn chat(&self, cx: &App) -> ThreadId {
+        self.thread.read(cx).runtime().meta().id.clone()
+    }
+
+    pub fn title(&self, cx: &App) -> SharedString {
+        let runtime = self.thread.read(cx).runtime();
+        SharedString::from(runtime.meta().title.clone())
+    }
+
+    pub fn activity(&self, cx: &App) -> Activity {
+        self.thread.read(cx).runtime().activity()
+    }
+
+    pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.input.read(cx).has_keyboard(window, cx)
+    }
+
+    pub fn set_family(&mut self, family: Family) {
+        self.family = family;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn family(&self) -> &Family {
+        &self.family
     }
 
     pub fn set_panel_open(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -362,7 +408,7 @@ impl ThreadView {
     }
 
     #[cfg(test)]
-    pub(crate) fn input_text(&self, cx: &gpui::App) -> String {
+    pub(crate) fn input_text(&self, cx: &App) -> String {
         self.input.read(cx).text(cx)
     }
 
@@ -705,7 +751,35 @@ impl ThreadView {
             }
 
             ItemKind::UserMessage {
-                text, attachments, ..
+                text,
+                origin: Some(Origin::Reports { chats }),
+                ..
+            } => {
+                let label = SharedString::from(family::reported_back(chats));
+                div()
+                    .pt_2()
+                    .child(
+                        disclosure(("reports", index), label.clone(), open)
+                            .child(div().min_w_0().truncate().child(label))
+                            .on_click(toggle),
+                    )
+                    .when(open, |reports| {
+                        reports.child(
+                            div()
+                                .pl(px(DETAIL_INDENT))
+                                .pb_2()
+                                .text_color(theme::muted())
+                                .line_height(relative(1.5))
+                                .child(markdown(("report", index), text.clone(), working_dir)),
+                        )
+                    })
+            }
+
+            ItemKind::UserMessage {
+                text,
+                attachments,
+                origin,
+                ..
             } => div()
                 .group(USER_MESSAGE)
                 .pt_2()
@@ -713,8 +787,16 @@ impl ThreadView {
                 .flex_col()
                 .items_end()
                 .gap_2()
+                .children(origin.as_ref().and_then(|origin| match origin {
+                    Origin::Chat { chat } => {
+                        let title = self.known.read(cx).title_now(chat);
+                        Some(family::sent_from(index, chat, title))
+                    }
+                    Origin::Reports { .. } => None,
+                }))
                 .when(!attachments.is_empty(), |message| {
-                    message.child(render_attachments(&item.id, attachments, runtime))
+                    let known = self.known.read(cx);
+                    message.child(render_attachments(&item.id, attachments, runtime, known))
                 })
                 .when(!text.trim().is_empty(), |message| {
                     message.child(
@@ -1134,6 +1216,14 @@ impl ThreadView {
             .into_any_element()
     }
 
+    fn render_subagents(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let view = cx.entity().downgrade();
+        family::subagents_box(&self.family, move |chat, _, cx| {
+            let stopped = ThreadViewEvent::StopRequested(chat.clone());
+            view.update(cx, |_, cx| cx.emit(stopped)).ok();
+        })
+    }
+
     fn render_background(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let work = self.thread.read(cx).runtime().background();
         if work.is_idle() {
@@ -1161,9 +1251,9 @@ impl ThreadView {
                     .gap_2()
                     .with_room_for_focus()
                     .rounded(px(theme::CONTROL_RADIUS))
-                    .on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(panel::ShowBackground), cx);
-                    })
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(ThreadViewEvent::ShowBackground);
+                    }))
                     .child(
                         div()
                             .flex_1()
@@ -1344,6 +1434,24 @@ fn offer<'a>(models: &'a ModelLists, runtime: &ThreadRuntime) -> Offer<'a> {
     }
 }
 
+pub fn running_on(meta: &ThreadMeta, harness_name: &str, models: &ModelLists) -> SharedString {
+    let mut parts = match harness_logo(meta.harness.as_str()) {
+        Some(_) => Vec::new(),
+        None => vec![harness_name.to_owned()],
+    };
+    parts.extend(meta.model.as_ref().map(|id| {
+        let listed = models.get(&meta.harness);
+        match listed.and_then(|models| models.iter().find(|model| model.id == *id)) {
+            Some(model) => model.name.clone(),
+            None => id.clone(),
+        }
+    }));
+    let effort = meta.effort.map(composer::effort_label);
+    parts.extend(effort.map(str::to_owned));
+    parts.extend(meta.toggles.iter().cloned());
+    parts.join(" \u{b7} ").into()
+}
+
 fn handing_over(runtime: &ThreadRuntime) -> Option<String> {
     if !runtime.hands_over() {
         return None;
@@ -1355,44 +1463,15 @@ fn handing_over(runtime: &ThreadRuntime) -> Option<String> {
     })
 }
 
-impl Render for ThreadView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let thread = self.thread.read(cx);
-        let runtime = thread.runtime();
-        let title = SharedString::from(runtime.meta().title.clone());
+impl ThreadView {
+    fn render_header(&self, window: &Window, cx: &Context<Self>) -> Div {
+        let runtime = self.thread.read(cx).runtime();
         let repo = runtime.meta().repo.clone().map(SharedString::from);
         let branch = runtime.meta().worktree.as_ref();
         let branch = branch.map(|worktree| SharedString::from(worktree.branch.clone()));
         let logo = harness_logo(runtime.meta().harness.as_str());
-        let mut running_on = match logo {
-            Some(_) => Vec::new(),
-            None => vec![runtime.harness_name()],
-        };
-        running_on.extend(runtime.meta().model.as_ref().map(|id| {
-            let listed = self.models.get(&runtime.meta().harness);
-            match listed.and_then(|models| models.iter().find(|model| model.id == *id)) {
-                Some(model) => model.name.clone(),
-                None => id.clone(),
-            }
-        }));
-        running_on.extend(
-            runtime
-                .meta()
-                .effort
-                .map(|effort| composer::effort_label(effort).to_owned()),
-        );
-        running_on.extend(runtime.meta().toggles.iter().cloned());
-        let running_on = SharedString::from(running_on.join(" \u{b7} "));
-        let can_interrupt = runtime.can_interrupt();
-        let turn_active = runtime.transcript().is_turn_active();
-        let is_empty = runtime.transcript().items().is_empty();
-        let requests = runtime.transcript().requests().to_vec();
-        let awaiting_typed_answer = runtime.transcript().text_question().is_some();
-        let permission_mode =
-            (runtime.capabilities().permission_modes.len() > 1).then(|| runtime.permission_mode());
-        let problem = thread.problem();
-
-        let header = title_bar()
+        let running_on = running_on(runtime.meta(), &runtime.harness_name(), &self.models);
+        title_bar()
             .px_6()
             .when(self.sidebar_hidden, |header| {
                 header.pl(ui::after_sidebar_toggle(window))
@@ -1401,7 +1480,15 @@ impl Render for ThreadView {
             .gap_3()
             .border_b_1()
             .border_color(theme::border())
-            .child(ui::title_text(title).font_weight(FontWeight::MEDIUM))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(self.family.parent.as_ref().map(family::parent_link))
+                    .child(ui::title_text(self.title(cx)).font_weight(FontWeight::MEDIUM)),
+            )
             .children([repo, branch].into_iter().flatten().map(|place| {
                 div()
                     .flex_none()
@@ -1421,7 +1508,50 @@ impl Render for ThreadView {
                     .text_color(theme::muted())
                     .children(logo)
                     .child(running_on),
-            );
+            )
+    }
+
+    fn render_header_beside(&self, cx: &Context<Self>) -> Div {
+        let runtime = self.thread.read(cx).runtime();
+        ui::toolbar()
+            .gap_2()
+            .child(
+                icon_button("all-subagents", Icon::ArrowLeft, "All subagents")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::ShowSubagents))),
+            )
+            .children(harness_logo(runtime.meta().harness.as_str()))
+            .child(
+                ui::title_text(self.title(cx))
+                    .flex_1()
+                    .font_weight(FontWeight::MEDIUM),
+            )
+            .children(family::progress(
+                runtime.activity(),
+                Some(&runtime.outline()),
+            ))
+            .child(
+                icon_button("open-on-page", Icon::ArrowUpRight, "Open in main view")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::OpenOnPage))),
+            )
+    }
+}
+
+impl Render for ThreadView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let thread = self.thread.read(cx);
+        let runtime = thread.runtime();
+        let can_interrupt = runtime.can_interrupt();
+        let turn_active = runtime.transcript().is_turn_active();
+        let is_empty = runtime.transcript().items().is_empty();
+        let requests = runtime.transcript().requests().to_vec();
+        let awaiting_typed_answer = runtime.transcript().text_question().is_some();
+        let permission_mode =
+            (runtime.capabilities().permission_modes.len() > 1).then(|| runtime.permission_mode());
+        let problem = thread.problem();
+        let header = match self.beside {
+            true => self.render_header_beside(cx).into_any_element(),
+            false => self.render_header(window, cx).into_any_element(),
+        };
 
         let transcript = if is_empty {
             div()
@@ -1435,7 +1565,10 @@ impl Render for ThreadView {
         } else {
             list(
                 self.list_state.clone(),
-                cx.processor(|this, index: usize, _window, cx| this.render_item(index, cx)),
+                cx.processor(|this, index: usize, _window, cx| {
+                    ui::set_reply_width(composer::column_room(this.page_width));
+                    this.render_item(index, cx)
+                }),
             )
             .flex_1()
             .into_any_element()
@@ -1460,6 +1593,7 @@ impl Render for ThreadView {
                         .pt_2()
                         .pb_3()
                         .children(self.render_requests(&requests, window, cx))
+                        .children(self.render_subagents(cx))
                         .children(self.render_background(cx))
                         .children(self.render_queue(cx))
                         .child(self.render_composer(
@@ -1847,7 +1981,11 @@ fn render_attachments(
     item_id: &str,
     attachments: &[Attachment],
     runtime: &ThreadRuntime,
+    known: &KnownChats,
 ) -> impl IntoElement {
+    let file_chip = |name: String, folder: Option<String>| {
+        attachment_chip(ui::chip_icon(Icon::File), name, folder).into_any_element()
+    };
     let mut images = Vec::new();
     let mut chips = Vec::new();
     for attachment in attachments {
@@ -1862,11 +2000,15 @@ fn render_attachments(
                         MAX_ATTACHED_IMAGE_SIZE,
                     ));
                 }
-                None => chips.push(attachment_chip(None, name.clone(), None)),
+                None => chips.push(file_chip(name.clone(), None)),
             },
             Attachment::File { path } => {
                 let folder = path.parent().map(paths::abbreviate_home);
-                chips.push(attachment_chip(None, attachment.name(), folder));
+                chips.push(file_chip(attachment.name(), folder));
+            }
+            Attachment::Chat(chat) => {
+                let chip = family::chat_chip(chips.len(), chat, known.title_now(chat));
+                chips.push(chip.into_any_element());
             }
         }
     }

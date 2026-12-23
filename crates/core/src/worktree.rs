@@ -34,6 +34,7 @@ pub struct Worktree {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
     root: PathBuf,
+    repository: PathBuf,
     inside: PathBuf,
     commit: String,
     branch: Option<String>,
@@ -94,6 +95,7 @@ impl Source {
             .ok();
         let changes = git.run(["status", "--porcelain", "-z", "--untracked-files=normal"])?;
         Ok(Self {
+            repository: main_checkout(&git)?.unwrap_or_else(|| root.clone()),
             root,
             inside,
             commit,
@@ -112,6 +114,23 @@ impl Source {
             None => self.commit.get(..SHORT_COMMIT).unwrap_or(&self.commit),
         }
     }
+}
+
+fn main_checkout(git: &Git) -> Result<Option<PathBuf>> {
+    let folders = git.line([
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-dir",
+        "--git-common-dir",
+    ])?;
+    let mut folders = folders.lines();
+    if folders.next() == folders.next() {
+        return Ok(None);
+    }
+    let main = removal::registrations(git)?.into_iter().next();
+    Ok(main
+        .map(|main| main.path)
+        .filter(|path| path.join(".git").symlink_metadata().is_ok()))
 }
 
 pub fn create(folder: &Path, title: &str, cancel: &Cancel) -> Result<Created> {
@@ -137,9 +156,9 @@ pub fn create(folder: &Path, title: &str, cancel: &Cancel) -> Result<Created> {
 
 fn claim(git: &Git, source: &Source, title: &str) -> Result<Worktree> {
     let home = source
-        .root
+        .repository
         .parent()
-        .zip(source.root.file_name())
+        .zip(source.repository.file_name())
         .map(|(parent, name)| parent.join(FOLDER).join(name))
         .context("a repository at the top of a disk cannot have a worktree beside it")?;
     let name = short_name(title);
@@ -159,7 +178,7 @@ fn claim(git: &Git, source: &Source, title: &str) -> Result<Worktree> {
             Ok(_) => {
                 return Ok(Worktree {
                     path,
-                    source: source.root.clone(),
+                    source: source.repository.clone(),
                     branch,
                     base: source.commit.clone(),
                 });

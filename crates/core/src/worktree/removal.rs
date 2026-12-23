@@ -95,8 +95,8 @@ pub fn finish_removals(base: &Path) {
     }
 }
 
-struct Registered {
-    path: PathBuf,
+pub(super) struct Registered {
+    pub(super) path: PathBuf,
     branch: Option<String>,
     head: Option<String>,
     locked: bool,
@@ -287,7 +287,7 @@ fn commits_elsewhere_excluded(git: &Git, tip: &str, own: Option<&str>) -> Result
     git.line(args)?.parse().context("git counted nothing")
 }
 
-fn registrations(git: &Git) -> Result<Vec<Registered>> {
+pub(super) fn registrations(git: &Git) -> Result<Vec<Registered>> {
     let list = git.run(["worktree", "list", "--porcelain", "-z"])?;
     let mut found: Vec<Registered> = Vec::new();
     for line in list.split(|byte| *byte == 0) {

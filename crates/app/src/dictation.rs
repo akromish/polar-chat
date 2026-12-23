@@ -1,8 +1,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use gpui::{Entity, WeakEntity};
 use polar_core::paths;
 use polar_speech::{Dictate, Recording};
+
+use crate::message_input::MessageInput;
 
 const MOST_FOLDERS: usize = 100;
 
@@ -10,6 +13,7 @@ pub struct Dictation {
     engine: Option<Arc<dyn Dictate>>,
     words: Vec<String>,
     folders: Vec<String>,
+    composer: Option<WeakEntity<MessageInput>>,
 }
 
 impl Dictation {
@@ -20,6 +24,7 @@ impl Dictation {
             engine,
             words,
             folders,
+            composer: None,
         }
     }
 
@@ -41,6 +46,11 @@ impl Dictation {
         let mut words = self.words.clone();
         words.extend(self.folders.iter().cloned());
         Some(self.engine.as_ref()?.start(words))
+    }
+
+    pub fn hand_to(&mut self, composer: &Entity<MessageInput>) -> Option<Entity<MessageInput>> {
+        let earlier = self.composer.replace(composer.downgrade())?;
+        earlier.upgrade().filter(|earlier| earlier != composer)
     }
 }
 

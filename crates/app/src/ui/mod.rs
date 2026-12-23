@@ -33,7 +33,7 @@ pub use assets::Assets;
 pub use control::{Control, control, icon_control, pane};
 pub use fitted_image::{ShowImage, full_image, open_image};
 pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent, field_border};
-pub use markdown::{COPIED_FOR, Document, OpenFile, markdown, set_reply_width};
+pub use markdown::{COPIED_FOR, Document, OpenChat, OpenFile, markdown, set_reply_width};
 pub use menu::{Choice, Placement, menu, popup};
 pub use modal::{PanelHeight, keep_focus, modal, modal_frame};
 pub use mushaf_text::{MushafLayout, MushafText, MushafWord, WordEvent, mushaf_text};
@@ -44,7 +44,7 @@ pub use selectable_text::selectable_text;
 pub use slider::last_painted_slider;
 pub use slider::{SliderEvent, nearest_stop, slider, stop_position};
 pub use source_view::SourceView;
-pub use text_input::{Submit, TextInput, TextInputEvent};
+pub use text_input::{MenuKey, Submit, TextInput, TextInputEvent};
 pub use tooltip::{hinted_label, shortcut_on_hover, word_hint};
 
 use crate::theme;
@@ -98,7 +98,9 @@ pub enum Icon {
     ArrowLeft,
     ArrowRight,
     ArrowUp,
+    ArrowUpRight,
     Book,
+    Chat,
     Check,
     ChevronDown,
     ChevronRight,
@@ -122,6 +124,7 @@ pub enum Icon {
     Shrink,
     Sidebar,
     Stop,
+    Subagents,
     Terminal,
 }
 
@@ -130,7 +133,9 @@ pub fn icon(icon: Icon) -> Svg {
         Icon::ArrowLeft => "arrow-left",
         Icon::ArrowRight => "arrow-right",
         Icon::ArrowUp => "arrow-up",
+        Icon::ArrowUpRight => "arrow-up-right",
         Icon::Book => "book",
+        Icon::Chat => "chat",
         Icon::Check => "check",
         Icon::ChevronDown => "chevron-down",
         Icon::ChevronRight => "chevron-right",
@@ -154,6 +159,7 @@ pub fn icon(icon: Icon) -> Svg {
         Icon::Shrink => "shrink",
         Icon::Sidebar => "sidebar",
         Icon::Stop => "stop",
+        Icon::Subagents => "subagents",
         Icon::Terminal => "terminal",
     };
     svg()
@@ -257,6 +263,8 @@ pub fn window_content<V: 'static>(window: AnyWindowHandle, cx: &App) -> Entity<V
 }
 
 pub const TITLE_BAR_HEIGHT: f32 = 48.;
+
+const TOOLBAR_HEIGHT: f32 = 40.;
 
 const WINDOW_BUTTONS_END: f32 = 86.;
 
@@ -425,6 +433,17 @@ pub fn title_bar() -> Div {
     title_row().on_mouse_down(MouseButton::Left, |event, window, _| {
         press_title_bar(event, window)
     })
+}
+
+pub fn toolbar() -> Div {
+    div()
+        .flex_none()
+        .h(px(TOOLBAR_HEIGHT))
+        .flex()
+        .items_center()
+        .px_2()
+        .border_b_1()
+        .border_color(theme::border())
 }
 
 pub fn move_window_by_empty_space(event: &MouseDownEvent, window: &mut Window, _: &mut App) {
@@ -752,19 +771,18 @@ pub fn chip_image(source: impl Into<ImageSource>) -> Img {
         .object_fit(ObjectFit::Cover)
 }
 
+pub fn chip_icon(glyph: Icon) -> Div {
+    div()
+        .flex_none()
+        .pl_2()
+        .child(icon(glyph).text_color(theme::muted()))
+}
+
 pub fn attachment_chip(
-    image: Option<Img>,
+    lead: impl IntoElement,
     name: impl Into<SharedString>,
     detail: Option<String>,
 ) -> Div {
-    let lead = match image {
-        Some(image) => image.into_any_element(),
-        None => div()
-            .flex_none()
-            .pl_2()
-            .child(icon(Icon::File).text_color(theme::muted()))
-            .into_any_element(),
-    };
     div()
         .flex_none()
         .h(px(CHIP_HEIGHT))

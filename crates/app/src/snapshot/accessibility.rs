@@ -221,7 +221,8 @@ impl Reader {
     fn tab_to(&mut self, name: &str) {
         for _ in 0..MOST_TAB_STOPS {
             self.press("tab");
-            if self.focused().split(", ").next() == Some(name) {
+            let focused = self.focused();
+            if focused == name || focused.split(", ").next() == Some(name) {
                 return;
             }
         }
@@ -280,7 +281,7 @@ impl Reader {
     }
 }
 
-fn saved_chat(store: &ThreadStore, title: &str, updated_at: u64, kinds: Vec<ItemKind>) {
+fn saved_chat(store: &ThreadStore, title: &str, updated_at: u64, kinds: Vec<ItemKind>) -> ThreadId {
     let id = ThreadId::generate();
     let harness = HarnessId::new(ReplayHarness::ID);
     let mut meta = ThreadMeta::new(id.clone(), title, harness, "/tmp/polar-reader".into());
@@ -294,6 +295,7 @@ fn saved_chat(store: &ThreadStore, title: &str, updated_at: u64, kinds: Vec<Item
         };
         store.append_item(&id, &item).unwrap();
     }
+    id
 }
 
 fn user_message(text: &str) -> ItemKind {
@@ -302,6 +304,7 @@ fn user_message(text: &str) -> ItemKind {
         attachments: Vec::new(),
         sent_from: None,
         steered: false,
+        origin: None,
     }
 }
 
@@ -405,6 +408,134 @@ fn a_chat_in_every_state() {
     app.check("chat with everything open", &[]);
 }
 
+fn message_with(text: &str, attachments: Vec<Attachment>, origin: Option<Origin>) -> ItemKind {
+    ItemKind::UserMessage {
+        text: text.into(),
+        attachments,
+        sent_from: None,
+        steered: false,
+        origin,
+    }
+}
+
+fn a_family(store: &ThreadStore) {
+    let named = |id: &ThreadId| ChatRef::from(&store.load_meta(id).unwrap());
+    let logins = saved_chat(store, "Monday logins", 1, vec![user_message("Why?")]);
+    let logins = named(&logins);
+    let opus = saved_chat(store, "With Opus", 2, Vec::new());
+    let see = format!("See {}.", logins.markdown_link());
+    let parent = saved_chat(
+        store,
+        "Compared",
+        3,
+        vec![
+            message_with("Fix it", vec![Attachment::Chat(logins)], None),
+            ItemKind::AssistantMessage { text: see },
+            ItemKind::TurnTime { millis: 3_000 },
+            message_with(
+                "### It is fixed",
+                Vec::new(),
+                Some(Origin::Reports {
+                    chats: vec![named(&opus)],
+                }),
+            ),
+        ],
+    );
+    let task = Item {
+        id: "task".into(),
+        kind: message_with(
+            "Fix it",
+            Vec::new(),
+            Some(Origin::Chat {
+                chat: named(&parent),
+            }),
+        ),
+    };
+    store.append_item(&opus, &task).unwrap();
+    let mut meta = store.load_meta(&opus).unwrap();
+    meta.set_reports_to(&parent);
+    meta.parent = Some(parent);
+    store.save_meta(&meta).unwrap();
+}
+
+#[test]
+fn a_chat_with_subagents_and_links_to_other_chats() {
+    let mut app = open(
+        vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],
+        a_family,
+    );
+    let (_, view) = app.open_first_chat();
+    app.check("chat with a subagent", &[]);
+    view.update(&mut app.cx, |view, cx| view.open_everything(cx));
+    app.check("chat with a subagent, its report open", &[]);
+
+    let title = |app: &mut Reader| {
+        let (thread, _) = app.chat();
+        app.cx
+            .update(|_, cx| thread.read(cx).runtime().meta().title.clone())
+    };
+    app.tab_to("Open Monday logins");
+    app.press("enter");
+    assert_eq!(title(&mut app), "Monday logins");
+    app.open_first_chat();
+    app.tab_to("Monday logins");
+    app.press("enter");
+    assert_eq!(
+        title(&mut app),
+        "Monday logins",
+        "a link in a reply opens it"
+    );
+    app.open_first_chat();
+    app.tab_to("With Opus, Replay, cut off");
+    app.press("space");
+    assert_eq!(title(&mut app), "Compared", "a subagent opens beside it");
+    assert_eq!(app.focused(), "Message");
+    app.check("a subagent beside its chat", &[]);
+    app.tab_to("All subagents");
+    app.press("enter");
+    assert_eq!(app.focused(), "Subagents");
+    app.check("the list of subagents", &[]);
+    app.press("tab enter");
+    app.tab_to("New tab");
+    app.press("enter");
+    app.check("panel of a chat with subagents, nothing open", &[]);
+    app.press("s tab enter");
+    app.tab_to("Open in main view");
+    app.press("enter");
+    assert_eq!(title(&mut app), "With Opus");
+    app.check("a subagent", &[]);
+    for link in ["Sent from Compared", "Back to Compared"] {
+        app.tab_to(link);
+        app.press("enter");
+        assert_eq!(title(&mut app), "Compared");
+        app.tab_to("Open in main view");
+        app.press("enter");
+        assert_eq!(title(&mut app), "With Opus");
+    }
+}
+
+#[test]
+fn the_menu_that_mentions_a_chat() {
+    let mut app = open(
+        vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],
+        a_family,
+    );
+    app.press("@");
+    assert_eq!(app.names("Menu"), ["Mention a chat"]);
+    assert_eq!(
+        app.names("MenuItem"),
+        ["Compared", "Monday logins", "With Opus"]
+    );
+    assert_eq!(
+        app.focused(),
+        "Ask anything",
+        "the message keeps the keyboard"
+    );
+    app.press("down tab");
+    assert!(app.names("Menu").is_empty(), "Tab picks, as Return does");
+    app.check("home, a chat mentioned", &[]);
+}
+
 #[test]
 fn a_chat_moving_to_another_harness() {
     let mut app = open(takeover(), |store| {
@@ -497,7 +628,7 @@ fn the_panel_and_what_it_shows() {
     });
     app.check("panel, a file", &[]);
 
-    panel.update(&mut app.cx, |panel, cx| panel.open_background(cx));
+    panel.update(&mut app.cx, |panel, cx| panel.open_background(None, cx));
     app.check("panel, work in the background", &[]);
 
     app.cx.update(|window, cx| {

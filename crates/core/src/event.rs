@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::background::{BackgroundOutcome, BackgroundTask};
+use crate::chats::{ChatRef, Origin};
 use crate::harness::HarnessId;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -33,6 +34,8 @@ pub enum ItemKind {
         sent_from: Option<SessionRef>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         steered: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<Origin>,
     },
     AssistantMessage {
         text: String,
@@ -106,6 +109,7 @@ pub enum Attachment {
     File {
         path: PathBuf,
     },
+    Chat(ChatRef),
 }
 
 impl ItemKind {
@@ -164,6 +168,26 @@ impl PermissionMode {
         PermissionMode::Plan,
         PermissionMode::FullAccess,
     ];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            PermissionMode::Ask => "ask",
+            PermissionMode::AcceptEdits => "accept edits",
+            PermissionMode::Auto => "auto",
+            PermissionMode::Plan => "plan",
+            PermissionMode::FullAccess => "full access",
+        }
+    }
+
+    pub fn reach(self) -> u8 {
+        match self {
+            PermissionMode::Plan => 0,
+            PermissionMode::Ask => 1,
+            PermissionMode::AcceptEdits => 2,
+            PermissionMode::Auto => 3,
+            PermissionMode::FullAccess => 4,
+        }
+    }
 
     pub fn resolve_in(self, supported: &[PermissionMode]) -> PermissionMode {
         match supported.first() {

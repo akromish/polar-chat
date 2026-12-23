@@ -296,6 +296,7 @@ mod tests {
                 attachments: Vec::new(),
                 sent_from: None,
                 steered: false,
+                origin: None,
             },
         )
     }

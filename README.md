@@ -29,6 +29,8 @@ crates/
   json-rpc/         what the Codex and ACP adapters share
   harness-replay/   a fake harness that plays back a recorded session
   harness-testkit/  the contract every harness adapter must pass
+  mcp/              the tools an agent gets from the app: the browser, files, and
+                    the user's other chats
   speech/           dictation: the microphone and the speech model
   app/              the GPUI window: sidebar, home screen, transcript, requests,
                     composer
@@ -137,6 +139,54 @@ pauses the queue; sending any message starts it again.
 
 Claude Code, Codex and OpenCode can be steered. With any other agent every
 message is queued.
+
+## Several agents at once
+
+Ask for them in a message, in your own words:
+
+> Implement this feature using Opus 5.6 medium and Sonnet 5.6 high, and give me
+> a summary of the differences.
+
+The agent starts a chat for each, on the model and reasoning level you named, and
+gives both the same task. These subagents are ordinary chats: they stand under
+the one that started them in the sidebar, and you can open one to follow it,
+answer it or write to it. They can run on another harness too ("have Codex review
+this"). When all of them are done, their last replies go back to the first chat
+together, and its agent goes on from there, here with the summary.
+
+- If they change files, each works in a [worktree of its own](#a-worktree-for-one-chat),
+  so they do not get in each other's way. A worktree starts from the last commit.
+  Commit first if they need changes you have not committed. Nothing is merged
+  until you ask.
+- What you leave open is taken from the first chat: its harness, its model and its
+  permission mode. A model that does not exist is refused, never replaced by
+  another.
+- A subagent never may do more without asking than the chat that started it.
+- Up to eight can work at a time for one chat. Each uses your quota like any other
+  chat.
+- A box above the message box lists them while they work, and can stop one.
+  Stopping the first chat stops them all.
+- Click one there to open it in the panel, beside the chat that started it. You can
+  read along, answer what it asks and write to it. The arrow at the top right
+  opens it in the main view instead, as its row in the sidebar does.
+- "Subagents" (S) in the empty panel (Cmd+J) lists them all, also the ones that are
+  done: how each stands, how long it took and how its last reply begins.
+- After a restart nothing goes on by itself. Send the first chat a message, and
+  its agent is told which subagents were cut off.
+
+This works with harnesses that take the app's tools. Claude Code, Codex and
+OpenCode do.
+
+### Referring to another chat
+
+Type `@` in the message box and pick a chat by its title. You can also paste a
+chat's link, which "Copy link" in its right-click menu gives you, or its id. The
+agent then reads that chat when it needs it: "do it the way we did in @…".
+
+You can also just describe it ("the chat about the login bug"), and the agent
+looks for it. On request it can write to another chat, stop it, rename it,
+complete it or snooze it. When an agent names a chat in a reply, the name is a
+link that opens it. In "Ask for approval" you may be asked before a tool is used.
 
 ## Dictation
 
@@ -282,7 +332,9 @@ The values are `ask` (the default), `accept_edits`, `auto` and `full_access`.
 
 Chats are listed as "Ready" (your turn: finished, failed, stopped or waiting
 for your answer), "Running", "Snoozed" and "Completed". In each, the chat whose
-status changed last is on top; in "Snoozed" it is the next one to wake.
+status changed last is on top; in "Snoozed" it is the next one to wake. Chats that
+an agent started stand under the chat they were started from while they work, need
+you or have something new, and while you have one of them open.
 
 To put a chat away until later, point at its row and press the clock, or
 right-click it and choose "Snooze…". It comes back on top at the time you pick,

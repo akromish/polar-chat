@@ -408,6 +408,7 @@ fn send(handle: &mut SessionHandle, turn: usize, uploads: Vec<Upload>) -> Result
         text: "Contract check: reply briefly.".into(),
         uploads,
         history,
+        origin: None,
     };
     handle
         .session
@@ -776,6 +777,7 @@ mod tests {
                 attachments: Vec::new(),
                 sent_from: None,
                 steered: false,
+                origin: None,
             },
         };
         let error = Item {

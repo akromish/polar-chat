@@ -15,7 +15,7 @@ use gpui_component::text::{
     MarkdownParseContext, MarkdownPlugin, TextView, TextViewState, TextViewStyle,
     markdown_ast::Node,
 };
-use polar_core::{FileLink, paths};
+use polar_core::{CHAT_LINK, FileLink, ThreadId, linked_chat, paths};
 
 use super::{Icon, compact_icon_button, control, open_image};
 use crate::theme;
@@ -36,6 +36,10 @@ const DOCUMENT_MAX_WIDTH: f32 = 720.;
 #[derive(Debug, Clone, PartialEq, Action)]
 #[action(namespace = files, no_json)]
 pub struct OpenFile(pub FileLink);
+
+#[derive(Debug, Clone, PartialEq, Action)]
+#[action(namespace = chats, no_json)]
+pub struct OpenChat(pub ThreadId);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Place {
@@ -100,6 +104,12 @@ fn dressed(view: TextView, place: Place, folders: &[PathBuf]) -> TextView {
         .on_link_click(move |url, event, window, cx| {
             let is_place_in_the_text = url.starts_with('#');
             if is_place_in_the_text || !follows(event) {
+                return;
+            }
+            if url.starts_with(CHAT_LINK) {
+                if let Some(chat) = linked_chat(url) {
+                    window.dispatch_action(Box::new(OpenChat(chat)), cx);
+                }
                 return;
             }
             match FileLink::from_url(url, &link_folders) {

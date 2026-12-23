@@ -12,6 +12,7 @@ pub struct ToolSpec {
     pub name: &'static str,
     pub description: &'static str,
     pub input_schema: Value,
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +75,18 @@ fn failure(id: &Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
+fn listed(tool: &ToolSpec) -> Value {
+    let mut listed = json!({
+        "name": tool.name,
+        "description": tool.description,
+        "inputSchema": tool.input_schema,
+    });
+    if tool.read_only {
+        listed["annotations"] = json!({ "readOnlyHint": true });
+    }
+    listed
+}
+
 fn answer(
     message: &Value,
     info: &ServerInfo,
@@ -103,11 +116,7 @@ fn answer(
             json!({
                 "tools": tools
                     .iter()
-                    .map(|tool| json!({
-                        "name": tool.name,
-                        "description": tool.description,
-                        "inputSchema": tool.input_schema,
-                    }))
+                    .map(listed)
                     .collect::<Vec<_>>()
             }),
         ),

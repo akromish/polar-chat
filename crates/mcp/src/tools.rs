@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 
+use crate::chat_tools::{ChatTool, chat_tools};
 use crate::protocol::ToolSpec;
 
 const OPEN_FILE: &str = "file_open";
@@ -10,6 +11,7 @@ const WAIT_LONGEST_MS: u64 = 30_000;
 pub enum AppTool {
     Browser(BrowserTool),
     OpenFile { path: String, line: Option<u32> },
+    Chat(ChatTool),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -62,8 +64,10 @@ pub fn app_tools() -> Vec<ToolSpec> {
             "required": ["path"],
             "additionalProperties": false
         }),
+        read_only: false,
     }];
     tools.extend(browser_tools());
+    tools.extend(chat_tools());
     tools
 }
 
@@ -78,16 +82,19 @@ fn browser_tools() -> Vec<ToolSpec> {
                 "required": ["url"],
                 "additionalProperties": false
             }),
+            read_only: false,
         },
         ToolSpec {
             name: "browser_back",
             description: "Go back to the previous page and return a snapshot of it.",
             input_schema: empty(),
+            read_only: false,
         },
         ToolSpec {
             name: "browser_snapshot",
             description: "Read the current page as text: its headings, text, links, buttons and fields, each control with a reference such as e12 for browser_click and browser_type. Take a new snapshot after the page changes.",
             input_schema: empty(),
+            read_only: false,
         },
         ToolSpec {
             name: "browser_click",
@@ -98,6 +105,7 @@ fn browser_tools() -> Vec<ToolSpec> {
                 "required": ["ref"],
                 "additionalProperties": false
             }),
+            read_only: false,
         },
         ToolSpec {
             name: "browser_type",
@@ -112,6 +120,7 @@ fn browser_tools() -> Vec<ToolSpec> {
                 "required": ["ref", "text"],
                 "additionalProperties": false
             }),
+            read_only: false,
         },
         ToolSpec {
             name: "browser_press_key",
@@ -122,6 +131,7 @@ fn browser_tools() -> Vec<ToolSpec> {
                 "required": ["key"],
                 "additionalProperties": false
             }),
+            read_only: false,
         },
         ToolSpec {
             name: "browser_scroll",
@@ -132,6 +142,7 @@ fn browser_tools() -> Vec<ToolSpec> {
                 "required": ["pixels"],
                 "additionalProperties": false
             }),
+            read_only: false,
         },
         ToolSpec {
             name: "browser_wait_for",
@@ -145,16 +156,19 @@ fn browser_tools() -> Vec<ToolSpec> {
                 "required": ["text"],
                 "additionalProperties": false
             }),
+            read_only: false,
         },
         ToolSpec {
             name: "browser_screenshot",
             description: "Take a picture of the visible part of the page.",
             input_schema: empty(),
+            read_only: false,
         },
         ToolSpec {
             name: "browser_console",
             description: "Read what the page has written to its console since it loaded, errors included.",
             input_schema: empty(),
+            read_only: false,
         },
     ]
 }
@@ -168,6 +182,9 @@ fn text(arguments: &Value, name: &str) -> Result<String, String> {
 
 impl AppTool {
     pub fn parse(name: &str, arguments: &Value) -> Result<Self, String> {
+        if let Some(tool) = ChatTool::parse(name, arguments) {
+            return tool.map(AppTool::Chat);
+        }
         if name != OPEN_FILE {
             return BrowserTool::parse(name, arguments).map(AppTool::Browser);
         }
