@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result};
 use polar_core::delegation::Outline;
 use polar_core::{
-    Fate, FileLink, HarnessRegistry, MessageSearch, Query, Source, ThreadId, ThreadStore,
+    Fate, FileLink, HarnessRegistry, Load, MessageSearch, Query, Source, ThreadId, ThreadStore,
     Transcript, files, paths, worktree,
 };
 use polar_engine::{AppTools, Engine, EngineOptions, Input, Notice, Office};
@@ -34,11 +34,14 @@ const NOBODY_TO_SHOW: &str = "The app that shows this chat is not connected to t
 
 type Discover = Box<dyn Fn() -> HarnessRegistry + Send>;
 
+pub type ReadLoad = Arc<dyn Fn() -> Result<Load> + Send + Sync>;
+
 pub struct HostOptions {
     pub store: ThreadStore,
     pub discover: Discover,
     pub tools: Option<(AppTools, async_channel::Receiver<Call>)>,
     pub home: PathBuf,
+    pub load: ReadLoad,
 }
 
 #[derive(Clone)]
@@ -86,6 +89,7 @@ struct Client {
 struct Desk {
     engine: Engine,
     discover: Discover,
+    load: ReadLoad,
     store: ThreadStore,
     home: PathBuf,
     run: String,
@@ -138,6 +142,7 @@ impl Host {
         let desk = Desk {
             engine,
             discover: options.discover,
+            load: options.load,
             messages: Arc::new(Mutex::new(MessageSearch::new(options.store.clone()))),
             store: options.store,
             home: options.home,
@@ -670,6 +675,10 @@ impl Desk {
                     .collect();
                 answer(located)
             }),
+            Ask::Load => {
+                let read = self.load.clone();
+                self.in_background(client, id, move || answered(read()))
+            }
         }
     }
 

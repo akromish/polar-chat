@@ -859,7 +859,7 @@ fn a_button_that_changes_its_name_keeps_the_keyboard() {
     assert!(app.names("Button").contains(&"Hide panel".to_owned()));
 }
 
-const PC_MACHINES: [&str; 2] = ["This Mac", "pc"];
+const PC_MACHINES: [&str; 3] = ["Any machine", "This Mac", "pc"];
 
 #[test]
 fn another_machine_and_a_chat_on_it() {
@@ -883,7 +883,9 @@ fn another_machine_and_a_chat_on_it() {
         );
     }
     app.check("home, Machine menu", &[]);
-    home.update(&mut app.cx, |home, cx| home.open(None, cx));
+    home.update(&mut app.cx, |home, cx| home.select_any_machine(cx));
+    app.check("home, for any machine", &[]);
+    home.update(&mut app.cx, |home, cx| home.select_machine(Some("pc"), cx));
 
     app.cx.update(|window, cx| {
         home.update(cx, |home, cx| home.type_and_submit("Hi", window, cx));

@@ -1020,6 +1020,49 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   Rust's own linker, so a Mac needs no other toolchain. Keep C code out of the
   crates the host uses, or that ends.
 
+### Any machine
+
+The rules come from how T3 Code does it ("Auto balance"), without its mistake of
+keeping a pick that was made when the draft was opened. `core`'s `load` module
+measures a machine and ranks them, `Draft::start_as` says whether the same chat can
+start elsewhere, `home_view.rs` asks the machines and `workspace/machines.rs` picks.
+`snapshot/machines.rs` tests it against a host with a load the test sets.
+
+- "Any machine" is a choice of the home screen, not a machine. The pick is made
+  when the message is sent, from numbers asked for at that moment (`Ask::Load`, and
+  `Load::read` for this Mac). Never pick from numbers kept from before.
+- `Load` is the cores, the load average of the last minute, and the memory that is
+  free. Linux reads `/proc`. A Mac runs `sysctl`, whose `kern.memorystatus_level` is
+  the share of memory macOS calls free. No crate and no C code, so the host still
+  builds for Linux from a Mac.
+- `Load::room` is how many more chats fit: the cores that are not busy, or the free
+  memory at 2 GB a chat, whichever is less. A chat that works counts as one busy
+  core even while it waits for its model, because the load average shows a new chat
+  only after a minute. Without that, chats sent one after the other all land on the
+  same machine. The workspace counts them (`chats_working_on`), since only it knows
+  every machine's chats.
+- A busy machine is still picked if it is the least busy. Nothing is refused for
+  load: the user asked for a machine, not for a free one.
+- A machine can take the chat only if it is connected and has the harness, the
+  model, the permission mode and, by its name, the repo; with "New worktree" the
+  repo must also be one git can make a worktree of. Never fall back to another model
+  or mode there (`Lacks`). Its row in the menu says what is missing.
+- The home screen still shows one machine's choices (`site`). With "Any machine"
+  that machine is always connected (`keep_to_a_connected_machine`) and has the repo
+  that is chosen: the repo menu lists every connected machine's repos, and picking
+  one that the shown machine lacks moves to a machine that has it, with the choices
+  made so far (`move_with_choices`).
+- The chat that starts elsewhere is the same chat (`start_as` keeps its id) in that
+  machine's folder. Only the machine that is picked is asked to start anything.
+- A machine that has not answered after `ROOM_IS_KNOWN_WITHIN` is passed over. One
+  that answers but cannot say how busy it is comes after all that can.
+- A message that mentions a chat stays on the machine that is shown, because a
+  mention reaches only chats of the same machine.
+- Nothing copies a repo between machines. The same name is taken to be the same
+  project; what is checked out there is the user's business.
+- An agent's `chat_start` does not pick a machine. A subagent runs where its parent
+  runs.
+
 ## The agent's tools for the panel
 
 - The app offers each chat an MCP server named `polar`
@@ -1134,7 +1177,9 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   chat, or the reports of several.
 - `machines` in `settings.json` lists the other machines, each with a `name`, its
   `ssh` name and a `folder`. The name is what the app calls it and is also the
-  folder of its images. `last_machine` is where the last new chat was started.
+  folder of its images. `last_machine` is where the last new chat was started, and
+  `any_machine` says that its machine was left to the app. A draft has `any_machine`
+  too, beside the `machine` whose choices it shows.
 - A draft is a folder in the data folder's `drafts`: `draft.json`, with a `version`,
   and its images in `images`, like a chat's. An attached file or folder is only a path.
 - `queue` in `meta.json` holds the messages that wait to be sent, with their

@@ -488,10 +488,20 @@ rail at its left, on the home screen and in a chat alike. Looking at another
 harness changes nothing until one of its models is picked.
 
 With other machines in Settings, the machine picker comes before all the others:
-"This Mac", then the machines by name, in `text`. One that cannot be reached says
-why in its row and can still be picked. The line under the greeting then says so
-too, in the interface font and not in mono, since it is no path. Without other
-machines there is no such picker.
+"Any machine", then "This Mac", then the machines by name, in `text`. "Any machine"
+has "Starts where there is the most room." under it. A machine's row says how busy
+it was when the menu opened: "3 of 8 cores busy, 11 GB of memory free." One that
+cannot be reached says why instead and can still be picked. The line under the
+greeting then says so too, in the interface font and not in mono, since it is no
+path. Without other machines there is no such picker.
+
+With "Any machine" the picker says only that, never the machine it will be, because
+that is settled when the message is sent. The repo picker then offers the repos of
+every connected machine, and the other pickers and the line under the greeting show
+one machine that has the repo. In the menu, a machine that cannot take the chat as
+it is chosen says what is missing instead of how busy it is: "radio is not there."
+While the machines are asked, "Looking for the machine with the most room…" stands
+under the pickers in 13 px `muted`, as "Starting on pc…" does after it.
 
 On the home screen the repo picker comes first after it: "No repo" in `muted`, or the
 repo's name in `text`. It starts on the last chat's choice. "No repo" tops its

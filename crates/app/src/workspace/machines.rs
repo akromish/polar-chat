@@ -5,8 +5,8 @@ use std::rc::Rc;
 use anyhow::Result;
 use gpui::{App, AppContext as _, Context, SharedString, Task, Window};
 use polar_core::{
-    Draft, Excerpt, Fate, FileLink, HarnessId, HarnessRegistry, Machine, Message, Settings,
-    ThreadId, ThreadMeta,
+    Activity, Draft, Excerpt, Fate, FileLink, HarnessId, HarnessRegistry, Machine, Message,
+    Settings, ThreadId, ThreadMeta, load,
 };
 use polar_engine::office::Change;
 use polar_engine::{Action, Glance, ModelLists};
@@ -20,6 +20,7 @@ use serde_json::Value;
 
 use super::Workspace;
 use crate::distant::Distant;
+use crate::home_view::{Candidate, NO_ROOM_FOUND};
 use crate::settings_view::MachineRow;
 use crate::thread::NOT_CONNECTED;
 use crate::ui::FollowLink;
@@ -785,6 +786,48 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    pub(crate) fn chats_working_on(&self, machine: Option<&str>, cx: &App) -> usize {
+        let there = self
+            .threads
+            .iter()
+            .filter(|meta| meta.machine.as_deref() == machine);
+        there
+            .filter(|meta| self.glance(&meta.id, cx).activity == Activity::Working)
+            .count()
+    }
+
+    pub(super) fn start_where_there_is_room(
+        &mut self,
+        candidates: &[Candidate],
+        message: Message,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rooms: Vec<_> = candidates
+            .iter()
+            .map(|candidate| {
+                let machine = candidate.meta.machine.as_deref();
+                (candidate.load, self.chats_working_on(machine, cx))
+            })
+            .collect();
+        match load::most_room(&rooms) {
+            Some(roomiest) => {
+                self.start_chat(candidates[roomiest].meta.clone(), message, window, cx);
+            }
+            None => self
+                .home
+                .update(cx, |home, cx| home.failed(NO_ROOM_FOUND.into(), cx)),
+        }
+    }
+
+    pub(super) fn remember_any_machine(&mut self, any_machine: bool) {
+        if self.any_machine != any_machine {
+            let saved = Settings::write_one(&self.settings_file, "any_machine", any_machine);
+            self.any_machine = any_machine;
+            self.report_save(saved);
+        }
     }
 
     pub(super) fn remember_machine(&mut self, started: &ThreadId) {

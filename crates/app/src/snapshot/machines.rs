@@ -4,7 +4,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use polar_core::{Choices, FileLink, Image as Picture, Machine, ModelPick};
+use polar_core::{Choices, FileLink, Image as Picture, Load, Machine, ModelPick};
 use polar_remote::{Connector, Host, HostOptions, Link, Wire};
 use serde_json::json;
 
@@ -14,11 +14,20 @@ use crate::settings_view::SettingsEvent;
 
 const SIZE: (f32, f32) = (1100., 720.);
 
+const PC_LOAD: Load = Load {
+    cores: 16,
+    busy_cores: 0.5,
+    memory: 64 << 30,
+    free_memory: 50 << 30,
+};
+
 pub(super) struct Pc {
     pub(super) dir: tempfile::TempDir,
     host: Host,
     plugged: Mutex<Vec<UnixStream>>,
     is_out: AtomicBool,
+    load: Arc<Mutex<Option<Load>>>,
+    is_slow: Arc<AtomicBool>,
 }
 
 struct Cable(Arc<Pc>);
@@ -60,7 +69,17 @@ impl Pc {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("git/radio")).unwrap();
         let crew = crew.clone();
+        let load = Arc::new(Mutex::new(Some(PC_LOAD)));
+        let is_slow = Arc::new(AtomicBool::new(false));
+        let (measured, waits) = (load.clone(), is_slow.clone());
         let options = HostOptions {
+            load: Arc::new(move || {
+                while waits.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                let load = *measured.lock().unwrap();
+                load.ok_or_else(|| anyhow::anyhow!("this machine cannot say how busy it is"))
+            }),
             store: ThreadStore::open(&dir.path().join("data")).unwrap(),
             discover: Box::new(move || {
                 let mut harnesses = HarnessRegistry::default();
@@ -75,7 +94,13 @@ impl Pc {
             dir,
             plugged: Mutex::default(),
             is_out: AtomicBool::new(false),
+            load,
+            is_slow,
         })
+    }
+
+    fn set_load(&self, load: Option<Load>) {
+        *self.load.lock().unwrap() = load;
     }
 
     fn connect(self: &Arc<Self>) -> crate::workspace::Connect {
@@ -529,6 +554,7 @@ fn draft_for(machine: &str) -> Choices {
         repo: Some("radio".into()),
         new_worktree: false,
         machine: Some(machine.into()),
+        any_machine: false,
     }
 }
 
@@ -616,4 +642,277 @@ fn a_draft_keeps_its_choices_until_its_machine_can_be_reached() {
     });
     app.press("enter");
     assert_eq!(sent_first(&mut app, &crew).text, "Tune the radio");
+}
+
+const IDLE: Load = Load {
+    cores: 8,
+    busy_cores: 0.,
+    memory: 16 << 30,
+    free_memory: 16 << 30,
+};
+
+fn open_for_any_machine(
+    pc: &Arc<Pc>,
+    crew: &Crew,
+    change: impl FnOnce(&mut WorkspaceOptions),
+) -> Harnessed {
+    let known = pc.known();
+    let here: Arc<dyn Harness> = Arc::new(crew.clone());
+    let mut app = open_workspace_changed(
+        vec![here],
+        SIZE,
+        |_| {},
+        |options| {
+            known(options);
+            change(options);
+        },
+    );
+    wait_for_status(&mut app, "Connected");
+    let home = app.home();
+    app.cx
+        .update(|cx| home.update(cx, |home, cx| home.select_any_machine(cx)));
+    app.wait_until("both machines are ready", |cx| {
+        let home = home.read(cx);
+        home.offered() == ["jobradar", "radio"]
+            && home.knows_models_of(None)
+            && home.knows_models_of(Some("pc"))
+    });
+    app
+}
+
+fn send_from_home(app: &mut Harnessed, text: &str) {
+    let (home, window) = (app.home(), app.window);
+    window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.new_chat(window, cx);
+            home.update(cx, |home, cx| home.type_and_submit(text, window, cx));
+        })
+        .unwrap();
+}
+
+fn folder_of_chat(app: &mut Harnessed, crew: &Crew, at: usize) -> PathBuf {
+    let home = app.home();
+    app.wait_until("the chat has started", |cx| {
+        let members = crew.0.lock().unwrap();
+        let is_sent = members
+            .get(at)
+            .is_some_and(|member| !member.sent.is_empty());
+        is_sent && !home.read(cx).is_starting()
+    });
+    crew.0.lock().unwrap()[at].options.working_dir.clone()
+}
+
+fn starts_on_pc(app: &mut Harnessed, crew: &Crew, pc: &Pc, text: &str) -> bool {
+    let at = crew.0.lock().unwrap().len();
+    send_from_home(app, text);
+    let folder = folder_of_chat(app, crew, at);
+    let window = app.window;
+    app.wait_until("the chat is at work", |cx| {
+        let workspace = window.read(cx);
+        workspace.chats_working_on(None, cx) + workspace.chats_working_on(Some("pc"), cx) > at
+    });
+    folder.starts_with(pc.dir.path())
+}
+
+#[test]
+fn a_chat_for_any_machine_starts_where_there_is_the_most_room() {
+    let crew = Crew::default();
+    let pc = Pc::new(&crew);
+    let mut app = open_for_any_machine(&pc, &crew, |_| {});
+    let home = app.home();
+    app.cx
+        .update(|cx| home.update(cx, |home, cx| home.open_machines(cx)));
+    app.wait_until("both say how busy they are", |cx| {
+        let home = home.read(cx);
+        home.load_of(None) == Some(MAC_LOAD) && home.load_of(Some("pc")) == Some(PC_LOAD)
+    });
+    app.save_snapshot("machines-home-any-menu.png", SIZE);
+    app.cx
+        .update(|cx| home.update(cx, |home, cx| home.open(None, cx)));
+    app.save_snapshot("machines-home-any.png", SIZE);
+
+    assert!(starts_on_pc(&mut app, &crew, &pc, "Tune the radio"));
+    let settings = std::fs::read_to_string(app._data.path().join("settings.json")).unwrap();
+    assert!(settings.contains("\"any_machine\": true"), "{settings}");
+    assert!(settings.contains("\"last_machine\": \"pc\""), "{settings}");
+    assert!(app.store.list().unwrap().is_empty(), "nothing is kept here");
+
+    pc.set_load(Some(Load {
+        busy_cores: 15.5,
+        ..PC_LOAD
+    }));
+    assert!(!starts_on_pc(&mut app, &crew, &pc, "Feed the bear"));
+    assert_eq!(app.store.list().unwrap().len(), 1);
+
+    pc.set_load(None);
+    assert!(
+        !starts_on_pc(&mut app, &crew, &pc, "Count the fish"),
+        "one that cannot say how busy it is comes last"
+    );
+}
+
+#[test]
+fn a_chat_at_work_counts_before_the_load_shows_it() {
+    let crew = Crew::default();
+    let pc = Pc::new(&crew);
+    pc.set_load(Some(IDLE));
+    let mut app = open_for_any_machine(&pc, &crew, |options| {
+        options.read_load = Arc::new(|| Ok(IDLE));
+    });
+    assert!(
+        !starts_on_pc(&mut app, &crew, &pc, "One"),
+        "this Mac comes first when both have the same room"
+    );
+    assert!(
+        starts_on_pc(&mut app, &crew, &pc, "Two"),
+        "this Mac has a chat at work now"
+    );
+    assert!(!starts_on_pc(&mut app, &crew, &pc, "Three"));
+}
+
+#[test]
+fn a_chat_for_any_machine_only_starts_where_its_repo_is() {
+    let crew = Crew::default();
+    let pc = Pc::new(&crew);
+    let mut app = open_for_any_machine(&pc, &crew, |_| {});
+    let home = app.home();
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| home.pick_repo(Some("jobradar"), cx));
+        let said = home.read(cx).said_of(Some("pc"));
+        assert_eq!(said.as_deref(), Some("jobradar is not there."));
+    });
+    assert!(
+        !starts_on_pc(&mut app, &crew, &pc, "Find a job"),
+        "pc has more room, but no such repo"
+    );
+    let here = app._data.path().join("workspace/jobradar");
+    assert_eq!(crew.0.lock().unwrap()[0].options.working_dir, here);
+
+    pc.set_load(Some(Load {
+        busy_cores: 15.5,
+        ..PC_LOAD
+    }));
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| home.pick_repo(Some("radio"), cx));
+        let home = home.read(cx);
+        assert_eq!((home.machine(), home.repo()), (Some("pc"), Some("radio")));
+        assert!(home.is_for_any_machine());
+        assert_eq!(home.said_of(None).as_deref(), Some("radio is not there."));
+    });
+    assert!(
+        starts_on_pc(&mut app, &crew, &pc, "Tune it"),
+        "pc is busy, but only it has the repo"
+    );
+    let there = pc.dir.path().join("git/radio");
+    assert_eq!(crew.0.lock().unwrap()[1].options.working_dir, there);
+}
+
+#[test]
+fn any_machine_leaves_out_one_that_cannot_be_reached() {
+    let crew = Crew::default();
+    let pc = Pc::new(&crew);
+    let mut app = open_for_any_machine(&pc, &crew, |options| {
+        options.any_machine = true;
+        options.last_machine = Some("pc".into());
+    });
+    let home = app.home();
+    app.cx.update(|cx| {
+        let home = home.read(cx);
+        assert!(
+            home.is_for_any_machine(),
+            "it was the choice of the last chat"
+        );
+        assert_eq!(home.machine(), None, "pc was not connected yet");
+    });
+    app.cx
+        .update(|cx| home.update(cx, |home, cx| home.pick_repo(Some("radio"), cx)));
+    app.cx
+        .update(|cx| assert_eq!(home.read(cx).machine(), Some("pc")));
+
+    pc.unplug();
+    wait_for_status(&mut app, "timed out");
+    app.cx.update(|cx| {
+        let home = home.read(cx);
+        assert!(home.is_for_any_machine());
+        assert_eq!((home.machine(), home.repo()), (None, None));
+        assert_eq!(home.offered(), ["jobradar"]);
+    });
+    app.save_snapshot("machines-home-any-offline.png", SIZE);
+    assert!(!starts_on_pc(&mut app, &crew, &pc, "Anyone there?"));
+}
+
+#[test]
+fn a_machine_that_does_not_answer_in_time_is_passed_over() {
+    let crew = Crew::default();
+    let pc = Pc::new(&crew);
+    let mut app = open_for_any_machine(&pc, &crew, |_| {});
+    let home = app.home();
+    pc.is_slow.store(true, Ordering::SeqCst);
+    send_from_home(&mut app, "Hello?");
+    app.wait_until("this Mac has answered", |cx| home.read(cx).is_starting());
+    app.cx.run_until_parked();
+    assert!(crew.0.lock().unwrap().is_empty(), "it still waits for pc");
+    app.save_snapshot("machines-home-looking.png", SIZE);
+
+    app.cx.advance_clock(crate::home_view::ROOM_IS_KNOWN_WITHIN);
+    let folder = folder_of_chat(&mut app, &crew, 0);
+    pc.is_slow.store(false, Ordering::SeqCst);
+    assert!(folder.starts_with(app._data.path()), "{folder:?}");
+}
+
+#[test]
+fn a_draft_for_any_machine_reopens_for_any_machine() {
+    let crew = Crew::default();
+    let pc = Pc::new(&crew);
+    let mut app = open_for_any_machine(&pc, &crew, |_| {});
+    let home = app.home();
+    app.press("t u n e");
+    new_chat(&mut app);
+    app.cx
+        .update(|cx| home.update(cx, |home, cx| home.select_machine(Some("pc"), cx)));
+    app.cx
+        .update(|cx| assert!(!home.read(cx).is_for_any_machine()));
+
+    open_draft(&mut app, "tune");
+    app.cx.update(|cx| {
+        let home = home.read(cx);
+        assert!(home.is_for_any_machine());
+        assert_eq!(home.machine(), None);
+    });
+    let kept = Drafts::open(app._data.path()).unwrap();
+    assert!(kept.iter().next().unwrap().choices.any_machine);
+    app.press("enter");
+    let folder = folder_of_chat(&mut app, &crew, 0);
+    assert!(folder.starts_with(pc.dir.path()), "pc has the most room");
+}
+
+#[test]
+fn a_message_that_mentions_a_chat_stays_on_that_chats_machine() {
+    let crew = Crew::default();
+    let pc = Pc::new(&crew);
+    let mut app = open_for_any_machine(&pc, &crew, |_| {});
+    let (home, window) = (app.home(), app.window);
+    let input = app.cx.update(|cx| home.read(cx).input());
+    let mentioned = ChatRef {
+        id: ThreadId::generate(),
+        title: "Old plans".into(),
+    };
+    let message = Message {
+        text: "Go on from there".into(),
+        uploads: vec![polar_core::Upload::Chat(mentioned)],
+        ..Message::default()
+    };
+    window
+        .update(&mut app.cx, |_, window, cx| {
+            input.update(cx, |input, cx| {
+                input.put_back(message, window, cx);
+                input.submit(cx);
+            });
+        })
+        .unwrap();
+    let folder = folder_of_chat(&mut app, &crew, 0);
+    assert!(
+        folder.starts_with(app._data.path()),
+        "pc has more room, but the chat that is mentioned is here"
+    );
 }

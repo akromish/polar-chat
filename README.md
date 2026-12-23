@@ -297,6 +297,14 @@ are the ones of the machine you pick, and so is a new worktree. Chats from every
 machine are in one sidebar, each with its machine's name, and search looks
 through all of them.
 
+Pick "Any machine" there if you do not mind where a chat runs. When you send the
+message, the app asks every connected machine how busy it is and starts the chat
+on the one with the most room: the most cores that are not busy, or the most free
+memory at 2 GB a chat, whichever runs out first. A machine is only asked if it has
+the repo you chose, by its name, and the harness and model. Nothing copies a repo
+from one machine to another, so keep them in step yourself, with git. A chat stays
+on the machine it started on.
+
 - Files and images you attach are copied to the machine, up to 30 MB and 2,000
   files for each file or folder. A chat's terminal opens a shell there.
 - Files open in the panel read-only, as they do here. To pick one, follow a link
@@ -468,7 +476,7 @@ that file as you wrote it.
   as a list. The names of the folders in your working folder are added to it.
 
 Set by the app as you use it: `sidebar_hidden`, `sidebar_width`,
-`panel_width`, `last_machine`, `quran_verse` and `quran_reading`. The
+`panel_width`, `last_machine`, `any_machine`, `quran_verse` and `quran_reading`. The
 sidebar is hidden and shown with the button beside the window buttons or
 Cmd+S; while hidden, moving the pointer to the window's left edge slides it
 out over the chat. Drag its right edge to resize it; double-click the edge
