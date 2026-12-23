@@ -3,13 +3,13 @@ use std::path::Path;
 
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FollowMode,
-    FontWeight, ListAlignment, ListOffset, ListState, Rgba, Role, SharedString, Subscription, Task,
-    Window, div, list, prelude::*, px, relative,
+    FontWeight, ListAlignment, ListOffset, ListState, Rgba, Role, SharedString, Stateful,
+    Subscription, Task, Window, div, list, prelude::*, px, relative,
 };
 use polar_core::{
-    Attachment, Choice, Decision, FileChange, FileLink, FollowUp, Group, Headline, Image, Item,
-    ItemKind, Layout, Message, Model, ModelPick, PermissionMode, Place, Preparing, Queued, Request,
-    RequestKind, Response, ThreadRuntime, ToolStatus, Transcript, Turn, paths,
+    Answer, Attachment, Choice, Decision, FileChange, FileLink, FollowUp, Group, Headline, Image,
+    Item, ItemKind, Layout, Message, Model, ModelPick, Moment, PermissionMode, Place, Preparing,
+    Queued, Request, RequestKind, Response, ThreadRuntime, ToolStatus, Transcript, Turn, paths,
 };
 
 use crate::composer;
@@ -22,8 +22,8 @@ use crate::theme;
 use crate::thread::{Taken, Thread, ThreadEvent};
 use crate::ui::{
     self, Icon, LineInputEvent, OpenFile, Placement, SliderEvent, Submit, attachment_chip, button,
-    compact_icon_button, control, disclosure, harness_logo, icon, markdown, popup, problem_banner,
-    round_button, selectable_text, title_bar, working,
+    compact_icon_button, control, disclosure, harness_logo, hinted_label, icon, markdown, popup,
+    problem_banner, round_button, selectable_text, title_bar, working,
 };
 
 pub struct ThreadView {
@@ -700,11 +700,25 @@ impl ThreadView {
                 })
                 .child(self.render_message_actions(&item.id, text, cx)),
 
-            ItemKind::AssistantMessage { text } => div()
-                .py_2()
-                .text_size(px(theme::PROSE_SIZE))
-                .line_height(px(theme::PROSE_LINE_HEIGHT))
-                .child(markdown(("message", index), text.clone(), working_dir)),
+            ItemKind::AssistantMessage { text } => {
+                let answer = self
+                    .layout
+                    .answer_at(index)
+                    .filter(|_| !text.trim().is_empty());
+                div()
+                    .group(REPLY)
+                    .pt_2()
+                    .child(
+                        div()
+                            .pb_2()
+                            .text_size(px(theme::PROSE_SIZE))
+                            .line_height(px(theme::PROSE_LINE_HEIGHT))
+                            .child(markdown(("message", index), text.clone(), working_dir)),
+                    )
+                    .children(
+                        answer.map(|answer| self.render_reply_actions(&item.id, text, answer, cx)),
+                    )
+            }
 
             ItemKind::Error { message } => div()
                 .py_2()
@@ -773,16 +787,8 @@ impl ThreadView {
 
     fn render_message_actions(&self, id: &str, text: &str, cx: &Context<Self>) -> impl IntoElement {
         let runtime = self.thread.read(cx).runtime();
-        let copied = self.copied.as_ref().is_some_and(|(copied, _)| copied == id);
-        let copy = (!text.trim().is_empty()).then(|| {
-            let (glyph, name) = match copied {
-                true => (Icon::Check, "Copied"),
-                false => (Icon::Copy, "Copy message"),
-            };
-            let (id, text) = (id.to_owned(), text.to_owned());
-            compact_icon_button(SharedString::from(format!("copy-{id}")), glyph, name)
-                .on_click(cx.listener(move |this, _, _, cx| this.copy_message(&id, &text, cx)))
-        });
+        let copy =
+            (!text.trim().is_empty()).then(|| self.render_copy(id, text, "Copy message", cx));
         let edit = runtime.can_rewind_to(id).then(|| {
             let edit = SharedString::from(format!("edit-{id}"));
             let id = id.to_owned();
@@ -805,19 +811,48 @@ impl ThreadView {
                 ),
             }
         });
-        div()
-            .id(SharedString::from(format!("actions-{id}")))
-            .focusable()
-            .on_any_mouse_down(|_, window, _| window.prevent_default())
-            .h(px(ui::COMPACT_ICON_BUTTON_SIZE))
-            .mt(px(-4.))
-            .flex()
-            .gap_1()
-            .opacity(0.)
-            .in_focus(|actions| actions.opacity(1.))
-            .group_hover(USER_MESSAGE, |actions| actions.opacity(1.))
+        actions_under(id, USER_MESSAGE)
             .children(copy)
             .children(edit)
+    }
+
+    fn render_reply_actions(
+        &self,
+        id: &str,
+        text: &str,
+        answer: Answer,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let time = answer
+            .ended_at
+            .and_then(|ended_at| Moment::of(ended_at, &jiff::ZonedDateTime::now()))
+            .map(|moment| {
+                let id = SharedString::from(format!("time-{id}"));
+                hinted_label(id, moment.relative, moment.exact)
+                    .text_size(px(theme::SMALL_SIZE))
+                    .text_color(theme::muted())
+            });
+        actions_under(id, REPLY)
+            .ml(px(-COMPACT_ICON_INSET))
+            .child(self.render_copy(id, text, "Copy reply", cx))
+            .children(time)
+    }
+
+    fn render_copy(
+        &self,
+        id: &str,
+        text: &str,
+        name: &'static str,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let copied = self.copied.as_ref().is_some_and(|(copied, _)| copied == id);
+        let (glyph, name) = match copied {
+            true => (Icon::Check, "Copied"),
+            false => (Icon::Copy, name),
+        };
+        let (id, text) = (id.to_owned(), text.to_owned());
+        compact_icon_button(SharedString::from(format!("copy-{id}")), glyph, name)
+            .on_click(cx.listener(move |this, _, _, cx| this.copy_message(&id, &text, cx)))
     }
 
     fn answer(&mut self, request_id: &str, response: Response, cx: &mut Context<Self>) {
@@ -1487,6 +1522,25 @@ fn step_name(action: &str, subject: &str, state: Option<ToolState>) -> String {
 const EDIT_MESSAGE: &str = "Edit message";
 
 const USER_MESSAGE: &str = "user-message";
+
+const REPLY: &str = "reply";
+
+const COMPACT_ICON_INSET: f32 = (ui::COMPACT_ICON_BUTTON_SIZE - theme::COMPACT_ICON_SIZE) / 2.;
+
+fn actions_under(id: &str, message: &'static str) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(format!("actions-{id}")))
+        .focusable()
+        .on_any_mouse_down(|_, window, _| window.prevent_default())
+        .h(px(ui::COMPACT_ICON_BUTTON_SIZE))
+        .mt(px(-4.))
+        .flex()
+        .items_center()
+        .gap_1()
+        .opacity(0.)
+        .in_focus(|actions| actions.opacity(1.))
+        .group_hover(message, |actions| actions.opacity(1.))
+}
 
 const REPO_MAX_WIDTH: f32 = 200.;
 

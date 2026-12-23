@@ -452,6 +452,8 @@ fn background_work_is_listed_while_its_session_lives_and_its_turn_is_timed() {
         panic!("expected the reply and its time");
     };
     assert_eq!(reply.id, "unprompted");
+    let ended_at = time.made_at().expect("the turn's end has a time");
+    assert!(ended_at.abs_diff(now_millis()) < 60_000);
     assert!(matches!(time.kind, ItemKind::TurnTime { .. }), "{time:?}");
 
     runtime.handle_event(generation, listed(&[task]));

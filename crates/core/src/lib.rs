@@ -9,6 +9,7 @@ mod git;
 pub mod harness;
 pub mod message;
 pub mod model;
+pub mod moment;
 pub mod paths;
 pub mod runtime;
 pub mod search;
@@ -30,7 +31,7 @@ pub use event::{
     Request, RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,
 };
 pub use files::FileLink;
-pub use fold::{Group, Headline, Layout, Place, Turn, duration_label};
+pub use fold::{Answer, Group, Headline, Layout, Place, Turn, duration_label};
 pub use follow_up::{FollowUp, Queued};
 pub use git::Cancel;
 pub use harness::{
@@ -39,6 +40,7 @@ pub use harness::{
 };
 pub use message::{ImageUpload, Message, Upload};
 pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Toggle};
+pub use moment::Moment;
 pub use runtime::{Prepared, Preparing, Rewound, Sent, ThreadRuntime, Update};
 pub use search::{Excerpt, Matches, MessageSearch, Query};
 pub use settings::{AgentCommand, PermissionChoice, Settings, ThemeChoice, TitleChoice};

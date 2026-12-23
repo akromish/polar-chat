@@ -23,6 +23,12 @@ pub struct Group {
     pub summary: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Answer {
+    pub index: usize,
+    pub ended_at: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Headline {
     pub action: String,
@@ -34,6 +40,7 @@ pub struct Layout {
     places: Vec<Place>,
     turns: Vec<Turn>,
     groups: Vec<Group>,
+    answers: Vec<Answer>,
 }
 
 impl Layout {
@@ -48,6 +55,7 @@ impl Layout {
                 .collect(),
             turns: Vec::new(),
             groups: Vec::new(),
+            answers: Vec::new(),
         };
 
         let running_from = turn_active.then(|| {
@@ -118,6 +126,12 @@ impl Layout {
         let answer = inside
             .iter()
             .rposition(|item| matches!(item.kind, ItemKind::AssistantMessage { .. }));
+        if let Some(answer) = answer {
+            self.answers.push(Answer {
+                index: turn.start + answer,
+                ended_at: ended_at(items, &turn),
+            });
+        }
         let stop = inside.iter().position(|item| {
             matches!(
                 item.kind,
@@ -162,13 +176,22 @@ impl Layout {
             .find(|group| group.steps.contains(&index))
     }
 
+    pub fn answer_at(&self, index: usize) -> Option<Answer> {
+        let found = self
+            .answers
+            .binary_search_by_key(&index, |answer| answer.index);
+        Some(self.answers[found.ok()?])
+    }
+
     pub fn arranges_like(&self, other: &Layout, index: usize) -> bool {
         let shape = |layout: &Layout| {
             layout
                 .group_at(index)
                 .map(|group| (group.steps.start, group.live))
         };
-        self.place(index) == other.place(index) && shape(self) == shape(other)
+        self.place(index) == other.place(index)
+            && shape(self) == shape(other)
+            && self.answer_at(index) == other.answer_at(index)
     }
 }
 
@@ -231,6 +254,16 @@ impl Headline {
             subject: input.lines().next().unwrap_or_default().to_owned(),
         }
     }
+}
+
+fn ended_at(items: &[Item], turn: &Range<usize>) -> Option<u64> {
+    let time = items[turn.clone()]
+        .iter()
+        .find(|item| matches!(item.kind, ItemKind::TurnTime { .. }));
+    let steered = items
+        .get(turn.end)
+        .filter(|item| matches!(item.kind, ItemKind::UserMessage { steered: true, .. }));
+    time.or(steered)?.made_at()
 }
 
 fn is_step(kind: &ItemKind) -> bool {
@@ -433,6 +466,41 @@ mod tests {
         assert_eq!(turn.work, 1..4);
         assert_eq!(turn.heading, "Worked for 36s");
         assert_eq!(turn.summary, "ran 1 command");
+    }
+
+    #[test]
+    fn each_finished_turn_has_one_answer_and_the_running_one_has_none() {
+        let mut items: Vec<Item> = [
+            user(),
+            says(),
+            ran("Bash", "ls"),
+            says(),
+            time(36_000),
+            user(),
+            says(),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(id, kind)| item(id, kind))
+        .collect();
+        items[4].id = "019b4312-5e80-7000-8000-000000000000".into();
+
+        let answers = |turn_active: bool| {
+            let layout = Layout::of(&items, turn_active, kind_of);
+            (0..items.len())
+                .filter_map(|index| layout.answer_at(index))
+                .collect::<Vec<_>>()
+        };
+        let first = Answer {
+            index: 3,
+            ended_at: Some(0x019b_4312_5e80),
+        };
+        let cut_off = Answer {
+            index: 6,
+            ended_at: None,
+        };
+        assert_eq!(answers(true), [first]);
+        assert_eq!(answers(false), [first, cut_off]);
     }
 
     #[test]
