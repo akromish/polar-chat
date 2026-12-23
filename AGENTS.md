@@ -579,6 +579,15 @@ turns and validates what it emits.
   A button or tab placed inside the bar needs
   `.on_mouse_down(MouseButton::Left, ui::keep_double_click)`, or two quick
   clicks on it resize the window.
+- The empty parts of the sidebar move the window through
+  `ui::move_window_by_empty_space`, which leaves alone a press whose default was
+  prevented. `ui::control` prevents it; anything else in the sidebar that takes a
+  press has to do so too, as the search field does. The bar along the sidebar's
+  top is a `ui::title_row`, because a `ui::title_bar` in there would start to
+  move the window twice. The tests count the moves with `ui::window_moves`.
+- GPUI leaves the keyboard where it is when something that cannot take it is
+  pressed. What should let go of it then has to listen with
+  `on_mouse_down_out`, as the search field does.
 - GPUI reports an element with `on_hover` as no longer hovered when the mouse
   moves while a press on it is held. A button inside it that shows only on
   hover, such as a row's Complete, must stop the press from reaching it, or

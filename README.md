@@ -293,13 +293,14 @@ harness keeps working in the meantime.
 
 "Search chats" under "New chat" (Cmd+K) finds chats by their title and by
 what was said in them, snoozed and completed ones included. Up, Down and Return
-open a result; Escape brings the list back.
+open a result; Escape, or a click anywhere else, brings the list back.
 
 ## Quran
 
 "Quran" at the bottom of the sidebar (Cmd+Shift+R) opens the Quran beside
 whatever chat you are in, to read while a harness works. It stays open as you
-move between chats and comes back to the verse you were on.
+move between chats and comes back to the verse you were on. The button at its
+top right enlarges it over the window, and puts it back.
 
 Read both languages verse by verse, or only the Arabic or only the English,
 page by page. Letters are colored by tajweed; "Tajweed" says what each color

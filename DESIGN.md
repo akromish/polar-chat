@@ -673,7 +673,8 @@ Cmd+S) sits just right of the window buttons and never moves, whether the
 sidebar is shown, hidden or sliding out; titles to its right start after
 it. The sidebar's right edge can be dragged; a 2 px `muted` line shows
 under the pointer and while dragging, and a double click puts the width
-back to 260.
+back to 260. Wherever it holds nothing to press, it is a title bar: a drag
+there moves the window, and a double click does what one on a title bar does.
 
 **Search.** Under "New chat", a 32 px field with its icon and text in line
 with that button's, reading "Search chats". At rest it is as quiet as the
@@ -692,8 +693,11 @@ A chat found by a message shows it in place of its status line, cut to
 start just before the match, in `muted` with the found words in `text`; it
 opens at that message. Up and Down move an accent border, over a `hover`
 fill, along the rows and Return opens that chat, leaving the results to try
-another. Escape or the
-close button brings the list back. With nothing to show it says "No chats
+another. Escape, the
+close button, or a press anywhere but on the field and what it found brings the
+list back and gives the keyboard to the composer, or to what was pressed if that
+takes it. Once a result is open and the field has let go of the keyboard, only
+the close button and Escape in the field do. With nothing to show it says "No chats
 found".
 
 **Sidebar sections.** The chats stand in four sections: "Ready", "Running",
@@ -850,6 +854,14 @@ stands where the panel does, at the panel's width, over the home screen or
 any chat, and stays open from one chat to the next. A chat's own panel is
 under it and comes back when it closes. The button at the window's top right
 closes it, as it would the panel.
+
+It always opens at the side. The button at its header's right, `Icon::Expand`,
+"Enlarge", shows it over the scrim at the size of a modal, with its own header
+in place of a modal's title. There the button is `Icon::Shrink`, "Show at the
+side". It, Escape and a press outside put the Quran back at the side, at the same
+verse; Cmd+Shift+R closes it altogether. Its place at the side stays empty
+meanwhile, so nothing behind the scrim moves. Escape closes the list of surahs or
+the key to the colors first.
 
 Its 48 px header has the icon and the surah's number and name in Medium,
 which open the list of surahs in place of the page: a search field, then a

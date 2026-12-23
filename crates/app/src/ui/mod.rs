@@ -35,7 +35,7 @@ pub use fitted_image::{ShowImage, full_image, open_image};
 pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent, field_border};
 pub use markdown::{COPIED_FOR, Document, OpenFile, markdown, set_reply_width};
 pub use menu::{Choice, Placement, menu, popup};
-pub use modal::{keep_focus, modal};
+pub use modal::{keep_focus, modal, modal_frame};
 pub use mushaf_text::{MushafLayout, MushafWord, mushaf_text};
 pub use polar_scene::polar_scene;
 pub use scroll_box::scroll_box;
@@ -105,6 +105,7 @@ pub enum Icon {
     Clock,
     Close,
     Copy,
+    Expand,
     File,
     Folder,
     Gauge,
@@ -118,6 +119,7 @@ pub enum Icon {
     Reload,
     Search,
     Settings,
+    Shrink,
     Sidebar,
     Stop,
     Terminal,
@@ -135,6 +137,7 @@ pub fn icon(icon: Icon) -> Svg {
         Icon::Clock => "clock",
         Icon::Close => "close",
         Icon::Copy => "copy",
+        Icon::Expand => "expand",
         Icon::File => "file",
         Icon::Folder => "folder",
         Icon::Gauge => "gauge",
@@ -148,6 +151,7 @@ pub fn icon(icon: Icon) -> Svg {
         Icon::Reload => "reload",
         Icon::Search => "search",
         Icon::Settings => "settings",
+        Icon::Shrink => "shrink",
         Icon::Sidebar => "sidebar",
         Icon::Stop => "stop",
         Icon::Terminal => "terminal",
@@ -409,18 +413,47 @@ pub fn window_buttons_position() -> Point<Pixels> {
     point(px(16.), px(17.))
 }
 
-pub fn title_bar() -> Div {
+pub fn title_row() -> Div {
     div()
         .flex_none()
         .h(px(TITLE_BAR_HEIGHT))
         .flex()
         .items_center()
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
-            match event.click_count {
-                2 => window.titlebar_double_click(),
-                _ => window.start_window_move(),
-            }
-        })
+}
+
+pub fn title_bar() -> Div {
+    title_row().on_mouse_down(MouseButton::Left, |event, window, _| {
+        press_title_bar(event, window)
+    })
+}
+
+pub fn move_window_by_empty_space(event: &MouseDownEvent, window: &mut Window, _: &mut App) {
+    if !window.default_prevented() {
+        press_title_bar(event, window);
+    }
+}
+
+#[cfg(not(test))]
+fn press_title_bar(event: &MouseDownEvent, window: &Window) {
+    match event.click_count {
+        2 => window.titlebar_double_click(),
+        _ => window.start_window_move(),
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static WINDOW_MOVES: Cell<usize> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+fn press_title_bar(_: &MouseDownEvent, _: &Window) {
+    WINDOW_MOVES.with(|moves| moves.set(moves.get() + 1));
+}
+
+#[cfg(test)]
+pub fn window_moves() -> usize {
+    WINDOW_MOVES.with(Cell::get)
 }
 
 const WINDOW_DRAG_START: f32 = 4.;

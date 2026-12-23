@@ -19,7 +19,8 @@ use crate::quran_keys::{KeysSaved, QuranKeys};
 use crate::theme;
 use crate::ui::{
     self, Icon, LineInput, LineInputEvent, MushafLayout, MushafWord, Placement, control,
-    disclosure, icon, mushaf_text, pane, popup, segments, selectable_text, title_bar,
+    disclosure, icon, icon_button, mushaf_text, pane, popup, segments, selectable_text, title_bar,
+    title_row,
 };
 
 const TOOLBAR_HEIGHT: f32 = 44.;
@@ -76,6 +77,7 @@ impl Reading {
 pub enum QuranEvent {
     PlaceChanged(VerseKey),
     ReadingChanged(Reading),
+    SizeToggled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +116,7 @@ pub struct QuranView {
     open_notes: HashSet<u16>,
     index: Option<Index>,
     key_open: bool,
+    large: bool,
     saving: Option<Task<()>>,
     focus_handle: FocusHandle,
 }
@@ -177,7 +180,6 @@ fn column() -> Div {
     div()
         .w_full()
         .max_w(px(COLUMN_WIDTH))
-        .mx_auto()
         .px(px(COLUMN_PADDING))
 }
 
@@ -224,6 +226,7 @@ impl QuranView {
             open_notes: HashSet::new(),
             index: None,
             key_open: false,
+            large: false,
             saving: None,
             focus_handle: cx.focus_handle(),
         }
@@ -591,6 +594,28 @@ impl QuranView {
         cx.notify();
     }
 
+    pub(crate) fn set_large(&mut self, large: bool) {
+        self.large = large;
+    }
+
+    pub(crate) fn menu_open(&self) -> bool {
+        self.key_open
+    }
+
+    fn close_innermost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let searching = self
+            .index
+            .as_ref()
+            .map(|index| index.input.read(cx).is_focused(window, cx));
+        match (self.key_open, searching) {
+            (true, _) => self.toggle_tajweed_key(cx),
+            (false, Some(false)) => self.toggle_index(window, cx),
+            (false, Some(true)) => {}
+            (false, None) => return,
+        }
+        cx.stop_propagation();
+    }
+
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let title = match self.surah() {
             Some(surah) => format!("{}. {}", surah.number, surah.name),
@@ -607,9 +632,14 @@ impl QuranView {
                 .into_element(),
             false => div().id("quran-title"),
         };
-        title_bar()
+        let (header, glyph, resize) = match self.large {
+            true => (title_row().pr_2(), Icon::Shrink, "Show at the side"),
+            false => (title_bar().pr(px(TOGGLE_ROOM)), Icon::Expand, "Enlarge"),
+        };
+        header
             .pl_2()
-            .pr(px(TOGGLE_ROOM))
+            .gap_2()
+            .justify_between()
             .border_b_1()
             .border_color(theme::border())
             .child(
@@ -635,6 +665,11 @@ impl QuranView {
                                 .text_color(theme::muted()),
                         )
                     }),
+            )
+            .child(
+                icon_button("quran-size", glyph, resize)
+                    .on_mouse_down(MouseButton::Left, ui::keep_double_click)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(QuranEvent::SizeToggled))),
             )
     }
 
@@ -816,7 +851,7 @@ impl QuranView {
         ) else {
             return div().into_any_element();
         };
-        match row {
+        let row = match row {
             Row::Heading => self
                 .render_heading(&saved.quran, surah, cx)
                 .into_any_element(),
@@ -830,7 +865,13 @@ impl QuranView {
                 let next = saved.quran.surah(surah.number + 1);
                 self.render_end(next, cx).into_any_element()
             }
-        }
+        };
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .child(row)
+            .into_any_element()
     }
 
     fn render_heading(
@@ -1272,6 +1313,10 @@ impl Render for QuranView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = pane("quran", Role::Region, "Quran", &self.focus_handle)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close_innermost(window, cx);
+                    return;
+                }
                 let presses_a_control =
                     event.keystroke.key == "space" && !this.focus_handle.is_focused(window);
                 if !presses_a_control {
@@ -1282,6 +1327,7 @@ impl Render for QuranView {
             .flex_col()
             .size_full()
             .bg(theme::background())
+            .when(self.large, |view| view.rounded(px(theme::PANEL_RADIUS)))
             .text_size(px(theme::TEXT_SIZE))
             .child(self.render_header(cx));
         if self.shows_keys() {

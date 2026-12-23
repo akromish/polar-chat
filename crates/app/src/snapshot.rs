@@ -3803,6 +3803,88 @@ fn chats_are_searched_by_title_and_by_what_was_said() {
 }
 
 #[test]
+fn a_press_beside_the_search_closes_it() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    const PAGE: (f32, f32) = (800., 200.);
+    const RESULT: (f32, f32) = (100., 165.);
+    const BELOW_THE_RESULTS: (f32, f32) = (100., 500.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, search_store);
+    with_app_keys(&mut app);
+    let window = app.window;
+    let state = |app: &mut Harnessed| {
+        window
+            .update(&mut app.cx, |workspace, window, cx| {
+                let found = workspace.found().map(|found| found.len());
+                (workspace.search_focused(window, cx), found)
+            })
+            .unwrap()
+    };
+    let search = |app: &mut Harnessed| {
+        app.press("cmd-k L a n t e r n");
+        app.cx.advance_clock(Duration::from_millis(100));
+        app.wait_until("the messages are read", |cx| {
+            !window.read(cx).is_reading_messages()
+        });
+        app.cx.capture_screenshot(window.into()).unwrap();
+        assert_eq!(state(app), (true, Some(3)));
+    };
+
+    app.press("cmd-k");
+    app.cx.capture_screenshot(window.into()).unwrap();
+    app.click(PAGE.0, PAGE.1);
+    assert_eq!(state(&mut app), (false, None), "an empty field lets go too");
+    app.press("o k");
+    let home = app.home();
+    app.cx.update(|cx| {
+        let input = home.read(cx).input();
+        assert_eq!(input.read(cx).text(cx), "ok", "the composer has focus");
+    });
+
+    for (x, y) in [PAGE, BELOW_THE_RESULTS] {
+        search(&mut app);
+        app.click(x, y);
+        assert_eq!(state(&mut app), (false, None));
+    }
+
+    search(&mut app);
+    app.click(RESULT.0, RESULT.1);
+    assert!(app.active().is_some(), "a result still opens");
+    assert_eq!(
+        state(&mut app),
+        (false, Some(3)),
+        "the results stay to try another"
+    );
+}
+
+#[test]
+fn the_empty_parts_of_the_sidebar_move_the_window() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, search_store);
+    with_app_keys(&mut app);
+    app.save_snapshot("sidebar-empty-space.png", SIZE);
+    let moves = |app: &mut Harnessed, x: f32, y: f32| {
+        let before = crate::ui::window_moves();
+        app.click(x, y);
+        crate::ui::window_moves() - before
+    };
+    for (part, x, y) in [
+        ("the title", 180., 24.),
+        ("below the chats", 130., 450.),
+        ("beside the bottom buttons", 220., 695.),
+    ] {
+        assert_eq!(moves(&mut app, x, y), 1, "{part}");
+    }
+    for (part, x, y) in [
+        ("the search's icon", 24., 104.),
+        ("the search's text", 100., 104.),
+        ("a chat", 100., 165.),
+        ("new chat", 100., 66.),
+    ] {
+        assert_eq!(moves(&mut app, x, y), 0, "{part}");
+    }
+}
+
+#[test]
 fn searching_with_the_sidebar_hidden_slides_it_out() {
     use crate::workspace::Peek;
 
@@ -5226,6 +5308,62 @@ fn the_quran_opens_beside_any_chat_and_keeps_its_place() {
     assert!(quran(&mut app).is_none(), "Cmd+J closes what is beside");
     let (_, panel_open) = app.cx.update(|cx| window.read(cx).active_panel()).unwrap();
     assert!(panel_open, "the chat's own panel is still there");
+}
+
+#[test]
+fn the_quran_is_enlarged_from_the_side_and_goes_back_there() {
+    const SIZE: (f32, f32) = (1280., 720.);
+    const PLACE: VerseKey = VerseKey {
+        surah: 7,
+        verse: 24,
+    };
+    const ENLARGE: (f32, f32) = (1218., 24.);
+    const SHRINK: (f32, f32) = (1046., 97.);
+    let (mut app, reader) = open_quran_at(SIZE, crate::theme::Scheme::Dark, PLACE);
+    let window = app.window;
+    let is_large = |app: &mut Harnessed| {
+        let dialog = app.cx.update(|cx| window.read(cx).dialog());
+        matches!(dialog, Some(crate::workspace::Dialog::Quran))
+    };
+    let is_open = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).open_quran()).is_some();
+    app.save_snapshot("quran-side.png", SIZE);
+
+    assert!(!is_large(&mut app), "it opens at the side");
+    app.click(ENLARGE.0, ENLARGE.1);
+    assert!(is_large(&mut app));
+    app.settle_quran();
+    app.save_snapshot("quran-large.png", SIZE);
+    app.cx
+        .update(|cx| assert_eq!(reader.read(cx).place(), PLACE));
+
+    window
+        .update(&mut app.cx, |_, window, cx| {
+            reader.update(cx, |reader, cx| reader.toggle_index(window, cx));
+        })
+        .unwrap();
+    app.settle_quran();
+    app.save_snapshot("quran-large-index.png", SIZE);
+    app.press("escape");
+    assert!(is_large(&mut app), "Escape closes the list of surahs first");
+    app.settle_quran();
+    app.press("escape");
+    assert!(!is_large(&mut app));
+    assert!(is_open(&mut app), "it goes back to the side");
+    app.settle_quran();
+    app.cx
+        .update(|cx| assert_eq!(reader.read(cx).place(), PLACE));
+
+    app.click(ENLARGE.0, ENLARGE.1);
+    app.settle_quran();
+    app.click(SHRINK.0, SHRINK.1);
+    assert!(!is_large(&mut app) && is_open(&mut app));
+
+    app.click(ENLARGE.0, ENLARGE.1);
+    app.press("cmd-shift-r");
+    assert!(!is_large(&mut app) && !is_open(&mut app));
+    app.press("cmd-shift-r");
+    assert!(!is_large(&mut app), "it opens at the side again");
+    assert!(is_open(&mut app));
 }
 
 struct Shelf {
