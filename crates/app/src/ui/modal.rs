@@ -59,24 +59,42 @@ pub fn modal(
                 .child(icon(Icon::Close).text_color(theme::muted())),
         );
 
-    let panel = div()
-        .w(relative(0.8))
-        .h(relative(0.8))
-        .max_w(px(860.))
-        .max_h(px(640.))
+    let content = div()
         .flex()
         .flex_col()
         .gap_2()
         .px_8()
         .py_6()
+        .child(header)
+        .child(body.flex_1().min_h_0());
+    modal_frame(
+        title,
+        focus,
+        menu_open,
+        move |window, cx| on_close(window, cx),
+        content,
+    )
+}
+
+pub fn modal_frame(
+    name: impl Into<SharedString>,
+    focus: &FocusHandle,
+    menu_open: bool,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+    content: Div,
+) -> AnyElement {
+    let on_close = Rc::new(on_close);
+    let panel = content
+        .w(relative(0.8))
+        .h(relative(0.8))
+        .max_w(px(860.))
+        .max_h(px(640.))
         .rounded(px(theme::PANEL_RADIUS))
         .border_1()
         .border_color(theme::border())
         .bg(theme::background())
         .shadow_lg()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(header)
-        .child(body.flex_1().min_h_0());
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
     let dialog = div()
         .absolute()
@@ -103,5 +121,5 @@ pub fn modal(
             on_close(window, cx)
         }))
         .child(panel);
-    keep_focus("modal", Role::Dialog, title, focus, menu_open, dialog).into_any_element()
+    keep_focus("modal", Role::Dialog, name, focus, menu_open, dialog).into_any_element()
 }

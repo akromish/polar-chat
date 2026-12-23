@@ -502,6 +502,10 @@ fn the_quran_and_its_keys() {
     }
     reader.update(&mut app.cx, |reader, cx| reader.toggle_tajweed_key(cx));
     app.check("Quran, colors explained", &[]);
+    reader.update(&mut app.cx, |reader, cx| reader.toggle_tajweed_key(cx));
+    app.act(|workspace, window, cx| workspace.toggle_quran_size(window, cx));
+    app.check("Quran, enlarged", &[]);
+    app.act(|workspace, window, cx| workspace.toggle_quran_size(window, cx));
 
     const SECRET: &str = "never-to-be-read-aloud";
     app.cx.update(|window, cx| {

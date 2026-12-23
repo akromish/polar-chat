@@ -221,6 +221,7 @@ pub struct WorkspaceOptions {
 pub(crate) enum Dialog {
     Settings,
     Usage,
+    Quran,
     Image(ui::ShowImage),
 }
 
@@ -264,6 +265,7 @@ pub struct Workspace {
     asking: Option<Question>,
     prompt_focus: FocusHandle,
     image_focus: FocusHandle,
+    quran_focus: FocusHandle,
     row_focus: HashMap<ThreadId, FocusHandle>,
     running_open: bool,
     snoozed_open: bool,
@@ -576,6 +578,7 @@ impl Workspace {
             asking: None,
             prompt_focus: cx.focus_handle(),
             image_focus: cx.focus_handle(),
+            quran_focus: cx.focus_handle(),
             running_open: false,
             snoozed_open: false,
             completed_open: false,
@@ -740,6 +743,9 @@ impl Workspace {
     }
 
     pub fn toggle_quran(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quran_is_large() {
+            self.close_dialog(window, cx);
+        }
         if self.dialog.is_some() || self.asking.is_some() {
             return;
         }
@@ -747,11 +753,41 @@ impl Workspace {
         self.make_room_for_toggle(cx);
         match self.quran_open {
             true => self
-                .quran(cx)
+                .quran(window, cx)
                 .update(cx, |quran, cx| quran.focus(window, cx)),
             false => self.focus_current(window, cx),
         }
         cx.notify();
+    }
+
+    fn quran_is_large(&self) -> bool {
+        matches!(self.dialog, Some(Dialog::Quran))
+    }
+
+    pub(crate) fn toggle_quran_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quran_is_large() {
+            self.close_dialog(window, cx);
+            return;
+        }
+        if !self.quran_open || self.dialog.is_some() || self.asking.is_some() {
+            return;
+        }
+        let focus = self.quran_focus.clone();
+        self.open_dialog(Dialog::Quran, &focus, window, cx);
+        self.quran(window, cx)
+            .update(cx, |quran, cx| quran.focus(window, cx));
+    }
+
+    fn render_large_quran(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (quran, _) = self.quran.as_ref()?;
+        let close = cx.listener(|this, _: &(), window, cx| this.close_dialog(window, cx));
+        Some(ui::modal_frame(
+            "Quran",
+            &self.quran_focus,
+            quran.read(cx).menu_open(),
+            move |window, cx| close(&(), window, cx),
+            div().child(quran.clone()),
+        ))
     }
 
     fn keep_quran_current(&self, cx: &mut Context<Self>) {
@@ -771,7 +807,7 @@ impl Workspace {
         .detach();
     }
 
-    fn quran(&mut self, cx: &mut Context<Self>) -> Entity<QuranView> {
+    fn quran(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<QuranView> {
         if let Some((quran, _)) = &self.quran {
             return quran.clone();
         }
@@ -783,13 +819,17 @@ impl Workspace {
                 cx,
             )
         });
-        let changes = cx.subscribe(&quran, |this, _, event: &QuranEvent, cx| {
+        let changes = cx.subscribe_in(&quran, window, |this, _, event: &QuranEvent, window, cx| {
             let saved = match event {
                 QuranEvent::PlaceChanged(place) => {
                     Settings::write_one(&this.settings_file, "quran_verse", place.to_string())
                 }
                 QuranEvent::ReadingChanged(reading) => {
                     Settings::write_one(&this.settings_file, "quran_reading", reading.key())
+                }
+                QuranEvent::SizeToggled => {
+                    this.toggle_quran_size(window, cx);
+                    Ok(())
                 }
             };
             this.report_save(saved);
@@ -1116,8 +1156,13 @@ impl Workspace {
     }
 
     fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dialog = None;
-        self.focus_current(window, cx);
+        let closed = self.dialog.take();
+        match (closed, &self.quran) {
+            (Some(Dialog::Quran), Some((quran, _))) => {
+                quran.update(cx, |quran, cx| quran.focus(window, cx))
+            }
+            _ => self.focus_current(window, cx),
+        }
         cx.notify();
     }
 
@@ -1419,6 +1464,37 @@ impl Workspace {
         self.search_input
             .update(cx, |input, cx| input.set_text("", window, cx));
         cx.notify();
+    }
+
+    fn is_over_found(&self, position: Point<Pixels>) -> bool {
+        let list = &self.search_scroll;
+        let in_list = position - list.offset();
+        self.search.is_some()
+            && list.bounds().contains(&position)
+            && (0..)
+                .map_while(|row| list.bounds_for_item(row))
+                .any(|row| row.contains(&in_list))
+    }
+
+    fn pressed_beside_search(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let searching = self.search_input.read(cx).is_focused(window, cx);
+        if !searching || self.row_menu.is_some() || self.is_over_found(position) {
+            return;
+        }
+        cx.defer_in(window, |this, window, cx| {
+            if this.resizing.is_some() {
+                return;
+            }
+            this.clear_search(window, cx);
+            if this.search_input.read(cx).is_focused(window, cx) {
+                this.focus_current(window, cx);
+            }
+        });
     }
 
     fn handle_search(
@@ -2165,6 +2241,10 @@ impl Workspace {
             })
             .cursor_text()
             .text_size(px(theme::LABEL_SIZE))
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                this.pressed_beside_search(event.position, window, cx)
+            }))
             .on_click(cx.listener(|this, _, window, cx| {
                 if !this.search_input.read(cx).is_focused(window, cx) {
                     this.focus_search(window, cx);
@@ -2317,6 +2397,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .overflow_hidden()
+            .on_mouse_down(MouseButton::Left, ui::move_window_by_empty_space)
             .child(top_bar)
             .child(
                 div()
@@ -2711,7 +2792,8 @@ impl Workspace {
             Some(_) => px(glass::INSET),
             None => px(0.),
         };
-        let top_bar = self.sidebar_title(title_bar().pl(ui::after_sidebar_toggle(window) - inset));
+        let top_bar =
+            self.sidebar_title(ui::title_row().pl(ui::after_sidebar_toggle(window) - inset));
         let panel = self
             .sidebar_panel(top_bar, window, cx)
             .relative()
@@ -2746,7 +2828,7 @@ impl Workspace {
             sidebar_width_within(self.sidebar_width, f32::from(window.viewport_size().width));
         let travel = width + PEEK_INSET + PEEK_SHADOW;
         let top_bar = self.sidebar_title(
-            title_bar()
+            ui::title_row()
                 .h(px(ui::TITLE_BAR_HEIGHT - 2. * PEEK_INSET))
                 .pl(ui::after_sidebar_toggle(window) - px(PEEK_INSET)),
         );
@@ -2815,6 +2897,9 @@ impl Workspace {
 
     fn beside_chat(&self) -> Option<AnyElement> {
         match &self.quran {
+            Some(_) if self.quran_is_large() => {
+                Some(div().size_full().bg(theme::background()).into_any_element())
+            }
             Some((quran, _)) if self.quran_open => Some(quran.clone().into_any_element()),
             _ => self
                 .active_open()
@@ -2968,6 +3053,10 @@ impl Render for Workspace {
         self.follow_rows(cx);
         let on_glass = self.glass_shown().is_some();
         theme::set_sidebar_on_glass(on_glass);
+        let quran_is_large = self.quran_is_large();
+        if let Some((quran, _)) = &self.quran {
+            quran.update(cx, |quran, _| quran.set_large(quran_is_large));
+        }
         let panel = self
             .beside_chat()
             .map(|content| self.render_panel(content, window, cx));
@@ -3015,10 +3104,11 @@ impl Render for Workspace {
             .child(self.render_sidebar_toggle(window, cx))
             .when(has_toggle, |root| root.child(self.render_panel_toggle(cx)))
             .children(self.resizing.map(|edge| self.render_resizing(edge, cx)))
-            .children(self.dialog.clone().map(|dialog| match dialog {
-                Dialog::Settings => self.settings.clone().into_any_element(),
-                Dialog::Usage => self.usage.clone().into_any_element(),
-                Dialog::Image(image) => self.render_full_image(image, window, cx),
+            .children(self.dialog.clone().and_then(|dialog| match dialog {
+                Dialog::Settings => Some(self.settings.clone().into_any_element()),
+                Dialog::Usage => Some(self.usage.clone().into_any_element()),
+                Dialog::Quran => self.render_large_quran(cx),
+                Dialog::Image(image) => Some(self.render_full_image(image, window, cx)),
             }))
             .children(self.render_row_menu(window, cx))
             .children(self.render_question(cx))
