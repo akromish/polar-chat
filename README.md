@@ -398,5 +398,5 @@ to others. The [terms of use](TERMS.md) cover using the app.
 [MIT](LICENSE). The Quran's text, translation and fonts are not part of this
 repository: the app downloads them from Quran Foundation, under
 [its terms](https://api-docs.quran.foundation/legal/developer-terms/). The
-greeting's font, Newsreader, is under the
+greeting's font, Source Serif 4, is under the
 [SIL Open Font License](crates/app/assets/fonts/OFL.txt).

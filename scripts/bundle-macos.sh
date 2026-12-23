@@ -15,7 +15,7 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$target/release/polar-code" "$contents/MacOS/polar-code"
 cp crates/app/assets/brand/AppIcon.icns "$contents/Resources/AppIcon.icns"
 cp LICENSE "$contents/Resources/LICENSE"
-cp crates/app/assets/fonts/OFL.txt "$contents/Resources/Newsreader-OFL.txt"
+cp crates/app/assets/fonts/OFL.txt "$contents/Resources/SourceSerif-OFL.txt"
 cp crates/app/Info.plist "$plist"
 
 put() {

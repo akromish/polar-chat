@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::{
     Action, AnyElement, App, ClickEvent, ClipboardItem, Context, ElementId, Entity, ImageSource,
     ListOffset, MouseButton, Role, SharedString, SharedUri, StyleRefinement, Task, Window, div,
-    prelude::*, px,
+    prelude::*, px, rems,
 };
 use gpui_component::text::{
     FrontmatterPlugin, InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode,
@@ -28,6 +28,7 @@ const COPY_BUTTON_ROOM: f32 = 40.;
 const MENTION: &str = "file-mention";
 const LOCAL_IMAGE: &str = "local-image";
 const MENTION_SCALE: f32 = 0.875;
+const PARAGRAPH_GAP: f32 = 0.8;
 const DOCUMENT_PADDING: f32 = 24.;
 const DOCUMENT_TOP: f32 = 12.;
 const DOCUMENT_MAX_WIDTH: f32 = 720.;
@@ -106,7 +107,11 @@ fn dressed(view: TextView, place: Place, folders: &[PathBuf]) -> TextView {
                 None => cx.open_url(url),
             }
         })
-        .style(TextViewStyle::default().code_block(code_block_style()))
+        .style(
+            TextViewStyle::default()
+                .paragraph_gap(rems(PARAGRAPH_GAP))
+                .code_block(code_block_style()),
+        )
         .code_block_actions(|block, _, _| CopyButton { text: block.code() })
         .selectable(true)
 }

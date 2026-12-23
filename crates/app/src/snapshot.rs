@@ -4600,7 +4600,7 @@ fn each_block_of_code_in_a_reply_has_its_own_copy_button() {
 
 #[test]
 fn dragging_over_a_sent_message_selects_its_text() {
-    const SIZE: (f32, f32) = (1100., 480.);
+    const SIZE: (f32, f32) = (1100., 504.);
     const RIGHT: f32 = 1034.;
     const TEXT_Y: f32 = 73.;
     const SAID: &str = "run the app so i can test dragging";

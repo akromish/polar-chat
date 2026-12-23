@@ -677,6 +677,8 @@ impl ThreadView {
                             .py_2()
                             .rounded(px(theme::PANEL_RADIUS))
                             .bg(theme::user_bubble())
+                            .text_size(px(theme::PROSE_SIZE))
+                            .line_height(px(theme::PROSE_LINE_HEIGHT))
                             .child(selectable_text(
                                 SharedString::from(format!("said-{}", item.id)),
                                 text.clone(),
@@ -688,7 +690,8 @@ impl ThreadView {
 
             ItemKind::AssistantMessage { text } => div()
                 .py_2()
-                .line_height(relative(1.5))
+                .text_size(px(theme::PROSE_SIZE))
+                .line_height(px(theme::PROSE_LINE_HEIGHT))
                 .child(markdown(("message", index), text.clone(), working_dir)),
 
             ItemKind::Error { message } => div()
