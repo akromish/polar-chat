@@ -44,7 +44,7 @@ const FILES: &[(&str, &[u8])] = svgs![
     "icons/terminal",
 ];
 
-pub const GREETING_FONT: &[u8] = include_bytes!("../../assets/fonts/newsreader-display.ttf");
+pub const GREETING_FONT: &[u8] = include_bytes!("../../assets/fonts/source-serif-display.ttf");
 
 pub struct Assets;
 

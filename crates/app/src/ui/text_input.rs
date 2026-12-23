@@ -9,7 +9,6 @@ use gpui_component::input::{Enter, InputEvent, Textarea, TextareaState};
 use crate::theme;
 
 const MAX_ROWS: usize = 8;
-const LINE_HEIGHT: f32 = 20.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Submit {
@@ -121,8 +120,8 @@ impl Render for TextInput {
             .aria_label(self.name.clone())
             .appearance(false)
             .bordered(false)
-            .text_size(px(theme::TEXT_SIZE))
-            .line_height(px(LINE_HEIGHT))
+            .text_size(px(theme::PROSE_SIZE))
+            .line_height(px(theme::PROSE_LINE_HEIGHT))
             .on_paste(move |item, _, cx| {
                 let Some(event) = attachable(item) else {
                     return false;

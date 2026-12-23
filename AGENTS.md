@@ -383,14 +383,14 @@ turns and validates what it emits.
   `ui::window_root`, which also moves the focus on Tab and sets the size of a
   rem. The off-screen tests open the app in it too, so their pictures have the
   real sizes.
-- Text is `theme::TEXT_SIZE`, `LABEL_SIZE` or `SMALL_SIZE`, never GPUI's
+- Text is `theme::PROSE_SIZE`, `TEXT_SIZE`, `LABEL_SIZE` or `SMALL_SIZE`, never GPUI's
   `text_sm` or `text_xs`, which are smaller here than they look. A test
   enforces this.
 - Corners are `theme::SMALL_RADIUS`, `CONTROL_RADIUS`, `CARD_RADIUS` or
   `PANEL_RADIUS`, never GPUI's `rounded_md` and its like. A test enforces this.
 - The greeting's font is in `crates/app/assets/fonts/`, with its license and a
   `NOTICE.md` that says how it was made. `ui::init` loads it, and it has a family
-  name of its own so that an installed Newsreader is never used instead.
+  name of its own so that an installed Source Serif is never used instead.
 - What opens over the window and takes the keyboard goes through
   `ui::keep_focus` (`ui::modal` already does), or Tab walks out of it into what
   is behind. An action that moves the focus, such as `Workspace::new_chat`,

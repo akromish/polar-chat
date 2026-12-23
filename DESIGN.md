@@ -267,15 +267,16 @@ in the light one.
 
 Three families. The UI font is the system's (San Francisco on macOS); the app
 names none and lets GPUI choose. The mono font is `theme::MONO_FONT`,
-Menlo. The greeting alone is in a serif, `theme::GREETING_FONT`: Newsreader in
-its display cut, a little lighter than Regular. The Quran's Arabic is set in
+Menlo. The greeting alone is in a serif, `theme::GREETING_FONT`: Source
+Serif 4 cut for size 32, a little heavier than Regular so its thin strokes hold. The Quran's Arabic is set in
 quran.com's fonts, which `ui::mushaf_text` draws.
 
 | Size | Weight | Used for |
 | --- | --- | --- |
 | 32 | Regular | The greeting on the home screen, in the serif. Nothing else. `theme::GREETING_SIZE`. |
 | 17.5 | Medium | The title of a screen or panel, such as Settings. How much of a limit is left, on the usage screen. |
-| 14 | Regular | Transcript prose, the user's messages, the composer (on 20 px lines), steps of work, a request's question, the title of the open chat, the name of a setting. `theme::TEXT_SIZE`. |
+| 15 | Regular | Replies, the user's messages and the composer, all on 21 px lines. `theme::PROSE_SIZE`, `theme::PROSE_LINE_HEIGHT`. |
+| 14 | Regular | Thoughts, steps of work, a document in the panel, a request's question, the title of the open chat, the name of a setting. `theme::TEXT_SIZE`. |
 | 13 | Regular | Controls, menus, fields of one line, sidebar rows, descriptions. `theme::LABEL_SIZE`. |
 | 12 | Regular | The status line under a title, menu headings and descriptions, tool output, diffs, the terminal (on 16 px lines). `theme::SMALL_SIZE`. |
 
@@ -285,8 +286,9 @@ Nothing is smaller than 12. GPUI's own `text_sm` and `text_xs` are 12.25 and
 - Two weights: Regular and Medium. Medium names a thing: the app, the open
   chat, a tool, the question in a request, "Thinking". Bold appears only
   where a model's markdown asks for it.
-- Prose a person reads at length has a line height of 1.5. Controls keep
-  the default.
+- The conversation is a step larger than what surrounds it, and that size, not
+  letter-spacing, is what makes it feel open. Its paragraphs are 11 px apart.
+  Thoughts have a line height of 1.5. Controls keep the default.
 - Mono is for what a machine wrote or will read exactly: commands, paths,
   tool input and output, diffs, code. It is never used for style.
 - Text is left-aligned, and Arabic right-aligned. Centering is for the home
