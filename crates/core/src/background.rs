@@ -22,7 +22,7 @@ pub enum BackgroundOutcome {
     Stopped,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackgroundRun {
     pub number: u64,
     pub task: BackgroundTask,
@@ -30,7 +30,7 @@ pub struct BackgroundRun {
     pub ended: Option<BackgroundEnd>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackgroundEnd {
     pub at: u64,
     pub outcome: Option<BackgroundOutcome>,
@@ -51,7 +51,7 @@ impl BackgroundRun {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BackgroundWork {
     runs: Vec<BackgroundRun>,
     begun: u64,

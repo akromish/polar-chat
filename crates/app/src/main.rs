@@ -1,9 +1,9 @@
-mod app_tools;
 mod background_view;
 mod browser_view;
 mod chat_menu;
 mod composer;
 mod dictation;
+mod distant;
 mod dock_icon;
 mod family;
 mod file_view;
@@ -29,7 +29,6 @@ mod usage_view;
 mod workspace;
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Result;
 use gpui::{
@@ -37,15 +36,15 @@ use gpui::{
     TitlebarOptions, WeakEntity, WindowBounds, WindowOptions, actions, prelude::*, px, size,
 };
 use gpui_platform::application;
-use polar_core::{HarnessId, HarnessRegistry, Settings, ThreadStore, former_name, paths};
-use polar_harness_acp::AcpHarness;
-use polar_harness_claude::ClaudeHarness;
-use polar_harness_codex::CodexHarness;
-use polar_harness_replay::ReplayHarness;
+use polar_core::{Settings, ThreadStore, former_name, paths};
+use polar_engine::AppTools;
 use polar_quran::Library;
+use polar_remote::installed_harnesses;
 use polar_speech::Parakeet;
 
-use crate::workspace::{WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, Workspace, WorkspaceOptions};
+use crate::workspace::{
+    WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, Workspace, WorkspaceOptions, over_ssh,
+};
 
 actions!(
     polar_code,
@@ -59,8 +58,6 @@ actions!(
         ToggleQuran
     ]
 );
-
-const REPLAY_DELAY: Duration = Duration::from_millis(45);
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -111,7 +108,7 @@ fn start(cx: &mut App) -> Result<()> {
             "The browser's sign-ins were not carried over: {error:#}"
         )));
     }
-    let app_tools = match app_tools::AppTools::start() {
+    let app_tools = match AppTools::start() {
         Ok(tools) => Some(tools),
         Err(error) => {
             startup_problem = Some(SharedString::from(format!(
@@ -129,28 +126,11 @@ fn start(cx: &mut App) -> Result<()> {
         working_dir = paths::default_working_dir(&data_dir);
     }
 
-    let mut harnesses = HarnessRegistry::default();
-    let path_of = |id: &str| settings.harness_paths.get(&HarnessId::new(id)).cloned();
-    harnesses.register(Arc::new(ClaudeHarness::discover(path_of(
-        ClaudeHarness::ID,
-    ))));
-    let codex = CodexHarness::discover(path_of(CodexHarness::ID));
-    if codex.is_installed() {
-        harnesses.register(Arc::new(codex));
-    }
-    if let Some(opencode) = AcpHarness::opencode(path_of(AcpHarness::OPENCODE)) {
-        harnesses.register(Arc::new(opencode));
-    }
-    for (id, agent) in &settings.acp_agents {
-        if harnesses.get(id).is_none() {
-            harnesses.register(Arc::new(AcpHarness::new(id.clone(), agent.clone())));
-        }
-    }
-    if cfg!(debug_assertions) {
-        harnesses.register(Arc::new(ReplayHarness::demo(REPLAY_DELAY)));
-    }
+    let harnesses = installed_harnesses(&settings);
 
     let dictation = Arc::new(Parakeet::new(paths::models_dir(&data_dir)));
+
+    let machines_dir = paths::machines_dir(&data_dir);
 
     let quran = Arc::new(Library::new(paths::quran_dir(&data_dir)));
 
@@ -190,6 +170,10 @@ fn start(cx: &mut App) -> Result<()> {
                         app_tools,
                         dictation: Some(dictation),
                         dictation_words: settings.dictation_words,
+                        machines: settings.machines,
+                        last_machine: settings.last_machine,
+                        machines_dir,
+                        connect: over_ssh(),
                         settings_file,
                         startup_problem,
                     },
@@ -354,6 +338,21 @@ fn handle_workspace_actions(
                     .update(cx, |_, window, cx| {
                         workspace
                             .update(cx, |workspace, cx| workspace.open_file(link, window, cx))
+                            .ok();
+                    })
+                    .ok();
+            });
+        }
+    });
+    cx.on_action({
+        let workspace = workspace.clone();
+        move |link: &ui::FollowLink, cx| {
+            let (workspace, link) = (workspace.clone(), link.clone());
+            cx.defer(move |cx| {
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        workspace
+                            .update(cx, |workspace, cx| workspace.follow_link(link, window, cx))
                             .ok();
                     })
                     .ok();

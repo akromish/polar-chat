@@ -25,6 +25,8 @@ These are in `~/Library/Application Support/Polar Code` unless noted:
 - **Your Quran Foundation keys**, in the macOS Keychain, to download the Quran.
 - **The browser's cookies and website data**, in WebKit's own storage under
   `~/Library`, so you stay signed in.
+- **Images from chats on your other machines**, if you add any, so they need not
+  be fetched each time. They go when the chat or the machine is removed.
 - **The dictation model.** Speech becomes text on your Mac. The sound is never
   saved or sent.
 
@@ -35,7 +37,7 @@ if it is on.
 ## What is sent, and to whom
 
 The app connects to others only for the features below, using HTTPS for the ones
-it contacts itself. Each of them sees your IP address and handles what it
+it contacts itself, and SSH for your own machines. Each of them sees your IP address and handles what it
 receives under its own policy.
 
 - **The coding agent you choose**, such as Claude Code, Codex or OpenCode. It
@@ -50,6 +52,12 @@ receives under its own policy.
   See the policies of [Anthropic](https://www.anthropic.com/legal/privacy) and
   [OpenAI](https://openai.com/policies/privacy-policy/), or of the provider you
   set up.
+- **Other machines of yours**, if you add them in Settings. The app reaches them
+  with SSH and your own keys. Chats you start on such a machine are stored there,
+  with what you attach to them, and its agents send what they need to their
+  providers, as above. An agent there can show you files of that machine. It can
+  use the browser on your Mac, with your sign-ins, only if you allow it for that
+  machine.
 - **Quran Foundation**, when you use the Quran. It gets your keys, and requests
   for the text, its corrections and the fonts. Once there is a copy, the app
   asks for corrections about once a day while it runs. The page you are on is
@@ -78,6 +86,11 @@ The files are yours to open, copy or correct. To delete:
 - **A chat:** delete it in the app. This removes its folder. The coding agent
   may keep its own history of the chat, on your Mac or with its provider; delete
   that with the agent.
+- **Chats on another machine:** delete them in the app while it is connected.
+  Removing the machine in Settings leaves them there. To delete everything there,
+  run `polar-code-host stop` on it, then delete `~/.local/share/Polar Code/host`
+  (on a Mac, `~/Library/Application Support/Polar Code/host`) and
+  `~/.local/bin/polar-code-host`.
 - **The Quran and your place in it:** quit the app, delete the `quran` folder in
   the app's folder, and remove `quran_verse` and `quran_reading` from
   `settings.json`.

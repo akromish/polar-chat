@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::env;
 use std::fmt;
 use std::fs::{self, File};
@@ -6,7 +7,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use crate::message::{MAX_IMAGE_BYTES, image_media_type};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::message::{self, MAX_IMAGE_BYTES, image_media_type};
 use crate::paths::expand_home;
 
 pub const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
@@ -17,7 +21,7 @@ const ESCAPE: char = '\u{1b}';
 
 const MARKDOWN_EXTENSIONS: [&str; 2] = ["md", "markdown"];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileLink {
     pub path: PathBuf,
     pub line: Option<u32>,
@@ -178,7 +182,45 @@ pub enum Contents {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum EncodedContents<'a> {
+    Markdown(Cow<'a, str>),
+    Text(Cow<'a, str>),
+    Image(String),
+}
+
+impl Serialize for Contents {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Markdown(text) => EncodedContents::Markdown(text.into()),
+            Self::Text(text) => EncodedContents::Text(text.into()),
+            Self::Image { bytes, .. } => EncodedContents::Image(message::encoded(bytes)),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Contents {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match EncodedContents::deserialize(deserializer)? {
+            EncodedContents::Markdown(text) => Self::Markdown(text.into_owned()),
+            EncodedContents::Text(text) => Self::Text(text.into_owned()),
+            EncodedContents::Image(data) => {
+                let bytes = message::decoded(&data).map_err(D::Error::custom)?;
+                let media_type = image_media_type(&bytes)
+                    .ok_or_else(|| D::Error::custom("this is not an image"))?;
+                Self::Image {
+                    media_type,
+                    bytes: bytes.into(),
+                }
+            }
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Unreadable {
     Missing,
     Folder,
@@ -261,7 +303,7 @@ fn is_markdown(path: &Path) -> bool {
         })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stamp {
     changed: Option<SystemTime>,
     size: u64,
@@ -275,7 +317,7 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
     })
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tail {
     pub text: String,
     pub cut: bool,

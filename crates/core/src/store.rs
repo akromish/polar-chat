@@ -11,6 +11,7 @@ use crate::thread::{META_VERSION, ThreadId, ThreadMeta};
 const META_FILE: &str = "meta.json";
 const LOG_FILE: &str = "log.jsonl";
 const IMAGES_DIR: &str = "images";
+const FILES_DIR: &str = "files";
 
 #[derive(Serialize, Deserialize)]
 struct Rewind {
@@ -163,14 +164,35 @@ impl ThreadStore {
         Ok(file)
     }
 
-    pub fn image_path(&self, id: &ThreadId, file: &str) -> Option<PathBuf> {
-        let mut parts = Path::new(file).components();
-        match (parts.next(), parts.next()) {
-            (Some(Component::Normal(_)), None) => {
-                Some(self.thread_dir(id).join(IMAGES_DIR).join(file))
-            }
-            _ => None,
+    pub fn keep_files(&self, id: &ThreadId, files: &[(PathBuf, Vec<u8>)]) -> Result<PathBuf> {
+        let is_plain = |path: &Path| {
+            path.components()
+                .all(|part| matches!(part, Component::Normal(_)))
+        };
+        let Some(Component::Normal(name)) =
+            files.first().and_then(|(path, _)| path.components().next())
+        else {
+            bail!("there is no file to keep");
+        };
+        if !is_plain(Path::new(id.as_str())) || !files.iter().all(|(path, _)| is_plain(path)) {
+            bail!("a file to keep has a path that leaves its folder");
         }
+        let dir = self
+            .thread_dir(id)
+            .join(FILES_DIR)
+            .join(ThreadId::generate().as_str());
+        for (path, bytes) in files {
+            write_atomically(&dir.join(path), bytes)?;
+        }
+        Ok(dir.join(name))
+    }
+
+    pub fn images_dir(&self, id: &ThreadId) -> PathBuf {
+        self.thread_dir(id).join(IMAGES_DIR)
+    }
+
+    pub fn image_path(&self, id: &ThreadId, file: &str) -> Option<PathBuf> {
+        image_in(&self.images_dir(id), file)
     }
 
     pub fn discard_images<'a>(&self, id: &ThreadId, files: impl IntoIterator<Item = &'a str>) {
@@ -187,6 +209,14 @@ impl ThreadStore {
 
     fn thread_dir(&self, id: &ThreadId) -> PathBuf {
         self.threads_dir.join(id.as_str())
+    }
+}
+
+pub fn image_in(folder: &Path, file: &str) -> Option<PathBuf> {
+    let mut parts = Path::new(file).components();
+    match (parts.next(), parts.next()) {
+        (Some(Component::Normal(_)), None) => Some(folder.join(file)),
+        _ => None,
     }
 }
 

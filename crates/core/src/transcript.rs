@@ -48,6 +48,20 @@ impl Transcript {
         self.open.iter().any(|open| open == item_id)
     }
 
+    pub(crate) fn open_ids(&self) -> &[String] {
+        &self.open
+    }
+
+    pub(crate) fn items_mut(&mut self) -> &mut Vec<Item> {
+        &mut self.items
+    }
+
+    pub(crate) fn stand(&mut self, open: Vec<String>, turn_active: bool, requests: Vec<Request>) {
+        self.open = open;
+        self.turn_active = turn_active;
+        self.requests = requests;
+    }
+
     pub fn requests(&self) -> &[Request] {
         &self.requests
     }

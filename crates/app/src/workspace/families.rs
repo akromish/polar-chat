@@ -66,7 +66,9 @@ impl Families {
 impl Workspace {
     pub(super) fn families(&self, cx: &App) -> Families {
         let mut stirring: HashMap<ThreadId, Stirring> = HashMap::new();
-        for id in self.open.keys() {
+        let elsewhere = self.machines.iter().flat_map(|known| known.glances.keys());
+        let elsewhere = elsewhere.filter(|id| !self.open.contains_key(*id));
+        for id in self.open.keys().chain(elsewhere) {
             let activity = self.activity(id, cx);
             if activity == Activity::Idle {
                 continue;
@@ -185,7 +187,7 @@ impl Workspace {
             Some(meta.title.clone()),
             Some("subagent".to_owned()),
             Some(told.unwrap_or_else(|| age.clone())),
-            Some(self.harness_name(&meta.harness).to_string()),
+            Some(self.harness_name(meta).to_string()),
         ];
         let name: Vec<String> = name.into_iter().flatten().collect();
         let corner = match status {
@@ -235,7 +237,7 @@ impl Workspace {
             .items_center()
             .gap_2()
             .child(open)
-            .child(self.harness_badge(&meta.harness))
+            .child(self.harness_badge(meta))
             .child(
                 ui::title_text(meta.title.clone())
                     .flex_1()
@@ -257,7 +259,7 @@ impl Workspace {
         let subagent = |(meta, depth): (&ThreadMeta, usize)| Subagent {
             chat: ChatRef::from(meta),
             harness: meta.harness.clone(),
-            runs_on: running_on(meta, &self.harness_name(&meta.harness), &self.models),
+            runs_on: running_on(meta, &self.harness_name(meta), &self.models_of(meta)),
             activity: self.activity(&meta.id, cx),
             outline: self.outline_of(&meta.id, cx),
             depth,

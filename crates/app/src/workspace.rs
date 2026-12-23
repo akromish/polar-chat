@@ -1,6 +1,8 @@
 mod beside;
-mod chat_tools;
+mod desk;
 mod families;
+mod machines;
+mod roster;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,19 +20,23 @@ use gpui::{
 };
 use polar_core::delegation::Outline;
 use polar_core::{
-    ChatRef, Draft, Excerpt, Fate, FileLink, FollowUp, HarnessId, HarnessRegistry, Matches,
-    Message, MessageSearch, Model, PermissionChoice, Query, Section, Sections, Settings, Snooze,
-    SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice,
-    Unseen, Worktree, age_label, delegation, files, now_millis, paths, snooze_choices, title,
-    worktree,
+    Activity, ChatRef, Draft, Excerpt, Fate, FileLink, FollowUp, HarnessId, HarnessRegistry,
+    Machine, Matches, Message, MessageSearch, Model, PermissionChoice, Query, Section, Sections,
+    Settings, Snooze, SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore,
+    TitleChoice, Unseen, Worktree, age_label, delegation, files, now_millis, paths, snooze_choices,
+    title, worktree,
 };
-use polar_mcp::{AppTool, Call, ToolOutput};
+use polar_engine::office::{self, Change};
+use polar_engine::{AppTools, ModelLists, Office};
+use polar_mcp::{AppTool, BrowserTool, Call, ToolOutput};
 use polar_quran::QuranSource;
 use polar_speech::Dictate;
 use polar_terminal::Command;
 
 use self::families::Families;
-use crate::app_tools::AppTools;
+use self::machines::Connection;
+pub use self::machines::{Connect, over_ssh};
+use self::roster::Roster;
 use crate::chat_menu::KnownChats;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
@@ -41,7 +47,7 @@ use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
 use crate::settings_view::{SavedChoices, SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
-use crate::thread_view::{self, ModelLists, ThreadView, ThreadViewEvent};
+use crate::thread_view::{self, ThreadView, ThreadViewEvent};
 use crate::ui::{
     self, Choice, Control, Icon, LineInput, LineInputEvent, Placement, button, control,
     danger_button, disclosure_in, icon, icon_button, icon_button_in, icon_control, menu, popup,
@@ -50,6 +56,7 @@ use crate::ui::{
 use crate::usage_view::{UsageClosed, UsageView};
 
 const SIDEBAR_WIDTH: f32 = 260.;
+const MACHINE_MAX_WIDTH: f32 = 96.;
 const SIDEBAR_MIN_WIDTH: f32 = 240.;
 const SIDEBAR_MAX_WIDTH: f32 = 480.;
 const MAIN_MIN_WIDTH: f32 = 420.;
@@ -116,6 +123,8 @@ const ASKS: &str = "Asks";
 const SUBAGENTS_STAY: &str = "Its subagents stay as chats of their own.";
 
 const CHAT_IS_GONE: &str = "That chat has been deleted.";
+
+const NOT_OPEN: &str = "This chat is not open in Polar Code.";
 
 const NEW_CHAT: &str = "new-chat";
 const SEARCH_CHATS: &str = "search-chats";
@@ -229,6 +238,10 @@ pub struct WorkspaceOptions {
     pub app_tools: Option<(AppTools, async_channel::Receiver<Call>)>,
     pub dictation: Option<Arc<dyn Dictate>>,
     pub dictation_words: Vec<String>,
+    pub machines: Vec<Machine>,
+    pub last_machine: Option<String>,
+    pub machines_dir: PathBuf,
+    pub connect: Connect,
     pub settings_file: PathBuf,
     pub startup_problem: Option<SharedString>,
 }
@@ -244,7 +257,7 @@ pub(crate) enum Dialog {
 pub struct Workspace {
     store: ThreadStore,
     harnesses: HarnessRegistry,
-    threads: Vec<ThreadMeta>,
+    threads: Roster,
     open: HashMap<ThreadId, OpenThread>,
     active: Option<ThreadId>,
     home: Entity<HomeView>,
@@ -254,6 +267,10 @@ pub struct Workspace {
     usage: Entity<UsageView>,
     dialog: Option<Dialog>,
     settings_file: PathBuf,
+    machines: Vec<Connection>,
+    last_machine: Option<String>,
+    machines_dir: PathBuf,
+    connect: Connect,
     theme: ThemeChoice,
     default_harness: Option<HarnessId>,
     permission_choice: PermissionChoice,
@@ -469,6 +486,10 @@ impl Workspace {
             app_tools,
             dictation,
             dictation_words,
+            machines,
+            last_machine,
+            machines_dir,
+            connect,
             settings_file,
             startup_problem,
         } = options;
@@ -587,10 +608,10 @@ impl Workspace {
             })
             .detach();
         }
-        let workspace = Self {
+        let mut workspace = Self {
             store,
             harnesses,
-            threads,
+            threads: Roster::new(threads),
             open: HashMap::new(),
             active: None,
             home,
@@ -600,6 +621,10 @@ impl Workspace {
             usage,
             dialog: None,
             settings_file,
+            machines: Vec::new(),
+            last_machine: last_machine.clone(),
+            machines_dir,
+            connect,
             theme,
             default_harness,
             permission_choice: permission_mode,
@@ -654,6 +679,15 @@ impl Workspace {
                 focus_lost,
             ],
         };
+        for machine in machines {
+            let name = machine.name.clone();
+            if let Err(error) = workspace.connect_to(machine, window, cx) {
+                workspace.problem = Some(format!("{name} was left out: {error:#}").into());
+            }
+        }
+        workspace.home.update(cx, |home, cx| {
+            home.select_machine(last_machine.as_deref(), cx)
+        });
         workspace.keep_quran_current(cx);
         workspace.apply_theme(window, cx);
         workspace.focus_home(window, cx);
@@ -940,7 +974,7 @@ impl Workspace {
             .find(|id| id.as_str() == request.chat)
             .cloned()
         else {
-            call.answer(ToolOutput::error("This chat is not open in Polar Code."));
+            call.answer(ToolOutput::error(NOT_OPEN));
             return;
         };
         let admitted = self
@@ -956,7 +990,7 @@ impl Workspace {
         let tool = match AppTool::parse(&request.tool, &request.arguments) {
             Ok(AppTool::Browser(tool)) => tool,
             Ok(AppTool::Chat(tool)) => {
-                self.answer_chat_tool(call, id, tool, window, cx);
+                office::answer_chat_tool(&mut self.desk(window, cx), call, id, tool);
                 return;
             }
             Ok(AppTool::OpenFile { path, line }) => {
@@ -968,17 +1002,50 @@ impl Workspace {
                 return;
             }
         };
-        let Some(open) = self.open.get_mut(&id) else {
-            return;
-        };
+        if let Some(answer) = self.run_browser_tool(&id, tool, window, cx) {
+            cx.spawn(async move |_, _| call.answer(answer.await))
+                .detach();
+        }
+    }
+
+    fn run_browser_tool(
+        &mut self,
+        chat: &ThreadId,
+        tool: BrowserTool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<ToolOutput>> {
+        let open = self.open.get_mut(chat)?;
         open.show_panel(cx);
         let browser = open
             .panel
             .update(cx, |panel, cx| panel.browser_for_agent(window, cx));
-        let answer = browser.update(cx, |browser, cx| browser.run_tool(tool, window, cx));
-        cx.spawn(async move |_, _| call.answer(answer.await))
-            .detach();
         cx.notify();
+        Some(browser.update(cx, |browser, cx| browser.run_tool(tool, window, cx)))
+    }
+
+    fn show_file_for_agent(
+        &mut self,
+        chat: &ThreadId,
+        link: FileLink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ToolOutput {
+        let shown = link.path.display().to_string();
+        let Some(open) = self.open.get_mut(chat) else {
+            return ToolOutput::error(NOT_OPEN);
+        };
+        open.show_panel(cx);
+        cx.notify();
+        let opened = open
+            .panel
+            .update(cx, |panel, cx| panel.open_file_for_agent(link, window, cx));
+        ToolOutput::text(match opened {
+            Opened::InFront => format!("{shown} is open in the panel beside the chat."),
+            Opened::Behind => format!(
+                "{shown} is open in a new tab of the panel, behind the one the user is typing in."
+            ),
+        })
     }
 
     fn open_file_for_agent(
@@ -993,7 +1060,7 @@ impl Workspace {
         let Some(open) = self.open.get(&chat) else {
             return;
         };
-        let working_dir = &open.thread.read(cx).runtime().meta().working_dir;
+        let working_dir = &open.thread.read(cx).state().meta().working_dir;
         let link = FileLink {
             line,
             ..FileLink::new(Path::new(&path), working_dir)
@@ -1006,26 +1073,9 @@ impl Workspace {
                 Err(problem) => ToolOutput::error(format!("{shown} was not opened. {problem}")),
                 Ok(_) => this
                     .update_in(cx, |this, window, cx| {
-                        let open = this.open.get_mut(&chat)?;
-                        open.show_panel(cx);
-                        cx.notify();
-                        Some(open.panel.update(cx, |panel, cx| {
-                            panel.open_file_for_agent(link, window, cx)
-                        }))
+                        this.show_file_for_agent(&chat, link, window, cx)
                     })
-                    .ok()
-                    .flatten()
-                    .map(|opened| {
-                        ToolOutput::text(match opened {
-                            Opened::InFront => {
-                                format!("{shown} is open in the panel beside the chat.")
-                            }
-                            Opened::Behind => format!(
-                                "{shown} is open in a new tab of the panel, behind the one the user is typing in."
-                            ),
-                        })
-                    })
-                    .unwrap_or_else(|| ToolOutput::error("This chat is not open in Polar Code.")),
+                    .unwrap_or_else(|_| ToolOutput::error(NOT_OPEN)),
             };
             call.answer(output);
         })
@@ -1101,10 +1151,14 @@ impl Workspace {
     }
 
     fn models_loaded(&mut self, harness: HarnessId, models: Vec<Model>, cx: &mut Context<Self>) {
-        self.home
-            .update(cx, |home, cx| home.set_models(&harness, models.clone(), cx));
+        self.home.update(cx, |home, cx| {
+            home.set_models(None, &harness, models.clone(), cx)
+        });
         Rc::make_mut(&mut self.models).insert(harness, models);
         for open in self.open.values() {
+            if open.thread.read(cx).place().is_some() {
+                continue;
+            }
             open.view
                 .update(cx, |view, cx| view.set_models(self.models.clone(), cx));
         }
@@ -1128,35 +1182,6 @@ impl Workspace {
         self.settings.update(cx, |settings, cx| {
             settings.set_title_source(harness, models, cx)
         });
-    }
-
-    fn name_chat(&self, thread: &Entity<Thread>, first_message: &str, cx: &mut Context<Self>) {
-        let meta = thread.read(cx).runtime().meta();
-        let Some(harness) = title::harness_for(
-            &self.harnesses,
-            self.default_harness.as_ref(),
-            &meta.harness,
-        ) else {
-            return;
-        };
-        let models = self.models.get(&harness.id()).cloned().unwrap_or_default();
-        let Some(model) = title::model_for(&self.title_choice, harness.as_ref(), &models) else {
-            return;
-        };
-        let provisional = meta.title.clone();
-        let first_message = first_message.to_owned();
-        let naming = cx
-            .background_executor()
-            .spawn(async move { title::generate(harness.as_ref(), model, &first_message) });
-        let thread = thread.downgrade();
-        cx.spawn(async move |_, cx| {
-            if let Ok(title) = naming.await {
-                thread
-                    .update(cx, |thread, cx| thread.retitle(&provisional, &title, cx))
-                    .ok();
-            }
-        })
-        .detach();
     }
 
     fn apply_theme(&self, window: &Window, cx: &mut Context<Self>) {
@@ -1217,7 +1242,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let closed = self.dialog.take();
         match (closed, &self.quran) {
             (Some(Dialog::Quran), Some((quran, _))) => {
@@ -1246,6 +1271,7 @@ impl Workspace {
                         .update(cx, |home, cx| home.select_harness(harness, cx));
                 }
                 self.default_harness = harness.clone();
+                self.tell_how_to_name();
                 self.refresh_title_source(cx);
                 Settings::write_one(&self.settings_file, "default_harness", harness)
             }
@@ -1264,12 +1290,29 @@ impl Workspace {
             }
             SettingsEvent::TitleModelChosen(choice) => {
                 self.title_choice = choice.clone();
+                self.tell_how_to_name();
                 Settings::write_one(&self.settings_file, "title_model", choice)
             }
             SettingsEvent::DictationWordsChosen(words) => {
                 self.dictation
                     .update(cx, |dictation, _| dictation.set_words(words.clone()));
                 Settings::write_one(&self.settings_file, "dictation_words", words)
+            }
+            SettingsEvent::MachineAdded { ssh, folder } => {
+                self.add_machine(ssh, folder, window, cx);
+                Ok(())
+            }
+            SettingsEvent::MachineRemoved(name) => {
+                self.remove_machine(name, window, cx);
+                Ok(())
+            }
+            SettingsEvent::MachineRetried(name) => {
+                self.retry_machine(name);
+                Ok(())
+            }
+            SettingsEvent::BrowserAllowed { machine, allowed } => {
+                self.allow_browser(machine, *allowed, cx);
+                Ok(())
             }
             SettingsEvent::Closed => {
                 self.close_dialog(window, cx);
@@ -1335,6 +1378,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(machine) = meta.machine.clone() {
+            self.start_there(&machine, meta, message, window, cx);
+            return;
+        }
         let id = meta.id.clone();
         let moved_on = meta.wants_worktree && self.active.is_some();
         let described = message.described();
@@ -1355,11 +1402,12 @@ impl Workspace {
             self.home.update(cx, |home, cx| home.failed(problem, cx));
             return;
         }
-        self.name_chat(&open.thread, &described, cx);
         self.home.update(cx, |home, cx| home.started(window, cx));
         self.threads
-            .insert(0, open.thread.read(cx).runtime().meta().clone());
+            .add(open.thread.read(cx).state().meta().clone());
         self.open.insert(id.clone(), open);
+        self.remember_machine(&id);
+        office::name_chat(&mut self.desk(window, cx), &id, &described);
         if !moved_on {
             self.clear_search(window, cx);
             self.select(id, window, cx);
@@ -1398,6 +1446,23 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<OpenThread> {
+        let id = meta.id.clone();
+        let models = self.models_of(&meta);
+        let thread = match meta.machine.clone() {
+            None => Thread::new(self.runtime_of(meta)?),
+            Some(name) => {
+                let known = self.machine(&name).context("Its machine was removed.")?;
+                let is_online = !self.is_offline(&meta);
+                known.place.link.watch(id.clone());
+                let place = known.place.clone();
+                Thread::there(meta, place, known.harnesses.clone()).online(is_online)
+            }
+        };
+        let thread = cx.new(|_| thread);
+        self.show_thread(id, thread, models, window, cx)
+    }
+
+    fn runtime_of(&mut self, meta: ThreadMeta) -> anyhow::Result<ThreadRuntime> {
         let harness = self.harnesses.get(&meta.harness);
         let id = meta.id.clone();
         let mut runtime = ThreadRuntime::open(meta, self.store.clone(), harness)?;
@@ -1411,8 +1476,17 @@ impl Workspace {
                 }
             }
         }
-        let thread = cx.new(|_| Thread::new(runtime));
-        let models = self.models.clone();
+        Ok(runtime)
+    }
+
+    fn show_thread(
+        &mut self,
+        id: ThreadId,
+        thread: Entity<Thread>,
+        models: Rc<ModelLists>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<OpenThread> {
         let sidebar_hidden = self.sidebar_hidden;
         let quran_open = self.quran_open;
         let follow_up = self.follow_up;
@@ -1430,22 +1504,24 @@ impl Workspace {
             window,
             |this, thread, event: &ThreadEvent, window, cx| {
                 if let ThreadEvent::Stopped = event {
-                    let id = thread.read(cx).runtime().meta().id.clone();
-                    this.stop_subagents(&id, cx);
+                    let id = thread.read(cx).state().meta().id.clone();
+                    office::stop_subagents(&mut this.desk(window, cx), &id);
                 }
                 if let ThreadEvent::MetaChanged = event {
-                    if this.is_on_screen(&thread.read(cx).runtime().meta().id, cx) {
+                    if this.is_on_screen(&thread.read(cx).state().meta().id, cx) {
                         thread.update(cx, |thread, cx| thread.mark_seen(cx));
                     }
-                    let meta = thread.read(cx).runtime().meta().clone();
+                    let meta = thread.read(cx).state().meta().clone();
                     if let Some(open) = this.open.get(&meta.id) {
                         let working_dir = meta.working_dir.clone();
                         open.panel
                             .update(cx, |panel, cx| panel.work_in(working_dir, cx));
                     }
-                    let id = meta.id.clone();
-                    this.update_meta(meta);
-                    this.look_for_reports(&id, window, cx);
+                    let (id, is_here) = (meta.id.clone(), meta.machine.is_none());
+                    this.threads.update(meta);
+                    if is_here {
+                        office::look_for_reports(&mut this.desk(window, cx), &id);
+                    }
                 }
                 cx.notify();
             },
@@ -1462,7 +1538,7 @@ impl Workspace {
                     this.ask(question, window, cx);
                 }
                 ThreadViewEvent::StopRequested(subagent) => {
-                    this.stop_chat(subagent, cx);
+                    this.stop_chat(subagent, window, cx);
                 }
                 ThreadViewEvent::ShowBackground => this.show_background(&id, window, cx),
                 ThreadViewEvent::ShowSubagents => this.show_subagents(window, cx),
@@ -1478,7 +1554,7 @@ impl Workspace {
                         .ok();
                 }
                 PanelEvent::StopRequested(subagent) => {
-                    this.stop_chat(subagent, cx);
+                    this.stop_chat(subagent, window, cx);
                 }
             }
         });
@@ -1631,7 +1707,9 @@ impl Workspace {
             ),
         };
         let reading = cx.spawn({
-            let chats: Vec<ThreadId> = self.threads.iter().map(|meta| meta.id.clone()).collect();
+            let here = self.threads.here().iter();
+            let chats: Vec<ThreadId> = here.map(|meta| meta.id.clone()).collect();
+            let text = text.to_owned();
             let (messages, query) = (messages.clone(), query.clone());
             async move |this, cx| {
                 cx.background_executor().timer(SEARCH_PAUSE).await;
@@ -1644,9 +1722,20 @@ impl Workspace {
                             .find(&chats, &query)
                     })
                     .await;
-                this.update(cx, |this, cx| {
+                let elsewhere = this.update(cx, |this, cx| {
                     if let Some(search) = &mut this.search {
                         search.excerpts = excerpts;
+                        cx.notify();
+                    }
+                    this.search_there(&text, cx)
+                });
+                let Ok(elsewhere) = elsewhere else {
+                    return;
+                };
+                let elsewhere = elsewhere.await;
+                this.update(cx, |this, cx| {
+                    if let Some(search) = &mut this.search {
+                        search.excerpts.extend(elsewhere);
                         search.reading = None;
                         cx.notify();
                     }
@@ -1767,7 +1856,7 @@ impl Workspace {
     }
 
     fn follow_rows(&mut self, cx: &mut Context<Self>) {
-        for meta in &self.threads {
+        for meta in self.threads.iter() {
             self.row_focus
                 .entry(meta.id.clone())
                 .or_insert_with(|| cx.focus_handle());
@@ -1775,12 +1864,7 @@ impl Workspace {
     }
 
     pub(crate) fn set_completed(&mut self, id: &ThreadId, completed: bool, cx: &mut Context<Self>) {
-        self.change_chat(
-            id,
-            |thread, cx| thread.set_completed(completed, cx),
-            |meta| meta.set_completed(completed),
-            cx,
-        );
+        self.change(id, &Change::Completed(completed), cx);
     }
 
     pub(crate) fn set_snoozed(
@@ -1789,38 +1873,7 @@ impl Workspace {
         snoozed: Option<Snooze>,
         cx: &mut Context<Self>,
     ) {
-        self.change_chat(
-            id,
-            |thread, cx| thread.set_snoozed(snoozed, cx),
-            |meta| meta.set_snoozed(snoozed),
-            cx,
-        );
-    }
-
-    fn change_chat(
-        &mut self,
-        id: &ThreadId,
-        while_open: impl FnOnce(&mut Thread, &mut Context<Thread>),
-        while_closed: impl FnOnce(&mut ThreadMeta) -> bool,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(open) = self.open.get(id) {
-            let thread = open.thread.clone();
-            thread.update(cx, while_open);
-            self.update_meta(thread.read(cx).runtime().meta().clone());
-            cx.notify();
-            return;
-        }
-        let Some(meta) = self.threads.iter_mut().find(|meta| meta.id == *id) else {
-            return;
-        };
-        if !while_closed(meta) {
-            return;
-        }
-        if let Err(error) = self.store.save_meta(meta) {
-            self.problem = Some(format!("Could not save \"{}\": {error:#}", meta.title).into());
-        }
-        cx.notify();
+        self.change(id, &Change::Snoozed(snoozed), cx);
     }
 
     fn open_row_menu(&mut self, id: ThreadId, position: Point<Pixels>, cx: &mut Context<Self>) {
@@ -1895,7 +1948,9 @@ impl Workspace {
     ) {
         let worktree = self.worktree_of(&id);
         if let Some(worktree) = worktree.clone() {
-            let looked = cx.background_spawn(async move { worktree.fate() });
+            let looked = self
+                .fate_there(&id, cx)
+                .unwrap_or_else(|| cx.background_spawn(async move { worktree.fate() }));
             let asked_about = id.clone();
             cx.spawn(async move |this, cx| {
                 let fate = looked.await;
@@ -1969,13 +2024,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.machine_of(&id).is_some() {
+            self.delete_there(&id, worktree.is_some(), window, cx);
+            self.focus_current(window, cx);
+            return;
+        }
         let title = self
             .threads
             .iter()
             .find(|meta| meta.id == id)
             .map(|meta| meta.title.clone())
             .unwrap_or_default();
-        let receivers = self.reports_owed_by(&id);
+        let receivers = (&self.desk(window, cx) as &dyn Office).reports_owed_by(&id);
         if let Some(tools) = &mut self.app_tools {
             tools.forget(&id);
         }
@@ -1985,12 +2045,13 @@ impl Workspace {
         };
         match deleted {
             Ok(()) => {
-                self.threads.retain(|meta| meta.id != id);
+                self.threads.remove(&id);
                 self.row_focus.remove(&id);
                 self.close_tabs_of(&id, window, cx);
                 self.remove_worktree(worktree, cx);
-                self.forget_reports_to(&id, cx);
-                self.deliver_reports(receivers, window, cx);
+                let mut desk = self.desk(window, cx);
+                office::forget_reports_to(&mut desk, &id);
+                office::deliver_reports(&mut desk, receivers);
             }
             Err(error) => {
                 self.problem = Some(format!("Could not delete \"{title}\": {error:#}").into());
@@ -2076,22 +2137,11 @@ impl Workspace {
         &self.threads
     }
 
-    fn update_meta(&mut self, meta: ThreadMeta) {
-        if let Some(existing) = self
-            .threads
-            .iter_mut()
-            .find(|existing| existing.id == meta.id)
-        {
-            *existing = meta;
-        }
-        self.threads
-            .sort_by_key(|meta| std::cmp::Reverse(meta.updated_at));
-    }
-
-    fn harness_name(&self, id: &HarnessId) -> SharedString {
-        match self.harnesses.get(id) {
+    fn harness_name(&self, meta: &ThreadMeta) -> SharedString {
+        let harnesses = self.harnesses_of(meta);
+        match harnesses.and_then(|harnesses| harnesses.get(&meta.harness)) {
             Some(harness) => harness.name().to_owned().into(),
-            None => id.to_string().into(),
+            None => meta.harness.to_string().into(),
         }
     }
 
@@ -2233,9 +2283,14 @@ impl Workspace {
     }
 
     fn row_status(&self, meta: &ThreadMeta, families: &Families, cx: &App) -> Option<RowStatus> {
+        if self.is_offline(meta) {
+            let label = "Not connected";
+            return Some(RowStatus::new(label, theme::sidebar_muted()).briefly("Offline"));
+        }
         let under = families.under(&meta.id);
+        let glance = self.glance(&meta.id, cx);
         if let Some(open) = self.open.get(&meta.id) {
-            let runtime = open.thread.read(cx).runtime();
+            let runtime = open.thread.read(cx).state();
             if let Some(preparing) = runtime.preparing() {
                 return Some(
                     RowStatus::new(
@@ -2245,15 +2300,14 @@ impl Workspace {
                     .briefly("Starting\u{2026}"),
                 );
             }
-            let transcript = runtime.transcript();
-            if !transcript.requests().is_empty() {
-                return Some(
-                    RowStatus::new("Needs your answer", theme::sidebar_accent()).briefly(ASKS),
-                );
-            }
-            if transcript.is_turn_active() && !under.is_asking() {
-                return Some(RowStatus::new(thread_view::DIVING, theme::sidebar_muted()).working());
-            }
+        }
+        if glance.activity == Activity::Asking {
+            return Some(
+                RowStatus::new("Needs your answer", theme::sidebar_accent()).briefly(ASKS),
+            );
+        }
+        if glance.activity == Activity::Working && !under.is_asking() {
+            return Some(RowStatus::new(thread_view::DIVING, theme::sidebar_muted()).working());
         }
         if let Some(status) = under.status() {
             return Some(status);
@@ -2266,23 +2320,21 @@ impl Workspace {
             .woke_at(families.now)
             .map(|_| RowStatus::new("Woke up", theme::sidebar_accent()));
         unseen.or(woke).or_else(|| {
-            let open = self.open.get(&meta.id)?;
-            let work = open.thread.read(cx).runtime().background();
-            (!work.is_idle()).then(|| {
+            glance.in_background.then(|| {
                 RowStatus::new("Running in background", theme::sidebar_muted())
                     .briefly("In background")
             })
         })
     }
 
-    fn harness_badge(&self, id: &HarnessId) -> gpui::AnyElement {
-        match ui::harness_logo(id.as_str()) {
+    fn harness_badge(&self, meta: &ThreadMeta) -> gpui::AnyElement {
+        match ui::harness_logo(meta.harness.as_str()) {
             Some(logo) => logo.size(px(theme::SMALL_ICON_SIZE)).into_any_element(),
             None => div()
                 .flex_none()
                 .text_size(px(theme::SMALL_SIZE))
                 .text_color(theme::sidebar_muted())
-                .child(self.harness_name(id))
+                .child(self.harness_name(meta))
                 .into_any_element(),
         }
     }
@@ -2576,7 +2628,8 @@ impl Workspace {
             Some(meta.title.clone()),
             told,
             time.clone(),
-            Some(self.harness_name(&meta.harness).to_string()),
+            Some(self.harness_name(meta).to_string()),
+            meta.machine.as_ref().map(|name| format!("on {name}")),
         ];
         let name: Vec<String> = name.into_iter().flatten().collect();
         let corner = match section {
@@ -2670,7 +2723,15 @@ impl Workspace {
                             .text_color(theme::sidebar_muted())
                             .children(excerpt.map(excerpt_text)),
                     )
-                    .child(self.harness_badge(&meta.harness)),
+                    .children(meta.machine.clone().map(|name| {
+                        div()
+                            .flex_none()
+                            .max_w(px(MACHINE_MAX_WIDTH))
+                            .truncate()
+                            .text_color(theme::sidebar_muted())
+                            .child(SharedString::from(name))
+                    }))
+                    .child(self.harness_badge(meta)),
             )
             .when(under_cursor, |row| {
                 row.child(
@@ -2736,18 +2797,22 @@ impl Workspace {
                 leaves_subagents = delegation::subagents_of(chat, &self.threads)
                     .next()
                     .is_some();
-                let title = &self.threads.iter().find(|meta| meta.id == *chat)?.title;
+                let meta = self.threads.iter().find(|meta| meta.id == *chat)?;
+                let place = meta.machine.as_deref().unwrap_or("this Mac");
                 (
-                    format!("Delete \u{201c}{title}\u{201d}?"),
-                    "The chat and everything in it are removed from this Mac. This cannot be \
-                     undone.",
+                    format!("Delete \u{201c}{}\u{201d}?", meta.title),
+                    format!(
+                        "The chat and everything in it are removed from {place}. This cannot be \
+                         undone."
+                    ),
                     "Delete",
                 )
             }
             Question::Edit { .. } => (
                 "Edit this message?".to_owned(),
                 "It goes back to the composer, and the chat forgets it and everything after it. \
-                 Files that were changed stay as they are.",
+                 Files that were changed stay as they are."
+                    .to_owned(),
                 "Edit",
             ),
         };
@@ -2757,7 +2822,7 @@ impl Workspace {
             doomed.map(Doomed::consequence),
         ];
         let more: Vec<String> = more.into_iter().flatten().collect();
-        let description = [consequence.to_owned()]
+        let description = [consequence.clone()]
             .into_iter()
             .chain(more.clone())
             .collect::<Vec<_>>()

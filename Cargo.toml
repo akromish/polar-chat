@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 polar-core = { path = "crates/core" }
+polar-engine = { path = "crates/engine" }
 polar-harness-acp = { path = "crates/harness-acp" }
 polar-harness-claude = { path = "crates/harness-claude" }
 polar-harness-codex = { path = "crates/harness-codex" }
@@ -19,6 +20,7 @@ polar-json-rpc = { path = "crates/json-rpc" }
 polar-browser = { path = "crates/browser" }
 polar-mcp = { path = "crates/mcp" }
 polar-quran = { path = "crates/quran" }
+polar-remote = { path = "crates/remote" }
 polar-speech = { path = "crates/speech" }
 polar-terminal = { path = "crates/terminal" }
 

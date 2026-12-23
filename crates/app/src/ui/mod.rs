@@ -33,7 +33,9 @@ pub use assets::Assets;
 pub use control::{Control, control, icon_control, pane};
 pub use fitted_image::{ShowImage, full_image, open_image};
 pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent, field_border};
-pub use markdown::{COPIED_FOR, Document, OpenChat, OpenFile, markdown, set_reply_width};
+pub use markdown::{
+    COPIED_FOR, Document, Folders, FollowLink, OpenChat, OpenFile, markdown, set_reply_width,
+};
 pub use menu::{Choice, Placement, menu, popup};
 pub use modal::{PanelHeight, keep_focus, modal, modal_frame};
 pub use mushaf_text::{MushafLayout, MushafText, MushafWord, WordEvent, mushaf_text};

@@ -102,12 +102,21 @@ impl Tree {
 }
 
 fn open(harnesses: Vec<Arc<dyn Harness>>, seed: impl FnOnce(&ThreadStore)) -> Reader {
+    open_after(harnesses, seed, |_| {})
+}
+
+fn open_after(
+    harnesses: Vec<Arc<dyn Harness>>,
+    seed: impl FnOnce(&ThreadStore),
+    change: impl FnOnce(&mut WorkspaceOptions),
+) -> Reader {
     let data = tempfile::tempdir().unwrap();
     let store = ThreadStore::open(data.path()).unwrap();
     seed(&store);
     let quran = Arc::new(StandInQuran::default());
     let microphone = Arc::new(StandInMicrophone::default());
-    let options = stand_in_options(data.path(), store, harnesses, quran.clone(), microphone);
+    let mut options = stand_in_options(data.path(), store, harnesses, quran.clone(), microphone);
+    change(&mut options);
 
     let text = Arc::new(gpui_platform_apple::AppleTextSystem::new());
     let app = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text);
@@ -399,7 +408,7 @@ fn a_chat_in_every_state() {
         thread.send("Show me every state", cx);
     });
     app.wait_until("both requests are open", |cx| {
-        thread.read(cx).runtime().transcript().requests().len() == 2
+        thread.read(cx).state().transcript().requests().len() == 2
     });
     thread.update(&mut app.cx, |thread, cx| {
         thread.submit("And then this".into(), FollowUp::Queue, cx);
@@ -472,7 +481,7 @@ fn a_chat_with_subagents_and_links_to_other_chats() {
     let title = |app: &mut Reader| {
         let (thread, _) = app.chat();
         app.cx
-            .update(|_, cx| thread.read(cx).runtime().meta().title.clone())
+            .update(|_, cx| thread.read(cx).state().meta().title.clone())
     };
     app.tab_to("Open Monday logins");
     app.press("enter");
@@ -607,7 +616,7 @@ fn the_panel_and_what_it_shows() {
     let mut app = open(vec![Arc::new(Tester::default())], |_| {});
     let (thread, _) = app.start_chat("Fix the log");
     app.wait_until("the turn is over", |cx| {
-        !thread.read(cx).runtime().transcript().is_turn_active()
+        !thread.read(cx).state().transcript().is_turn_active()
     });
     app.check("chat with work in the background", &[]);
     app.press("cmd-j");
@@ -839,4 +848,51 @@ fn a_button_that_changes_its_name_keeps_the_keyboard() {
     app.tab_to("Show panel");
     app.press("enter");
     assert!(app.names("Button").contains(&"Hide panel".to_owned()));
+}
+
+const PC_MACHINES: [&str; 2] = ["This Mac", "pc"];
+
+#[test]
+fn another_machine_and_a_chat_on_it() {
+    let crew = super::chats::Crew::default();
+    let pc = super::machines::Pc::new(&crew);
+    let mut app = open_after(two_harnesses(), |_| {}, pc.known());
+    let home = app.home();
+    app.wait_until("the machine is connected", |cx| {
+        home.read(cx).is_waiting_for("pc") == Some(false)
+    });
+    home.update(&mut app.cx, |home, cx| home.select_machine(Some("pc"), cx));
+    app.check("home, on another machine", &[]);
+    home.update(&mut app.cx, |home, cx| {
+        home.open(Some(HomeMenu::Machine), cx);
+    });
+    assert_eq!(app.names("Menu"), ["Machine"]);
+    for name in PC_MACHINES {
+        assert!(
+            app.names("MenuItemRadio").iter().any(|row| row == name),
+            "{name} is in the menu"
+        );
+    }
+    app.check("home, Machine menu", &[]);
+    home.update(&mut app.cx, |home, cx| home.open(None, cx));
+
+    app.cx.update(|window, cx| {
+        home.update(cx, |home, cx| home.type_and_submit("Hi", window, cx));
+    });
+    let workspace = app.workspace.clone();
+    app.wait_until("the chat is started", |cx| {
+        workspace.read(cx).active_thread().is_some()
+    });
+    let (thread, _) = app.chat();
+    app.wait_until("the chat is read", |cx| !thread.read(cx).is_unread());
+    app.check("a chat on another machine", &["Edit message"]);
+
+    app.act(|workspace, window, cx| workspace.open_settings(window, cx));
+    app.check("settings, a machine", &[]);
+    app.act(|workspace, window, cx| workspace.close_dialog(window, cx));
+    pc.unplug();
+    app.wait_until("the machine is gone", |cx| thread.read(cx).is_offline());
+    app.check("a chat on a machine that is gone", &["Edit message"]);
+    app.act(|workspace, window, cx| workspace.open_settings(window, cx));
+    app.check("settings, a machine that is gone", &[]);
 }

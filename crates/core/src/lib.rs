@@ -11,6 +11,7 @@ mod git;
 pub mod handoff;
 pub mod harness;
 pub mod message;
+pub mod mirror;
 pub mod model;
 pub mod moment;
 pub mod paths;
@@ -18,6 +19,7 @@ pub mod runtime;
 pub mod search;
 pub mod settings;
 pub mod snooze;
+pub mod state;
 pub mod store;
 pub mod thread;
 pub mod title;
@@ -44,12 +46,14 @@ pub use harness::{
     SessionOptions, ToolServer,
 };
 pub use message::{ImageUpload, Message, Upload};
+pub use mirror::{Applied, ItemPatch, Patch, Publisher, Snapshot, Standing};
 pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Toggle};
 pub use moment::Moment;
-pub use runtime::{Prepared, Preparing, Rewound, Sent, ThreadRuntime, Update};
+pub use runtime::{Prepared, Rewound, Sent, ThreadRuntime, Update};
 pub use search::{Excerpt, Matches, MessageSearch, Query};
-pub use settings::{AgentCommand, PermissionChoice, Settings, ThemeChoice, TitleChoice};
+pub use settings::{AgentCommand, Machine, PermissionChoice, Settings, ThemeChoice, TitleChoice};
 pub use snooze::{Snooze, SnoozeChoice, snooze_choices};
+pub use state::{ChatState, Preparing};
 pub use store::ThreadStore;
 pub use thread::{
     DEFAULT_TITLE, Section, Sections, ThreadId, ThreadMeta, Unseen, age_label, now_millis,

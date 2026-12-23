@@ -31,7 +31,7 @@ pub struct Worktree {
     pub base: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
     root: PathBuf,
     repository: PathBuf,

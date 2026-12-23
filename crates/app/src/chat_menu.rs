@@ -18,6 +18,7 @@ const COMPLETED: &str = "completed";
 pub struct KnownChat {
     pub chat: ChatRef,
     pub completed: bool,
+    pub machine: Option<String>,
 }
 
 #[derive(Default)]
@@ -31,6 +32,7 @@ impl KnownChats {
             known.chat.id == meta.id
                 && known.chat.title == meta.title
                 && known.completed == meta.is_completed()
+                && known.machine == meta.machine
         };
         if self.chats.len() == threads.len() && self.chats.iter().zip(threads).all(is_same) {
             return;
@@ -40,6 +42,7 @@ impl KnownChats {
             .map(|meta| KnownChat {
                 chat: ChatRef::from(meta),
                 completed: meta.is_completed(),
+                machine: meta.machine.clone(),
             })
             .collect();
     }
@@ -49,17 +52,28 @@ impl KnownChats {
         known.map(|known| &known.chat)
     }
 
+    pub fn machine_of(&self, id: &ThreadId) -> Option<&str> {
+        let known = self.chats.iter().find(|known| known.chat.id == *id)?;
+        known.machine.as_deref()
+    }
+
     pub fn title_now(&self, chat: &ChatRef) -> SharedString {
         let known = self.get(&chat.id).unwrap_or(chat);
         known.title.clone().into()
     }
 
-    fn matching(&self, typed: &str, except: Option<&ThreadId>) -> Vec<KnownChat> {
+    fn matching(
+        &self,
+        typed: &str,
+        machine: Option<&str>,
+        except: Option<&ThreadId>,
+    ) -> Vec<KnownChat> {
         let query = Query::parse(typed);
         let mut found: Vec<&KnownChat> = self
             .chats
             .iter()
             .filter(|known| Some(&known.chat.id) != except)
+            .filter(|known| known.machine.as_deref() == machine)
             .filter(|known| {
                 query
                     .as_ref()
@@ -90,9 +104,10 @@ impl ChatMenu {
         typed_at: Range<usize>,
         typed: &str,
         known: &KnownChats,
+        machine: Option<&str>,
         except: Option<&ThreadId>,
     ) -> Option<Self> {
-        let found = known.matching(typed, except);
+        let found = known.matching(typed, machine, except);
         (!found.is_empty()).then_some(Self {
             typed_at,
             found,
@@ -211,9 +226,15 @@ mod tests {
         known.refresh(&threads);
         let here = threads[3].id.clone();
 
-        let menu = ChatMenu::of(0..4, "fix", &known, Some(&here)).unwrap();
+        let menu = ChatMenu::of(0..4, "fix", &known, None, Some(&here)).unwrap();
         assert_eq!(titles(&menu), ["Fix the logout", "Fix the login"]);
-        assert_eq!(ChatMenu::of(0..4, "nothing", &known, None), None);
+        assert_eq!(ChatMenu::of(0..4, "nothing", &known, None, None), None);
+
+        threads[2].machine = Some("pc".into());
+        known.refresh(&threads);
+        assert_eq!(ChatMenu::of(0..4, "docs", &known, None, None), None);
+        let there = ChatMenu::of(0..4, "docs", &known, Some("pc"), None).unwrap();
+        assert_eq!(titles(&there), ["Write docs"]);
 
         threads[2].rename("Write the guide");
         known.refresh(&threads);
@@ -229,7 +250,7 @@ mod tests {
         let threads = chats(&["One", "Two"]);
         let mut known = KnownChats::default();
         known.refresh(&threads);
-        let mut menu = ChatMenu::of(0..1, "", &known, None).unwrap();
+        let mut menu = ChatMenu::of(0..1, "", &known, None, None).unwrap();
         assert_eq!(menu.press(MenuKey::Up), Picking::On);
         let two = ChatRef::from(&threads[1]);
         assert_eq!(menu.press(MenuKey::Pick), Picking::Chose(two));

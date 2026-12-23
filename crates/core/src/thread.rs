@@ -106,6 +106,8 @@ pub struct ThreadMeta {
     pub parent: Option<ThreadId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reports_to: Vec<ThreadId>,
+    #[serde(skip)]
+    pub machine: Option<String>,
 }
 
 fn first_meta_version() -> u32 {
@@ -146,6 +148,7 @@ impl ThreadMeta {
             queue: Vec::new(),
             parent: None,
             reports_to: Vec::new(),
+            machine: None,
         }
     }
 

@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
+
 use crate::event::ItemKind;
 use crate::store::ThreadStore;
 use crate::thread::{Sections, ThreadId, ThreadMeta};
@@ -33,7 +35,7 @@ impl Query {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Excerpt {
     pub item_id: String,
     pub text: String,

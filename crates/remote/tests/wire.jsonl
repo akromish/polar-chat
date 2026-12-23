@@ -1,0 +1,58 @@
+{"protocol":1}
+{"to_host":{"hello":{"protocol":1,"client":"c-1","folder":"~/git","naming":{"harness":"claude","model":"off"}}}}
+{"to_host":"status"}
+{"to_host":{"retire":{"only_if_idle":true}}}
+{"to_host":{"watch":"019b0000-0000-7000-8000-000000000001"}}
+{"to_host":{"unwatch":"019b0000-0000-7000-8000-000000000001"}}
+{"to_host":{"panel_answer":{"call":3,"output":{"content":[{"type":"text","text":"done"}],"isError":false}}}}
+{"to_host":"ping"}
+{"to_host":{"ask":{"id":1,"settled":1,"ask":{"start":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"message":{"text":"Look at this","uploads":[{"image":{"name":"shot.png","data":"iVBORw0KGgo="}},{"file":{"path":"/home/me/a.txt"}},{"chat":{"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build"}}]}}}}}}
+{"to_host":{"ask":{"id":2,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"submit":{"message":{"text":"Go on"},"how":"steer"}}}}}}}
+{"to_host":{"ask":{"id":3,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"send_queued":"q"}}}}}}
+{"to_host":{"ask":{"id":4,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"edit_queued":"q"}}}}}}
+{"to_host":{"ask":{"id":5,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"remove_queued":"q"}}}}}}
+{"to_host":{"ask":{"id":6,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"rewind_to":"m"}}}}}}
+{"to_host":{"ask":{"id":7,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"respond":{"request":"r","response":{"type":"decision","value":"accept"}}}}}}}}
+{"to_host":{"ask":{"id":8,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"respond":{"request":"r","response":{"type":"answer","value":["Blue"]}}}}}}}}
+{"to_host":{"ask":{"id":9,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":"interrupt"}}}}}
+{"to_host":{"ask":{"id":10,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"stop_background":"b"}}}}}}
+{"to_host":{"ask":{"id":11,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"set_permission_mode":"full_access"}}}}}}
+{"to_host":{"ask":{"id":12,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"switch":{"harness":"codex","settings":{"model":"m","effort":"extra_high","toggles":["fast"]}}}}}}}}
+{"to_host":{"ask":{"id":13,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"set_completed":true}}}}}}
+{"to_host":{"ask":{"id":14,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"set_snoozed":{"until":5}}}}}}}
+{"to_host":{"ask":{"id":15,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"set_snoozed":null}}}}}}
+{"to_host":{"ask":{"id":16,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":"mark_seen"}}}}}
+{"to_host":{"ask":{"id":17,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"rename":"Tests"}}}}}}
+{"to_host":{"ask":{"id":18,"settled":1,"ask":{"stop":"019b0000-0000-7000-8000-000000000001"}}}}
+{"to_host":{"ask":{"id":19,"settled":1,"ask":{"delete":{"chat":"019b0000-0000-7000-8000-000000000001","with_worktree":true}}}}}
+{"to_host":{"ask":{"id":20,"settled":1,"ask":{"take_returned":"019b0000-0000-7000-8000-000000000001"}}}}
+{"to_host":{"ask":{"id":21,"settled":1,"ask":{"keep":{"chat":"019b0000-0000-7000-8000-000000000001","files":[{"path":"notes/a.md","bytes":"IyBB"}]}}}}}
+{"to_host":{"ask":{"id":22,"settled":1,"ask":{"name_with":{"model":null}}}}}
+{"to_host":{"ask":{"id":23,"settled":1,"ask":{"fate":"019b0000-0000-7000-8000-000000000001"}}}}
+{"to_host":{"ask":{"id":24,"settled":1,"ask":{"folders":"/home/me/git"}}}}
+{"to_host":{"ask":{"id":25,"settled":1,"ask":{"source":"/home/me/git/app"}}}}
+{"to_host":{"ask":{"id":26,"settled":1,"ask":{"outline":"019b0000-0000-7000-8000-000000000001"}}}}
+{"to_host":{"ask":{"id":27,"settled":1,"ask":{"usage":"claude"}}}}
+{"to_host":{"ask":{"id":28,"settled":1,"ask":{"models":"claude"}}}}
+{"to_host":{"ask":{"id":29,"settled":1,"ask":{"search":"build"}}}}
+{"to_host":{"ask":{"id":30,"settled":1,"ask":{"image":{"chat":"019b0000-0000-7000-8000-000000000001","file":"a.png"}}}}}
+{"to_host":{"ask":{"id":31,"settled":1,"ask":{"read":"/home/me/a.md"}}}}
+{"to_host":{"ask":{"id":32,"settled":1,"ask":{"stamp":"/home/me/a.md"}}}}
+{"to_host":{"ask":{"id":33,"settled":1,"ask":{"tail":{"path":"/tmp/out","most_bytes":10,"most_lines":3}}}}}
+{"to_host":{"ask":{"id":34,"settled":1,"ask":{"locate":{"links":["src/main.rs:4"],"folders":["/home/me/git/app"]}}}}}
+{"to_app":{"welcome":{"protocol":1,"build":"0123","run":"r-1","home":"/home/me","folder":"/home/me/git","harnesses":[{"id":"claude","name":"Claude Code","permission_modes":["ask","plan"],"resume":true,"interrupt":true,"switch_model":true,"app_tools":true,"rewind":true,"usage":true,"steer":true,"background":true}],"models":[["claude",[{"id":"opus","name":"Opus","description":"Best","is_default":true,"efforts":["low","high"],"default_effort":"high","toggles":[]}]]],"chats":[{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"glance":{"activity":"working","busy":true,"in_background":true}}]}}}
+{"to_app":{"refused":"Too old."}}
+{"to_app":{"status":{"protocol":1,"build":"0123","is_idle":false}}}
+{"to_app":{"retiring":true}}
+{"to_app":{"reply":{"id":1,"result":{"Ok":null}}}}
+{"to_app":{"reply":{"id":2,"result":{"Err":"This chat has been deleted."}}}}
+{"to_app":{"watched":{"chat":"019b0000-0000-7000-8000-000000000001","watched":{"revision":4,"snapshot":{"standing":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"open":["m-2"],"turn_active":true,"requests":[{"id":"r","item_id":"t-1","kind":"approval","title":"Bash","detail":"ls","options":["accept","decline"]}],"background":{"runs":[],"begun":0},"queue_paused":false,"stopping":false},"clocks":{"turn_millis":5,"now_millis":1},"items":[{"id":"m-1","kind":"user_message","text":"Fix the build"},{"id":"t-1","kind":"tool_call","name":"Bash","input":"ls","output":null,"status":"running"},{"id":"m-2","kind":"assistant_message","text":"I am"}]},"news":{}}}}}
+{"to_app":{"not_watched":{"chat":"019b0000-0000-7000-8000-000000000001","problem":"This chat has been deleted."}}}
+{"to_app":{"chat":{"chat":"019b0000-0000-7000-8000-000000000001","revision":5,"news":{"patch":{"items":[{"append":{"index":2,"from":4,"text":" done"}},{"put":{"index":3,"item":{"id":"e-1","kind":"error","message":"No"}}},{"cut":{"len":2}}]},"problem":"No","has_returned":true}}}}
+{"to_app":{"chat":{"chat":"019b0000-0000-7000-8000-000000000001","revision":6,"news":{"patch":{"standing":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"open":["m-2"],"turn_active":true,"requests":[{"id":"r","item_id":"t-1","kind":"approval","title":"Bash","detail":"ls","options":["accept","decline"]}],"background":{"runs":[],"begun":0},"queue_paused":false,"stopping":false},"clocks":{"turn_millis":null,"now_millis":null}}}}}}
+{"to_app":{"listed":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"glance":{"activity":"idle"}}}}
+{"to_app":{"gone":"019b0000-0000-7000-8000-000000000001"}}
+{"to_app":{"models":{"harness":"claude","models":[]}}}
+{"to_app":{"problem":"The disk is full."}}
+{"to_app":{"panel":{"call":3,"chat":"019b0000-0000-7000-8000-000000000001","tool":"browser_navigate","arguments":{"address":"example.com"}}}}
+{"to_app":"pong"}

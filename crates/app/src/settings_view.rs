@@ -1,20 +1,20 @@
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, SharedString, Subscription, Window, div,
+    Context, Entity, EventEmitter, FocusHandle, Role, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
 use std::sync::Arc;
 
 use polar_core::{
-    FollowUp, Harness, HarnessId, HarnessRegistry, Model, PermissionChoice, PermissionMode,
-    ThemeChoice, TitleChoice, title,
+    FollowUp, Harness, HarnessId, HarnessRegistry, Machine, Model, PermissionChoice,
+    PermissionMode, ThemeChoice, TitleChoice, title,
 };
 
 use crate::composer;
 use crate::dictation::parse_words;
 use crate::theme;
 use crate::ui::{
-    Choice, Placement, TextInput, TextInputEvent, field_border, harness_logo, menu, modal, popup,
-    segments,
+    self, Choice, LineInput, LineInputEvent, Placement, TextInput, TextInputEvent, button,
+    field_border, harness_logo, menu, modal, popup, segments, switch,
 };
 
 pub enum SettingsEvent {
@@ -24,7 +24,17 @@ pub enum SettingsEvent {
     FollowUpChosen(FollowUp),
     TitleModelChosen(TitleChoice),
     DictationWordsChosen(Vec<String>),
+    MachineAdded { ssh: String, folder: String },
+    MachineRemoved(String),
+    MachineRetried(String),
+    BrowserAllowed { machine: String, allowed: bool },
     Closed,
+}
+
+pub struct MachineRow {
+    pub machine: Machine,
+    pub status: SharedString,
+    pub is_problem: bool,
 }
 
 pub struct SavedChoices {
@@ -51,8 +61,13 @@ pub struct SettingsView {
     title_menu_open: bool,
     words: Entity<TextInput>,
     chosen_words: Vec<String>,
+    machines: Vec<MachineRow>,
+    machine_ssh: Entity<LineInput>,
+    machine_folder: Entity<LineInput>,
+    machine_problem: Option<SharedString>,
     focus: FocusHandle,
     _words_typed: Subscription,
+    _machine_typed: [Subscription; 2],
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -99,6 +114,18 @@ impl SettingsView {
                 }
             }
         });
+        let machine_ssh = cx.new(|cx| LineInput::new(SSH_NAME, window, cx));
+        let machine_folder = cx.new(|cx| LineInput::new(MACHINE_FOLDER, window, cx));
+        let _machine_typed = [&machine_ssh, &machine_folder].map(|field| {
+            cx.subscribe(field, |this, _, event: &LineInputEvent, cx| match event {
+                LineInputEvent::Submitted(_) => this.add_machine(cx),
+                LineInputEvent::Changed(_) => {
+                    this.machine_problem = None;
+                    cx.notify();
+                }
+                LineInputEvent::Stepped(_) | LineInputEvent::Cancelled => {}
+            })
+        });
         Self {
             theme,
             default_harness: default_harness
@@ -115,8 +142,13 @@ impl SettingsView {
             title_menu_open: false,
             words,
             chosen_words: dictation_words,
+            machines: Vec::new(),
+            machine_ssh,
+            machine_folder,
+            machine_problem: None,
             focus: cx.focus_handle(),
             _words_typed,
+            _machine_typed,
         }
     }
 
@@ -129,6 +161,172 @@ impl SettingsView {
         self.title_harness = harness;
         self.title_models = models;
         cx.notify();
+    }
+
+    pub fn set_machines(&mut self, machines: Vec<MachineRow>, cx: &mut Context<Self>) {
+        self.machines = machines;
+        cx.notify();
+    }
+
+    fn add_machine(&mut self, cx: &mut Context<Self>) {
+        let ssh = self.machine_ssh.read(cx).text(cx);
+        let folder = self.machine_folder.read(cx).text(cx);
+        if !ssh.trim().is_empty() {
+            cx.emit(SettingsEvent::MachineAdded { ssh, folder });
+        }
+    }
+
+    pub fn machine_added(
+        &mut self,
+        problem: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if problem.is_none() {
+            for field in [&self.machine_ssh, &self.machine_folder] {
+                field.update(cx, |field, cx| field.set_text("", window, cx));
+            }
+        }
+        self.machine_problem = problem;
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn type_machine(
+        &mut self,
+        ssh: &str,
+        folder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for (field, text) in [(&self.machine_ssh, ssh), (&self.machine_folder, folder)] {
+            field.update(cx, |field, cx| field.set_text(text, window, cx));
+        }
+        self.add_machine(cx);
+    }
+
+    fn render_machine(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let MachineRow {
+            machine,
+            status,
+            is_problem,
+        } = &self.machines[index];
+        let name = SharedString::from(machine.name.clone());
+        let told = [machine.ssh.clone(), machine.folder.display().to_string()];
+        let (removed, retried) = (machine.name.clone(), machine.name.clone());
+        let (asked, allowed) = (machine.name.clone(), !machine.browser);
+        div()
+            .id(("machine", index))
+            .role(Role::Group)
+            .aria_label(name.clone())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_3()
+            .rounded(px(theme::CARD_RADIUS))
+            .border_1()
+            .border_color(theme::border())
+            .bg(theme::surface())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(ui::title_text(name).flex_none())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(theme::LABEL_SIZE))
+                            .text_color(theme::muted())
+                            .child(told.join(" \u{b7} ")),
+                    )
+                    .when(*is_problem, |row| {
+                        row.child(button(("retry-machine", index), "Try again").on_click(
+                            cx.listener(move |_, _, _, cx| {
+                                cx.emit(SettingsEvent::MachineRetried(retried.clone()));
+                            }),
+                        ))
+                    })
+                    .child(
+                        button(("remove-machine", index), "Remove").on_click(cx.listener(
+                            move |_, _, _, cx| {
+                                cx.emit(SettingsEvent::MachineRemoved(removed.clone()));
+                            },
+                        )),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(theme::LABEL_SIZE))
+                    .text_color(match is_problem {
+                        true => theme::danger(),
+                        false => theme::muted(),
+                    })
+                    .child(status.clone()),
+            )
+            .child(
+                div().flex().child(
+                    switch(
+                        ("machine-browser", index),
+                        "Its chats may use the browser on this Mac",
+                        machine.browser,
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(SettingsEvent::BrowserAllowed {
+                            machine: asked.clone(),
+                            allowed,
+                        });
+                    })),
+                ),
+            )
+    }
+
+    fn render_machines(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows: Vec<_> = (0..self.machines.len())
+            .map(|index| self.render_machine(index, cx).into_any_element())
+            .collect();
+        let field = |field: &Entity<LineInput>, cx: &Context<Self>| {
+            let focused = field.read(cx).is_focused(window, cx);
+            div()
+                .flex_1()
+                .min_w_0()
+                .rounded(px(theme::CONTROL_RADIUS))
+                .border_1()
+                .border_color(field_border(focused))
+                .bg(theme::surface())
+                .child(field.clone())
+        };
+        let fields = [
+            field(&self.machine_ssh, cx),
+            field(&self.machine_folder, cx),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .py_4()
+            .border_b_1()
+            .border_color(theme::border())
+            .child(setting_name(
+                "Machines",
+                "Other computers to run chats on, reached with ssh. Install Polar Code there first \
+                 with scripts/install-host.sh. Removing one here leaves its chats where they are.",
+            ))
+            .children(rows)
+            .child(
+                div().flex().items_center().gap_2().children(fields).child(
+                    button("add-machine", "Add")
+                        .on_click(cx.listener(|this, _, _, cx| this.add_machine(cx))),
+                ),
+            )
+            .children(self.machine_problem.clone().map(|problem| {
+                div()
+                    .text_size(px(theme::LABEL_SIZE))
+                    .text_color(theme::danger())
+                    .child(problem)
+            }))
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
@@ -497,6 +695,10 @@ impl SettingsView {
     }
 }
 
+const SSH_NAME: &str = "Name for ssh, such as me@pc";
+
+const MACHINE_FOLDER: &str = "Folder with your repos, such as ~/git";
+
 const TITLES_OFF: &str = "Off";
 
 const LAST_USED: &str = "Last used";
@@ -568,6 +770,7 @@ impl Render for SettingsView {
                 "Names each new chat from its first message, using the default harness.",
                 self.render_title_model(window, cx),
             ))
+            .child(self.render_machines(window, cx))
             .child(
                 div()
                     .flex()

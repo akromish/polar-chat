@@ -1,0 +1,29 @@
+[package]
+name = "polar-remote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "polar-code-host"
+path = "src/bin/polar-code-host.rs"
+
+[dependencies]
+polar-core.workspace = true
+polar-engine.workspace = true
+polar-harness-acp.workspace = true
+polar-harness-claude.workspace = true
+polar-harness-codex.workspace = true
+polar-harness-replay.workspace = true
+polar-mcp.workspace = true
+anyhow.workspace = true
+async-channel.workspace = true
+dirs.workspace = true
+rustix = { workspace = true, features = ["fs"] }
+serde.workspace = true
+serde_json.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+tempfile.workspace = true

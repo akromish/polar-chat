@@ -21,6 +21,11 @@
 - `crates/mcp`: the agent's tools: the browser, files, and the user's other
   chats. A small MCP server over stdio, the list of tools, and the Unix socket
   that carries each call to the app. No GPUI and no WebKit.
+- `crates/engine`: many chats at once, with no window. `Chat` drives one
+  `ThreadRuntime`, `Office` holds what an agent's chat tools do, and `Engine`
+  runs a whole machine's chats. No GPUI.
+- `crates/remote`: chats on another machine. `polar-code-host` runs there; `Link`
+  is the app's side. No GPUI and nothing that only macOS has.
 - `crates/speech`: dictation. The microphone, the speech model's download, and
   Parakeet, which turns speech into text on this machine. No GPUI.
 - `crates/quran`: the Quran from quran.com: signing in, keeping a copy of the
@@ -29,7 +34,8 @@
 - `crates/app`: the GPUI window, and the only crate that depends on GPUI.
 
 Put logic in `core`, where it is tested without a window. In `app`,
-`thread.rs` feeds session events to the runtime and `thread_view.rs` only
+`thread.rs` feeds session events to the engine's `Chat`, or a machine's news to
+its `RemoteChat`, and `thread_view.rs` only
 draws; the choices on the home screen are `core`'s `Draft`, and
 `home_view.rs` only draws them. The UI decides what to offer from `Capabilities`, never from a
 harness's name.
@@ -818,7 +824,7 @@ An agent can start other chats and read, write to and stop them, with the
 `chat_*` tools of the `polar` MCP server. The rules come from how T3 Code does
 it. `core`'s `delegation` module decides who may run on what, who owes whom a
 report and what a report says; `chats` finds, lists and writes out chats.
-`workspace/chat_tools.rs` carries a call out and `workspace/families.rs` draws
+`engine`'s `office.rs` carries a call out and `workspace/families.rs` draws
 the sidebar's rows. `core/tests/chats.rs` and `snapshot/chats.rs` test them.
 
 - A subagent is an ordinary chat with a `parent`. There is no second kind of
@@ -879,6 +885,63 @@ the sidebar's rows. `core/tests/chats.rs` and `snapshot/chats.rs` test them.
 - In the sidebar a family counts as one. The parent's section follows what its
   subagents do (`Families`): running while one works, ready when one asks.
 
+## Chats on other machines
+
+The machine a chat runs on owns it: its files, its session, its queue and its
+subagents. The app only shows it. `crates/remote/tests/connection.rs` tests this
+over sockets with cut and silent connections, `tests/program.rs` runs the real
+host program, and `snapshot/machines.rs` drives the app against a host.
+
+- `ChatState` is what can be read of a chat, and everything the app draws comes
+  from it. `ThreadRuntime` is the one that changes it, on the machine that owns
+  it. A mirror is a `ChatState` too, kept by `core`'s `mirror`: a `Snapshot`, then
+  numbered `Patch`es. A gap in the numbers is an error, and the app then watches
+  the chat again. Never guess what was missed.
+- What a chat should do is an `Action`. What it should cause elsewhere is an
+  `Effect`. `Office` is implemented by the app's `Desk` and by `Engine`, so the
+  chat tools have one set of rules in both places.
+- `Kind` in `thread.rs` says where a chat runs. A `Thread` answers the same
+  questions either way. `Disk` reads a file on the chat's machine. Never use a
+  path of another machine on this one: no `is_file`, no `Finder`, no image from
+  a reply. `Folders::Elsewhere` keeps the markdown from doing it.
+- The connection is JSON lines over the system's `ssh`, with the user's keys and
+  config. It never asks for a password (`BatchMode`), and it opens no port
+  (decision 4). The name given to `ssh` cannot start with `-`.
+- `polar-code-host attach` starts the daemon if none runs, and passes bytes. The
+  daemon outlives the connection. It gets the environment of a login shell,
+  because `ssh` gives a short one, and it listens on a socket of mode 600 in a
+  folder of mode 700.
+- An `Ask` that changes something is done once, even if the connection was lost
+  before its answer: the app sends it again with its number, and the host keeps
+  the answer until the app says it has it. A new kind of ask that changes something
+  goes into `Ask::changes_something`.
+- To change the wire format, raise `PROTOCOL` and write `tests/wire.jsonl` anew. The
+  test reads that file, so it fails when an older side would no longer be
+  understood. `BUILD` is a hash of the host's sources; a host of another build
+  retires when no chat works, and the next connection starts the new one.
+- A slow upload must not look like a lost connection. `Pulse` counts bytes, not
+  messages.
+- What a machine says is untrusted. It may only speak of its own chats: `told_by`
+  ignores news about a chat that is here or on another machine, and an id or a file
+  name that is not a plain name is refused before it becomes a path.
+- The browser belongs to this Mac and holds the user's sign-ins, so an agent on
+  another machine gets it only if the user allows it for that machine. `file_open`
+  always works, and shows the file from there.
+- `ThreadMeta::machine` is set by the app on what a machine lists. It is never
+  written, neither to a `meta.json` nor to the wire.
+- Nothing of a chat elsewhere is saved here but its images, in the data folder's
+  `machines/<name>/<chat>`, which are fetched when they are first shown. They are
+  deleted when the machine no longer lists the chat, or is removed.
+- A message leaves the composer only for a machine that is connected. While it
+  is on its way it stands with the queued ones, and one that did not arrive comes
+  back to the composer. `deliver` first copies its files to the machine.
+- A mention, a subagent and a chat tool reach only chats of the same machine.
+- The host's data is in `host` in the data folder there, apart from what an app on
+  that machine would keep.
+- `scripts/install-host.sh` builds the host for Linux as a static program with
+  Rust's own linker, so a Mac needs no other toolchain. Keep C code out of the
+  crates the host uses, or that ends.
+
 ## The agent's tools for the panel
 
 - The app offers each chat an MCP server named `polar`
@@ -886,6 +949,7 @@ the sidebar's rows. `core/tests/chats.rs` and `snapshot/chats.rs` test them.
   that declare `app_tools`. Claude Code gets it with `--mcp-config`, and
   sees the tools as `mcp__polar__browser_*`; its `tool_kind` counts them as
   web use.
+- `engine`'s `app_tools.rs` runs the socket, for the app and for the host.
 - The server is the app's own program run as `polar-code mcp --socket …
   --chat … --token …`. It speaks MCP on stdio and forwards each call over
   a Unix socket in the temporary folder (`polar-code-<pid>.sock`, mode
@@ -990,6 +1054,9 @@ the sidebar's rows. `core/tests/chats.rs` and `snapshot/chats.rs` test them.
   chat that has been deleted.
 - A user message in the log has an `origin` if the user did not write it: another
   chat, or the reports of several.
+- `machines` in `settings.json` lists the other machines, each with a `name`, its
+  `ssh` name and a `folder`. The name is what the app calls it and is also the
+  folder of its images. `last_machine` is where the last new chat was started.
 - `queue` in `meta.json` holds the messages that wait to be sent, with their
   images already in the chat's `images` folder. Whether one was being steered
   is not saved: after a restart it is an ordinary waiting message.

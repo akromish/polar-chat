@@ -28,6 +28,7 @@ use polar_quran::{
 
 mod accessibility;
 mod chats;
+mod machines;
 
 use crate::home_view::{HomeMenu, HomeView};
 use crate::message_input::MessageInput;
@@ -128,33 +129,28 @@ fn open_workspace_with(
     window_size: (f32, f32),
     seed: impl FnOnce(&ThreadStore),
 ) -> Harnessed {
-    open_workspace_with_tools(harnesses, window_size, seed, None)
+    open_workspace_after(harnesses, window_size, seed, |_| {})
 }
 
-fn open_workspace_with_tools(
+fn open_workspace_after(
     harnesses: Vec<Arc<dyn Harness>>,
     window_size: (f32, f32),
     seed: impl FnOnce(&ThreadStore),
-    app_tools: Option<(
-        crate::app_tools::AppTools,
-        async_channel::Receiver<polar_mcp::Call>,
-    )>,
+    change: impl FnOnce(&mut WorkspaceOptions),
 ) -> Harnessed {
     let data = tempfile::tempdir().unwrap();
     let store = ThreadStore::open(data.path()).unwrap();
     seed(&store);
     let microphone = Arc::new(StandInMicrophone::default());
     let quran = Arc::new(StandInQuran::default());
-    let options = WorkspaceOptions {
-        app_tools,
-        ..stand_in_options(
-            data.path(),
-            store.clone(),
-            harnesses,
-            quran.clone(),
-            microphone.clone(),
-        )
-    };
+    let mut options = stand_in_options(
+        data.path(),
+        store.clone(),
+        harnesses,
+        quran.clone(),
+        microphone.clone(),
+    );
+    change(&mut options);
 
     let mut cx = HeadlessAppContext::with_platform(
         Arc::new(gpui_platform_apple::AppleTextSystem::new()),
@@ -215,6 +211,10 @@ fn stand_in_options(
         app_tools: None,
         dictation: Some(microphone),
         dictation_words: vec!["GPUI".into()],
+        machines: Vec::new(),
+        last_machine: None,
+        machines_dir: data.join("machines"),
+        connect: crate::workspace::over_ssh(),
         settings_file: data.join("settings.json"),
         startup_problem: None,
     }
@@ -426,16 +426,16 @@ fn workspace_with_a_replayed_chat() {
     });
 
     app.wait_until("the approval request opens", |cx| {
-        !thread.read(cx).runtime().transcript().requests().is_empty()
+        !thread.read(cx).state().transcript().requests().is_empty()
     });
     app.cx.update(|cx| {
         thread.update(cx, |thread, cx| {
-            let request_id = thread.runtime().transcript().requests()[0].id.clone();
+            let request_id = thread.state().transcript().requests()[0].id.clone();
             thread.respond(&request_id, Response::Decision(Decision::Accept), cx);
         });
     });
     app.wait_until("the turn ends", |cx| {
-        !thread.read(cx).runtime().transcript().is_turn_active()
+        !thread.read(cx).state().transcript().is_turn_active()
     });
 
     app.cx.update(|cx| {
@@ -449,7 +449,7 @@ fn workspace_with_a_replayed_chat() {
 
         let thread = thread.read(cx);
         assert_eq!(thread.problem(), None);
-        let transcript = thread.runtime().transcript();
+        let transcript = thread.state().transcript();
         assert_eq!(transcript.items().len(), 5);
         assert_eq!(tool_statuses(transcript.items()), [ToolStatus::Succeeded]);
     });
@@ -511,7 +511,7 @@ fn typing_on_the_home_screen_and_pressing_enter_starts_a_chat() {
     app.press("enter");
     let (thread, view) = app.active().expect("the chat is on screen");
     app.cx.update(|cx| {
-        let transcript = thread.read(cx).runtime().transcript();
+        let transcript = thread.read(cx).state().transcript();
         assert_eq!(
             transcript.items()[0].kind,
             ItemKind::UserMessage {
@@ -542,7 +542,7 @@ fn typing_on_the_home_screen_and_pressing_enter_starts_a_chat() {
     app.cx.update(|cx| {
         let user_messages = thread
             .read(cx)
-            .runtime()
+            .state()
             .transcript()
             .items()
             .iter()
@@ -554,7 +554,7 @@ fn typing_on_the_home_screen_and_pressing_enter_starts_a_chat() {
 
 fn sent_attachments(app: &mut Harnessed, thread: &Entity<Thread>) -> Vec<Vec<Attachment>> {
     app.cx.update(|cx| {
-        let items = thread.read(cx).runtime().transcript().items();
+        let items = thread.read(cx).state().transcript().items();
         items
             .iter()
             .filter_map(|item| match &item.kind {
@@ -613,7 +613,7 @@ fn files_dropped_on_the_home_screen_start_a_chat_with_it() {
     };
     assert_eq!((name.as_str(), path), ("polar bear.png", &notes));
     app.cx.update(|cx| {
-        let runtime = thread.read(cx).runtime();
+        let runtime = thread.read(cx).state();
         assert_eq!(runtime.meta().title, "polar bear.png");
         let copy = runtime.image_path(file).unwrap();
         assert_eq!(std::fs::read(copy).unwrap(), PICTURE);
@@ -668,7 +668,7 @@ fn a_chat_takes_pasted_and_dropped_files_and_keeps_them_until_they_are_sent() {
     let (thread, view) = app.start_chat("hi");
     let input = app.cx.update(|cx| view.read(cx).input());
     app.wait_until("the turn waits for an answer", |cx| {
-        !thread.read(cx).runtime().transcript().requests().is_empty()
+        !thread.read(cx).state().transcript().requests().is_empty()
     });
     app.save_snapshot("chat.png", SIZE);
 
@@ -722,7 +722,7 @@ fn a_chat_takes_pasted_and_dropped_files_and_keeps_them_until_they_are_sent() {
     app.save_snapshot("queue-attachments.png", SIZE);
     allow(&mut app, &thread);
     app.wait_until("the turn ends", |cx| {
-        !thread.read(cx).runtime().transcript().is_turn_active()
+        !thread.read(cx).state().transcript().is_turn_active()
     });
     assert_eq!(
         sent_attachments(&mut app, &thread)
@@ -892,13 +892,13 @@ fn gallery_of_every_transcript_state() {
         thread.update(cx, |thread, cx| thread.send("Show me every state", cx));
     });
     app.wait_until("both requests are open", |cx| {
-        thread.read(cx).runtime().transcript().requests().len() == 2
+        thread.read(cx).state().transcript().requests().len() == 2
     });
 
     app.cx.update(|cx| {
         let thread = thread.read(cx);
         assert_eq!(thread.problem(), None);
-        let transcript = thread.runtime().transcript();
+        let transcript = thread.state().transcript();
         assert!(transcript.is_turn_active());
         assert_eq!(
             tool_statuses(transcript.items()),
@@ -1187,7 +1187,7 @@ fn a_running_turn_keeps_each_stretch_of_steps_on_one_line() {
     let (thread, view) = app.start_chat("Launch it");
     app.wait_until("the last command is running", |cx| {
         let thread = thread.read(cx);
-        tool_statuses(thread.runtime().transcript().items()).contains(&ToolStatus::Running)
+        tool_statuses(thread.state().transcript().items()).contains(&ToolStatus::Running)
     });
     app.save_snapshot("steps-running.png", SIZE);
 
@@ -1225,7 +1225,7 @@ fn the_end_of_a_running_turn_says_what_is_happening_now() {
         let mut app = open_workspace(harness, SIZE, |_| {});
         let (thread, view) = app.start_chat("Tell me about this repository");
         app.wait_until("the script has played", |cx| {
-            thread.read(cx).runtime().transcript().items().len() == count
+            thread.read(cx).state().transcript().items().len() == count
         });
         app.save_snapshot(picture, SIZE);
         assert_eq!(app.cx.update(|cx| view.read(cx).now()), Some(expected));
@@ -1368,7 +1368,7 @@ fn a_long_request_leaves_the_chat_in_view_and_its_buttons_in_reach() {
 
         app.click(334., size.1 - ALLOW_ABOVE_BOTTOM);
         app.wait_until("the request is allowed", |cx| {
-            thread.read(cx).runtime().transcript().requests().is_empty()
+            thread.read(cx).state().transcript().requests().is_empty()
         });
     }
 }
@@ -1380,7 +1380,7 @@ fn the_composer_is_one_line_until_the_text_needs_more() {
     let (thread, view) = app.start_chat("Show me the demo");
     allow(&mut app, &thread);
     app.wait_until("the turn ends", |cx| {
-        !thread.read(cx).runtime().transcript().is_turn_active()
+        !thread.read(cx).state().transcript().is_turn_active()
     });
     let window = app.window;
     let height_with = |app: &mut Harnessed, text: &str, name: &str| {
@@ -1415,7 +1415,7 @@ fn several_long_requests_share_the_space_of_one() {
     let mut app = open_workspace(asks_about_long_commands(3), SIZE, |_| {});
     let (thread, view) = app.start_chat("Check the coverage");
     app.wait_until("every request is open", |cx| {
-        thread.read(cx).runtime().transcript().requests().len() == 3
+        thread.read(cx).state().transcript().requests().len() == 3
     });
     app.save_snapshot("requests-long.png", SIZE);
     let height = app.cx.update(|cx| view.read(cx).transcript_height());
@@ -1430,7 +1430,7 @@ fn a_question_that_takes_several_choices_is_answered_with_all_that_are_picked() 
     let (thread, _) = app.start_chat("Plan it");
     let open_requests = |app: &mut Harnessed| {
         app.cx
-            .update(|cx| thread.read(cx).runtime().transcript().requests().len())
+            .update(|cx| thread.read(cx).state().transcript().requests().len())
     };
     assert_eq!(open_requests(&mut app), 1);
 
@@ -1587,7 +1587,7 @@ fn a_chat_starts_in_the_picked_repo_and_so_does_the_next_one() {
 
     let (without, _) = app.start_chat("Look around");
     app.cx.update(|cx| {
-        let meta = without.read(cx).runtime().meta().clone();
+        let meta = without.read(cx).state().meta().clone();
         assert_eq!((meta.working_dir, meta.repo), (base.clone(), None));
     });
 
@@ -1656,7 +1656,7 @@ fn a_chat_starts_in_the_picked_repo_and_so_does_the_next_one() {
 
     let (within, _) = app.start_chat("Fix the login bug");
     app.cx.update(|cx| {
-        let meta = within.read(cx).runtime().meta().clone();
+        let meta = within.read(cx).state().meta().clone();
         assert_eq!(meta.working_dir, base.join("jobradar"));
         assert_eq!(meta.repo.as_deref(), Some("jobradar"));
     });
@@ -1840,10 +1840,10 @@ fn start_in_the_picked_worktree(app: &mut Harnessed, text: &str) -> ThreadMeta {
     let window = app.window;
     app.wait_until("the chat works in its worktree", |cx| {
         let thread = window.read(cx).active_thread();
-        thread.is_some_and(|thread| thread.read(cx).runtime().meta().worktree.is_some())
+        thread.is_some_and(|thread| thread.read(cx).state().meta().worktree.is_some())
     });
     let (thread, _) = app.active().unwrap();
-    app.cx.update(|cx| thread.read(cx).runtime().meta().clone())
+    app.cx.update(|cx| thread.read(cx).state().meta().clone())
 }
 
 #[test]
@@ -1871,13 +1871,13 @@ fn composer_text(app: &mut Harnessed) -> String {
 fn is_preparing(app: &mut Harnessed) -> bool {
     let (thread, _) = app.active().unwrap();
     app.cx
-        .update(|cx| thread.read(cx).runtime().preparing().is_some())
+        .update(|cx| thread.read(cx).state().preparing().is_some())
 }
 
 fn wait_until_prepared(app: &mut Harnessed) {
     let (thread, _) = app.active().unwrap();
     app.wait_until("the worktree is dealt with", |cx| {
-        thread.read(cx).runtime().preparing().is_none()
+        thread.read(cx).state().preparing().is_none()
     });
 }
 
@@ -1901,11 +1901,11 @@ fn making_a_worktree_shows_in_the_chat_and_can_be_stopped_and_tried_again() {
     app.cx.update(|cx| {
         let thread = thread.read(cx);
         assert_eq!(thread.problem(), None);
-        assert!(thread.runtime().transcript().items().is_empty());
+        assert!(thread.state().transcript().items().is_empty());
     });
     app.press("enter");
     app.wait_until("the second try works", |cx| {
-        thread.read(cx).runtime().meta().worktree.is_some()
+        thread.read(cx).state().meta().worktree.is_some()
     });
     assert_eq!(composer_text(&mut app), "");
 }
@@ -1936,7 +1936,7 @@ fn a_harness_that_cannot_start_leaves_the_message_and_the_worktree_in_the_chat()
     app.cx.update(|cx| {
         let thread = thread.read(cx);
         assert!(thread.problem().unwrap().contains("not installed"));
-        let worktree = thread.runtime().meta().worktree.as_ref().unwrap();
+        let worktree = thread.state().meta().worktree.as_ref().unwrap();
         assert!(worktree.path.is_dir());
     });
     assert_eq!(composer_text(&mut app), "Fix it");
@@ -1957,7 +1957,7 @@ fn another_chat_can_be_started_while_a_worktree_is_made() {
     app.save_frame("home-while-a-worktree-is-made.png", (1100., 720.));
     let home = app.home();
     app.cx.update(|cx| {
-        assert!(first.read(cx).runtime().preparing().is_some());
+        assert!(first.read(cx).state().preparing().is_some());
         assert_eq!(home.read(cx).input_text(cx), "");
         assert!(!home.read(cx).wants_worktree());
     });
@@ -1965,13 +1965,13 @@ fn another_chat_can_be_started_while_a_worktree_is_made() {
     let (second, _) = app.active().expect("the second chat is on screen");
     assert_ne!(first.entity_id(), second.entity_id());
     app.wait_until("the first chat works in its worktree", |cx| {
-        first.read(cx).runtime().meta().worktree.is_some()
+        first.read(cx).state().meta().worktree.is_some()
     });
     let (shown, _) = app.active().unwrap();
     assert_eq!(shown.entity_id(), second.entity_id());
     app.cx.update(|cx| {
-        assert_eq!(second.read(cx).runtime().meta().worktree, None);
-        assert!(!first.read(cx).runtime().transcript().items().is_empty());
+        assert_eq!(second.read(cx).state().meta().worktree, None);
+        assert!(!first.read(cx).state().transcript().items().is_empty());
     });
 }
 
@@ -2463,7 +2463,7 @@ fn a_new_chat_is_named_from_its_first_message() {
         window.read(cx).threads()[0].title == "Replay demo"
     });
     app.cx.update(|cx| {
-        assert_eq!(thread.read(cx).runtime().meta().title, "Replay demo");
+        assert_eq!(thread.read(cx).state().meta().title, "Replay demo");
         assert_eq!(thread.read(cx).problem(), None);
     });
     assert_eq!(app.store.list().unwrap()[0].title, "Replay demo");
@@ -2496,11 +2496,11 @@ fn naming_can_be_turned_off_in_settings() {
 
     let (thread, _) = app.start_chat("Show me the demo");
     app.wait_until("the turn ends", |cx| {
-        let transcript = thread.read(cx).runtime().transcript();
+        let transcript = thread.read(cx).state().transcript();
         !transcript.requests().is_empty() || !transcript.is_turn_active()
     });
     app.cx.update(|cx| {
-        assert_eq!(thread.read(cx).runtime().meta().title, "Show me the demo");
+        assert_eq!(thread.read(cx).state().meta().title, "Show me the demo");
     });
 }
 
@@ -2594,10 +2594,10 @@ fn a_chat_can_switch_model_and_level_on_its_own_harness() {
     });
     let (thread, view) = app.start_chat("Show me the demo");
     app.wait_until("the approval request opens", |cx| {
-        !thread.read(cx).runtime().transcript().requests().is_empty()
+        !thread.read(cx).state().transcript().requests().is_empty()
     });
     app.cx.update(|cx| {
-        let meta = thread.read(cx).runtime().meta();
+        let meta = thread.read(cx).state().meta();
         assert_eq!(meta.model.as_deref(), Some("opus"));
         assert_eq!(meta.effort, Some(Effort::High));
     });
@@ -2605,7 +2605,7 @@ fn a_chat_can_switch_model_and_level_on_its_own_harness() {
     let sonnet = ModelMenuEvent::Model(HarnessId::new(ReplayHarness::ID), Some("sonnet".into()));
     app.in_model_menu(&view, &[sonnet]);
     app.cx.update(|cx| {
-        let meta = thread.read(cx).runtime().meta();
+        let meta = thread.read(cx).state().meta();
         assert_eq!(meta.model.as_deref(), Some("sonnet"));
         assert_eq!(
             meta.effort,
@@ -2623,7 +2623,7 @@ fn a_chat_can_switch_model_and_level_on_its_own_harness() {
         ],
     );
     app.cx.update(|cx| {
-        assert_eq!(thread.read(cx).runtime().meta().effort, Some(Effort::Low));
+        assert_eq!(thread.read(cx).state().meta().effort, Some(Effort::Low));
     });
     let saved = app.store.list().unwrap();
     assert_eq!(saved[0].model.as_deref(), Some("sonnet"));
@@ -2638,7 +2638,7 @@ fn a_chat_can_switch_model_and_level_on_its_own_harness() {
 
     app.press("f a b enter");
     app.cx.update(|cx| {
-        let meta = thread.read(cx).runtime().meta();
+        let meta = thread.read(cx).state().meta();
         assert_eq!(meta.model.as_deref(), Some("fable"));
     });
     app.press("h i");
@@ -2698,7 +2698,7 @@ fn a_chat_can_move_to_another_harness() {
     });
     let (thread, view) = app.start_chat("Show me the demo");
     app.wait_until("the approval request opens", |cx| {
-        !thread.read(cx).runtime().transcript().requests().is_empty()
+        !thread.read(cx).state().transcript().requests().is_empty()
     });
 
     app.window
@@ -2711,7 +2711,7 @@ fn a_chat_can_move_to_another_harness() {
     app.press("f a b enter");
     app.save_snapshot("chat-switch-waiting.png", SIZE);
     app.cx.update(|cx| {
-        let runtime = thread.read(cx).runtime();
+        let runtime = thread.read(cx).state();
         assert_eq!(runtime.meta().harness, replay, "its turn still runs");
         assert!(runtime.is_switch_waiting());
         let (harness, settings) = runtime.chosen();
@@ -2722,11 +2722,11 @@ fn a_chat_can_move_to_another_harness() {
 
     app.in_model_menu(&view, &[ModelMenuEvent::Toggle("fast".into())]);
     app.cx.update(|cx| {
-        assert_eq!(thread.read(cx).runtime().chosen().1.toggles, ["fast"]);
+        assert_eq!(thread.read(cx).state().chosen().1.toggles, ["fast"]);
     });
 
     let request = app.cx.update(|cx| {
-        let requests = thread.read(cx).runtime().transcript().requests();
+        let requests = thread.read(cx).state().transcript().requests();
         requests[0].id.clone()
     });
     app.cx.update(|cx| {
@@ -2735,10 +2735,10 @@ fn a_chat_can_move_to_another_harness() {
         });
     });
     app.wait_until("the turn is over", |cx| {
-        !thread.read(cx).runtime().transcript().is_turn_active()
+        !thread.read(cx).state().transcript().is_turn_active()
     });
     app.cx.update(|cx| {
-        let runtime = thread.read(cx).runtime();
+        let runtime = thread.read(cx).state();
         assert_eq!(runtime.meta().harness, claude);
         assert!(runtime.hands_over() && !runtime.is_switch_waiting());
     });
@@ -2746,11 +2746,11 @@ fn a_chat_can_move_to_another_harness() {
 
     app.type_in_chat(&view, "What is next?");
     app.wait_until("the new harness answered", |cx| {
-        !thread.read(cx).runtime().transcript().is_turn_active()
+        !thread.read(cx).state().transcript().is_turn_active()
     });
     app.save_snapshot("chat-taken-over.png", SIZE);
     app.cx.update(|cx| {
-        let runtime = thread.read(cx).runtime();
+        let runtime = thread.read(cx).state();
         assert_eq!(thread.read(cx).problem(), None);
         assert!(!runtime.hands_over());
         let switches = runtime.transcript().items().iter();
@@ -2765,7 +2765,7 @@ fn a_chat_can_move_to_another_harness() {
 
     app.in_model_menu(&view, &[ModelMenuEvent::Model(replay.clone(), None)]);
     app.cx.update(|cx| {
-        let (harness, settings) = thread.read(cx).runtime().chosen();
+        let (harness, settings) = thread.read(cx).state().chosen();
         assert_eq!(harness, replay);
         assert_eq!(settings, RunSettings::default(), "nothing of Claude's");
     });
@@ -2798,7 +2798,7 @@ fn a_chat_whose_harness_is_gone_offers_the_others() {
     app.save_snapshot("chat-harness-gone.png", SIZE);
     app.press("s o n enter");
     app.cx.update(|cx| {
-        let meta = thread.read(cx).runtime().meta();
+        let meta = thread.read(cx).state().meta();
         assert_eq!(meta.harness, HarnessId::new("claude"));
         assert_eq!(meta.model.as_deref(), Some("sonnet"));
     });
@@ -2889,7 +2889,7 @@ fn the_sidebar_hides_and_its_edge_can_be_dragged() {
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
     let (thread, _) = app.start_chat("Show me the demo");
     app.wait_until("the approval request opens", |cx| {
-        !thread.read(cx).runtime().transcript().requests().is_empty()
+        !thread.read(cx).state().transcript().requests().is_empty()
     });
     let window = app.window;
     let sidebar = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).sidebar());
@@ -3042,7 +3042,7 @@ fn a_hidden_sidebar_slides_out_from_the_left_edge() {
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
     let (thread, _) = app.start_chat("Show me the demo");
     app.wait_until("the approval request opens", |cx| {
-        !thread.read(cx).runtime().transcript().requests().is_empty()
+        !thread.read(cx).state().transcript().requests().is_empty()
     });
     let window = app.window;
     let peek = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).peek());
@@ -3174,7 +3174,7 @@ fn a_reply_that_arrives_while_away_is_marked_until_its_chat_is_opened() {
     let window = app.window;
     let finished = |thread: &Entity<Thread>| {
         let thread = thread.clone();
-        move |cx: &mut App| !thread.read(cx).runtime().transcript().is_turn_active()
+        move |cx: &mut App| !thread.read(cx).state().transcript().is_turn_active()
     };
     let unseen = |app: &mut Harnessed, id: &ThreadId| {
         let listed = app.cx.update(|cx| {
@@ -3191,13 +3191,11 @@ fn a_reply_that_arrives_while_away_is_marked_until_its_chat_is_opened() {
     app.wait_until("the watched turn ends", finished(&watched));
     let watched_id = app
         .cx
-        .update(|cx| watched.read(cx).runtime().meta().id.clone());
+        .update(|cx| watched.read(cx).state().meta().id.clone());
     assert_eq!(unseen(&mut app, &watched_id), None);
 
     let (left, _) = app.start_chat("Left while it worked");
-    let left_id = app
-        .cx
-        .update(|cx| left.read(cx).runtime().meta().id.clone());
+    let left_id = app.cx.update(|cx| left.read(cx).state().meta().id.clone());
     window
         .update(&mut app.cx, |workspace, window, cx| {
             workspace.new_chat(window, cx)
@@ -3298,7 +3296,7 @@ fn chats_move_between_sections_with_the_latest_change_on_top() {
         app.cx
             .update(|cx| thread.update(cx, |thread, cx| thread.interrupt(cx)));
         app.wait_until("the turn stops", |cx| {
-            !thread.read(cx).runtime().transcript().is_turn_active()
+            !thread.read(cx).state().transcript().is_turn_active()
         });
     };
     stop(&mut app, &second);
@@ -3357,17 +3355,17 @@ fn a_chat_that_asks_is_ready_until_it_is_answered() {
         })
     });
     app.wait_until("it asks", |cx| {
-        !thread.read(cx).runtime().transcript().requests().is_empty()
+        !thread.read(cx).state().transcript().requests().is_empty()
     });
     assert_eq!(*seen.borrow(), [running.clone(), ready.clone()]);
     app.cx.update(|cx| {
         thread.update(cx, |thread, cx| {
-            let request = thread.runtime().transcript().requests()[0].id.clone();
+            let request = thread.state().transcript().requests()[0].id.clone();
             thread.respond(&request, Response::Decision(Decision::Accept), cx);
         })
     });
     app.wait_until("it finishes", |cx| {
-        !thread.read(cx).runtime().transcript().is_turn_active()
+        !thread.read(cx).state().transcript().is_turn_active()
     });
     assert_eq!(
         *seen.borrow(),
@@ -3532,7 +3530,7 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     press(&mut app, MouseButton::Left, at(100., 1));
     let first_open = app.active().expect("clicking a row opens it").0;
     app.cx.update(|cx| {
-        assert_eq!(first_open.read(cx).runtime().meta().id, ids[0]);
+        assert_eq!(first_open.read(cx).state().meta().id, ids[0]);
     });
 
     press(&mut app, MouseButton::Right, at(100., 0));
@@ -3672,7 +3670,7 @@ fn a_chat_is_snoozed_from_its_row_and_comes_back_on_top_when_it_wakes() {
     app.click(80., ROW);
     let (woken, _) = app.active().expect("clicking the row opens it");
     app.cx
-        .update(|cx| assert_eq!(woken.read(cx).runtime().meta().snoozed, None));
+        .update(|cx| assert_eq!(woken.read(cx).state().meta().snoozed, None));
     assert_eq!(ready(&mut app), everything, "opening it does not move it");
 
     hover(&mut app, 80., ROW + ROW_PITCH);
@@ -3837,7 +3835,7 @@ fn chats_are_searched_by_title_and_by_what_was_said() {
     let title = |app: &mut Harnessed| {
         let (thread, _) = app.active().expect("a chat is open");
         app.cx
-            .update(|cx| thread.read(cx).runtime().meta().title.clone())
+            .update(|cx| thread.read(cx).state().meta().title.clone())
     };
     app.save_snapshot("search-rest.png", SIZE);
 
@@ -4080,7 +4078,7 @@ fn the_panel_opens_a_terminal_beside_the_chat_and_takes_the_keyboard() {
     with_app_keys(&mut app);
     let (thread, view) = app.start_chat("Show me the demo");
     app.wait_until("the approval request opens", |cx| {
-        !thread.read(cx).runtime().transcript().requests().is_empty()
+        !thread.read(cx).state().transcript().requests().is_empty()
     });
 
     app.press("cmd-j");
@@ -4264,7 +4262,7 @@ fn a_selection_in_the_terminal_is_added_to_the_chat() {
     with_app_keys(&mut app);
     let (thread, view) = app.start_chat("Show me the demo");
     app.wait_until("the approval request opens", |cx| {
-        !thread.read(cx).runtime().transcript().requests().is_empty()
+        !thread.read(cx).state().transcript().requests().is_empty()
     });
     let terminal = open_terminal(&mut app);
 
@@ -4368,7 +4366,7 @@ fn the_panel_holds_a_terminal_and_a_browser_in_tabs() {
     with_app_keys(&mut app);
     let (thread, view) = app.start_chat("Show me the demo");
     app.wait_until("the approval request opens", |cx| {
-        !thread.read(cx).runtime().transcript().requests().is_empty()
+        !thread.read(cx).state().transcript().requests().is_empty()
     });
     open_terminal(&mut app);
 
@@ -4434,6 +4432,19 @@ struct Toolbox {
 }
 
 impl Toolbox {
+    fn of(server: polar_core::ToolServer, sockets: tempfile::TempDir, chat: ThreadId) -> Self {
+        let after = |flag: &str| {
+            let at = server.args.iter().position(|arg| arg == flag).unwrap();
+            server.args[at + 1].clone()
+        };
+        Self {
+            _sockets: sockets,
+            socket: after("--socket").into(),
+            token: after("--token"),
+            chat,
+        }
+    }
+
     fn call(
         &self,
         app: &mut Harnessed,
@@ -4468,19 +4479,18 @@ fn text_of(output: &polar_mcp::ToolOutput) -> String {
 fn open_chat_with_tools(window_size: (f32, f32)) -> (Harnessed, Toolbox) {
     let sockets = tempfile::tempdir().unwrap();
     let socket = sockets.path().join("tools.sock");
-    let tools =
-        crate::app_tools::AppTools::start_at(socket.clone(), "/Applications/Polar Code".into())
-            .unwrap();
-    let mut app = open_workspace_with_tools(
+    let tools = polar_engine::AppTools::start_at(socket.clone(), "/Applications/Polar Code".into())
+        .unwrap();
+    let mut app = open_workspace_after(
         vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],
         window_size,
         |_| {},
-        Some(tools),
+        |options| options.app_tools = Some(tools),
     );
     let (thread, _) = app.start_chat("Show me the demo");
     let chat = app
         .cx
-        .update(|cx| thread.read(cx).runtime().meta().id.clone());
+        .update(|cx| thread.read(cx).state().meta().id.clone());
     let server = app
         .window
         .update(&mut app.cx, |workspace, _, _| {
@@ -4815,7 +4825,7 @@ fn files_a_chat_names_or_changed_open_in_the_panel() {
     app.write_file("workspace/src/steps.rs", code.as_bytes());
     let (thread, view) = app.start_chat("write the report");
     app.wait_until("the turn ends", |cx| {
-        !thread.read(cx).runtime().transcript().is_turn_active()
+        !thread.read(cx).state().transcript().is_turn_active()
     });
     app.save_snapshot("file-links.png", SIZE);
 
@@ -4885,7 +4895,7 @@ fn a_sent_message_is_copied_and_edited_from_the_menu_under_it() {
     let (thread, view) = app.start_chat(FIRST);
     let settled = |app: &mut Harnessed| {
         app.wait_until("the turn ends", |cx| {
-            !thread.read(cx).runtime().transcript().is_turn_active()
+            !thread.read(cx).state().transcript().is_turn_active()
         });
     };
     settled(&mut app);
@@ -4900,7 +4910,7 @@ fn a_sent_message_is_copied_and_edited_from_the_menu_under_it() {
     settled(&mut app);
     let said = |app: &mut Harnessed| -> Vec<String> {
         app.cx.update(|cx| {
-            let runtime = thread.read(cx).runtime();
+            let runtime = thread.read(cx).state();
             let texts = runtime.transcript().items().iter();
             texts
                 .filter_map(|item| match &item.kind {
@@ -4939,7 +4949,7 @@ fn a_sent_message_is_copied_and_edited_from_the_menu_under_it() {
     assert_eq!(said(&mut app), [FIRST, "and then this"]);
 
     let second = app.cx.update(|cx| {
-        let runtime = thread.read(cx).runtime();
+        let runtime = thread.read(cx).state();
         let items = runtime.transcript().items();
         items[3].id.clone()
     });
@@ -5076,7 +5086,7 @@ fn each_block_of_code_in_a_reply_has_its_own_copy_button() {
     let mut app = open_workspace(harness, SIZE, |_| {});
     let (thread, _) = app.start_chat("how do i run it");
     app.wait_until("the turn ends", |cx| {
-        !thread.read(cx).runtime().transcript().is_turn_active()
+        !thread.read(cx).state().transcript().is_turn_active()
     });
     let clipboard = |app: &mut Harnessed| {
         app.cx
@@ -5247,11 +5257,9 @@ fn what_is_dictated_shows_as_it_is_heard_and_lands_in_the_draft_or_is_sent() {
         &[Event::Finished("Then test it.".into())],
     );
     let (thread, _) = app.active().expect("the message was sent");
-    let sent = app.cx.update(|cx| {
-        thread.read(cx).runtime().transcript().items()[0]
-            .kind
-            .clone()
-    });
+    let sent = app
+        .cx
+        .update(|cx| thread.read(cx).state().transcript().items()[0].kind.clone());
     assert!(
         format!("{sent:?}").contains("hi Fix the login bug in jobradar. Then test it."),
         "{sent:?}"
@@ -5373,7 +5381,7 @@ fn the_quran_opens_beside_any_chat_and_keeps_its_place() {
 
     let (thread, view) = app.start_chat("Show me the demo");
     app.wait_until("the approval request opens", |cx| {
-        !thread.read(cx).runtime().transcript().requests().is_empty()
+        !thread.read(cx).state().transcript().requests().is_empty()
     });
     let terminal = open_terminal(&mut app);
     app.press("cmd-shift-r");
@@ -6004,7 +6012,7 @@ fn live_the_quran_is_drawn_as_it_is_printed() {
 
 fn queued(app: &mut Harnessed, thread: &Entity<Thread>) -> Vec<(String, bool)> {
     app.cx.update(|cx| {
-        let queue = thread.read(cx).runtime().queue().iter();
+        let queue = thread.read(cx).state().queue().iter();
         queue
             .map(|entry| (entry.text.clone(), entry.steering))
             .collect()
@@ -6014,7 +6022,7 @@ fn queued(app: &mut Harnessed, thread: &Entity<Thread>) -> Vec<(String, bool)> {
 fn wait_for_a_request(app: &mut Harnessed, thread: &Entity<Thread>) -> String {
     let mut open = None;
     app.wait_until("the harness asks", |cx| {
-        let requests = thread.read(cx).runtime().transcript().requests();
+        let requests = thread.read(cx).state().transcript().requests();
         open = requests.first().map(|request| request.id.clone());
         open.is_some()
     });
@@ -6029,14 +6037,14 @@ fn allow(app: &mut Harnessed, thread: &Entity<Thread>) {
         })
     });
     app.wait_until("the answer is taken", |cx| {
-        let requests = thread.read(cx).runtime().transcript().requests();
+        let requests = thread.read(cx).state().transcript().requests();
         requests.iter().all(|open| open.id != request)
     });
 }
 
 fn said(app: &mut Harnessed, thread: &Entity<Thread>) -> Vec<String> {
     app.cx.update(|cx| {
-        let items = thread.read(cx).runtime().transcript().items().iter();
+        let items = thread.read(cx).state().transcript().items().iter();
         items
             .filter_map(|item| match &item.kind {
                 ItemKind::UserMessage { text, .. } => Some(text.clone()),
@@ -6079,7 +6087,7 @@ fn return_steers_the_running_turn_and_command_return_queues() {
         allow(&mut app, &thread);
     }
     app.wait_until("the queue is empty and the last turn is over", |cx| {
-        let runtime = thread.read(cx).runtime();
+        let runtime = thread.read(cx).state();
         runtime.queue().is_empty() && !runtime.transcript().is_turn_active()
     });
     assert_eq!(
@@ -6104,7 +6112,7 @@ fn stopping_keeps_the_queue_for_the_user_to_send_edit_or_remove() {
     app.cx
         .update(|cx| thread.update(cx, |thread, cx| thread.interrupt(cx)));
     app.wait_until("the turn has stopped", |cx| {
-        !thread.read(cx).runtime().transcript().is_turn_active()
+        !thread.read(cx).state().transcript().is_turn_active()
     });
     assert_eq!(queued(&mut app, &thread).len(), 3);
     app.save_snapshot("queue-paused.png", SIZE);
@@ -6122,7 +6130,7 @@ fn stopping_keeps_the_queue_for_the_user_to_send_edit_or_remove() {
     assert_eq!(queued(&mut app, &thread), []);
     allow(&mut app, &thread);
     app.wait_until("the turn ends", |cx| {
-        !thread.read(cx).runtime().transcript().is_turn_active()
+        !thread.read(cx).state().transcript().is_turn_active()
     });
     assert_eq!(said(&mut app, &thread), ["first", "two"]);
 }
@@ -6244,9 +6252,9 @@ fn background_work_is_shown_and_stopped_until_the_harness_reports_back() {
     let tester = Tester::default();
     let mut app = open_workspace(tester.clone(), SIZE, |_| {});
     let (thread, _) = app.start_chat("Fix the log");
-    let count = |cx: &App| thread.read(cx).runtime().background().running().count();
+    let count = |cx: &App| thread.read(cx).state().background().running().count();
     app.wait_until("the turn is over", |cx| {
-        count(cx) == 2 && !thread.read(cx).runtime().transcript().is_turn_active()
+        count(cx) == 2 && !thread.read(cx).state().transcript().is_turn_active()
     });
     app.save_snapshot("background.png", SIZE);
 
@@ -6256,7 +6264,7 @@ fn background_work_is_shown_and_stopped_until_the_harness_reports_back() {
     tester.emit([Tester::listed(&[])]);
     tester.emit(Tester::turn("second", "All the tests pass."));
     app.wait_until("the harness reported back", |cx| {
-        count(cx) == 0 && thread.read(cx).runtime().transcript().items().len() == 7
+        count(cx) == 0 && thread.read(cx).state().transcript().items().len() == 7
     });
     app.save_snapshot("background-over.png", SIZE);
 }
@@ -6268,9 +6276,9 @@ fn background_work_is_followed_in_the_panel_until_after_it_ended() {
     let mut app = open_workspace(tester.clone(), SIZE, |_| {});
     with_app_keys(&mut app);
     let (thread, _) = app.start_chat("Fix the log");
-    let running = |cx: &App| thread.read(cx).runtime().background().running().count();
+    let running = |cx: &App| thread.read(cx).state().background().running().count();
     app.wait_until("the turn is over", |cx| {
-        running(cx) == 2 && !thread.read(cx).runtime().transcript().is_turn_active()
+        running(cx) == 2 && !thread.read(cx).state().transcript().is_turn_active()
     });
 
     let log: String = (1..=80)
@@ -6365,7 +6373,7 @@ fn background_work_is_followed_in_the_panel_until_after_it_ended() {
     app.cx.capture_screenshot(app.window.into()).unwrap();
     app.click(1243., 103.);
     app.wait_until("clippy is stopped from its row", |cx| {
-        let work = thread.read(cx).runtime().background();
+        let work = thread.read(cx).state().background();
         work.finished().any(|run| run.task.id == "clippy")
     });
 }

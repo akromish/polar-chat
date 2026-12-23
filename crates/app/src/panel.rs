@@ -176,7 +176,7 @@ impl EventEmitter<PanelEvent> for Panel {}
 
 impl Panel {
     pub fn new(thread: Entity<Thread>, command: Option<Command>, cx: &mut Context<Self>) -> Self {
-        let working_dir = thread.read(cx).runtime().meta().working_dir.clone();
+        let working_dir = thread.read(cx).state().meta().working_dir.clone();
         Self {
             thread,
             working_dir,
@@ -270,9 +270,17 @@ impl Panel {
     }
 
     pub fn open_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let place = self.thread.read(cx).place();
+        let (working_dir, command) = match place {
+            Some(place) => {
+                let folder = self.working_dir.to_string_lossy();
+                (std::env::temp_dir(), Some(place.shell(&folder)))
+            }
+            None => (self.working_dir.clone(), self.command.clone()),
+        };
         let started = Terminal::spawn(Options {
-            working_dir: self.working_dir.clone(),
-            command: self.command.clone(),
+            working_dir,
+            command,
             size: terminal_view::initial_size(),
             palette: terminal_view::palette(),
         });
@@ -366,7 +374,8 @@ impl Panel {
             return index;
         }
         let working_dir = self.working_dir.clone();
-        let view = cx.new(|cx| FileView::new(link, working_dir, window, cx));
+        let disk = self.thread.read(cx).disk();
+        let view = cx.new(|cx| FileView::new(link, disk, working_dir, window, cx));
         let subscriptions = vec![cx.observe(&view, |_, _, cx| cx.notify())];
         self.push(Surface::File(view), subscriptions);
         self.tabs.len() - 1
@@ -374,7 +383,7 @@ impl Panel {
 
     pub fn open_background(&mut self, of: Option<Entity<Thread>>, cx: &mut Context<Self>) {
         let chat = of.as_ref().unwrap_or(&self.thread).clone();
-        let chat = chat.read(cx).runtime().meta().id.clone();
+        let chat = chat.read(cx).state().meta().id.clone();
         let found = self.tabs.iter().position(|tab| {
             matches!(tab.surface, Surface::Background(_)) && tab.surface.belongs_to(&chat, cx)
         });
@@ -453,7 +462,7 @@ impl Panel {
     }
 
     fn background_summary(&self, cx: &App) -> Option<SharedString> {
-        let runtime = self.thread.read(cx).runtime();
+        let runtime = self.thread.read(cx).state();
         if !runtime.capabilities().background {
             return None;
         }
@@ -468,7 +477,14 @@ impl Panel {
         Some(summary.into())
     }
 
+    fn is_here(&self, cx: &App) -> bool {
+        self.thread.read(cx).place().is_none()
+    }
+
     pub fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_here(cx) {
+            return;
+        }
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -497,14 +513,15 @@ impl Panel {
     }
 
     fn changed_files(&self, cx: &App) -> Vec<FileLink> {
+        let is_here = self.is_here(cx);
         self.thread
             .read(cx)
-            .runtime()
+            .state()
             .transcript()
             .changed_files()
             .into_iter()
             .map(|path| FileLink::new(Path::new(path), &self.working_dir))
-            .filter(|link| link.path.is_file())
+            .filter(|link| !is_here || link.path.is_file())
             .take(CHANGED_FILES_SHOWN)
             .collect()
     }
@@ -739,7 +756,16 @@ impl Panel {
     }
 
     fn render_surfaces(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let working_dir = SharedString::from(self.working_dir.display().to_string());
+        let place = self.thread.read(cx).place().map(|place| place.name.clone());
+        let working_dir = self.working_dir.display();
+        let working_dir = SharedString::from(match &place {
+            Some(machine) => format!("{machine}: {working_dir}"),
+            None => working_dir.to_string(),
+        });
+        let web = match place {
+            Some(_) => "Web pages, opened from this Mac",
+            None => "Web pages and local servers",
+        };
         let detail = |text: SharedString, mono: bool| {
             div()
                 .text_size(px(theme::SMALL_SIZE))
@@ -764,23 +790,25 @@ impl Panel {
                 id: "open-browser",
                 glyph: Icon::Globe,
                 name: "Browser",
-                detail: detail("Web pages and local servers".into(), false).into_any_element(),
+                detail: detail(web.into(), false).into_any_element(),
                 key: "B",
             },
             |this, window, cx| this.open_browser(window, cx),
             cx,
         );
-        let file = self.render_offer(
-            Offer {
-                id: "open-file",
-                glyph: Icon::File,
-                name: "File",
-                detail: detail("Documents, code and images".into(), false).into_any_element(),
-                key: "F",
-            },
-            |this, window, cx| this.choose_file(window, cx),
-            cx,
-        );
+        let file = self.is_here(cx).then(|| {
+            self.render_offer(
+                Offer {
+                    id: "open-file",
+                    glyph: Icon::File,
+                    name: "File",
+                    detail: detail("Documents, code and images".into(), false).into_any_element(),
+                    key: "F",
+                },
+                |this, window, cx| this.choose_file(window, cx),
+                cx,
+            )
+        });
         let background = self.background_summary(cx).map(|summary| {
             self.render_offer(
                 Offer {
@@ -855,7 +883,7 @@ impl Panel {
                     .child(picker_heading(OPEN_BESIDE))
                     .child(terminal)
                     .child(browser)
-                    .child(file)
+                    .children(file)
                     .children(background)
                     .children(subagents)
                     .children(changed),

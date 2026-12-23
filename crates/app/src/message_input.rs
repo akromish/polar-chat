@@ -56,6 +56,7 @@ pub struct MessageInput {
     dictation: Entity<Dictation>,
     known: Entity<KnownChats>,
     own_chat: Option<ThreadId>,
+    machine: Option<String>,
     menu: Option<ChatMenu>,
     menu_closed_at: Option<usize>,
     dictating: Option<Dictating>,
@@ -94,6 +95,7 @@ impl MessageInput {
             dictation,
             known,
             own_chat: None,
+            machine: None,
             menu: None,
             menu_closed_at: None,
             dictating: None,
@@ -110,6 +112,18 @@ impl MessageInput {
         self
     }
 
+    pub fn set_machine(&mut self, machine: Option<String>, cx: &mut Context<Self>) {
+        self.machine = machine;
+        self.show_menu(None, cx);
+    }
+
+    fn machine<'a>(&'a self, known: &'a KnownChats) -> Option<&'a str> {
+        match &self.own_chat {
+            Some(chat) => known.machine_of(chat),
+            None => self.machine.as_deref(),
+        }
+    }
+
     fn look_for_mention(&mut self, cx: &mut Context<Self>) {
         let input = self.input.read(cx);
         let (text, cursor) = (input.text(cx), input.cursor(cx));
@@ -122,7 +136,9 @@ impl MessageInput {
             .filter(|_| self.menu_closed_at.is_none())
             .and_then(|range| {
                 let typed = text[range.start + 1..range.end].to_owned();
-                ChatMenu::of(range, &typed, self.known.read(cx), self.own_chat.as_ref())
+                let known = self.known.read(cx);
+                let machine = self.machine(known);
+                ChatMenu::of(range, &typed, known, machine, self.own_chat.as_ref())
             });
         self.show_menu(menu, cx);
     }
@@ -175,7 +191,10 @@ impl MessageInput {
 
     fn pasted_chat(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let known = self.known.read(cx);
-        let chat = linked_chat(text).and_then(|id| known.get(&id).cloned());
+        let machine = self.machine(known);
+        let chat = linked_chat(text)
+            .filter(|id| known.machine_of(id) == machine)
+            .and_then(|id| known.get(&id).cloned());
         let written = match &chat {
             Some(chat) => quoted(chat),
             None => text.to_owned(),

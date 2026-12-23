@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, Role, ScrollHandle, SharedString,
     Subscription, Task, WeakEntity, Window, div, prelude::*, px,
 };
-use polar_core::files::{self, Stamp, Tail};
+use polar_core::files::{Stamp, Tail};
 use polar_core::{
     BackgroundOutcome, BackgroundRun, FileLink, ThreadId, duration_label, now_millis,
 };
@@ -75,14 +75,14 @@ impl BackgroundView {
     }
 
     pub fn chat(&self, cx: &App) -> ThreadId {
-        self.thread.read(cx).runtime().meta().id.clone()
+        self.thread.read(cx).state().meta().id.clone()
     }
 
     pub fn label(&self, cx: &App) -> SharedString {
         match self.of_another_chat {
             true => format!(
                 "Background of {}",
-                self.thread.read(cx).runtime().meta().title
+                self.thread.read(cx).state().meta().title
             )
             .into(),
             false => "Background".into(),
@@ -103,7 +103,7 @@ impl BackgroundView {
     }
 
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let work = self.thread.read(cx).runtime().background();
+        let work = self.thread.read(cx).state().background();
         let running: Vec<u64> = work.running().map(|run| run.number).collect();
         let known: HashSet<u64> = work
             .running()
@@ -133,7 +133,7 @@ impl BackgroundView {
     }
 
     fn to_look_at(&self, cx: &App) -> Vec<(u64, PathBuf, Option<Stamp>)> {
-        let work = self.thread.read(cx).runtime().background();
+        let work = self.thread.read(cx).state().background();
         work.running()
             .chain(work.finished())
             .filter(|run| self.open.contains(&run.number))
@@ -149,7 +149,7 @@ impl BackgroundView {
     }
 
     fn show(&mut self, readings: Vec<Reading>, cx: &mut Context<Self>) {
-        let is_running = !self.thread.read(cx).runtime().background().is_idle();
+        let is_running = !self.thread.read(cx).state().background().is_idle();
         if is_running || !readings.is_empty() {
             cx.notify();
         }
@@ -335,22 +335,25 @@ impl BackgroundView {
 
 async fn watch(this: WeakEntity<BackgroundView>, cx: &mut gpui::AsyncApp) {
     loop {
-        let Ok(wanted) = this.update(cx, |this, cx| this.to_look_at(cx)) else {
+        let wanted = this.update(cx, |this, cx| {
+            (this.to_look_at(cx), this.thread.read(cx).disk())
+        });
+        let Ok((wanted, disk)) = wanted else {
             return;
         };
         let readings = cx
             .background_spawn(async move {
-                wanted
-                    .into_iter()
-                    .filter_map(|(run, path, known)| {
-                        let stamp = files::stamp(&path);
-                        if stamp.is_none() || stamp == known {
-                            return None;
-                        }
-                        let tail = files::tail(&path, TAIL_BYTES, TAIL_LINES).ok()?;
-                        Some(Reading { run, stamp, tail })
-                    })
-                    .collect::<Vec<_>>()
+                let mut readings = Vec::new();
+                for (run, path, known) in wanted {
+                    let stamp = disk.stamp(path.clone()).await.ok().flatten();
+                    if stamp.is_none() || stamp == known {
+                        continue;
+                    }
+                    if let Ok(tail) = disk.tail(path, TAIL_BYTES, TAIL_LINES).await {
+                        readings.push(Reading { run, stamp, tail });
+                    }
+                }
+                readings
             })
             .await;
         if this.update(cx, |this, cx| this.show(readings, cx)).is_err() {
@@ -362,7 +365,7 @@ async fn watch(this: WeakEntity<BackgroundView>, cx: &mut gpui::AsyncApp) {
 
 impl Render for BackgroundView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let work = self.thread.read(cx).runtime().background();
+        let work = self.thread.read(cx).state().background();
         let running: Vec<BackgroundRun> = work.running().cloned().collect();
         let finished: Vec<BackgroundRun> = work.finished().cloned().collect();
         let nothing_runs = running.is_empty();

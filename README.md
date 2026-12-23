@@ -31,6 +31,10 @@ crates/
   harness-testkit/  the contract every harness adapter must pass
   mcp/              the tools an agent gets from the app: the browser, files, and
                     the user's other chats
+  engine/           runs many chats at once with no window; the app and the host
+                    for other machines both sit on it
+  remote/           chats on another machine: the host that runs there, the
+                    protocol, and the connection over ssh
   speech/           dictation: the microphone and the speech model
   app/              the GPUI window: sidebar, home screen, transcript, requests,
                     composer
@@ -262,10 +266,60 @@ is. Folders that a build or an install makes again, such as `target` and
 `node_modules`, do not count. A branch with commits that are not merged is always
 kept.
 
+## Chats on another machine
+
+Chats can run on another computer, such as a Linux PC, while you read and answer
+them on this Mac. The other machine owns those chats: it keeps them, runs the
+agents and goes on working when the Mac sleeps, loses its connection or quits
+the app. When the app is back it catches up.
+
+The app reaches the machine with the `ssh` you already have, your keys and your
+`~/.ssh/config`. Nothing listens on the network for Polar Code. Over Tailscale,
+use the machine's Tailscale name.
+
+1. Make sure `ssh me@pc` works from a terminal without asking for a password.
+2. On the machine, install the agents you want, such as Claude Code, and sign in
+   with each once.
+3. In this repository, run `scripts/install-host.sh me@pc`. It builds a small
+   program for the machine and puts it in `~/.local/bin/polar-code-host`. It
+   needs Rust through `rustup`, and works for Linux and macOS on x86-64 and ARM.
+4. In the app, open Settings, and under "Machines" add `me@pc` and the folder
+   that holds your repos there.
+
+The home screen then has a menu for the machine. Its repos, harnesses and models
+are the ones of the machine you pick, and so is a new worktree. Chats from every
+machine are in one sidebar, each with its machine's name, and search looks
+through all of them.
+
+- Files and images you attach are copied to the machine, up to 30 MB and 2,000
+  files for each file or folder. A chat's terminal opens a shell there.
+- Files open in the panel read-only, as they do here. To pick one, follow a link
+  or ask the agent; "File" is not offered.
+- Web pages open in the browser on this Mac, so `localhost` is this Mac. For a
+  server on the other machine, use that machine's name.
+- An agent there cannot use that browser, which holds your sign-ins, unless you
+  allow it for the machine under Settings, Machines.
+- A chat can start, read and mention only chats on its own machine, and cannot
+  move to another.
+- Settings that only the machine reads, such as `harness_paths`, go into
+  `~/.local/share/Polar Code/host/settings.json` there.
+- "Usage" shows the plans you are signed in to on this Mac.
+
+If the machine restarts, a turn that was running is lost, and the chat can be
+picked up with a new message. Some Linux systems end everything you started when
+you log out; `loginctl enable-linger` on the machine turns that off.
+
+After updating the app, run the install script again. Settings says when a
+machine has another version. The new one takes over as soon as no chat there is
+working. On the machine, `polar-code-host status` says whether it runs and
+`polar-code-host stop` stops it.
+
+To remove a machine, press "Remove" in Settings. Its chats stay on it.
+
 ## What a reply can show
 
 Replies are drawn as Markdown: headings, lists, tables, code blocks, links,
-and images that are files on this machine. Text can be selected and copied.
+and images that are files on this Mac. Text can be selected and copied.
 A reply cannot make the app fetch anything: HTML in it is shown as written,
 and remote images are not loaded.
 
@@ -400,11 +454,13 @@ that file as you wrote it.
   line of the first message. Naming sends that message to the default
   harness's provider and uses a little quota.
 
+- **Machines** (`machines`): other computers to run chats on; see "Chats on
+  another machine".
 - **Dictation words** (`dictation_words`): names to expect when you dictate,
   as a list. The names of the folders in your working folder are added to it.
 
 Set by the app as you use it: `sidebar_hidden`, `sidebar_width`,
-`panel_width`, `quran_verse` and `quran_reading`. The
+`panel_width`, `last_machine`, `quran_verse` and `quran_reading`. The
 sidebar is hidden and shown with the button beside the window buttons or
 Cmd+S; while hidden, moving the pointer to the window's left edge slides it
 out over the chat. Drag its right edge to resize it; double-click the edge

@@ -2,16 +2,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::Result;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Image, ImageFormat, ObjectFit, Role,
     SharedString, Task, WeakEntity, Window, div, img, prelude::*, px,
 };
 use polar_core::FileLink;
-use polar_core::files::{self, Contents, Unreadable};
+use polar_core::files::{self, Contents, Stamp, Unreadable};
 use polar_core::paths;
 
+use crate::distant::{Disk, Opened};
 use crate::theme;
-use crate::ui::{self, Document, Icon, SourceView, pane, quiet_icon_button, segments};
+use crate::ui::{self, Document, Folders, Icon, SourceView, pane, quiet_icon_button, segments};
 
 pub const CONTEXT: &str = "FileView";
 pub const LOOK_AGAIN: Duration = Duration::from_secs(1);
@@ -36,6 +38,7 @@ enum Shown {
 
 pub struct FileView {
     path: PathBuf,
+    disk: Disk,
     working_dir: PathBuf,
     shown: Shown,
     reading: Reading,
@@ -47,16 +50,18 @@ pub struct FileView {
 impl FileView {
     pub fn new(
         link: FileLink,
+        disk: Disk,
         working_dir: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let path = link.path.clone();
+        let (path, looked_at) = (link.path.clone(), disk.clone());
         let _watch = cx.spawn_in(window, async move |this, cx| {
-            watch(this, path, cx).await;
+            watch(this, looked_at, path, cx).await;
         });
         Self {
             path: link.path,
+            disk,
             working_dir,
             shown: Shown::Nothing,
             reading: Reading::Preview,
@@ -129,12 +134,37 @@ impl FileView {
         cx.notify();
     }
 
-    fn folders(&self) -> Vec<PathBuf> {
+    fn opened(
+        &mut self,
+        opened: Result<Opened>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Option<Stamp>> {
+        match opened {
+            Ok((stamp, contents)) => {
+                self.show(contents, window, cx);
+                Some(stamp)
+            }
+            Err(error) => {
+                if let Shown::Nothing = self.shown {
+                    self.shown = Shown::Problem(format!("{error:#}").into());
+                    cx.notify();
+                }
+                None
+            }
+        }
+    }
+
+    fn folders(&self) -> Folders {
         let beside = self.path.parent().map(Path::to_owned);
-        beside
+        let folders = beside
             .into_iter()
             .chain([self.working_dir.clone()])
-            .collect()
+            .collect();
+        match self.disk.is_here() {
+            true => Folders::Here(folders),
+            false => Folders::Elsewhere(folders),
+        }
     }
 
     fn shown_path(&self) -> String {
@@ -203,7 +233,7 @@ impl FileView {
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_markdown = matches!(self.shown, Shown::Markdown { .. });
-        let is_there = self.can_add_to_chat();
+        let is_in_finder = self.can_add_to_chat() && self.disk.is_here();
         let this = cx.entity();
         let path = self.path.clone();
         ui::toolbar()
@@ -230,7 +260,7 @@ impl FileView {
                     },
                 ))
             })
-            .when(is_there, |toolbar| {
+            .when(is_in_finder, |toolbar| {
                 toolbar.child(
                     quiet_icon_button("show-in-finder", Icon::Folder, "Show in Finder")
                         .flex_none()
@@ -272,23 +302,28 @@ impl FileView {
     }
 }
 
-async fn watch(this: WeakEntity<FileView>, path: PathBuf, cx: &mut gpui::AsyncWindowContext) {
+async fn watch(
+    this: WeakEntity<FileView>,
+    disk: Disk,
+    path: PathBuf,
+    cx: &mut gpui::AsyncWindowContext,
+) {
     loop {
-        let reading = path.clone();
-        let (seen, contents) = cx
-            .background_spawn(async move { (files::stamp(&reading), files::read(&reading)) })
+        let (reading, on) = (path.clone(), disk.clone());
+        let opened = cx
+            .background_spawn(async move { on.open(reading).await })
             .await;
-        let shown = this.update_in(cx, |this, window, cx| this.show(contents, window, cx));
-        if shown.is_err() {
+        let seen = this.update_in(cx, |this, window, cx| this.opened(opened, window, cx));
+        let Ok(seen) = seen else {
             return;
-        }
+        };
         loop {
             cx.background_executor().timer(LOOK_AGAIN).await;
-            let looking = path.clone();
+            let (looking, on) = (path.clone(), disk.clone());
             let now = cx
-                .background_spawn(async move { files::stamp(&looking) })
+                .background_spawn(async move { on.stamp(looking).await })
                 .await;
-            if now != seen {
+            if now.is_ok_and(|now| seen.as_ref() != Some(&now)) {
                 break;
             }
         }

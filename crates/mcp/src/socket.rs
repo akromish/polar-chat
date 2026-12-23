@@ -26,6 +26,11 @@ pub struct Call {
 }
 
 impl Call {
+    pub fn new(request: Request) -> (Self, Receiver<ToolOutput>) {
+        let (reply, answer) = async_channel::bounded(1);
+        (Self { request, reply }, answer)
+    }
+
     pub fn answer(self, output: ToolOutput) {
         self.reply.try_send(output).ok();
     }
@@ -80,8 +85,8 @@ fn serve_connection(stream: UnixStream, calls: Sender<Call>) {
         let Ok(line) = line else { return };
         let output = match serde_json::from_str::<Request>(&line) {
             Ok(request) => {
-                let (reply, answer) = async_channel::bounded(1);
-                if calls.send_blocking(Call { request, reply }).is_err() {
+                let (call, answer) = Call::new(request);
+                if calls.send_blocking(call).is_err() {
                     return;
                 }
                 answer

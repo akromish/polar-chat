@@ -8,8 +8,8 @@ These terms cover using the Polar Code app. Its source code is under the
 ## Your use
 
 - You are responsible for what you ask agents to do and what you allow them to
-  do. They can change files and run commands on your Mac. Check their work and
-  keep backups.
+  do. They can change files and run commands on your Mac, and on any other
+  machine you add. Check their work and keep backups.
 - The services you use through the app, such as your coding agent and its model
   provider, have their own terms and may charge you.
 

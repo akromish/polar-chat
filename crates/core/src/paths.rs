@@ -26,6 +26,10 @@ pub fn data_dir() -> Result<PathBuf> {
     Ok(base.join(APP_DIR_NAME))
 }
 
+pub fn host_dir() -> Result<PathBuf> {
+    Ok(data_dir()?.join("host"))
+}
+
 pub fn settings_file(data_dir: &Path) -> PathBuf {
     data_dir.join("settings.json")
 }
@@ -43,12 +47,17 @@ pub fn default_working_dir(data_dir: &Path) -> PathBuf {
 }
 
 pub fn expand_home(path: &Path) -> PathBuf {
-    let Ok(rest) = path.strip_prefix("~") else {
-        return path.to_owned();
-    };
     match dirs::home_dir() {
-        Some(home) => home.join(rest),
+        Some(home) => expand(path, &home),
         None => path.to_owned(),
+    }
+}
+
+pub fn expand(path: &Path, home: &Path) -> PathBuf {
+    match path.strip_prefix("~") {
+        Ok(rest) if rest.as_os_str().is_empty() => home.to_owned(),
+        Ok(rest) => home.join(rest),
+        Err(_) => path.to_owned(),
     }
 }
 
@@ -72,8 +81,16 @@ pub fn file_name(path: &Path) -> String {
     }
 }
 
+pub fn machines_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("machines")
+}
+
 pub fn abbreviate_home(path: &Path) -> String {
-    let inside_home = dirs::home_dir().and_then(|home| {
+    abbreviate(path, dirs::home_dir().as_deref())
+}
+
+pub fn abbreviate(path: &Path, home: Option<&Path>) -> String {
+    let inside_home = home.and_then(|home| {
         let rest = path.strip_prefix(home).ok()?;
         Some(match rest.as_os_str().is_empty() {
             true => PathBuf::from("~"),
@@ -114,6 +131,14 @@ mod tests {
         fs::write(folder.path().join("AGENTS.md"), "").unwrap();
         assert_eq!(visible_folders(folder.path()), ["arc2zen", "polar-code"]);
         assert!(visible_folders(&folder.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn a_tilde_is_the_home_that_was_given() {
+        let expanded = |path: &str| expand(path.as_ref(), "/home/me".as_ref());
+        assert_eq!(expanded("~").as_os_str(), "/home/me");
+        assert_eq!(expanded("~/git").as_os_str(), "/home/me/git");
+        assert_eq!(expanded("/srv/git").as_os_str(), "/srv/git");
     }
 
     #[test]

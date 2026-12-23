@@ -4,7 +4,11 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Error, Result};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::chats::{ChatRef, Origin};
 use crate::event::Attachment;
@@ -14,27 +18,79 @@ pub const MAX_IMAGE_BYTES: u64 = 30 * 1024 * 1024;
 
 const IMAGE_HEAD_BYTES: u64 = 12;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uploads: Vec<Upload>,
+    #[serde(skip)]
     pub history: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Upload {
     Image(ImageUpload),
     File { path: PathBuf },
     Chat(ChatRef),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(into = "EncodedImage")]
 pub struct ImageUpload {
     pub name: String,
     pub media_type: &'static str,
     pub bytes: Arc<[u8]>,
     pub original: Option<PathBuf>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct EncodedImage {
+    name: String,
+    data: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    original: Option<PathBuf>,
+}
+
+pub fn encoded(bytes: &[u8]) -> String {
+    BASE64.encode(bytes)
+}
+
+pub fn decoded(data: &str) -> Result<Vec<u8>> {
+    Ok(BASE64.decode(data)?)
+}
+
+impl From<ImageUpload> for EncodedImage {
+    fn from(image: ImageUpload) -> Self {
+        Self {
+            name: image.name,
+            data: encoded(&image.bytes),
+            original: image.original,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ImageUpload {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let encoded = EncodedImage::deserialize(deserializer)?;
+        encoded.try_into().map_err(D::Error::custom)
+    }
+}
+
+impl TryFrom<EncodedImage> for ImageUpload {
+    type Error = Error;
+
+    fn try_from(encoded: EncodedImage) -> Result<Self> {
+        let bytes = decoded(&encoded.data)?;
+        Ok(Self {
+            name: encoded.name,
+            media_type: image_media_type(&bytes).context("this is not an image")?,
+            bytes: bytes.into(),
+            original: encoded.original,
+        })
+    }
 }
 
 impl From<&str> for Message {
@@ -297,6 +353,22 @@ mod tests {
             "Why does this fail?\n\nAttached: build.log, src"
         );
         assert_eq!(Message::from("hi").described(), "hi");
+    }
+
+    #[test]
+    fn a_message_survives_being_written_out_and_read_back() {
+        let mut message = Message::from("Look at this");
+        message.uploads = vec![
+            Upload::from_image("shot.png", PNG.to_vec()).unwrap(),
+            Upload::File {
+                path: "/work/build.log".into(),
+            },
+        ];
+        let written = serde_json::to_string(&message).unwrap();
+        assert_eq!(serde_json::from_str::<Message>(&written).unwrap(), message);
+
+        let forged = written.replace(&BASE64.encode(PNG), &BASE64.encode("not an image"));
+        assert!(serde_json::from_str::<Message>(&forged).is_err());
     }
 
     #[test]

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
+use serde::{Deserialize, Serialize};
 
 use crate::chats::{ChatRef, Origin, READ_CHAT_TOOL, place};
 use crate::event::{Item, ItemKind, PermissionMode, TurnOutcome};
@@ -430,7 +431,8 @@ pub fn due_reports<'a>(
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Ended {
     Finished,
     Stopped,
@@ -470,7 +472,7 @@ impl Ended {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outline {
     pub ended: Ended,
     pub worked_for: Option<Duration>,

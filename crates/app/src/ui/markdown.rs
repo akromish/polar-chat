@@ -41,13 +41,35 @@ pub struct OpenFile(pub FileLink);
 #[action(namespace = chats, no_json)]
 pub struct OpenChat(pub ThreadId);
 
+#[derive(Debug, Clone, PartialEq, Action)]
+#[action(namespace = files, no_json)]
+pub struct FollowLink {
+    pub url: String,
+    pub folders: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Folders {
+    Here(Vec<PathBuf>),
+    Elsewhere(Vec<PathBuf>),
+}
+
+impl Folders {
+    fn on_this_disk(&self) -> &[PathBuf] {
+        match self {
+            Self::Here(folders) => folders,
+            Self::Elsewhere(_) => &[],
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Place {
     Reply,
     Document,
 }
 
-type Extensions = HashMap<(Place, Vec<PathBuf>), MarkdownExtensions>;
+type Extensions = HashMap<(Place, Folders), MarkdownExtensions>;
 
 static EXTENSIONS: LazyLock<Mutex<Extensions>> = LazyLock::new(Mutex::default);
 
@@ -59,17 +81,20 @@ pub fn set_reply_width(width: f32) {
     REPLY_WIDTH.set(width);
 }
 
-fn extensions(place: Place, folders: &[PathBuf]) -> MarkdownExtensions {
+fn extensions(place: Place, folders: &Folders) -> MarkdownExtensions {
     let mut made = EXTENSIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    made.entry((place, folders.to_vec()))
+    made.entry((place, folders.clone()))
         .or_insert_with(|| {
             let extensions = MarkdownExtensions::default()
                 .raw_html(false)
                 .frontmatter()
-                .plugin(FrontmatterPlugin::new())
-                .plugin(FileMentions {
-                    folders: folders.to_vec(),
-                });
+                .plugin(FrontmatterPlugin::new());
+            let Folders::Here(folders) = folders else {
+                return extensions;
+            };
+            let extensions = extensions.plugin(FileMentions {
+                folders: folders.clone(),
+            });
             match place {
                 Place::Reply => extensions.plugin(LocalImages {
                     folder: folders.first().cloned().unwrap_or_default(),
@@ -83,23 +108,23 @@ fn extensions(place: Place, folders: &[PathBuf]) -> MarkdownExtensions {
 pub fn markdown(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
-    base_dir: &Path,
+    folders: &Folders,
 ) -> AnyElement {
-    dressed(
-        TextView::markdown(id, text),
-        Place::Reply,
-        &[base_dir.to_owned()],
-    )
-    .into_any_element()
+    dressed(TextView::markdown(id, text), Place::Reply, folders).into_any_element()
 }
 
-fn dressed(view: TextView, place: Place, folders: &[PathBuf]) -> TextView {
-    let image_folder = folders.first().cloned().unwrap_or_default();
-    let link_folders = folders.to_vec();
+fn dressed(view: TextView, place: Place, folders: &Folders) -> TextView {
+    let image_folder = folders.on_this_disk().first().cloned();
+    let link_folders = folders.clone();
     view.markdown_extensions(extensions(place, folders))
-        .image_source(move |uri| match local_image(uri, &image_folder) {
-            Some(path) => ImageSource::from(path),
-            None => ImageSource::from(|_: &mut Window, _: &mut App| None),
+        .image_source(move |uri| {
+            match image_folder
+                .as_ref()
+                .and_then(|folder| local_image(uri, folder))
+            {
+                Some(path) => ImageSource::from(path),
+                None => ImageSource::from(|_: &mut Window, _: &mut App| None),
+            }
         })
         .on_link_click(move |url, event, window, cx| {
             let is_place_in_the_text = url.starts_with('#');
@@ -112,7 +137,17 @@ fn dressed(view: TextView, place: Place, folders: &[PathBuf]) -> TextView {
                 }
                 return;
             }
-            match FileLink::from_url(url, &link_folders) {
+            let folders = match &link_folders {
+                Folders::Here(folders) => folders,
+                Folders::Elsewhere(folders) => {
+                    let follow = FollowLink {
+                        url: url.to_string(),
+                        folders: folders.clone(),
+                    };
+                    return window.dispatch_action(Box::new(follow), cx);
+                }
+            };
+            match FileLink::from_url(url, folders) {
                 Some(link) => window.dispatch_action(Box::new(OpenFile(link)), cx),
                 None => cx.open_url(url),
             }
@@ -243,7 +278,7 @@ impl MarkdownPlugin for LocalImages {
 
 pub struct Document {
     state: Entity<TextViewState>,
-    folders: Vec<PathBuf>,
+    folders: Folders,
     place: Rc<Cell<Option<ListOffset>>>,
 }
 
@@ -266,7 +301,7 @@ impl RenderOnce for KeepPlace {
 }
 
 impl Document {
-    pub fn new(text: &str, folders: Vec<PathBuf>, cx: &mut Context<Self>) -> Self {
+    pub fn new(text: &str, folders: Folders, cx: &mut Context<Self>) -> Self {
         Self {
             state: cx.new(|cx| TextViewState::markdown(text, cx)),
             folders,

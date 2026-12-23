@@ -144,12 +144,12 @@ impl Workspace {
         }
         self.outlines.insert(chat.clone(), None);
         let store = self.store.clone();
-        let read = cx.background_spawn({
+        let read = self.outline_there(&chat, cx).unwrap_or_else(|| {
             let chat = chat.clone();
-            async move {
+            cx.background_spawn(async move {
                 let transcript = Transcript::from_items(store.load_items(&chat).ok()?);
                 Some(Outline::of(transcript.last_turn()))
-            }
+            })
         });
         cx.spawn(async move |this, cx| {
             let outline = read.await;
@@ -164,7 +164,7 @@ impl Workspace {
 
     pub(super) fn outline_of(&self, chat: &ThreadId, cx: &App) -> Option<Outline> {
         match self.open.get(chat) {
-            Some(open) => Some(open.thread.read(cx).runtime().outline()),
+            Some(open) => Some(open.thread.read(cx).state().outline()),
             None => self.outlines.get(chat).cloned().flatten(),
         }
     }

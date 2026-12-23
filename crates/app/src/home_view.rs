@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{
     Context, Div, Entity, EventEmitter, SharedString, Subscription, Task, Window, div, prelude::*,
@@ -8,6 +8,8 @@ use polar_core::{
     Draft, HarnessId, Message, Model, PermissionMode, Query, Source, ThreadMeta, paths,
 };
 
+use polar_remote::{Ask, Link};
+
 use crate::chat_menu::KnownChats;
 use crate::composer::{self, HOME_WIDTH};
 use crate::dictation::Dictation;
@@ -16,10 +18,13 @@ use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::search_menu::{self, ListSearch, Searchable, Searched};
 use crate::theme;
-use crate::ui::{Icon, LineInputEvent, Placement, polar_scene, popup, round_button, switch};
+use crate::ui::{
+    Choice, Icon, LineInputEvent, Placement, menu, polar_scene, popup, round_button, switch,
+};
 
 const NO_REPO: &str = "No repo";
 const NO_REPO_MEANS: &str = "The folder that holds them all";
+const THIS_MAC: &str = "This Mac";
 const NEW_WORKTREE: &str = "New worktree";
 
 #[derive(Clone, PartialEq, Eq)]
@@ -39,6 +44,7 @@ impl Searchable for RepoChoice {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HomeMenu {
+    Machine,
     Repo,
     Harness,
     Permission,
@@ -48,10 +54,35 @@ pub enum HomeEvent {
     Started { meta: ThreadMeta, message: Message },
 }
 
-pub struct HomeView {
+struct Site {
+    machine: Option<String>,
+    link: Option<Link>,
+    home: Option<PathBuf>,
+    waiting: Option<SharedString>,
     draft: Draft,
     base: PathBuf,
     repos: Vec<String>,
+}
+
+impl Site {
+    fn label(&self) -> SharedString {
+        match &self.machine {
+            Some(name) => name.clone().into(),
+            None => THIS_MAC.into(),
+        }
+    }
+
+    fn shown(&self, folder: &Path) -> String {
+        match &self.machine {
+            Some(_) => paths::abbreviate(folder, self.home.as_deref()),
+            None => paths::abbreviate_home(folder),
+        }
+    }
+}
+
+pub struct HomeView {
+    site: Site,
+    others: Vec<Site>,
     input: Entity<MessageInput>,
     problem: Option<SharedString>,
     open_menu: Option<HomeMenu>,
@@ -61,6 +92,8 @@ pub struct HomeView {
     greeting_turn: usize,
     looking: Option<Task<()>>,
     waiting: Option<Message>,
+    starting: Option<SharedString>,
+    listing: Option<Task<()>>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -93,9 +126,18 @@ impl HomeView {
             |this, _, event: &LineInputEvent, window, cx| this.search_repos(event, window, cx),
         );
         let mut home = Self {
-            draft,
-            base,
-            repos: Vec::new(),
+            site: Site {
+                machine: None,
+                link: None,
+                home: None,
+                waiting: None,
+                draft,
+                base,
+                repos: Vec::new(),
+            },
+            others: Vec::new(),
+            starting: None,
+            listing: None,
             input,
             problem: None,
             open_menu: None,
@@ -112,21 +154,59 @@ impl HomeView {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.repos = paths::visible_folders(&self.base);
-        self.draft.drop_repo_unless_in(&self.repos);
+        self.list_repos(cx);
         self.greeting = greeting::quip(greeting::local_hour(), self.greeting_turn);
         self.greeting_turn = self.greeting_turn.wrapping_add(1);
         self.look_for_a_repository(cx);
     }
 
+    fn list_repos(&mut self, cx: &mut Context<Self>) {
+        let Some(link) = self.site.link.clone() else {
+            self.site.repos = paths::visible_folders(&self.site.base);
+            self.site.draft.drop_repo_unless_in(&self.site.repos);
+            return;
+        };
+        if self.site.waiting.is_some() {
+            return;
+        }
+        let asked = self.site.machine.clone();
+        let reply = link.ask::<Vec<String>>(Ask::Folders(self.site.base.clone()));
+        self.listing = Some(cx.spawn(async move |this, cx| {
+            let Ok(repos) = reply.get().await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                if let Some(site) = this.site_of(asked.as_deref()) {
+                    site.draft.drop_repo_unless_in(&repos);
+                    site.repos = repos;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
     fn look_for_a_repository(&mut self, cx: &mut Context<Self>) {
-        let folder = self.draft.working_dir(&self.base);
-        let looked = cx.background_spawn(async move { Source::of(&folder).ok() });
+        let folder = self.site.draft.working_dir(&self.site.base);
+        let link = self.site.link.clone();
+        if link.is_some() && self.site.waiting.is_some() {
+            self.looking = None;
+            return;
+        }
+        let looked = cx.background_spawn(async move {
+            match link {
+                None => Source::of(&folder).ok(),
+                Some(link) => {
+                    let reply = link.ask::<Option<Source>>(Ask::Source(folder));
+                    reply.get().await.ok().flatten()
+                }
+            }
+        });
         self.looking = Some(cx.spawn(async move |this, cx| {
             let source = looked.await;
             this.update(cx, |this, cx| {
                 this.looking = None;
-                this.draft.set_source(source);
+                this.site.draft.set_source(source);
                 if let Some(message) = this.waiting.take() {
                     this.start(message, cx);
                 }
@@ -141,52 +221,223 @@ impl HomeView {
     }
 
     fn start(&mut self, message: Message, cx: &mut Context<Self>) {
-        if self.looking.is_some() && self.draft.may_want_worktree() {
+        if self.starting.is_some() {
+            return;
+        }
+        if let Some(waiting) = self.site.waiting.clone() {
+            self.failed(waiting, cx);
+            return;
+        }
+        if self.looking.is_some() && self.site.draft.may_want_worktree() {
             self.waiting = Some(message);
             return;
         }
-        let Some(meta) = self.draft.start(&self.base) else {
+        let Some(mut meta) = self.site.draft.start(&self.site.base) else {
             self.failed("No harness is available to chat with.".into(), cx);
             return;
         };
+        meta.machine = self.site.machine.clone();
         cx.emit(HomeEvent::Started { meta, message });
     }
 
     fn toggle_worktree(&mut self, cx: &mut Context<Self>) {
-        self.draft.set_new_worktree(!self.draft.wants_worktree());
+        self.site
+            .draft
+            .set_new_worktree(!self.site.draft.wants_worktree());
         self.problem = None;
         self.look_for_a_repository(cx);
         cx.notify();
     }
 
     fn place(&self) -> SharedString {
-        match self.draft.source() {
-            Some(source) if self.draft.wants_worktree() => {
+        if let Some(waiting) = &self.site.waiting {
+            return waiting.clone();
+        }
+        match self.site.draft.source() {
+            Some(source) if self.site.draft.wants_worktree() => {
                 let left_behind = match source.has_changes() {
                     true => ", without the uncommitted changes",
                     false => "",
                 };
                 format!("{NEW_WORKTREE} from {}{left_behind}", source.starts_from()).into()
             }
-            _ => paths::abbreviate_home(&self.draft.working_dir(&self.base)).into(),
+            _ => self
+                .site
+                .shown(&self.site.draft.working_dir(&self.site.base))
+                .into(),
         }
     }
 
-    pub fn started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn starting(&mut self, on: SharedString, cx: &mut Context<Self>) {
         self.problem = None;
-        self.draft.set_new_worktree(false);
+        self.starting = Some(on);
+        cx.notify();
+    }
+
+    pub fn started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.starting = None;
+        self.problem = None;
+        self.site.draft.set_new_worktree(false);
         self.input.update(cx, |input, cx| input.clear(window, cx));
         cx.notify();
     }
 
     pub fn failed(&mut self, problem: SharedString, cx: &mut Context<Self>) {
+        self.starting = None;
         self.problem = Some(problem);
         cx.notify();
     }
 
     pub fn select_harness(&mut self, harness: &HarnessId, cx: &mut Context<Self>) {
-        self.draft.select_harness(harness);
+        for site in self.sites() {
+            site.draft.select_harness(harness);
+        }
         cx.notify();
+    }
+
+    fn sites(&mut self) -> impl Iterator<Item = &mut Site> {
+        std::iter::once(&mut self.site).chain(&mut self.others)
+    }
+
+    fn site_of(&mut self, machine: Option<&str>) -> Option<&mut Site> {
+        self.sites().find(|site| site.machine.as_deref() == machine)
+    }
+
+    pub fn add_machine(
+        &mut self,
+        name: &str,
+        link: Link,
+        draft: Draft,
+        base: PathBuf,
+        waiting: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.others.push(Site {
+            machine: Some(name.to_owned()),
+            link: Some(link),
+            home: None,
+            waiting,
+            draft,
+            base,
+            repos: Vec::new(),
+        });
+        cx.notify();
+    }
+
+    pub fn remove_machine(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.site.machine.as_deref() == Some(name) {
+            self.select_machine(None, cx);
+        }
+        self.others
+            .retain(|site| site.machine.as_deref() != Some(name));
+        cx.notify();
+    }
+
+    pub fn machine_ready(
+        &mut self,
+        name: &str,
+        draft: Draft,
+        base: PathBuf,
+        home: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(site) = self.site_of(Some(name)) else {
+            return;
+        };
+        let names = |draft: &Draft| {
+            draft
+                .harnesses()
+                .map(|known| known.id())
+                .collect::<Vec<_>>()
+        };
+        if names(&site.draft) != names(&draft) {
+            site.draft = draft;
+        }
+        site.base = base;
+        site.home = Some(home);
+        cx.notify();
+    }
+
+    pub fn machine_waits(
+        &mut self,
+        name: &str,
+        waiting: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(site) = self.site_of(Some(name)) else {
+            return;
+        };
+        site.waiting = waiting;
+        if self.site.machine.as_deref() == Some(name) && self.site.waiting.is_none() {
+            self.problem = None;
+            self.list_repos(cx);
+            self.look_for_a_repository(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn select_machine(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
+        let mut others = self.others.iter();
+        if let Some(index) = others.position(|site| site.machine.as_deref() == name) {
+            std::mem::swap(&mut self.site, &mut self.others[index]);
+            self.others.sort_by_key(|site| site.machine.is_some());
+            self.problem = None;
+            let machine = self.site.machine.clone();
+            self.input
+                .update(cx, |input, cx| input.set_machine(machine, cx));
+            self.list_repos(cx);
+            self.look_for_a_repository(cx);
+        }
+        self.close_menu(cx);
+    }
+
+    fn render_machine_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        if self.others.is_empty() {
+            return None;
+        }
+        let open = self.open_menu == Some(HomeMenu::Machine);
+        let trigger = composer::picker(
+            "machine",
+            "Machine",
+            None::<Div>,
+            self.site.label(),
+            None,
+            theme::text(),
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(HomeMenu::Machine, cx)));
+        let wrapper = div().relative().child(trigger);
+        Some(wrapper.when(open, |wrapper| {
+            let mut sites: Vec<&Site> = std::iter::once(&self.site).chain(&self.others).collect();
+            sites.sort_by_key(|site| site.machine.clone());
+            let names: Vec<Option<String>> =
+                sites.iter().map(|site| site.machine.clone()).collect();
+            let rows = sites
+                .iter()
+                .map(|site| {
+                    let row = Choice::new(site.label()).selected(site.machine == self.site.machine);
+                    match &site.waiting {
+                        Some(waiting) => row.description(waiting.clone()),
+                        None => row,
+                    }
+                })
+                .collect();
+            let pick = cx.listener(move |this, index: &usize, window, cx| {
+                if let Some(name) = names.get(*index) {
+                    this.select_machine(name.as_deref(), cx);
+                    this.focus_input(window, cx);
+                }
+            });
+            let dismiss = cx.listener(|this, _, _, cx| this.close_menu(cx));
+            let list = menu("Machine", Some("Machine"), rows, pick);
+            wrapper.child(popup(Placement::AboveRight, list, window, dismiss))
+        }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_waiting_for(&self, machine: &str) -> Option<bool> {
+        let mut sites = std::iter::once(&self.site).chain(&self.others);
+        let site = sites.find(|site| site.machine.as_deref() == Some(machine))?;
+        Some(site.waiting.is_some())
     }
 
     fn toggle_menu(&mut self, menu: HomeMenu, cx: &mut Context<Self>) {
@@ -203,13 +454,21 @@ impl HomeView {
         cx.notify();
     }
 
-    pub fn set_models(&mut self, harness: &HarnessId, models: Vec<Model>, cx: &mut Context<Self>) {
-        self.draft.set_models(harness, models);
+    pub fn set_models(
+        &mut self,
+        machine: Option<&str>,
+        harness: &HarnessId,
+        models: Vec<Model>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(site) = self.site_of(machine) {
+            site.draft.set_models(harness, models);
+        }
         cx.notify();
     }
 
     fn select_repo(&mut self, repo: Option<String>, cx: &mut Context<Self>) {
-        self.draft.select_repo(repo);
+        self.site.draft.select_repo(repo);
         self.problem = None;
         self.look_for_a_repository(cx);
         self.close_menu(cx);
@@ -218,7 +477,8 @@ impl HomeView {
     fn repo_choices(&self) -> Vec<RepoChoice> {
         std::iter::once(RepoChoice(None))
             .chain(
-                self.repos
+                self.site
+                    .repos
                     .iter()
                     .cloned()
                     .map(|repo| RepoChoice(Some(repo))),
@@ -227,10 +487,10 @@ impl HomeView {
     }
 
     fn open_repos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.repos = paths::visible_folders(&self.base);
+        self.list_repos(cx);
         self.toggle_menu(HomeMenu::Repo, cx);
         self.repo_search.clear(window, cx);
-        let current = RepoChoice(self.draft.repo().map(str::to_owned));
+        let current = RepoChoice(self.site.draft.repo().map(str::to_owned));
         self.repo_search
             .rest_on(&self.repo_choices(), |choice| *choice == current);
         self.repo_search.focus(window, cx);
@@ -259,8 +519,8 @@ impl HomeView {
     }
 
     fn render_repo_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let current = self.draft.repo();
-        if self.repos.is_empty() && current.is_none() {
+        let current = self.site.draft.repo();
+        if self.site.repos.is_empty() && current.is_none() {
             return None;
         }
         let (label, color) = match current {
@@ -268,7 +528,9 @@ impl HomeView {
             None => (NO_REPO.to_owned(), theme::muted()),
         };
         let open = self.open_menu == Some(HomeMenu::Repo);
-        let folder = paths::abbreviate_home(&self.draft.working_dir(&self.base));
+        let folder = self
+            .site
+            .shown(&self.site.draft.working_dir(&self.site.base));
         let trigger = composer::picker("repo", "Repo", None::<Div>, label, None, color)
             .flex_shrink(1.)
             .min_w_0()
@@ -311,7 +573,7 @@ impl HomeView {
 
     fn render_model_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         Some(self.model_picker.render(
-            &offer(&self.draft)?,
+            &offer(&self.site.draft)?,
             self.open_menu == Some(HomeMenu::Harness),
             window,
             cx.listener(|this, _, window, cx| this.open_models(window, cx)),
@@ -324,7 +586,7 @@ impl HomeView {
 
     pub(crate) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_menu(HomeMenu::Harness, cx);
-        if let Some(offer) = offer(&self.draft) {
+        if let Some(offer) = offer(&self.site.draft) {
             self.model_picker.open(&offer, window, cx);
         }
     }
@@ -340,7 +602,7 @@ impl HomeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(offer) = offer(&self.draft) else {
+        let Some(offer) = offer(&self.site.draft) else {
             return;
         };
         match self.model_picker.typed(event, &offer) {
@@ -355,7 +617,7 @@ impl HomeView {
     }
 
     fn handle_menu(&mut self, event: &ModelMenuEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let change = offer(&self.draft)
+        let change = offer(&self.site.draft)
             .and_then(|offer| self.model_picker.handle(event, &offer, window, cx));
         if let Some(change) = change {
             self.change_pick(change);
@@ -365,20 +627,22 @@ impl HomeView {
 
     fn change_pick(&mut self, change: Change) {
         match change {
-            Change::Model(harness, model) => self.draft.select_model(&harness, model.as_deref()),
-            Change::Effort(effort) => self.draft.select_effort(effort),
-            Change::Toggle(toggle, on) => self.draft.set_toggle(&toggle, on),
+            Change::Model(harness, model) => {
+                self.site.draft.select_model(&harness, model.as_deref())
+            }
+            Change::Effort(effort) => self.site.draft.select_effort(effort),
+            Change::Toggle(toggle, on) => self.site.draft.set_toggle(&toggle, on),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn offers_worktree(&self) -> bool {
-        self.draft.source().is_some()
+        self.site.draft.source().is_some()
     }
 
     #[cfg(test)]
     pub(crate) fn wants_worktree(&self) -> bool {
-        self.draft.wants_worktree()
+        self.site.draft.wants_worktree()
     }
 
     #[cfg(test)]
@@ -393,12 +657,12 @@ impl HomeView {
 
     #[cfg(test)]
     pub(crate) fn repo(&self) -> Option<&str> {
-        self.draft.repo()
+        self.site.draft.repo()
     }
 
     #[cfg(test)]
     pub(crate) fn repos(&self) -> &[String] {
-        &self.repos
+        &self.site.repos
     }
 
     #[cfg(test)]
@@ -420,22 +684,22 @@ impl HomeView {
         effort: Option<polar_core::Effort>,
         cx: &mut Context<Self>,
     ) {
-        self.draft.select_model(harness, model);
+        self.site.draft.select_model(harness, model);
         if let Some(effort) = effort {
-            self.draft.select_effort(effort);
+            self.site.draft.select_effort(effort);
         }
         cx.notify();
     }
 
     #[cfg(test)]
     pub(crate) fn switch_on(&mut self, toggle: &str, cx: &mut Context<Self>) {
-        self.draft.set_toggle(toggle, true);
+        self.site.draft.set_toggle(toggle, true);
         cx.notify();
     }
 
     #[cfg(test)]
     pub(crate) fn effort(&self) -> Option<polar_core::Effort> {
-        self.draft.effort()
+        self.site.draft.effort()
     }
 
     #[cfg(test)]
@@ -445,21 +709,25 @@ impl HomeView {
 
     #[cfg(test)]
     pub(crate) fn model_id(&self) -> Option<String> {
-        Some(self.draft.model()?.id.clone())
+        Some(self.site.draft.model()?.id.clone())
     }
 
     pub fn reset_permission_mode(&mut self, mode: PermissionMode, cx: &mut Context<Self>) {
-        self.draft.reset_permission_mode(mode);
+        for site in self.sites() {
+            site.draft.reset_permission_mode(mode);
+        }
         cx.notify();
     }
 
     #[cfg(test)]
     pub(crate) fn permission_mode(&self) -> PermissionMode {
-        self.draft.permission_mode()
+        self.site.draft.permission_mode()
     }
 
     pub(crate) fn harness_id(&self) -> Option<HarnessId> {
-        Some(self.draft.harness()?.id())
+        let mut sites = std::iter::once(&self.site).chain(&self.others);
+        let here = sites.find(|site| site.machine.is_none())?;
+        Some(here.draft.harness()?.id())
     }
 
     #[cfg(test)]
@@ -503,9 +771,10 @@ fn offer(draft: &Draft) -> Option<Offer<'_>> {
 
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let machine = self.render_machine_picker(window, cx);
         let repo = self.render_repo_picker(window, cx);
-        let new_worktree = self.draft.source().is_some().then(|| {
-            let wanted = self.draft.wants_worktree();
+        let new_worktree = self.site.draft.source().is_some().then(|| {
+            let wanted = self.site.draft.wants_worktree();
             let hint = match wanted {
                 true => "Start in the repo itself",
                 false => "Start in a new worktree",
@@ -522,15 +791,15 @@ impl Render for HomeView {
                 this.input.update(cx, |input, cx| input.submit(cx));
             },
         ));
-        let permission_mode = self.draft.offers_permission_modes().then(|| {
+        let permission_mode = self.site.draft.offers_permission_modes().then(|| {
             composer::permission_picker(
-                self.draft.permission_mode(),
-                self.draft.permission_choices(),
+                self.site.draft.permission_mode(),
+                self.site.draft.permission_choices(),
                 self.open_menu == Some(HomeMenu::Permission),
                 window,
                 cx.listener(|this, _, _, cx| this.toggle_menu(HomeMenu::Permission, cx)),
                 cx.listener(|this, mode: &PermissionMode, _, cx| {
-                    this.draft.select_permission_mode(*mode);
+                    this.site.draft.select_permission_mode(*mode);
                     this.close_menu(cx);
                 }),
                 cx.listener(|this, _, _, cx| this.close_menu(cx)),
@@ -553,8 +822,10 @@ impl Render for HomeView {
             .child(
                 div()
                     .max_w_full()
-                    .truncate()
-                    .font_family(theme::MONO_FONT)
+                    .map(|place| match self.site.waiting {
+                        Some(_) => place.text_center(),
+                        None => place.truncate().font_family(theme::MONO_FONT),
+                    })
                     .text_size(px(theme::LABEL_SIZE))
                     .text_color(theme::muted())
                     .child(self.place()),
@@ -565,6 +836,7 @@ impl Render for HomeView {
             .items_center()
             .gap_1()
             .justify_end()
+            .children(machine)
             .children(repo)
             .children(new_worktree)
             .children(model)
@@ -575,6 +847,13 @@ impl Render for HomeView {
                 .text_size(px(theme::LABEL_SIZE))
                 .text_color(theme::danger())
                 .child(problem)
+        });
+        let starting = self.starting.clone().map(|starting| {
+            div()
+                .px_2()
+                .text_size(px(theme::LABEL_SIZE))
+                .text_color(theme::muted())
+                .child(starting)
         });
 
         composer::drop_zone(div(), &self.input)
@@ -604,6 +883,7 @@ impl Render for HomeView {
                             .gap_1()
                             .child(composer::frame(&self.input, [action], None, window, cx))
                             .child(choices)
+                            .children(starting)
                             .children(problem),
                     ),
             )

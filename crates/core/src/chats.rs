@@ -142,7 +142,8 @@ pub fn find_chat<'a>(threads: &'a [ThreadMeta], wanted: &str) -> Result<&'a Thre
     )
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Activity {
     #[default]
     Idle,

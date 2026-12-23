@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
@@ -9,11 +9,12 @@ use gpui::{
     Subscription, Task, Window, div, list, prelude::*, px, relative,
 };
 use polar_core::{
-    Activity, Answer, Attachment, Choice, Decision, FileChange, FileLink, FollowUp, Group,
-    HarnessId, Headline, Image, Item, ItemKind, Layout, Message, Model, ModelPick, Moment, Now,
+    Activity, Answer, Attachment, ChatState, Choice, Decision, FileChange, FileLink, FollowUp,
+    Group, HarnessId, Headline, Image, Item, ItemKind, Layout, Message, ModelPick, Moment, Now,
     Origin, PermissionMode, Place, Preparing, Queued, Request, RequestKind, Response, ThreadId,
-    ThreadMeta, ThreadRuntime, ToolStatus, Turn, duration_label, paths,
+    ThreadMeta, ToolStatus, Turn, duration_label, paths,
 };
+use polar_engine::{ModelLists, Taken};
 
 use crate::chat_menu::KnownChats;
 use crate::composer;
@@ -24,14 +25,12 @@ use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::panel;
 use crate::search_menu::Searched;
 use crate::theme;
-use crate::thread::{Taken, Thread, ThreadEvent};
+use crate::thread::{NOT_CONNECTED, Thread, ThreadEvent};
 use crate::ui::{
-    self, Icon, LineInputEvent, OpenFile, Submit, attachment_chip, button, compact_icon_button,
-    control, disclosure, harness_logo, hinted_label, icon, icon_button, live_disclosure, markdown,
-    problem_banner, round_button, selectable_text, title_bar, working,
+    self, Folders, Icon, LineInputEvent, OpenFile, Submit, attachment_chip, button,
+    compact_icon_button, control, disclosure, harness_logo, hinted_label, icon, icon_button,
+    live_disclosure, markdown, problem_banner, round_button, selectable_text, title_bar, working,
 };
-
-pub type ModelLists = BTreeMap<HarnessId, Vec<Model>>;
 
 pub struct ThreadView {
     thread: Entity<Thread>,
@@ -56,6 +55,7 @@ pub struct ThreadView {
     now: Option<Now>,
     clock: Option<Task<()>>,
     copied: Option<(String, Task<()>)>,
+    wanted: Option<String>,
     _subscriptions: [Subscription; 4],
 }
 
@@ -77,10 +77,10 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let item_count = thread.read(cx).runtime().transcript().items().len();
+        let item_count = thread.read(cx).state().transcript().items().len();
         let list_state = ListState::new(item_count, ListAlignment::Top, px(1000.));
         list_state.set_follow_mode(FollowMode::Tail);
-        let id = thread.read(cx).runtime().meta().id.clone();
+        let id = thread.read(cx).state().meta().id.clone();
         let input = cx.new(|cx| {
             MessageInput::new("Message", 1, dictation, known.clone(), window, cx).in_chat(id)
         });
@@ -136,6 +136,7 @@ impl ThreadView {
             now: None,
             clock: None,
             copied: None,
+            wanted: None,
             _subscriptions: [transcript_changes, redraw, submitted, searched],
         };
         view.refresh_layout(cx);
@@ -156,16 +157,16 @@ impl ThreadView {
     }
 
     pub fn chat(&self, cx: &App) -> ThreadId {
-        self.thread.read(cx).runtime().meta().id.clone()
+        self.thread.read(cx).state().meta().id.clone()
     }
 
     pub fn title(&self, cx: &App) -> SharedString {
-        let runtime = self.thread.read(cx).runtime();
+        let runtime = self.thread.read(cx).state();
         SharedString::from(runtime.meta().title.clone())
     }
 
     pub fn activity(&self, cx: &App) -> Activity {
-        self.thread.read(cx).runtime().activity()
+        self.thread.read(cx).state().activity()
     }
 
     pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
@@ -196,7 +197,7 @@ impl ThreadView {
     }
 
     fn change_pick(&mut self, change: Change, cx: &mut Context<Self>) {
-        let (current, settings) = self.thread.read(cx).runtime().chosen();
+        let (current, settings) = self.thread.read(cx).state().chosen();
         let mut pick = ModelPick::from(settings);
         let models_of =
             |harness: &HarnessId| self.models.get(harness).map_or(&[][..], Vec::as_slice);
@@ -229,7 +230,7 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let offer = offer(&self.models, self.thread.read(cx).runtime());
+        let offer = offer(&self.models, self.thread.read(cx).state());
         if let Some(change) = self.model_picker.handle(event, &offer, window, cx) {
             self.change_pick(change, cx);
         }
@@ -239,7 +240,7 @@ impl ThreadView {
     pub(crate) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_menu_open = true;
         self.mode_menu_open = false;
-        let offer = offer(&self.models, self.thread.read(cx).runtime());
+        let offer = offer(&self.models, self.thread.read(cx).state());
         self.model_picker.open(&offer, window, cx);
         cx.notify();
     }
@@ -257,7 +258,7 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let offer = offer(&self.models, self.thread.read(cx).runtime());
+        let offer = offer(&self.models, self.thread.read(cx).state());
         match self.model_picker.typed(event, &offer) {
             Some(Searched::Chose(change)) => {
                 self.change_pick(change, cx);
@@ -270,7 +271,7 @@ impl ThreadView {
     }
 
     fn render_model_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let offer = offer(&self.models, self.thread.read(cx).runtime());
+        let offer = offer(&self.models, self.thread.read(cx).state());
         offer.has_choices().then(|| {
             self.model_picker.render(
                 &offer,
@@ -290,8 +291,9 @@ impl ThreadView {
     }
 
     pub fn reveal(&mut self, item_id: &str, cx: &mut Context<Self>) {
-        let items = self.thread.read(cx).runtime().transcript().items();
+        let items = self.thread.read(cx).state().transcript().items();
         let Some(index) = items.iter().position(|item| item.id == item_id) else {
+            self.wanted = self.thread.read(cx).is_unread().then(|| item_id.to_owned());
             return;
         };
         if let Place::Work(turn) = self.layout.place(index)
@@ -413,7 +415,7 @@ impl ThreadView {
     }
 
     fn sync_list(&mut self, updated: &[usize], cx: &mut Context<Self>) {
-        let item_count = self.thread.read(cx).runtime().transcript().items().len();
+        let item_count = self.thread.read(cx).state().transcript().items().len();
         let known = self.list_state.item_count();
         if item_count < known {
             self.list_state.splice(item_count..known, 0);
@@ -440,10 +442,13 @@ impl ThreadView {
                 self.list_state.remeasure_items(head..head + 1);
             }
         }
+        if let Some(wanted) = self.wanted.take() {
+            self.reveal(&wanted, cx);
+        }
     }
 
     fn refresh_layout(&mut self, cx: &mut Context<Self>) {
-        let runtime = self.thread.read(cx).runtime();
+        let runtime = self.thread.read(cx).state();
         let transcript = runtime.transcript();
         let layout = Layout::of(transcript.items(), transcript.is_turn_active(), |name| {
             runtime.tool_kind(name)
@@ -482,7 +487,7 @@ impl ThreadView {
 
     #[cfg(test)]
     pub(crate) fn drawn_steps(&self, cx: &Context<Self>) -> Vec<usize> {
-        let items = self.thread.read(cx).runtime().transcript().items();
+        let items = self.thread.read(cx).state().transcript().items();
         let is_drawn = |index: usize| match self.layout.group_at(index) {
             Some(group) => self.open_groups.contains(&items[group.steps.start].id),
             None => matches!(
@@ -513,7 +518,7 @@ impl ThreadView {
 
     #[cfg(test)]
     pub(crate) fn open_everything(&mut self, cx: &mut Context<Self>) {
-        let items = self.thread.read(cx).runtime().transcript().items();
+        let items = self.thread.read(cx).state().transcript().items();
         let ids: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
         self.open_turns = (0..ids.len()).collect();
         self.open_groups = ids.iter().cloned().collect();
@@ -524,7 +529,7 @@ impl ThreadView {
 
     fn render_item(&self, index: usize, cx: &Context<Self>) -> AnyElement {
         let row = self.render_row(index, cx);
-        let runtime = self.thread.read(cx).runtime();
+        let runtime = self.thread.read(cx).state();
         let count = runtime.transcript().items().len();
         match index + 1 == count {
             true => div()
@@ -613,7 +618,7 @@ impl ThreadView {
         let Some(group) = self.layout.group_at(index) else {
             return self.render_body(index, cx);
         };
-        let runtime = self.thread.read(cx).runtime();
+        let runtime = self.thread.read(cx).state();
         let items = runtime.transcript().items();
         let id = &items.get(group.steps.start)?.id;
         let open = self.open_groups.contains(id);
@@ -645,7 +650,7 @@ impl ThreadView {
                 },
             ))
         };
-        let runtime = self.thread.read(cx).runtime();
+        let runtime = self.thread.read(cx).state();
         let transcript = runtime.transcript();
         let items = transcript.items();
         let is_waiting = |item: &Item| transcript.request_for_item(&item.id).is_some();
@@ -712,10 +717,15 @@ impl ThreadView {
     }
 
     fn render_body(&self, index: usize, cx: &Context<Self>) -> Option<AnyElement> {
-        let runtime = self.thread.read(cx).runtime();
+        let runtime = self.thread.read(cx).state();
         let transcript = runtime.transcript();
         let item = transcript.items().get(index)?;
         let working_dir = &runtime.meta().working_dir;
+        let folders = vec![working_dir.clone()];
+        let folders = &match runtime.meta().machine {
+            None => Folders::Here(folders),
+            Some(_) => Folders::Elsewhere(folders),
+        };
         let open = self.open_items.contains(&item.id);
         let id = item.id.clone();
         let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -770,7 +780,7 @@ impl ThreadView {
                                 .pb_2()
                                 .text_color(theme::muted())
                                 .line_height(relative(1.5))
-                                .child(markdown(("report", index), text.clone(), working_dir)),
+                                .child(markdown(("report", index), text.clone(), folders)),
                         )
                     })
             }
@@ -830,7 +840,7 @@ impl ThreadView {
                             .pb_2()
                             .text_size(px(theme::PROSE_SIZE))
                             .line_height(px(theme::PROSE_LINE_HEIGHT))
-                            .child(markdown(("message", index), text.clone(), working_dir)),
+                            .child(markdown(("message", index), text.clone(), folders)),
                     )
                     .children(
                         answer.map(|answer| self.render_reply_actions(&item.id, text, answer, cx)),
@@ -861,7 +871,7 @@ impl ThreadView {
                                 .pb_1()
                                 .text_color(theme::muted())
                                 .line_height(relative(1.5))
-                                .child(markdown(("reasoning", index), text.clone(), working_dir)),
+                                .child(markdown(("reasoning", index), text.clone(), folders)),
                         )
                     })
             }
@@ -903,7 +913,7 @@ impl ThreadView {
     }
 
     fn render_message_actions(&self, id: &str, text: &str, cx: &Context<Self>) -> impl IntoElement {
-        let runtime = self.thread.read(cx).runtime();
+        let runtime = self.thread.read(cx).state();
         let copy =
             (!text.trim().is_empty()).then(|| self.render_copy(id, text, "Copy message", cx));
         let edit = runtime.can_rewind_to(id).then(|| {
@@ -1068,7 +1078,7 @@ impl ThreadView {
         let answered_by_typing = self
             .thread
             .read(cx)
-            .runtime()
+            .state()
             .transcript()
             .text_question()
             .map(|request| request.id.clone());
@@ -1225,7 +1235,7 @@ impl ThreadView {
     }
 
     fn render_background(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let work = self.thread.read(cx).runtime().background();
+        let work = self.thread.read(cx).state().background();
         if work.is_idle() {
             return None;
         }
@@ -1298,9 +1308,11 @@ impl ThreadView {
     }
 
     fn render_queue(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let runtime = self.thread.read(cx).runtime();
+        let thread = self.thread.read(cx);
+        let runtime = thread.state();
         let queue = runtime.queue().to_vec();
-        if queue.is_empty() {
+        let on_their_way: Vec<String> = thread.on_their_way().map(Message::headline).collect();
+        if queue.is_empty() && on_their_way.is_empty() {
             return None;
         }
         let paused = runtime.is_queue_paused();
@@ -1336,6 +1348,7 @@ impl ThreadView {
                     )
                 })
                 .children(rows)
+                .children(on_their_way.iter().map(|text| row_on_its_way(text)))
                 .into_any_element(),
         )
     }
@@ -1388,7 +1401,7 @@ impl ThreadView {
             ))
         });
         let actions = send.into_iter().chain(stop);
-        let handing_over = handing_over(self.thread.read(cx).runtime()).map(|notice| {
+        let handing_over = handing_over(self.thread.read(cx).state()).map(|notice| {
             div()
                 .flex_1()
                 .min_w_0()
@@ -1423,7 +1436,24 @@ impl ThreadView {
     }
 }
 
-fn offer<'a>(models: &'a ModelLists, runtime: &ThreadRuntime) -> Offer<'a> {
+fn row_on_its_way(text: &str) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_h(px(QUEUE_ROW_HEIGHT))
+        .px_3()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(SharedString::from(first_line(text))),
+        )
+        .child(div().flex_none().text_color(theme::muted()).child(SENDING))
+}
+
+fn offer<'a>(models: &'a ModelLists, runtime: &ChatState) -> Offer<'a> {
     let (current, settings) = runtime.chosen();
     Offer {
         harnesses: runtime.harness_choices().map(RailItem::of).collect(),
@@ -1452,7 +1482,7 @@ pub fn running_on(meta: &ThreadMeta, harness_name: &str, models: &ModelLists) ->
     parts.join(" \u{b7} ").into()
 }
 
-fn handing_over(runtime: &ThreadRuntime) -> Option<String> {
+fn handing_over(runtime: &ChatState) -> Option<String> {
     if !runtime.hands_over() {
         return None;
     }
@@ -1465,7 +1495,8 @@ fn handing_over(runtime: &ThreadRuntime) -> Option<String> {
 
 impl ThreadView {
     fn render_header(&self, window: &Window, cx: &Context<Self>) -> Div {
-        let runtime = self.thread.read(cx).runtime();
+        let runtime = self.thread.read(cx).state();
+        let machine = self.machine_label(cx);
         let repo = runtime.meta().repo.clone().map(SharedString::from);
         let branch = runtime.meta().worktree.as_ref();
         let branch = branch.map(|worktree| SharedString::from(worktree.branch.clone()));
@@ -1489,7 +1520,7 @@ impl ThreadView {
                     .children(self.family.parent.as_ref().map(family::parent_link))
                     .child(ui::title_text(self.title(cx)).font_weight(FontWeight::MEDIUM)),
             )
-            .children([repo, branch].into_iter().flatten().map(|place| {
+            .children([machine, repo, branch].into_iter().flatten().map(|place| {
                 div()
                     .flex_none()
                     .max_w(px(REPO_MAX_WIDTH))
@@ -1511,8 +1542,17 @@ impl ThreadView {
             )
     }
 
+    fn machine_label(&self, cx: &App) -> Option<SharedString> {
+        let thread = self.thread.read(cx);
+        let name = &thread.place()?.name;
+        Some(match thread.is_offline() {
+            true => format!("{name}, {NOT_CONNECTED}").into(),
+            false => name.clone().into(),
+        })
+    }
+
     fn render_header_beside(&self, cx: &Context<Self>) -> Div {
-        let runtime = self.thread.read(cx).runtime();
+        let runtime = self.thread.read(cx).state();
         ui::toolbar()
             .gap_2()
             .child(
@@ -1539,7 +1579,7 @@ impl ThreadView {
 impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let thread = self.thread.read(cx);
-        let runtime = thread.runtime();
+        let runtime = thread.state();
         let can_interrupt = runtime.can_interrupt();
         let turn_active = runtime.transcript().is_turn_active();
         let is_empty = runtime.transcript().items().is_empty();
@@ -1560,7 +1600,11 @@ impl Render for ThreadView {
                 .items_center()
                 .justify_center()
                 .text_color(theme::muted())
-                .child("No messages yet.")
+                .child(match (thread.is_unread(), thread.is_offline()) {
+                    (true, true) => "This chat can be read once its machine is connected.",
+                    (true, false) => "Loading\u{2026}",
+                    (false, _) => "No messages yet.",
+                })
                 .into_any_element()
         } else {
             list(
@@ -1620,6 +1664,8 @@ const QUEUE_ROW_HEIGHT: f32 = 32.;
 const QUEUE_MAX_HEIGHT: f32 = 178.;
 
 const STEERING: &str = "steering";
+
+const SENDING: &str = "sending";
 
 const IN_BACKGROUND: &str = "running in background";
 
@@ -1841,7 +1887,7 @@ fn step_input(text: String) -> impl IntoElement {
         .child(SharedString::from(text))
 }
 
-fn render_images(item: &Item, runtime: &ThreadRuntime) -> Option<AnyElement> {
+fn render_images(item: &Item, runtime: &ChatState) -> Option<AnyElement> {
     let ItemKind::ToolCall { images, .. } = &item.kind else {
         return None;
     };
@@ -1980,7 +2026,7 @@ fn render_change((step, nth): (usize, usize), change: &FileChange, working_dir: 
 fn render_attachments(
     item_id: &str,
     attachments: &[Attachment],
-    runtime: &ThreadRuntime,
+    runtime: &ChatState,
     known: &KnownChats,
 ) -> impl IntoElement {
     let file_chip = |name: String, folder: Option<String>| {
@@ -2027,7 +2073,7 @@ fn render_attachments(
         })
 }
 
-fn render_image(index: usize, image: &Image, runtime: &ThreadRuntime) -> AnyElement {
+fn render_image(index: usize, image: &Image, runtime: &ChatState) -> AnyElement {
     let path = match image {
         Image::Saved { file, .. } => runtime.image_path(file),
         Image::Inline { .. } => None,
@@ -2046,7 +2092,10 @@ fn render_image(index: usize, image: &Image, runtime: &ThreadRuntime) -> AnyElem
         None => frame
             .text_size(px(theme::SMALL_SIZE))
             .text_color(theme::muted())
-            .child("An image came back that could not be saved, so it is not shown.")
+            .child(match (&runtime.meta().machine, image) {
+                (Some(_), Image::Saved { .. }) => "An image that has not arrived here yet.",
+                _ => "An image came back that could not be saved, so it is not shown.",
+            })
             .into_any_element(),
     }
 }

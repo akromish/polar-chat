@@ -106,6 +106,49 @@ pub struct Settings {
     pub quran_reading: Option<String>,
     pub harness_paths: BTreeMap<HarnessId, PathBuf>,
     pub acp_agents: BTreeMap<HarnessId, AgentCommand>,
+    pub machines: Vec<Machine>,
+    pub last_machine: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Machine {
+    pub name: String,
+    pub ssh: String,
+    #[serde(default = "home_folder")]
+    pub folder: PathBuf,
+    #[serde(default)]
+    pub browser: bool,
+}
+
+fn home_folder() -> PathBuf {
+    "~".into()
+}
+
+impl Machine {
+    pub fn named_in(ssh: &str, folder: &str, others: &[Self]) -> Self {
+        let host = ssh.rsplit('@').next().unwrap_or(ssh);
+        let is_address = host.contains(':') || host.parse::<std::net::Ipv4Addr>().is_ok();
+        let short = match is_address {
+            true => host,
+            false => host.split('.').next().unwrap_or(host),
+        };
+        let is_free = |name: &str| others.iter().all(|other| other.name != name);
+        let name = (2..)
+            .map(|count| format!("{short} {count}"))
+            .find(|name| is_free(name))
+            .filter(|_| !is_free(short))
+            .unwrap_or_else(|| short.to_owned());
+        let folder = match folder.trim() {
+            "" => home_folder(),
+            folder => folder.into(),
+        };
+        Self {
+            name,
+            ssh: ssh.to_owned(),
+            folder,
+            browser: false,
+        }
+    }
 }
 
 impl Settings {
@@ -209,6 +252,24 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_needs_only_a_name_and_an_ssh_name() {
+        let read = |json: &str| serde_json::from_str::<Settings>(json).unwrap().machines;
+        assert_eq!(read("{}"), []);
+        let machine = &read(r#"{"machines": [{"name": "pc", "ssh": "me@pc"}]}"#)[0];
+        assert_eq!(machine.folder, PathBuf::from("~"));
+        assert!(!machine.browser);
+    }
+
+    #[test]
+    fn a_new_machine_is_named_after_its_host() {
+        let named = |ssh: &str, others: &[Machine]| Machine::named_in(ssh, " ", others);
+        let pc = named("me@pc.tail1234.ts.net", &[]);
+        assert_eq!((pc.name.as_str(), &pc.folder), ("pc", &"~".into()));
+        assert_eq!(named("pc", &[pc]).name, "pc 2");
+        assert_eq!(named("me@100.64.0.7", &[]).name, "100.64.0.7");
+    }
+
+    #[test]
     fn a_follow_up_steers_unless_the_file_says_queue() {
         let read = |json: &str| serde_json::from_str::<Settings>(json).unwrap().follow_up;
         assert_eq!(read("{}"), FollowUp::Steer);
@@ -305,6 +366,8 @@ mod tests {
                     args: vec!["--acp".into()],
                 },
             )]),
+            machines: vec![Machine::named_in("me@pc", "~/git", &[])],
+            last_machine: Some("pc".into()),
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), settings);

@@ -4745,12 +4745,11 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "polar-browser",
  "polar-core",
- "polar-harness-acp",
- "polar-harness-claude",
- "polar-harness-codex",
+ "polar-engine",
  "polar-harness-replay",
  "polar-mcp",
  "polar-quran",
+ "polar-remote",
  "polar-speech",
  "polar-terminal",
  "serde_json",
@@ -4772,6 +4771,20 @@ dependencies = [
  "serde_json",
  "tempfile",
  "uuid",
+]
+
+[[package]]
+name = "polar-engine"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "polar-core",
+ "polar-harness-replay",
+ "polar-mcp",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -4882,6 +4895,27 @@ dependencies = [
  "swash",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "polar-remote"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "dirs",
+ "polar-core",
+ "polar-engine",
+ "polar-harness-acp",
+ "polar-harness-claude",
+ "polar-harness-codex",
+ "polar-harness-replay",
+ "polar-mcp",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]

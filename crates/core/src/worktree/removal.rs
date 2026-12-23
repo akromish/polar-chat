@@ -6,6 +6,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use anyhow::{Context, Result, bail};
 
 use super::{FOLDER, Worktree, nul_paths, submodules};
@@ -60,7 +62,8 @@ const FILES_NAMED: usize = 3;
 
 const SET_ASIDE: &str = ".removing-";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Fate {
     Goes { unmerged_commits: usize },
     Stays { because: String },

@@ -7,15 +7,15 @@ const SIZE: (f32, f32) = (1280., 800.);
 const TASK: &str =
     "Add a dark mode to the settings page. Run the tests and report what you changed.";
 
-struct Member {
-    options: SessionOptions,
-    sent: Vec<Message>,
+pub(super) struct Member {
+    pub(super) options: SessionOptions,
+    pub(super) sent: Vec<Message>,
     interrupted: bool,
     events: async_channel::Sender<HarnessEvent>,
 }
 
 #[derive(Clone, Default)]
-struct Crew(Arc<Mutex<Vec<Member>>>);
+pub(super) struct Crew(pub(super) Arc<Mutex<Vec<Member>>>);
 
 struct Seat {
     crew: Crew,
@@ -109,14 +109,14 @@ impl Session for Seat {
 }
 
 impl Crew {
-    fn emit(&self, at: usize, events: impl IntoIterator<Item = HarnessEvent>) {
+    pub(super) fn emit(&self, at: usize, events: impl IntoIterator<Item = HarnessEvent>) {
         let members = self.0.lock().unwrap();
         for event in events {
             members[at].events.try_send(event).unwrap();
         }
     }
 
-    fn say(&self, at: usize, text: &str) {
+    pub(super) fn say(&self, at: usize, text: &str) {
         let item = Item {
             id: ThreadId::generate().to_string(),
             kind: ItemKind::AssistantMessage { text: text.into() },
@@ -125,13 +125,13 @@ impl Crew {
         self.emit(at, [started, HarnessEvent::ItemCompleted { item }]);
     }
 
-    fn reply(&self, at: usize, text: &str) {
+    pub(super) fn reply(&self, at: usize, text: &str) {
         self.say(at, text);
         let outcome = TurnOutcome::Completed;
         self.emit(at, [HarnessEvent::TurnEnded { outcome }]);
     }
 
-    fn ask(&self, at: usize) {
+    pub(super) fn ask(&self, at: usize) {
         let request = Request {
             id: ThreadId::generate().to_string(),
             item_id: None,
@@ -144,7 +144,7 @@ impl Crew {
         self.emit(at, [HarnessEvent::RequestOpened { request }]);
     }
 
-    fn sent_to(&self, at: usize) -> Vec<Message> {
+    pub(super) fn sent_to(&self, at: usize) -> Vec<Message> {
         self.0.lock().unwrap()[at].sent.clone()
     }
 
@@ -158,12 +158,12 @@ fn open_crew(window_size: (f32, f32)) -> (Harnessed, Toolbox, Crew) {
     let crew = Crew::default();
     let sockets = tempfile::tempdir().unwrap();
     let socket = sockets.path().join("tools.sock");
-    let tools = crate::app_tools::AppTools::start_at(socket, "/Applications/Polar Code".into());
-    let mut app = open_workspace_with_tools(
+    let tools = polar_engine::AppTools::start_at(socket, "/Applications/Polar Code".into());
+    let mut app = open_workspace_after(
         vec![Arc::new(crew.clone())],
         window_size,
         |_| {},
-        Some(tools.unwrap()),
+        |options| options.app_tools = Some(tools.unwrap()),
     );
     with_app_keys(&mut app);
     let home = app.home();
@@ -176,7 +176,7 @@ fn open_crew(window_size: (f32, f32)) -> (Harnessed, Toolbox, Crew) {
     );
     let chat = app
         .cx
-        .update(|cx| thread.read(cx).runtime().meta().id.clone());
+        .update(|cx| thread.read(cx).state().meta().id.clone());
     rename(&mut app, &chat, "Dark mode, compared");
     let toolbox = toolbox_of(&mut app, sockets, chat);
     (app, toolbox, crew)
@@ -186,24 +186,17 @@ fn toolbox_of(app: &mut Harnessed, sockets: tempfile::TempDir, chat: ThreadId) -
     let server = app.window.update(&mut app.cx, |workspace, _, _| {
         workspace.tool_server_for(&chat).unwrap()
     });
-    let args = server.unwrap().args;
-    let after = |flag: &str| {
-        let at = args.iter().position(|arg| arg == flag).unwrap();
-        args[at + 1].clone()
-    };
-    Toolbox {
-        _sockets: sockets,
-        socket: after("--socket").into(),
-        chat,
-        token: after("--token"),
-    }
+    Toolbox::of(server.unwrap(), sockets, chat)
 }
 
 fn rename(app: &mut Harnessed, chat: &ThreadId, title: &str) {
     let window = app.window;
     let thread = app.cx.update(|cx| window.read(cx).thread(chat)).unwrap();
-    app.cx
-        .update(|cx| thread.update(cx, |thread, cx| thread.rename(title, cx)));
+    app.cx.update(|cx| {
+        thread.update(cx, |thread, cx| {
+            thread.run(cx, &mut |chat| chat.rename(title))
+        })
+    });
     app.cx.run_until_parked();
 }
 
@@ -254,7 +247,10 @@ fn nested(app: &mut Harnessed) -> Vec<String> {
         .update(|cx| window.read(cx).nested_titles("Dark mode, compared", cx))
 }
 
-fn open_chat(app: &mut Harnessed, id: &ThreadId) -> (Entity<Thread>, Entity<ThreadView>) {
+pub(super) fn open_chat(
+    app: &mut Harnessed,
+    id: &ThreadId,
+) -> (Entity<Thread>, Entity<ThreadView>) {
     let id = id.clone();
     app.window
         .update(&mut app.cx, |workspace, window, cx| {
@@ -343,7 +339,7 @@ fn two_models_do_one_task_side_by_side_and_their_reports_come_back_together() {
     assert_eq!(chat_called(&mut app, OPUS).reports_to, []);
     app.cx.update(|cx| {
         assert!(view.read(cx).family().awaited().next().is_none());
-        assert!(parent.read(cx).runtime().is_working());
+        assert!(parent.read(cx).state().is_working());
     });
 
     crew.reply(
@@ -546,7 +542,7 @@ fn subagents_that_change_files_each_get_a_worktree() {
     let (thread, _) = app.start_chat("Try it twice");
     let chat = app
         .cx
-        .update(|cx| thread.read(cx).runtime().meta().id.clone());
+        .update(|cx| thread.read(cx).state().meta().id.clone());
     let toolbox = toolbox_of(&mut app, tempfile::tempdir().unwrap(), chat);
     for title in ["First try", "Second try"] {
         let arguments = json!({"task": TASK, "title": title, "worktree": true});

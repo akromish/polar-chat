@@ -479,7 +479,13 @@ own when they do not fit. With more than one harness their logos stand in a
 rail at its left, on the home screen and in a chat alike. Looking at another
 harness changes nothing until one of its models is picked.
 
-On the home screen the repo picker comes first: "No repo" in `muted`, or the
+With other machines in Settings, the machine picker comes before all the others:
+"This Mac", then the machines by name, in `text`. One that cannot be reached says
+why in its row and can still be picked. The line under the greeting then says so
+too, in the interface font and not in mono, since it is no path. Without other
+machines there is no such picker.
+
+On the home screen the repo picker comes first after it: "No repo" in `muted`, or the
 repo's name in `text`. It starts on the last chat's choice. "No repo" tops its
 menu, with "The folder that holds them all" beside it in 12 px `muted`. A long repo name is cut short so that the row stays as wide as the
 composer. The path under the greeting
@@ -818,7 +824,21 @@ sidebar's height together at most, and past that each scrolls on its own. A new
 message in a completed chat brings it back to "Running", and "Reopen" to the
 top of "Ready".
 
-**Chat header.** The title in Medium, then the chat's repo if it has one, the
+**A chat on another machine.** It looks like any other. Its row has the machine's
+name in 12 px `muted` before the harness's logo, and its header has it before the
+repo. When the machine cannot be reached, the row says "Not connected" where its
+status was, and the header says "pc, not connected". That is a state and not
+an error, so it is `muted`. A message that is being sent stands with the queued ones
+above the composer, with "sending" in `muted` at its right.
+
+**Machines in Settings.** A `surface` card with radius 10 for each: its name in
+Medium with its ssh name and folder in `muted`, then "Try again" if it cannot be
+reached, and "Remove". Under it is how it stands, in `danger` with the reason when
+there is a problem, and the switch that lets its chats use this Mac's browser. Two
+fields and "Add" stand below the cards.
+
+**Chat header.** The title in Medium, then the chat's machine if it is another
+one, the chat's repo if it has one, the
 branch of its worktree if it has one, and
 the harness's logo and what the chat runs on, all in 13 px `muted`, over a
 hairline. The repo and the branch are each cut short at 200. In a chat that
