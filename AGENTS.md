@@ -483,6 +483,12 @@ turns and validates what it emits.
   pasted image. A refused message keeps its text and its attachments.
   It reports Return as `Submit::Usual` and Command-Return as
   `Submit::Alternate`; the chat turns that into the setting or its opposite.
+- In a chat `composer::frame` draws one line while the draft fits on it, decided
+  from the page's width and the text, never from what was drawn before, or it
+  could flip back and forth. The text field has the width it has when expanded
+  in both shapes, clipped by the buttons on one line: it takes its last row
+  count as its least height, so a field that wrapped when narrow would stay a
+  row too high.
 - `composer::drop_zone` makes a whole screen take dropped files, and
   `composer::frame` lights up while they are over it. GPUI applies
   `group_drag_over` only to an element with a hitbox, which `.group` gives
@@ -491,8 +497,11 @@ turns and validates what it emits.
   dragged in from another app do not end that, so a drop after typing would
   be ignored. The drop zone sends itself a mouse move to end it.
 - `ui::open_image` draws every image in a chat. A click on it dispatches
-  `ui::OpenFile`. It sizes the image from its decoded pixels. GPUI's own
+  `ui::ShowImage`, which the workspace answers with `ui::full_image` over the
+  window, as a `Dialog`. It sizes the image from its decoded pixels. GPUI's own
   `max_w` with `max_h` limits each side alone and leaves empty bands.
+  An image drawn larger than it is shows a line of whatever lies beside it in
+  GPUI's texture, so `fitted_image.rs` leaves out its outermost pixels then.
 - The markdown library measures an element of ours in a line without telling it
   how much room there is. An image in a reply therefore takes its greatest width
   from `ui::set_reply_width`, which the workspace sets each time it draws.

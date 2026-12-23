@@ -45,9 +45,9 @@ fn test_shell() -> polar_terminal::Command {
     }
 }
 
-const COMPLETED_HEADING_FROM_BOTTOM: f32 = 93.;
+const COMPLETED_HEADING_FROM_BOTTOM: f32 = 53.;
 
-const RUNNING_HEADING_FROM_BOTTOM: f32 = 244.;
+const RUNNING_HEADING_FROM_BOTTOM: f32 = 204.;
 
 const PICTURE: &[u8] = include_bytes!("../assets/brand/app-icon.png");
 
@@ -991,7 +991,7 @@ fn a_tool_image_of_any_shape_stays_whole_and_clear_of_the_next_row() {
 }
 
 #[test]
-fn every_image_in_a_chat_opens_in_the_panel() {
+fn every_image_in_a_chat_lights_up_and_opens_over_the_window() {
     const SIZE: (f32, f32) = (1280., 1000.);
     const SENT: [u8; 4] = [255, 0, 0, 255];
     const RETURNED: [u8; 4] = [0, 255, 0, 255];
@@ -1068,32 +1068,57 @@ fn every_image_in_a_chat_opens_in_the_panel() {
     let width = columns().max().unwrap() - columns().min().unwrap() + 1;
     assert_eq!(
         (width as f32 / scale).round(),
-        718.,
+        728.,
         "a wide image in a reply is as wide as the column"
     );
     with_app_keys(&mut app);
-    let mut chat_ends = SIZE.0;
-    for (color, file) in [
-        (SENT, sent_file.as_str()),
-        (RETURNED, returned_file.as_str()),
-        (WRITTEN, "chart.png"),
+    let window = app.window;
+    let shown = |app: &mut Harnessed| match app.cx.update(|cx| window.read(cx).dialog()) {
+        Some(Dialog::Image(image)) => Some(polar_core::paths::file_name(&image.path)),
+        _ => None,
+    };
+    for (color, file, height) in [
+        (SENT, sent_file.as_str(), 592.),
+        (RETURNED, returned_file.as_str(), 592.),
+        (WRITTEN, "chart.png", 237.),
     ] {
         let shot = app.cx.capture_screenshot(app.window.into()).unwrap();
         let scale = shot.width() as f32 / SIZE.0;
         let (x, y, _) = shot
             .enumerate_pixels()
-            .find(|(x, _, pixel)| pixel.0 == color && (*x as f32 / scale) < chat_ends)
+            .find(|(_, _, pixel)| pixel.0 == color)
             .expect("the image is drawn");
-        app.click(x as f32 / scale + 10., y as f32 / scale + 10.);
-        let opened = file_of(&mut app);
-        app.wait_until("the picture is read", |cx| {
-            opened.read(cx).can_add_to_chat()
+        let (left, top) = (x as f32 / scale + 10., y as f32 / scale + 10.);
+        app.mouse(MouseMoveEvent {
+            position: point(px(left), px(top)),
+            ..Default::default()
         });
-        let label = app.cx.update(|cx| opened.read(cx).label().to_string());
-        assert_eq!(label, file);
-        chat_ends = SIZE.0 - 480.;
+        app.save_snapshot("chat-image-hovered.png", SIZE);
+        let lit = app.cx.capture_screenshot(app.window.into()).unwrap();
+        let under = lit.get_pixel(x + 40, y + 40).0;
+        assert_ne!(under, color, "{file} is highlighted under the pointer");
+
+        app.click(left, top);
+        assert_eq!(shown(&mut app).as_deref(), Some(file));
+        app.save_snapshot("chat-image-open.png", SIZE);
+        let full = app.cx.capture_screenshot(app.window.into()).unwrap();
+        let rows = || full.enumerate_pixels().filter(|pixel| pixel.2.0 == color);
+        let columns = rows().map(|pixel| pixel.0);
+        let width = columns.clone().max().unwrap() - columns.min().unwrap() + 1;
+        assert!((width as f32 / scale - (SIZE.0 - 96.)).abs() <= 1.);
+        let lines = rows().map(|pixel| pixel.1);
+        let drawn = lines.clone().max().unwrap() - lines.min().unwrap() + 1;
+        assert!((drawn as f32 / scale - height).abs() <= 1.);
+
+        app.click(SIZE.0 / 2., SIZE.1 / 2.);
+        assert!(shown(&mut app).is_some(), "a press on the image keeps it");
+        match color {
+            SENT => app.press("escape"),
+            RETURNED => app.click(SIZE.0 - 24., 24.),
+            _ => app.click(20., SIZE.1 / 2.),
+        }
+        assert_eq!(shown(&mut app), None);
     }
-    app.save_snapshot("chat-image-open.png", SIZE);
 }
 
 const RUNNING_STEPS_SCRIPT: &str = r#"
@@ -1239,7 +1264,7 @@ fn asks_about_long_commands(requests: usize) -> ReplayHarness {
 
 #[test]
 fn a_long_request_leaves_the_chat_in_view_and_its_buttons_in_reach() {
-    const ALLOW_ABOVE_BOTTOM: f32 = 178.;
+    const ALLOW_ABOVE_BOTTOM: f32 = 139.;
     for (name, size, least_transcript) in [
         ("request-long.png", (1100., 716.), 180.),
         ("request-long-small.png", (1100., 480.), 60.),
@@ -1267,11 +1292,47 @@ fn a_long_request_leaves_the_chat_in_view_and_its_buttons_in_reach() {
         assert_ne!(place(&mut app), before, "{name}: the chat still scrolls");
         app.save_snapshot(&format!("scrolled-{name}"), size);
 
-        app.click(368., size.1 - ALLOW_ABOVE_BOTTOM);
+        app.click(334., size.1 - ALLOW_ABOVE_BOTTOM);
         app.wait_until("the request is allowed", |cx| {
             thread.read(cx).runtime().transcript().requests().is_empty()
         });
     }
+}
+
+#[test]
+fn the_composer_is_one_line_until_the_text_needs_more() {
+    const SIZE: (f32, f32) = (1400., 720.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    let (thread, view) = app.start_chat("Show me the demo");
+    allow(&mut app, &thread);
+    app.wait_until("the turn ends", |cx| {
+        !thread.read(cx).runtime().transcript().is_turn_active()
+    });
+    let window = app.window;
+    let height_with = |app: &mut Harnessed, text: &str, name: &str| {
+        window
+            .update(&mut app.cx, |_, window, cx| {
+                view.update(cx, |view, cx| view.type_text(text, window, cx))
+            })
+            .unwrap();
+        app.save_snapshot(name, SIZE);
+        app.cx.update(|cx| view.read(cx).transcript_height())
+    };
+    let one_line = height_with(&mut app, "", "composer-empty.png");
+    let short = height_with(&mut app, "And the tests?", "composer-short.png");
+    assert_eq!(short, one_line);
+
+    let nearly = ["word"; 18].join(" ");
+    let expanded = height_with(&mut app, &nearly, "composer-just-over.png");
+    assert!(expanded < one_line);
+    let two_rows = height_with(&mut app, &["word"; 30].join(" "), "composer-two-rows.png");
+    assert_eq!(expanded - two_rows, px(crate::theme::PROSE_LINE_HEIGHT));
+    let broken = height_with(&mut app, "a\nb", "composer-line-break.png");
+    assert_eq!(broken, two_rows);
+    assert_eq!(
+        height_with(&mut app, "Short", "composer-back.png"),
+        one_line
+    );
 }
 
 #[test]
@@ -1301,10 +1362,10 @@ fn a_question_that_takes_several_choices_is_answered_with_all_that_are_picked() 
 
     app.save_snapshot("question.png", SIZE);
 
-    const COAST: (f32, f32) = (600., 311.);
-    const GLACIER: (f32, f32) = (600., 370.);
-    const FJORD: (f32, f32) = (600., 419.);
-    const ANSWER: (f32, f32) = (367., 457.);
+    const COAST: (f32, f32) = (600., 350.);
+    const GLACIER: (f32, f32) = (600., 409.);
+    const FJORD: (f32, f32) = (600., 458.);
+    const ANSWER: (f32, f32) = (340., 496.);
     app.click(ANSWER.0, ANSWER.1);
     for (x, y) in [FJORD, GLACIER, COAST, GLACIER] {
         app.click(x, y);
@@ -1320,8 +1381,8 @@ fn a_question_that_takes_several_choices_is_answered_with_all_that_are_picked() 
         let text = app.shows(text, 345..485, y.clone());
         (text, app.shows(muted, 345..485, y))
     };
-    assert_eq!(inks(314..332), (false, true), "a resting description");
-    assert_eq!(inks(373..391), (true, false), "one under the pointer");
+    assert_eq!(inks(353..371), (false, true), "a resting description");
+    assert_eq!(inks(412..430), (true, false), "one under the pointer");
     assert_eq!(open_requests(&mut app), 1);
 
     app.click(ANSWER.0, ANSWER.1);
@@ -4778,8 +4839,8 @@ fn each_block_of_code_in_a_reply_has_its_own_copy_button() {
 #[test]
 fn dragging_over_a_sent_message_selects_its_text() {
     const SIZE: (f32, f32) = (1100., 504.);
-    const RIGHT: f32 = 1034.;
-    const TEXT_Y: f32 = 73.;
+    const RIGHT: f32 = 1044.;
+    const TEXT_Y: f32 = 88.;
     const SAID: &str = "run the app so i can test dragging";
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
     app.start_chat(SAID);
@@ -5624,11 +5685,11 @@ fn stopping_keeps_the_queue_for_the_user_to_send_edit_or_remove() {
     assert_eq!(queued(&mut app, &thread).len(), 3);
     app.save_snapshot("queue-paused.png", SIZE);
 
-    const SEND: f32 = 953.;
-    const EDIT: f32 = 992.;
-    const REMOVE: f32 = 1019.;
-    const LAST_ROW: f32 = 564.;
-    const ROW_ABOVE: f32 = 532.;
+    const SEND: f32 = 980.;
+    const EDIT: f32 = 1018.;
+    const REMOVE: f32 = 1046.;
+    const LAST_ROW: f32 = 602.;
+    const ROW_ABOVE: f32 = 570.;
     app.click(REMOVE, LAST_ROW);
     app.click(EDIT, ROW_ABOVE);
     assert_eq!(queued(&mut app, &thread), [("two".into(), false)]);
@@ -5754,7 +5815,7 @@ impl Session for Tester {
 #[test]
 fn background_work_is_shown_and_stopped_until_the_harness_reports_back() {
     const SIZE: (f32, f32) = (1100., 720.);
-    const LAST_STOP_ABOVE_BOTTOM: f32 = 139.;
+    const LAST_STOP_ABOVE_BOTTOM: f32 = 90.;
     let tester = Tester::default();
     let mut app = open_workspace(tester.clone(), SIZE, |_| {});
     let (thread, _) = app.start_chat("Fix the log");
@@ -5764,7 +5825,7 @@ fn background_work_is_shown_and_stopped_until_the_harness_reports_back() {
     });
     app.save_snapshot("background.png", SIZE);
 
-    app.click(1003., SIZE.1 - LAST_STOP_ABOVE_BOTTOM);
+    app.click(1036., SIZE.1 - LAST_STOP_ABOVE_BOTTOM);
     app.wait_until("one is stopped", |cx| count(cx) == 1);
 
     tester.emit([Tester::listed(&[])]);
@@ -5815,7 +5876,7 @@ fn background_work_is_followed_in_the_panel_until_after_it_ended() {
     }]);
     app.save_snapshot("background-row.png", SIZE);
 
-    app.click(600., SIZE.1 - 170.);
+    app.click(600., SIZE.1 - 122.);
     let (panel, open) = panel_of(&mut app);
     assert!(open, "a click on the work opens the panel");
     let work = app

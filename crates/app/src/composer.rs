@@ -1,29 +1,63 @@
 use gpui::{
-    App, ClickEvent, Div, DragMoveEvent, ElementId, Entity, ExternalPaths, InputEvent,
-    MouseDownEvent, Rgba, Role, SharedString, Window, div, prelude::*, px, relative,
+    AnyElement, App, ClickEvent, Div, DragMoveEvent, ElementId, Entity, ExternalPaths, InputEvent,
+    MouseDownEvent, Rgba, Role, SharedString, Window, div, prelude::*, px,
 };
 use polar_core::{Effort, PermissionMode};
 
 use crate::message_input::MessageInput;
 use crate::theme;
 use crate::ui::{
-    Choice, Control, Icon, Placement, control, icon, icon_button, icon_switch, menu, popup,
+    Choice, Control, ICON_BUTTON_SIZE, Icon, Placement, control, icon, icon_button, icon_switch,
+    menu, popup,
 };
 
-pub const CONTENT_WIDTH: f32 = 760.;
+const COMPOSER_WIDTH: f32 = 768.;
 
-const COLUMN_SHARE: f32 = 0.9;
+const COMPOSER_GUTTER: f32 = 12.;
+
+const COLUMN_INSET: f32 = 20.;
+
+const FRAME_PADDING: f32 = 7.;
+
+const ONE_LINE_PADDING: f32 = 3.;
+
+const FRAME_BORDER: f32 = 1.;
+
+const FRAME_GAP: f32 = 4.;
+
+const ROUND_BUTTON_SIZE: f32 = 2. * theme::TEXT_SIZE;
+
+fn centered(gutter: f32) -> Div {
+    div()
+        .w_full()
+        .max_w(px(COMPOSER_WIDTH + 2. * COMPOSER_GUTTER))
+        .px(px(gutter))
+}
 
 pub fn column() -> Div {
-    div()
-        .w(relative(COLUMN_SHARE))
-        .max_w(px(CONTENT_WIDTH))
-        .px_6()
+    centered(COMPOSER_GUTTER + COLUMN_INSET)
+}
+
+pub fn composer_column() -> Div {
+    centered(COMPOSER_GUTTER)
+}
+
+pub fn composer_room(page_width: f32) -> f32 {
+    (page_width - 2. * COMPOSER_GUTTER).min(COMPOSER_WIDTH)
 }
 
 pub fn column_room(page_width: f32) -> f32 {
-    const GUTTERS: f32 = 3. * theme::TEXT_SIZE;
-    (page_width * COLUMN_SHARE).min(CONTENT_WIDTH) - GUTTERS
+    composer_room(page_width) - 2. * COLUMN_INSET
+}
+
+fn room_in_frame(composer_width: f32) -> f32 {
+    composer_width - 2. * (FRAME_BORDER + FRAME_PADDING)
+}
+
+fn one_line_room(composer_width: f32, switches: usize, controls: usize) -> f32 {
+    let switches = switches as f32 * (ICON_BUTTON_SIZE + FRAME_GAP);
+    let controls = controls as f32 * (ROUND_BUTTON_SIZE + FRAME_GAP);
+    room_in_frame(composer_width) - switches - controls
 }
 
 pub const HOME_WIDTH: f32 = 570.;
@@ -55,8 +89,14 @@ pub fn drop_zone(area: Div, input: &Entity<MessageInput>) -> Div {
 pub fn frame<C: IntoElement>(
     input: &Entity<MessageInput>,
     controls: impl IntoIterator<Item = C>,
+    folds_within: Option<f32>,
+    window: &Window,
     cx: &App,
 ) -> Div {
+    let controls: Vec<AnyElement> = controls
+        .into_iter()
+        .map(IntoElement::into_any_element)
+        .collect();
     let writing = input.read(cx);
     let dictate = writing.offers_dictation(cx).then(|| {
         let dictating = writing.is_dictating();
@@ -85,35 +125,63 @@ pub fn frame<C: IntoElement>(
         let input = input.clone();
         move |_, window, cx| input.update(cx, |input, cx| input.choose_files(window, cx))
     });
-    div()
+    let one_line = folds_within.filter(|&width| {
+        let switches = 1 + usize::from(dictate.is_some());
+        let room = one_line_room(width, switches, controls.len());
+        writing.fits_one_line(px(room), window, cx)
+    });
+    let hint = div()
+        .group("drop-hint")
+        .invisible()
+        .text_size(px(theme::LABEL_SIZE))
+        .text_color(theme::accent())
+        .group_drag_over::<ExternalPaths>(DROP_ZONE, |hint| hint.visible())
+        .child(DROP_HINT);
+    let frame = div()
         .group("composer")
         .flex()
-        .flex_col()
-        .gap_1()
-        .p_2()
+        .gap(px(FRAME_GAP))
+        .px(px(FRAME_PADDING))
         .rounded(px(theme::PANEL_RADIUS))
         .border_1()
         .border_color(theme::border())
         .bg(theme::surface())
-        .group_drag_over::<ExternalPaths>(DROP_ZONE, |frame| frame.border_color(theme::accent()))
+        .group_drag_over::<ExternalPaths>(DROP_ZONE, |frame| frame.border_color(theme::accent()));
+    if let Some(width) = one_line {
+        return frame
+            .items_center()
+            .py(px(ONE_LINE_PADDING))
+            .child(attach)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(div().w(px(room_in_frame(width))).child(input.clone()))
+                    .child(
+                        hint.absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .bg(theme::surface()),
+                    ),
+            )
+            .children(dictate)
+            .children(controls);
+    }
+    frame
+        .flex_col()
+        .py(px(FRAME_PADDING))
         .child(input.clone())
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap(px(FRAME_GAP))
                 .min_h_8()
                 .child(attach)
-                .child(
-                    div()
-                        .group("drop-hint")
-                        .flex_1()
-                        .invisible()
-                        .text_size(px(theme::LABEL_SIZE))
-                        .text_color(theme::accent())
-                        .group_drag_over::<ExternalPaths>(DROP_ZONE, |hint| hint.visible())
-                        .child(DROP_HINT),
-                )
+                .child(hint.flex_1())
                 .children(dictate)
                 .children(controls),
         )

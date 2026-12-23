@@ -218,10 +218,11 @@ pub struct WorkspaceOptions {
     pub startup_problem: Option<SharedString>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Dialog {
     Settings,
     Usage,
+    Image(ui::ShowImage),
 }
 
 pub struct Workspace {
@@ -263,6 +264,7 @@ pub struct Workspace {
     row_menu: Option<RowMenu>,
     asking: Option<Question>,
     prompt_focus: FocusHandle,
+    image_focus: FocusHandle,
     row_focus: HashMap<ThreadId, FocusHandle>,
     running_open: bool,
     snoozed_open: bool,
@@ -574,6 +576,7 @@ impl Workspace {
             row_menu: None,
             asking: None,
             prompt_focus: cx.focus_handle(),
+            image_focus: cx.focus_handle(),
             running_open: false,
             snoozed_open: false,
             completed_open: false,
@@ -1073,6 +1076,28 @@ impl Workspace {
         self.usage.update(cx, |usage, cx| usage.refresh(cx));
         let focus = self.usage.read(cx).focus_handle();
         self.open_dialog(Dialog::Usage, &focus, window, cx);
+    }
+
+    pub fn show_image(
+        &mut self,
+        image: ui::ShowImage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focus = self.image_focus.clone();
+        self.open_dialog(Dialog::Image(image), &focus, window, cx);
+    }
+
+    fn render_full_image(
+        &self,
+        image: ui::ShowImage,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let close = cx.listener(|this, _: &(), window, cx| this.close_dialog(window, cx));
+        ui::full_image(image, &self.image_focus, window, move |window, cx| {
+            close(&(), window, cx)
+        })
     }
 
     fn open_dialog(
@@ -1852,7 +1877,7 @@ impl Workspace {
 
     #[cfg(test)]
     pub(crate) fn dialog(&self) -> Option<Dialog> {
-        self.dialog
+        self.dialog.clone()
     }
 
     #[cfg(test)]
@@ -2226,7 +2251,7 @@ impl Workspace {
                 .group(NEW_CHAT)
                 .children(shortcut_on_hover(NEW_CHAT, &crate::NewChat, window))
                 .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)));
-        let settings = quiet_icon_button_in(
+        let settings = icon_button_in(
             theme::sidebar_muted(),
             "settings",
             Icon::Settings,
@@ -2236,12 +2261,13 @@ impl Workspace {
         .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)));
 
         let usage = self.usage.read(cx).has_reports().then(|| {
-            quiet_icon_button_in(theme::sidebar_muted(), "usage", Icon::Gauge, "Usage")
+            icon_button_in(theme::sidebar_muted(), "usage", Icon::Gauge, "Usage")
                 .on_sidebar()
                 .on_click(cx.listener(|this, _, window, cx| this.open_usage(window, cx)))
         });
 
-        let quran = quiet_icon_button_in(theme::sidebar_muted(), "quran", Icon::Book, "Quran")
+        let quran = icon_button_in(theme::sidebar_muted(), "quran", Icon::Book, "Quran")
+            .hint_with_shortcut("Quran", crate::ToggleQuran)
             .on_sidebar()
             .on_click(cx.listener(|this, _, window, cx| this.toggle_quran(window, cx)));
 
@@ -2309,18 +2335,12 @@ impl Workspace {
                 div()
                     .flex_none()
                     .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .px_2()
+                    .gap_2()
+                    .px_4()
                     .py_2()
-                    .child(quran)
-                    .child(
-                        div()
-                            .flex()
-                            .gap_0p5()
-                            .child(settings.flex_1().min_w_0())
-                            .children(usage.map(|usage| usage.flex_1().min_w_0())),
-                    ),
+                    .child(settings)
+                    .children(usage)
+                    .child(quran),
             )
     }
 
@@ -2947,13 +2967,6 @@ impl Render for Workspace {
         self.follow_rows(cx);
         let on_glass = self.glass_shown().is_some();
         theme::set_sidebar_on_glass(on_glass);
-        let main = div().relative().flex_1().min_w_0().h_full();
-        let main = match self.active_open() {
-            Some(open) => main.child(open.view.clone()),
-            None => main
-                .child(self.home.clone())
-                .child(title_bar().absolute().top_0().left_0().right_0()),
-        };
         let panel = self
             .beside_chat()
             .map(|content| self.render_panel(content, window, cx));
@@ -2963,6 +2976,16 @@ impl Render for Workspace {
         };
         let page_width = self.width_beside_sidebar(window) - beside_page;
         ui::set_reply_width(composer::column_room(page_width));
+        let main = div().relative().flex_1().min_w_0().h_full();
+        let main = match self.active_open().map(|open| open.view.clone()) {
+            Some(view) => {
+                view.update(cx, |view, _| view.set_page_width(page_width));
+                main.child(view)
+            }
+            None => main
+                .child(self.home.clone())
+                .child(title_bar().absolute().top_0().left_0().right_0()),
+        };
         let has_toggle = self.quran_open || self.active_open().is_some();
 
         div()
@@ -2991,9 +3014,10 @@ impl Render for Workspace {
             .child(self.render_sidebar_toggle(window, cx))
             .when(has_toggle, |root| root.child(self.render_panel_toggle(cx)))
             .children(self.resizing.map(|edge| self.render_resizing(edge, cx)))
-            .children(self.dialog.map(|dialog| match dialog {
+            .children(self.dialog.clone().map(|dialog| match dialog {
                 Dialog::Settings => self.settings.clone().into_any_element(),
                 Dialog::Usage => self.usage.clone().into_any_element(),
+                Dialog::Image(image) => self.render_full_image(image, window, cx),
             }))
             .children(self.render_row_menu(window, cx))
             .children(self.render_question(cx))

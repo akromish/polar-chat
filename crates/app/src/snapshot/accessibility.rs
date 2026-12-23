@@ -340,7 +340,7 @@ fn the_home_screen_and_its_menus() {
 }
 
 #[test]
-fn settings_and_usage() {
+fn settings_usage_and_a_full_image() {
     let harness = WithUsage(|| Ok(vec![usage_limit("Session", 18., 201, 5)]));
     let mut app = open(vec![Arc::new(harness)], |_| {});
     app.act(|workspace, window, cx| workspace.open_settings(window, cx));
@@ -356,6 +356,17 @@ fn settings_and_usage() {
 
     app.act(|workspace, window, cx| workspace.open_usage(window, cx));
     app.check("usage", &[]);
+
+    let picture = app.data.path().join("chart.png");
+    std::fs::write(&picture, super::solid_png(40, 20, [0, 0, 255, 255])).unwrap();
+    app.act(|workspace, window, cx| {
+        let image = crate::ui::ShowImage {
+            name: "The chart".into(),
+            path: picture,
+        };
+        workspace.show_image(image, window, cx);
+    });
+    app.check("a full image", &[]);
 }
 
 #[test]

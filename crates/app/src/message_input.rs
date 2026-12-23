@@ -5,7 +5,7 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, Image, ImageFormat, KeyDownEvent,
-    PathPromptOptions, Role, SharedString, Subscription, Task, Window, div, prelude::*, px,
+    PathPromptOptions, Pixels, Role, SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 use polar_core::{Message, Upload, paths};
 use polar_speech::{Event, Recording};
@@ -386,6 +386,13 @@ impl MessageInput {
 
     pub fn has_draft(&self, cx: &App) -> bool {
         self.is_dictating() || !self.staged.is_empty() || !self.input.read(cx).is_blank(cx)
+    }
+
+    pub fn fits_one_line(&self, width: Pixels, window: &Window, cx: &App) -> bool {
+        self.staged.is_empty()
+            && self.problem.is_none()
+            && self.dictation_line().is_none()
+            && self.input.read(cx).fits_one_line(width, window, cx)
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
