@@ -1,6 +1,7 @@
 mod beside;
 mod chat_tools;
 mod families;
+mod worktrees;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,11 +19,11 @@ use gpui::{
 };
 use polar_core::delegation::Outline;
 use polar_core::{
-    ChatRef, Draft, Excerpt, Fate, FileLink, FollowUp, HarnessId, HarnessRegistry, Matches,
-    Message, MessageSearch, Model, PermissionChoice, Query, Section, Sections, Settings, Snooze,
-    SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice,
-    Unseen, Worktree, age_label, delegation, files, now_millis, paths, snooze_choices, title,
-    worktree,
+    ChatRef, CompletedWorktrees, Draft, Excerpt, Fate, FileLink, FollowUp, HarnessId,
+    HarnessRegistry, Matches, Message, MessageSearch, Model, PermissionChoice, Query, Section,
+    Sections, Settings, Snooze, SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime,
+    ThreadStore, TitleChoice, Unseen, Worktree, age_label, delegation, files, now_millis, paths,
+    snooze_choices, title, worktree,
 };
 use polar_mcp::{AppTool, Call, ToolOutput};
 use polar_quran::QuranSource;
@@ -219,6 +220,7 @@ pub struct WorkspaceOptions {
     pub theme: ThemeChoice,
     pub follow_up: FollowUp,
     pub title_model: TitleChoice,
+    pub completed_worktrees: CompletedWorktrees,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
@@ -259,6 +261,7 @@ pub struct Workspace {
     permission_choice: PermissionChoice,
     follow_up: FollowUp,
     title_choice: TitleChoice,
+    completed_worktrees: CompletedWorktrees,
     models: Rc<ModelLists>,
     sidebar_width: f32,
     sidebar_hidden: bool,
@@ -364,6 +367,7 @@ enum Question {
 
 struct Doomed {
     worktree: Worktree,
+    is_there: bool,
     fate: Option<Fate>,
 }
 
@@ -372,29 +376,45 @@ impl Doomed {
         matches!(self.fate, Some(Fate::Stays { .. }))
     }
 
-    fn consequence(&self) -> String {
-        match &self.fate {
+    fn may_be_kept(&self) -> bool {
+        self.is_there && !self.stays()
+    }
+
+    fn consequence(&self) -> Option<String> {
+        if !self.is_there {
+            return self.kept_branch();
+        }
+        Some(match &self.fate {
             None => "Its worktree goes too, unless something in it would be lost. Looking\u{2026}"
                 .to_owned(),
             Some(Fate::Goes {
                 unmerged_commits: 0,
             }) => "Its worktree goes too. Nothing in it is uncommitted or unmerged.".to_owned(),
-            Some(Fate::Goes { unmerged_commits }) => {
-                let commits = match unmerged_commits {
-                    1 => "a commit that is".to_owned(),
-                    count => format!("{count} commits that are"),
-                };
-                format!(
-                    "Its worktree goes too. The branch {} stays, because it has {commits} not \
-                     merged yet.",
-                    self.worktree.branch
-                )
+            Some(Fate::Goes { .. }) => {
+                let branch = self.kept_branch().unwrap_or_default();
+                format!("Its worktree goes too. {branch}")
             }
             Some(Fate::Stays { because }) => format!(
                 "Its worktree stays at {}: {because}.",
                 paths::abbreviate_home(&self.worktree.path)
             ),
-        }
+        })
+    }
+
+    fn kept_branch(&self) -> Option<String> {
+        let commits = match self.fate {
+            Some(Fate::Goes {
+                unmerged_commits: 1,
+            }) => "a commit that is".to_owned(),
+            Some(Fate::Goes {
+                unmerged_commits: count @ 2..,
+            }) => format!("{count} commits that are"),
+            _ => return None,
+        };
+        Some(format!(
+            "The branch {} stays, because it has {commits} not merged yet.",
+            self.worktree.branch
+        ))
     }
 }
 
@@ -459,6 +479,7 @@ impl Workspace {
             theme,
             follow_up,
             title_model,
+            completed_worktrees,
             sidebar_width,
             sidebar_hidden,
             panel_width,
@@ -487,11 +508,7 @@ impl Workspace {
         );
         let dictation =
             cx.new(|_| Dictation::new(dictation, dictation_words.clone(), &working_dir));
-        cx.background_spawn({
-            let base = working_dir.clone();
-            async move { worktree::finish_removals(&base) }
-        })
-        .detach();
+        let base = working_dir.clone();
         let known_chats = cx.new(|_| KnownChats::default());
         let home = cx.new(|cx| {
             let (dictation, known_chats) = (dictation.clone(), known_chats.clone());
@@ -525,6 +542,7 @@ impl Workspace {
                     permission_choice: permission_mode,
                     follow_up,
                     title_choice: title_model.clone(),
+                    completed_worktrees,
                     dictation_words,
                 },
                 &harnesses,
@@ -605,6 +623,7 @@ impl Workspace {
             permission_choice: permission_mode,
             follow_up,
             title_choice: title_model,
+            completed_worktrees,
             models: Rc::default(),
             sidebar_width: sidebar_width
                 .filter(|width| width.is_finite())
@@ -655,6 +674,7 @@ impl Workspace {
             ],
         };
         workspace.keep_quran_current(cx);
+        workspace.keep_worktrees_tidy(base, cx);
         workspace.apply_theme(window, cx);
         workspace.focus_home(window, cx);
         workspace.refresh_title_source(cx);
@@ -1265,6 +1285,10 @@ impl Workspace {
             SettingsEvent::TitleModelChosen(choice) => {
                 self.title_choice = choice.clone();
                 Settings::write_one(&self.settings_file, "title_model", choice)
+            }
+            SettingsEvent::CompletedWorktreesChosen(choice) => {
+                self.choose_completed_worktrees(*choice, cx);
+                Settings::write_one(&self.settings_file, "completed_worktrees", choice)
             }
             SettingsEvent::DictationWordsChosen(words) => {
                 self.dictation
@@ -1884,7 +1908,9 @@ impl Workspace {
 
     fn worktree_of(&self, id: &ThreadId) -> Option<Worktree> {
         let meta = self.threads.iter().find(|meta| meta.id == *id)?;
-        meta.worktree.clone()
+        let worktree = meta.worktree.as_ref()?;
+        let holder = worktree::holder(&worktree.path, &self.threads)?;
+        (holder.id == *id).then(|| worktree.clone())
     }
 
     pub(crate) fn ask_to_delete(
@@ -1917,6 +1943,7 @@ impl Workspace {
         let question = Question::Delete {
             chat: id,
             worktree: worktree.map(|worktree| Doomed {
+                is_there: worktree.is_there(),
                 worktree,
                 fate: None,
             }),
@@ -2754,7 +2781,7 @@ impl Workspace {
         let question = SharedString::from(question);
         let more = [
             leaves_subagents.then(|| SUBAGENTS_STAY.to_owned()),
-            doomed.map(Doomed::consequence),
+            doomed.and_then(Doomed::consequence),
         ];
         let more: Vec<String> = more.into_iter().flatten().collect();
         let description = [consequence.to_owned()]
@@ -2793,7 +2820,7 @@ impl Workspace {
                     .child(button("cancel-question", "Cancel").on_click(
                         cx.listener(|this, _, window, cx| this.cancel_question(window, cx)),
                     ))
-                    .children(doomed.filter(|doomed| !doomed.stays()).map(|_| {
+                    .children(doomed.filter(|doomed| doomed.may_be_kept()).map(|_| {
                         button("keep-worktree", "Keep worktree").on_click(
                             cx.listener(|this, _, window, cx| this.keep_worktree(window, cx)),
                         )

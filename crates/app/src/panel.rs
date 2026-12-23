@@ -36,6 +36,9 @@ pub const PICKER_CONTEXT: &str = "SurfacePicker";
 
 const OPEN_BESIDE: &str = "Open beside this chat";
 pub const TOGGLE_ROOM: f32 = 48.;
+const WORKTREE_IS_AWAY: &str =
+    "This chat's worktree was put away. Send a message to bring it back.";
+
 const TAB_MAX_WIDTH: f32 = 180.;
 const CHANGED_FILES_SHOWN: usize = 5;
 
@@ -269,7 +272,18 @@ impl Panel {
         }
     }
 
+    pub fn has_terminal(&self) -> bool {
+        let is_terminal = |tab: &Tab| matches!(tab.surface, Surface::Terminal(_));
+        self.tabs.iter().any(is_terminal)
+    }
+
     pub fn open_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let worktree = self.thread.read(cx).runtime().meta().worktree.as_ref();
+        if worktree.is_some_and(|worktree| !worktree.is_there()) {
+            self.problem = Some(WORKTREE_IS_AWAY.into());
+            cx.notify();
+            return;
+        }
         let started = Terminal::spawn(Options {
             working_dir: self.working_dir.clone(),
             command: self.command.clone(),

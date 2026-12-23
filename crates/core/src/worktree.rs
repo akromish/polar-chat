@@ -1,3 +1,4 @@
+mod put_away;
 mod removal;
 
 use std::collections::{HashMap, HashSet};
@@ -12,8 +13,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::git::{Cancel, Git};
 use crate::paths;
+use crate::store::ThreadStore;
 
-pub use removal::{Fate, finish_removals};
+pub use put_away::{LeftAt, due, holder};
+pub use removal::{Fate, SetAside, finish_removals};
 
 const FOLDER: &str = ".polar-code/worktrees";
 const BRANCH_PREFIX: &str = "polar";
@@ -29,6 +32,8 @@ pub struct Worktree {
     pub source: PathBuf,
     pub branch: String,
     pub base: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_at: Option<LeftAt>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,31 +51,75 @@ pub struct Created {
     pub worktree: Worktree,
     pub working_dir: PathBuf,
     pub problems: Vec<String>,
+    pub goes_with_chat: bool,
+}
+
+impl Created {
+    pub fn left_over(self) -> Option<Worktree> {
+        self.goes_with_chat.then_some(self.worktree)
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct Order {
-    folder: PathBuf,
-    title: String,
+    work: Work,
     cancel: Cancel,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) enum Work {
+    Make {
+        folder: PathBuf,
+        title: String,
+        chats: ThreadStore,
+    },
+    BringBack {
+        worktree: Worktree,
+        working_dir: PathBuf,
+        is_own: bool,
+    },
+}
+
 impl Order {
-    pub(crate) fn new(folder: PathBuf, title: String, cancel: Cancel) -> Self {
-        Self {
-            folder,
-            title,
-            cancel,
-        }
+    pub(crate) fn new(work: Work, cancel: Cancel) -> Self {
+        Self { work, cancel }
     }
 
     pub fn carry_out(self) -> Result<Created> {
-        let made = create(&self.folder, &self.title, &self.cancel)?;
-        if self.cancel.is_cancelled() {
-            made.worktree.remove()?;
+        match self.work {
+            Work::Make {
+                folder,
+                title,
+                chats,
+            } => {
+                let named = chats.list()?.into_iter().filter_map(|chat| chat.worktree);
+                let named: Vec<PathBuf> = named.map(|worktree| worktree.path).collect();
+                let made = create(&folder, &title, &named, &self.cancel)?;
+                if self.cancel.is_cancelled() {
+                    made.worktree.remove()?;
+                }
+                self.cancel.check()?;
+                Ok(made)
+            }
+            Work::BringBack {
+                worktree,
+                working_dir,
+                is_own,
+            } => {
+                let problems = worktree
+                    .bring_back(&self.cancel)
+                    .with_context(|| worktree.gone_from())?;
+                Ok(Created {
+                    worktree: Worktree {
+                        left_at: None,
+                        ..worktree
+                    },
+                    working_dir,
+                    problems,
+                    goes_with_chat: is_own,
+                })
+            }
         }
-        self.cancel.check()?;
-        Ok(made)
     }
 }
 
@@ -133,10 +182,10 @@ fn main_checkout(git: &Git) -> Result<Option<PathBuf>> {
         .filter(|path| path.join(".git").symlink_metadata().is_ok()))
 }
 
-pub fn create(folder: &Path, title: &str, cancel: &Cancel) -> Result<Created> {
+pub fn create(folder: &Path, title: &str, named: &[PathBuf], cancel: &Cancel) -> Result<Created> {
     let source = Source::of(folder)?;
     let git = Git::until_cancelled(&source.root, cancel);
-    let worktree = claim(&git, &source, title)?;
+    let worktree = claim(&git, &source, title, named)?;
     let filled = fill(&git, &source, &worktree, cancel).and_then(|problems| {
         cancel.check()?;
         Ok(problems)
@@ -146,6 +195,7 @@ pub fn create(folder: &Path, title: &str, cancel: &Cancel) -> Result<Created> {
             working_dir: worktree.path.join(&source.inside),
             worktree,
             problems,
+            goes_with_chat: true,
         }),
         Err(error) => {
             worktree.undo();
@@ -154,7 +204,7 @@ pub fn create(folder: &Path, title: &str, cancel: &Cancel) -> Result<Created> {
     }
 }
 
-fn claim(git: &Git, source: &Source, title: &str) -> Result<Worktree> {
+fn claim(git: &Git, source: &Source, title: &str, named: &[PathBuf]) -> Result<Worktree> {
     let home = source
         .repository
         .parent()
@@ -172,7 +222,9 @@ fn claim(git: &Git, source: &Source, title: &str) -> Result<Worktree> {
                 _ => format!("{name}-{number}"),
             })
             .map(|name| (taken.branch_for(&name), home.join(name)))
-            .find(|(branch, path)| !taken.has(branch) && path.symlink_metadata().is_err())
+            .find(|(branch, path)| {
+                !taken.has(branch) && !named.contains(path) && path.symlink_metadata().is_err()
+            })
             .context("no name is free")?;
         match git.run(["branch", "--no-track", "--", &branch, &source.commit]) {
             Ok(_) => {
@@ -181,6 +233,7 @@ fn claim(git: &Git, source: &Source, title: &str) -> Result<Worktree> {
                     source: source.repository.clone(),
                     branch,
                     base: source.commit.clone(),
+                    left_at: None,
                 });
             }
             Err(error) => last_error = Some(error),
@@ -206,15 +259,18 @@ fn fill(git: &Git, source: &Source, worktree: &Worktree, cancel: &Cancel) -> Res
         OsStr::new(&worktree.branch),
     ])
     .context("The worktree could not be made")?;
+    complete(&source.root, worktree, cancel)
+}
 
+fn complete(original: &Path, worktree: &Worktree, cancel: &Cancel) -> Result<Vec<String>> {
     let mut problems = Vec::new();
-    if let Err(error) = fetch_submodules(source, worktree, cancel) {
+    if let Err(error) = fetch_submodules(original, worktree, cancel) {
         cancel.check()?;
         problems.push(format!(
             "The worktree's submodules are not complete. {error:#}"
         ));
     }
-    if let Err(error) = copy_included(&source.root, &worktree.path, cancel) {
+    if let Err(error) = copy_included(original, &worktree.path, cancel) {
         cancel.check()?;
         problems.push(format!(
             "Not everything in {INCLUDE_FILE} was copied. {error:#}"
@@ -223,11 +279,11 @@ fn fill(git: &Git, source: &Source, worktree: &Worktree, cancel: &Cancel) -> Res
     Ok(problems)
 }
 
-fn fetch_submodules(source: &Source, worktree: &Worktree, cancel: &Cancel) -> Result<()> {
+fn fetch_submodules(original: &Path, worktree: &Worktree, cancel: &Cancel) -> Result<()> {
     let git = Git::until_cancelled(&worktree.path, cancel);
     let mut in_use = submodules(&git, "HEAD")?;
     in_use.retain(|submodule| {
-        let checkout = source.root.join(&submodule.path);
+        let checkout = original.join(&submodule.path);
         checkout.join(".git").symlink_metadata().is_ok()
     });
     if in_use.is_empty() {
@@ -236,7 +292,7 @@ fn fetch_submodules(source: &Source, worktree: &Worktree, cancel: &Cancel) -> Re
     let names = submodule_names(&git).unwrap_or_default();
     for submodule in &in_use {
         if let Some(name) = names.get(&submodule.path) {
-            clone_from_original(&git, source, worktree, &submodule.path, name)?;
+            clone_from_original(&git, original, worktree, &submodule.path, name)?;
         }
     }
     let mut args: Vec<OsString> = ["submodule", "update", "--init", "--recursive", "--"]
@@ -249,12 +305,12 @@ fn fetch_submodules(source: &Source, worktree: &Worktree, cancel: &Cancel) -> Re
 
 fn clone_from_original(
     git: &Git,
-    source: &Source,
+    original: &Path,
     worktree: &Worktree,
     path: &Path,
     name: &OsStr,
 ) -> Result<()> {
-    let original = source.root.join(path);
+    let original = original.join(path);
     let Ok(remote) = Git::at(&original).line(["config", "--get", "remote.origin.url"]) else {
         return Ok(());
     };
@@ -465,18 +521,13 @@ fn short_name(title: &str) -> String {
 }
 
 impl Worktree {
-    pub fn how_to_bring_back(&self) -> String {
-        format!(
-            "This chat works in a worktree, but there is no folder at {}. If its branch is still \
-             there, this brings it back: git -C '{}' worktree add -f '{}' {}",
-            paths::abbreviate_home(&self.path),
-            self.source.display(),
-            self.path.display(),
-            self.branch
-        )
+    fn undo(&self) {
+        self.clear();
+        delete_branch(&Git::at(&self.source), &self.branch, &self.base).ok();
+        self.remove_empty_folders();
     }
 
-    fn undo(&self) {
+    fn clear(&self) {
         let git = Git::at(&self.source);
         let unregister = || {
             git.run([
@@ -493,16 +544,6 @@ impl Worktree {
             fs::remove_dir_all(&self.path).ok();
             unregister();
         }
-        self.delete_branch_at(&git, &self.base).ok();
-        self.remove_empty_folders();
-    }
-
-    fn delete_branch_at(&self, git: &Git, commit: &str) -> Result<()> {
-        let name = format!("refs/heads/{}", self.branch);
-        git.run(["update-ref", "--no-deref", "-d", &name, commit])?;
-        let settings = format!("branch.{}", self.branch);
-        git.succeeds(["config", "--local", "--remove-section", &settings])?;
-        Ok(())
     }
 
     fn remove_empty_folders(&self) {
@@ -512,6 +553,14 @@ impl Worktree {
             }
         }
     }
+}
+
+fn delete_branch(git: &Git, branch: &str, commit: &str) -> Result<()> {
+    let name = format!("refs/heads/{branch}");
+    git.run(["update-ref", "--no-deref", "-d", &name, commit])?;
+    let settings = format!("branch.{branch}");
+    git.succeeds(["config", "--local", "--remove-section", &settings])?;
+    Ok(())
 }
 
 #[cfg(test)]

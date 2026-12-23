@@ -262,6 +262,12 @@ is. Folders that a build or an install makes again, such as `target` and
 `node_modules`, do not count. A branch with commits that are not merged is always
 kept.
 
+Completing the chat frees the space too. A day later the app removes the
+worktree, on the same condition, and keeps the chat. Send a message in it, and the
+worktree is made again in the same place, at the commit it was at, before the
+agent goes on. Dependencies and build output have to be made again then. To keep
+the worktrees of completed chats, choose "Keep" in Settings.
+
 ## What a reply can show
 
 Replies are drawn as Markdown: headings, lists, tables, code blocks, links,
@@ -399,7 +405,8 @@ that file as you wrote it.
   own choice (Haiku at medium for Claude Code); `"off"` keeps the first
   line of the first message. Naming sends that message to the default
   harness's provider and uses a little quota.
-
+- **Worktrees of completed chats** (`completed_worktrees`): `"put_away"` (the
+  default) or `"keep"`; see "A worktree for one chat".
 - **Dictation words** (`dictation_words`): names to expect when you dictate,
   as a list. The names of the folders in your working folder are added to it.
 

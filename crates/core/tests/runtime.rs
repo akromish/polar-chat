@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -101,37 +102,65 @@ fn a_full_turn_is_saved_and_can_be_reopened() {
     assert!(!reopened.transcript().is_turn_active());
 }
 
-#[test]
-fn a_worktree_that_is_gone_is_reported_with_its_way_back_and_not_created() {
-    let mut fixture = fixture();
-    let path = fixture.dir.path().join("fix-it");
-    let worktree = Worktree {
-        path: path.clone(),
+fn worktree_at(path: &Path) -> Worktree {
+    Worktree {
+        path: path.to_owned(),
         source: "/work/app".into(),
         branch: "polar/fix-it".into(),
         base: "abc".into(),
-    };
-    fixture.meta.work_in(worktree.clone(), path.join("src"));
+        left_at: None,
+    }
+}
+
+#[test]
+fn a_worktree_that_cannot_be_made_again_is_reported_and_nothing_takes_its_place() {
+    let mut fixture = fixture();
+    let path = fixture.dir.path().join("fix-it");
+    fixture.meta.work_in(worktree_at(&path), path.join("src"));
     let mut runtime = open(&fixture, replay(Duration::ZERO));
-    let error = runtime.send("Hello").unwrap_err().to_string();
-    assert!(error.contains("worktree add"), "{error}");
+    let order = runtime.send("Hello").unwrap().worktree.unwrap();
+    let prepared = runtime.worktree_made(order.carry_out());
+    let problem = prepared.problem.unwrap();
+    assert!(problem.contains("could not be made again"), "{problem}");
+    assert_eq!(prepared.returned, Some("Hello".into()));
     assert!(!path.exists());
-    fixture.store.save_meta(&fixture.meta).unwrap();
-    assert_eq!(fixture.store.list().unwrap()[0].worktree, Some(worktree));
+}
+
+#[test]
+fn a_subagent_in_the_folder_of_its_parent_brings_that_worktree_back() {
+    let fixture = fixture();
+    let path = fixture.dir.path().join("fix-it");
+    let mut parent = fixture.meta.clone();
+    parent.work_in(worktree_at(&path), path.clone());
+    fixture.store.save_meta(&parent).unwrap();
+
+    let mut meta = fixture.meta.clone();
+    meta.id = ThreadId::generate();
+    meta.working_dir = path.join("src");
+    let store = fixture.store.clone();
+    let mut runtime = ThreadRuntime::open(meta, store, replay(Duration::ZERO)).unwrap();
+    assert!(runtime.send("Hello").unwrap().worktree.is_some());
+
+    fs::create_dir_all(path.join("src")).unwrap();
+    let prepared = runtime.worktree_made(Ok(Created {
+        worktree: worktree_at(&path),
+        working_dir: path.join("src"),
+        problems: Vec::new(),
+        goes_with_chat: false,
+    }));
+    assert!(prepared.events.is_some());
+    assert_eq!(runtime.meta().worktree, None, "it is still its parent's");
 }
 
 fn created(fixture: &Fixture) -> Created {
     let path = fixture.dir.path().join("fix-it");
     fs::create_dir_all(&path).unwrap();
+    fs::write(path.join(".git"), "").unwrap();
     Created {
-        worktree: Worktree {
-            path: path.clone(),
-            source: "/work/app".into(),
-            branch: "polar/fix-it".into(),
-            base: "abc".into(),
-        },
+        worktree: worktree_at(&path),
         working_dir: path,
         problems: vec!["A submodule is missing.".into()],
+        goes_with_chat: true,
     }
 }
 

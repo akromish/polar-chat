@@ -977,6 +977,7 @@ mod tests {
             source: "/work/app".into(),
             branch: "polar/try".into(),
             base: "0123456789".into(),
+            left_at: None,
         });
         let turn = [
             item(ItemKind::AssistantMessage {

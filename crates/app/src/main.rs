@@ -180,6 +180,7 @@ fn start(cx: &mut App) -> Result<()> {
                         theme: settings.theme,
                         follow_up: settings.follow_up,
                         title_model: settings.title_model,
+                        completed_worktrees: settings.completed_worktrees,
                         sidebar_width: settings.sidebar_width,
                         sidebar_hidden: settings.sidebar_hidden,
                         panel_width: settings.panel_width,
