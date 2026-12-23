@@ -185,6 +185,15 @@ impl Validator {
                 }
                 self.background_ended.insert(id.clone());
             }
+            HarnessEvent::PlanChanged { steps } => {
+                needs_turn()?;
+                if !self.capabilities.plan {
+                    return Err("the harness reported a plan but does not declare plan".into());
+                }
+                if steps.iter().any(|step| step.text.trim().is_empty()) {
+                    return Err(format!("every step of a plan needs words: {steps:?}"));
+                }
+            }
             HarnessEvent::TurnEnded { outcome } => {
                 needs_turn()?;
                 self.turn_active = false;
@@ -319,6 +328,7 @@ fn name(event: &HarnessEvent) -> &'static str {
         HarnessEvent::SteerTaken { .. } => "SteerTaken",
         HarnessEvent::BackgroundChanged { .. } => "BackgroundChanged",
         HarnessEvent::BackgroundEnded { .. } => "BackgroundEnded",
+        HarnessEvent::PlanChanged { .. } => "PlanChanged",
         HarnessEvent::TurnEnded { .. } => "TurnEnded",
     }
 }
@@ -468,7 +478,7 @@ mod tests {
     use super::*;
     use polar_core::{
         BackgroundOutcome, BackgroundTask, Choice, Decision, FileChange, HarnessId, PermissionMode,
-        Session, SessionRef, ToolStatus,
+        PlanStatus, PlanStep, Session, SessionRef, ToolStatus,
     };
 
     fn message(id: &str, text: &str) -> Item {
@@ -1025,6 +1035,30 @@ mod tests {
             assert!(error.contains(reason), "{error}");
         }
         rejects(vec![listed(&[])], "does not declare background");
+    }
+
+    #[test]
+    fn a_plan_belongs_to_a_turn_and_says_what_its_steps_are() {
+        let plan = |text: &str| HarnessEvent::PlanChanged {
+            steps: vec![PlanStep {
+                text: text.into(),
+                status: PlanStatus::Working,
+            }],
+        };
+        let declares_it = Capabilities {
+            plan: true,
+            ..Capabilities::default()
+        };
+        let turn = [TurnStarted, plan("Look"), plan("Fix"), ended(Completed)];
+        assert_eq!(validate(&turn, declares_it), Ok(()));
+        for (events, reason) in [
+            (vec![plan("Look")], "outside a turn"),
+            (vec![TurnStarted, plan(" ")], "needs words"),
+        ] {
+            let error = validate(&events, declares_it).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        }
+        rejects(vec![TurnStarted, plan("Look")], "does not declare plan");
     }
 
     #[test]

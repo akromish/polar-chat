@@ -109,6 +109,10 @@ turns and validates what it emits.
     have its command and the whole path of the file its output goes to.
     `BackgroundEnded` says how a listed one ended; the next list is without it.
 
+17. A harness that declares `plan` reports the steps it means to take with
+    `PlanChanged`, inside a turn. Each report is the whole list, and each step has
+    words. The transcript drops the plan when the turn ends.
+
 - Every adapter crate runs `assert_harness_contract` in its tests.
 - To change a rule, change the validator, its test and this list in the
   same commit.
@@ -418,6 +422,21 @@ turns and validates what it emits.
   starts a turn to report it; after `stop_task` it does not. An interrupt with
   no turn running leaves background work alone. `record.py --background` and
   `--stop-background` record this with `--local-api`.
+- Claude Code has no checklist of its own to report. The one in Claude's desktop
+  app is an MCP tool of that app, so this app offers one too: `plan_update` on the
+  `polar` server. `core`'s `plan` module reads its input, for the server, which
+  tells the model about a mistake, and for the adapter, which makes the call a
+  `PlanChanged` instead of a step. The app itself does nothing with the call.
+  The adapter reads it because only it can tell a subagent's call from the chat's.
+- The CLI loads MCP tools on demand, and a model does not go looking for a
+  checklist. `_meta` with `anthropic/alwaysLoad` puts this one in every prompt, so
+  its description costs tokens in every chat: keep it short. `--allowedTools`
+  names it, and only it, so that nobody is asked whether they may see a list.
+  `record.py --local-call` recorded the `plan` fixture.
+- The server lists `plan_update` only when started with `PLAN_FLAG`, which the
+  runtime adds for a harness that declares `plan`. Codex and OpenCode have plans of
+  their own that their adapters do not read yet; they should report those with
+  `PlanChanged` rather than be given the tool.
 - Permission modes are this app's own four terms (`PermissionMode`). An
   adapter maps them to its harness's names and declares only the ones the
   harness really enforces. Never imitate a mode the harness lacks by
@@ -466,6 +485,12 @@ turns and validates what it emits.
 - Text is `theme::PROSE_SIZE`, `TEXT_SIZE`, `LABEL_SIZE` or `SMALL_SIZE`, never GPUI's
   `text_sm` or `text_xs`, which are smaller here than they look. A test
   enforces this.
+- `ui/thin_text.rs` turns off the thickening of glyphs by registering a default
+  for `AppleFontSmoothing`, which GPUI reads once, at the first glyph. A registered
+  default is not written to disk and gives way to one the user has set
+  (`defaults write dev.polarcode.app AppleFontSmoothing 2`). It has to run before
+  anything is drawn. It matters most on a display that is not Retina, and the
+  off-screen pictures are drawn as on a Retina one.
 - Corners are `theme::SMALL_RADIUS`, `CONTROL_RADIUS`, `CARD_RADIUS` or
   `PANEL_RADIUS`, never GPUI's `rounded_md` and its like. A test enforces this.
 - The greeting's font is in `crates/app/assets/fonts/`, with its license and a

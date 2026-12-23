@@ -73,12 +73,23 @@ fn a_client_lists_and_calls_the_browser_tools() {
         .filter(|tool| tool["annotations"]["readOnlyHint"] == true)
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert_eq!(only_reads, ["chat_options", "chat_list", "chat_read"]);
+    assert_eq!(
+        only_reads,
+        ["plan_update", "chat_options", "chat_list", "chat_read"]
+    );
+    let always_loaded: Vec<&Value> = replies[1]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|tool| tool["_meta"]["anthropic/alwaysLoad"] == true)
+        .map(|tool| &tool["name"])
+        .collect();
+    assert_eq!(always_loaded, ["plan_update"]);
 }
 
 #[test]
 fn every_listed_tool_can_be_parsed_and_bad_arguments_are_refused() {
-    let good = json!({"url": "localhost:3000", "ref": "e1", "text": "hi", "key": "Enter", "pixels": 200, "path": "a.md"});
+    let good = json!({"url": "localhost:3000", "ref": "e1", "text": "hi", "key": "Enter", "pixels": 200, "path": "a.md", "steps": ["Look"], "current": 1});
     let good_for_chats = json!({"chat": "Fix it", "task": "Fix it", "worktree": false, "message": "Hi", "title": "New"});
     for tool in app_tools() {
         let mut good = match tool.name.starts_with("chat_") {
@@ -171,13 +182,16 @@ fn a_call_goes_through_the_socket_and_back() {
 
 #[test]
 fn the_bridge_is_started_with_the_arguments_it_reads_back() {
-    let args = polar_mcp::BridgeArgs {
-        socket: "/tmp/polar.sock".into(),
-        chat: "chat-1".into(),
-        token: "secret".into(),
-    };
-    let mut command = vec!["/Applications/Polar Code".to_owned()];
-    command.extend(command_args(&args));
-    assert_eq!(bridge_args(&command), Some(args));
+    for shows_plan in [false, true] {
+        let args = polar_mcp::BridgeArgs {
+            socket: "/tmp/polar.sock".into(),
+            chat: "chat-1".into(),
+            token: "secret".into(),
+            shows_plan,
+        };
+        let mut command = vec!["/Applications/Polar Code".to_owned()];
+        command.extend(command_args(&args));
+        assert_eq!(bridge_args(&command), Some(args));
+    }
     assert_eq!(bridge_args(&["polar-code".to_owned()]), None);
 }

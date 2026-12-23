@@ -11,8 +11,8 @@ use gpui::{
 use polar_core::{
     Activity, Answer, Attachment, Choice, Decision, FileChange, FileLink, FollowUp, Group,
     HarnessId, Headline, Image, Item, ItemKind, Layout, Message, Model, ModelPick, Moment, Now,
-    Origin, PermissionMode, Place, Preparing, Queued, Request, RequestKind, Response, ThreadId,
-    ThreadMeta, ThreadRuntime, ToolStatus, Turn, duration_label, paths,
+    Origin, PermissionMode, Place, PlanStep, Preparing, Queued, Request, RequestKind, Response,
+    ThreadId, ThreadMeta, ThreadRuntime, ToolStatus, Turn, duration_label, paths,
 };
 
 use crate::chat_menu::KnownChats;
@@ -22,6 +22,7 @@ use crate::family::{self, Family};
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::panel;
+use crate::plan_card::plan_card;
 use crate::search_menu::Searched;
 use crate::theme;
 use crate::thread::{Taken, Thread, ThreadEvent};
@@ -54,6 +55,7 @@ pub struct ThreadView {
     open_items: HashSet<String>,
     picked: HashMap<String, BTreeSet<usize>>,
     now: Option<Now>,
+    plan: Vec<PlanStep>,
     clock: Option<Task<()>>,
     copied: Option<(String, Task<()>)>,
     _subscriptions: [Subscription; 4],
@@ -134,6 +136,7 @@ impl ThreadView {
             open_items: HashSet::new(),
             picked: HashMap::new(),
             now: None,
+            plan: Vec::new(),
             clock: None,
             copied: None,
             _subscriptions: [transcript_changes, redraw, submitted, searched],
@@ -449,15 +452,17 @@ impl ThreadView {
             runtime.tool_kind(name)
         });
         let now = layout.now(transcript);
+        let plan = transcript.plan().to_vec();
         let known = self.list_state.item_count();
         let moved = (0..known).any(|index| !layout.arranges_like(&self.layout, index));
         self.layout = layout;
         if moved {
             self.list_state.remeasure();
-        } else if now != self.now && known > 0 {
+        } else if (now != self.now || plan != self.plan) && known > 0 {
             self.list_state.remeasure_items(known - 1..known);
         }
         self.now = now;
+        self.plan = plan;
         match now {
             None => self.clock = None,
             Some(_) if self.clock.is_none() => self.clock = Some(redraw_each_second(cx)),
@@ -540,6 +545,7 @@ impl ThreadView {
                     let is_working = runtime.preparing().is_none();
                     Some(now_row(words, is_working.then(|| runtime.now_for())))
                 }))
+                .children(plan_card(&self.plan))
                 .into_any_element(),
             false => row,
         }

@@ -67,6 +67,7 @@ impl Harness for CodexHarness {
             usage: false,
             steer: true,
             background: false,
+            plan: false,
         }
     }
 

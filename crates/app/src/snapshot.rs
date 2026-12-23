@@ -17,9 +17,9 @@ use polar_core::{
     Attachment, BackgroundOutcome, BackgroundTask, Cancel, Capabilities, ChatRef, Choice,
     CompletedWorktrees, Decision, Effort, Fate, FollowUp, Harness, HarnessEvent, HarnessId,
     HarnessRegistry, Item, ItemKind, Message, Model, Origin, PermissionChoice, PermissionMode,
-    Request, RequestKind, Response, RunSettings, Section, Session, SessionHandle, SessionOptions,
-    Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus,
-    TurnOutcome, Unseen, UsageLimit, now_millis, snooze_choices,
+    PlanStatus, PlanStep, Request, RequestKind, Response, RunSettings, Section, Session,
+    SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
+    TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UsageLimit, now_millis, snooze_choices,
 };
 use polar_harness_replay::ReplayHarness;
 use polar_quran::{
@@ -6297,6 +6297,7 @@ impl Harness for Tester {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             background: true,
+            plan: true,
             ..Capabilities::default()
         }
     }
@@ -6338,6 +6339,62 @@ impl Session for Tester {
     fn set_permission_mode(&mut self, _: PermissionMode) -> anyhow::Result<()> {
         Ok(())
     }
+}
+
+#[test]
+fn a_plan_stands_at_the_end_of_the_chat_until_its_turn_is_over() {
+    const SIZE: (f32, f32) = (900., 480.);
+    let tester = Tester::default();
+    let mut app = open_workspace(tester.clone(), SIZE, |_| {});
+    let (thread, view) = app.start_chat("Fix the log");
+    app.wait_until("the first turn is over", |cx| {
+        !thread.read(cx).runtime().transcript().is_turn_active()
+    });
+
+    let plan = |steps: &[&str], current: usize| HarnessEvent::PlanChanged {
+        steps: steps
+            .iter()
+            .enumerate()
+            .map(|(index, text)| PlanStep {
+                text: (*text).into(),
+                status: match index.cmp(&current) {
+                    std::cmp::Ordering::Less => PlanStatus::Done,
+                    std::cmp::Ordering::Equal => PlanStatus::Working,
+                    std::cmp::Ordering::Greater => PlanStatus::Pending,
+                },
+            })
+            .collect(),
+    };
+    let steps = [
+        "Find what writes the log",
+        "Reproduce the cut-off line",
+        "Read the log back from its end",
+        "Skip a line that ends too early",
+        "Test it with a damaged file",
+        "Run the workspace tests",
+    ];
+    let [started, tool, answer, ended] = Tester::turn("second", "The log is whole again.");
+    tester.emit([started, plan(&steps[..1], 0)]);
+    let shown = |cx: &App| thread.read(cx).runtime().transcript().plan().len();
+    app.wait_until("the first plan is there", |cx| shown(cx) == 1);
+    app.save_snapshot("plan-first.png", SIZE);
+    let before = app.cx.update(|cx| view.read(cx).scroll_place());
+
+    tester.emit([plan(&steps, 2)]);
+    app.wait_until("the longer plan is there", |cx| shown(cx) == steps.len());
+    app.save_snapshot("plan.png", SIZE);
+    let after = app.cx.update(|cx| view.read(cx).scroll_place());
+    assert_ne!(before, after, "the chat makes room for a longer plan");
+
+    tester.emit([tool]);
+    app.wait_until("a step is under way", |cx| {
+        view.read(cx).now() == Some(polar_core::Now::Step)
+    });
+    app.save_snapshot("plan-step.png", SIZE);
+
+    tester.emit([answer, ended]);
+    app.wait_until("the plan went with its turn", |cx| shown(cx) == 0);
+    app.save_snapshot("plan-over.png", SIZE);
 }
 
 #[test]

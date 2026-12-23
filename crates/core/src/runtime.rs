@@ -25,6 +25,7 @@ use crate::harness::{
 use crate::message::{Message, Upload};
 use crate::model::RunSettings;
 use crate::paths;
+use crate::plan::PLAN_FLAG;
 use crate::snooze::Snooze;
 use crate::store::ThreadStore;
 use crate::thread::{DEFAULT_TITLE, ThreadId, ThreadMeta, Unseen, now_millis, title_from};
@@ -1146,10 +1147,13 @@ impl ThreadRuntime {
             true => self.meta.session.clone(),
             false => None,
         };
-        let tools = match capabilities.app_tools {
+        let mut tools = match capabilities.app_tools {
             true => self.tools.clone(),
             false => None,
         };
+        if let Some(tools) = tools.as_mut().filter(|_| capabilities.plan) {
+            tools.args.push(PLAN_FLAG.into());
+        }
         let SessionHandle { session, events } = harness.start(SessionOptions {
             working_dir: self.meta.working_dir.clone(),
             model: self.meta.model.clone(),

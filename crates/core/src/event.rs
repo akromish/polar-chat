@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::background::{BackgroundOutcome, BackgroundTask};
 use crate::chats::{ChatRef, Origin};
 use crate::harness::HarnessId;
+use crate::plan::PlanStep;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
@@ -307,6 +308,9 @@ pub enum HarnessEvent {
     BackgroundEnded {
         id: String,
         outcome: BackgroundOutcome,
+    },
+    PlanChanged {
+        steps: Vec<PlanStep>,
     },
     TurnEnded {
         outcome: TurnOutcome,

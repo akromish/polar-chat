@@ -983,6 +983,10 @@ impl Workspace {
                 self.open_file_for_agent(call, id, path, line, window, cx);
                 return;
             }
+            Ok(AppTool::UpdatePlan(_)) => {
+                call.answer(ToolOutput::text("The user sees the list."));
+                return;
+            }
             Err(error) => {
                 call.answer(ToolOutput::error(error));
                 return;

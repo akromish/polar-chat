@@ -12,6 +12,7 @@ mod selectable_text;
 mod slider;
 mod source_view;
 mod text_input;
+mod thin_text;
 mod tooltip;
 
 use std::cell::Cell;
@@ -50,6 +51,7 @@ pub use tooltip::{hinted_label, shortcut_on_hover, word_hint};
 use crate::theme;
 
 pub fn init(cx: &mut App) {
+    thin_text::prefer();
     gpui_component::init(cx);
     if let Err(error) = cx
         .text_system()

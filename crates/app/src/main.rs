@@ -13,6 +13,7 @@ mod home_view;
 mod message_input;
 mod model_menu;
 mod panel;
+mod plan_card;
 mod quran_fonts;
 mod quran_keys;
 mod quran_view;

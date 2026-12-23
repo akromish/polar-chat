@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::translate::{
     Translator, USAGE_ARGS, cli_effort, cli_mode, complete_args, completion, control_request,
-    listed_model_ids, mcp_config, models, settings_flag, usage_limits, usage_question,
+    listed_model_ids, mcp_config, models, plan_tool, settings_flag, usage_limits, usage_question,
 };
 
 const STDERR_TAIL_BYTES: usize = 2000;
@@ -257,6 +257,7 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
     }
     if let Some(tools) = &options.tools {
         command.args(["--mcp-config", &mcp_config(tools)]);
+        command.args(["--allowedTools", &plan_tool()]);
     }
 
     let mut child = command

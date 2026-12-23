@@ -4,6 +4,7 @@ use crate::event::{
     TurnOutcome,
 };
 use crate::harness::HarnessId;
+use crate::plan::PlanStep;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Transcript {
@@ -11,6 +12,7 @@ pub struct Transcript {
     open: Vec<String>,
     turn_active: bool,
     requests: Vec<Request>,
+    plan: Vec<PlanStep>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -50,6 +52,10 @@ impl Transcript {
 
     pub fn requests(&self) -> &[Request] {
         &self.requests
+    }
+
+    pub fn plan(&self) -> &[PlanStep] {
+        &self.plan
     }
 
     pub fn request_for_item(&self, item_id: &str) -> Option<&Request> {
@@ -202,6 +208,7 @@ impl Transcript {
                     self.touch_request_item(&request, &mut change);
                 }
             }
+            HarnessEvent::PlanChanged { steps } => self.plan = steps,
             HarnessEvent::TurnEnded { outcome } => self.end_turn(outcome, &mut change),
         }
         change
@@ -209,6 +216,7 @@ impl Transcript {
 
     fn end_turn(&mut self, outcome: TurnOutcome, change: &mut Change) {
         self.turn_active = false;
+        self.plan.clear();
         for request in std::mem::take(&mut self.requests) {
             self.touch_request_item(&request, change);
         }
@@ -289,6 +297,7 @@ pub(crate) fn new_item_id() -> String {
 mod tests {
     use super::*;
     use crate::event::{Choice, Decision, FileChange};
+    use crate::plan::PlanStatus;
 
     fn assistant(id: &str, text: &str) -> Item {
         Item {
@@ -433,6 +442,35 @@ mod tests {
         let change = transcript.apply(delta("t1", "stray"));
         assert!(change.updated.is_empty());
         assert_eq!(transcript.items(), [tool("t1", ToolStatus::Running)]);
+    }
+
+    #[test]
+    fn a_plan_is_replaced_as_a_whole_and_goes_with_its_turn() {
+        let step = |text: &str, status| PlanStep {
+            text: text.into(),
+            status,
+        };
+        let changed = |steps: &[PlanStep]| HarnessEvent::PlanChanged {
+            steps: steps.to_vec(),
+        };
+        let first = [
+            step("Look", PlanStatus::Working),
+            step("Fix", PlanStatus::Pending),
+        ];
+        let second = [
+            step("Look", PlanStatus::Done),
+            step("Ask", PlanStatus::Working),
+        ];
+        for outcome in [TurnOutcome::Completed, TurnOutcome::Interrupted] {
+            let mut transcript = Transcript::default();
+            transcript.push_user_message("Fix it", Vec::new(), None, None);
+            transcript.apply(changed(&first));
+            assert_eq!(transcript.plan(), first);
+            transcript.apply(changed(&second));
+            assert_eq!(transcript.plan(), second);
+            transcript.apply(ended(outcome));
+            assert_eq!(transcript.plan(), []);
+        }
     }
 
     #[test]

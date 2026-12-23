@@ -43,7 +43,11 @@ fn every_bundled_script_is_a_valid_event_stream() {
             .filter(|line| !line.trim().is_empty())
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        if let Err(violation) = validate(&events, Capabilities::default()) {
+        let capabilities = Capabilities {
+            plan: true,
+            ..Capabilities::default()
+        };
+        if let Err(violation) = validate(&events, capabilities) {
             panic!("{}: {violation}", path.display());
         }
         checked += 1;

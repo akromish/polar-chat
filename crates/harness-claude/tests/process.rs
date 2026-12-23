@@ -222,6 +222,12 @@ fn the_apps_tools_are_offered_to_the_cli_as_an_mcp_server() {
             "args": ["mcp", "--chat", "c1"],
         }}})
     );
+    let allowed = args.iter().position(|arg| arg == "--allowedTools");
+    assert_eq!(
+        allowed.map(|index| &args[index + 1..]),
+        Some(&["mcp__polar__plan_update".to_owned()][..]),
+        "only the plan is shown without asking"
+    );
 }
 
 #[test]
@@ -233,7 +239,8 @@ fn without_a_model_or_effort_the_cli_is_left_to_choose() {
         !args.contains("--model")
             && !args.contains("--effort")
             && !args.contains("--settings")
-            && !args.contains("--mcp-config"),
+            && !args.contains("--mcp-config")
+            && !args.contains("--allowedTools"),
         "{args}"
     );
 }

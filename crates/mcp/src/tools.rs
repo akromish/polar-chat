@@ -1,3 +1,4 @@
+use polar_core::{MOST_PLAN_STEPS, PLAN_TOOL, PlanStep, plan_from_call};
 use serde_json::{Value, json};
 
 use crate::chat_tools::{ChatTool, chat_tools};
@@ -12,6 +13,7 @@ pub enum AppTool {
     Browser(BrowserTool),
     OpenFile { path: String, line: Option<u32> },
     Chat(ChatTool),
+    UpdatePlan(Vec<PlanStep>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -66,9 +68,33 @@ pub fn app_tools() -> Vec<ToolSpec> {
         }),
         read_only: false,
     }];
+    tools.push(plan_tool());
     tools.extend(browser_tools());
     tools.extend(chat_tools());
     tools
+}
+
+fn plan_tool() -> ToolSpec {
+    ToolSpec {
+        name: PLAN_TOOL,
+        description: "Show the user a checklist of the steps you will take and which one you are on, under your latest message while you work. Use it for every request that takes more than one step, such as changing files, or finding something out and then acting on it. Do not use it for what one command or a reply alone settles, or as a subagent.\n\nNever send it alone. Send it in the same message as another tool call, so that it costs no extra round trip: first with the very first tool call of your turn, then with the call that begins each next step. If you have to look around before you can plan, make that the first step and send a better list once you know more. Send it again when the plan changes, also when the user changes it.\n\nEach call replaces the list, so always send all of it, with the steps that are done. The list goes away when your turn ends, so your reply has to stand without it. Do not write the plan in your reply as well.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "steps": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "minItems": 1,
+                    "maxItems": MOST_PLAN_STEPS,
+                    "description": "Every step in order, each a short phrase that starts with a verb, seven words at most, without a number."
+                },
+                "current": { "type": "integer", "minimum": 1, "description": "The number of the step you are on, counted from 1. The steps before it are shown as done." }
+            },
+            "required": ["steps", "current"],
+            "additionalProperties": false
+        }),
+        read_only: true,
+    }
 }
 
 fn browser_tools() -> Vec<ToolSpec> {
@@ -184,6 +210,9 @@ impl AppTool {
     pub fn parse(name: &str, arguments: &Value) -> Result<Self, String> {
         if let Some(tool) = ChatTool::parse(name, arguments) {
             return tool.map(AppTool::Chat);
+        }
+        if name == PLAN_TOOL {
+            return plan_from_call(arguments).map(AppTool::UpdatePlan);
         }
         if name != OPEN_FILE {
             return BrowserTool::parse(name, arguments).map(AppTool::Browser);

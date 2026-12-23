@@ -4861,6 +4861,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "base64",
+ "polar-core",
  "serde",
  "serde_json",
  "tempfile",

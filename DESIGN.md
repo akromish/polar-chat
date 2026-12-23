@@ -279,9 +279,15 @@ quran.com's fonts, which `ui::mushaf_text` draws.
 | 32 | Regular | The greeting on the home screen, in the serif. Nothing else. `theme::GREETING_SIZE`. |
 | 17.5 | Medium | The title of a screen or panel, such as Settings. How much of a limit is left, on the usage screen. |
 | 15 | Regular | Replies, the user's messages and the composer, all on 21 px lines. `theme::PROSE_SIZE`, `theme::PROSE_LINE_HEIGHT`. |
-| 14 | Regular | Thoughts, steps of work, a document in the panel, a request's question, the title of the open chat, the name of a setting. `theme::TEXT_SIZE`. |
+| 14 | Regular | Thoughts, steps of work, a plan, a document in the panel, a request's question, the title of the open chat, the name of a setting. `theme::TEXT_SIZE`. |
 | 13 | Regular | Controls, menus, fields of one line, sidebar rows, descriptions. `theme::LABEL_SIZE`. |
 | 12 | Regular | The status line under a title, menu headings and descriptions, tool output, diffs, the terminal (on 16 px lines). `theme::SMALL_SIZE`. |
+
+Text is drawn with the strokes the font has. macOS can thicken them ("font
+smoothing"), and GPUI does so by default, more the lighter the text. On a dark
+ground and a display that is not Retina that lays down almost a quarter more ink
+and makes the page glare, though the colors are the same. `ui::init` turns it
+off. If text feels too heavy or too faint, look there before changing `text`.
 
 Nothing is smaller than 12. GPUI's own `text_sm` and `text_xs` are 12.25 and
 10.5 px here (see Space and layout), so a test keeps them out of the app.
@@ -657,6 +663,16 @@ there is to say:
   next.
 
 After two seconds the time since that began follows: "12s", "1m 4s".
+
+**Plan** (`plan_card.rs`). While a turn runs, the steps the harness means to take
+stand as a card under the line that says what is happening now, at the very end
+of the transcript: `surface`, a border, radius 10, 14 px text on 20 px lines. A
+step that is done has a 16 px check, the one it is on a filled 8 px dot, and one
+still to come an empty dot, so the state is told by shape and not by color alone.
+Only the step it is on is in `text`; the others, their marks too, are `muted`. A long step runs on
+to more lines. Nothing in the card moves or can be pressed. It is there only if the
+harness sent a plan, stays while a request is open, and goes when the turn ends:
+then the answer is what counts. The call that sent it is not a step of the work.
 
 **Making a worktree.** While a chat's worktree is made, "Making the worktree…"
 stands in Diving's place under the message, and in the chat's sidebar row. After

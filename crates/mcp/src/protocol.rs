@@ -2,6 +2,7 @@ use std::io::{BufRead, Write};
 
 use anyhow::Result;
 use base64::Engine as _;
+use polar_core::PLAN_TOOL;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -83,6 +84,9 @@ fn listed(tool: &ToolSpec) -> Value {
     });
     if tool.read_only {
         listed["annotations"] = json!({ "readOnlyHint": true });
+    }
+    if tool.name == PLAN_TOOL {
+        listed["_meta"] = json!({ "anthropic/alwaysLoad": true });
     }
     listed
 }

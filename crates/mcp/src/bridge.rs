@@ -2,6 +2,7 @@ use std::io;
 use std::path::PathBuf;
 
 use anyhow::Result;
+use polar_core::{PLAN_FLAG, PLAN_TOOL};
 
 use crate::protocol::{ServerInfo, ToolOutput, serve};
 use crate::socket::{Request, call};
@@ -20,6 +21,7 @@ pub struct BridgeArgs {
     pub socket: PathBuf,
     pub chat: String,
     pub token: String,
+    pub shows_plan: bool,
 }
 
 pub fn bridge_args(args: &[String]) -> Option<BridgeArgs> {
@@ -36,11 +38,12 @@ pub fn bridge_args(args: &[String]) -> Option<BridgeArgs> {
         socket: value("--socket")?.into(),
         chat: value("--chat")?,
         token: value("--token")?,
+        shows_plan: args.iter().any(|arg| arg == PLAN_FLAG),
     })
 }
 
 pub fn command_args(args: &BridgeArgs) -> Vec<String> {
-    vec![
+    let mut command = vec![
         SUBCOMMAND.into(),
         "--socket".into(),
         args.socket.display().to_string(),
@@ -48,16 +51,22 @@ pub fn command_args(args: &BridgeArgs) -> Vec<String> {
         args.chat.clone(),
         "--token".into(),
         args.token.clone(),
-    ]
+    ];
+    if args.shows_plan {
+        command.push(PLAN_FLAG.into());
+    }
+    command
 }
 
 pub fn run_bridge(args: BridgeArgs) -> Result<()> {
+    let mut tools = app_tools();
+    tools.retain(|tool| args.shows_plan || tool.name != PLAN_TOOL);
     let stdin = io::stdin();
     serve(
         stdin.lock(),
         io::stdout(),
         SERVER_INFO,
-        &app_tools(),
+        &tools,
         |tool, arguments| {
             let request = Request {
                 chat: args.chat.clone(),

@@ -22,6 +22,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     usage: false,
     steer: true,
     background: false,
+    plan: false,
 };
 
 fn fixture(name: &str) -> Vec<(bool, Value)> {
