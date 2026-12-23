@@ -1,11 +1,13 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use gpui::{
     Context, Div, Entity, EventEmitter, SharedString, Subscription, Task, Window, div, prelude::*,
-    px, relative,
+    px, relative, size,
 };
 use polar_core::{
-    Draft, HarnessId, Message, Model, PermissionMode, Query, Source, ThreadMeta, paths,
+    Choices, Draft, Drafts, HarnessId, Message, Model, PermissionMode, Query, Source, ThreadId,
+    ThreadMeta, Unsent, paths,
 };
 
 use polar_remote::{Ask, Link};
@@ -26,6 +28,10 @@ const NO_REPO: &str = "No repo";
 const NO_REPO_MEANS: &str = "The folder that holds them all";
 const THIS_MAC: &str = "This Mac";
 const NEW_WORKTREE: &str = "New worktree";
+
+const REPO_MENU_SIDE: f32 = 320.;
+
+pub(crate) const KEEP_AFTER: Duration = Duration::from_millis(500);
 
 #[derive(Clone, PartialEq, Eq)]
 struct RepoChoice(Option<String>);
@@ -51,7 +57,31 @@ pub(crate) enum HomeMenu {
 }
 
 pub enum HomeEvent {
-    Started { meta: ThreadMeta, message: Message },
+    Started {
+        meta: Box<ThreadMeta>,
+        message: Message,
+    },
+    DraftsChanged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Turn {
+    ToBlank(PermissionMode),
+    ToDraft(ThreadId, PermissionMode),
+}
+
+struct Page {
+    id: ThreadId,
+    is_listed: bool,
+}
+
+impl Page {
+    fn blank() -> Self {
+        Self {
+            id: ThreadId::generate(),
+            is_listed: false,
+        }
+    }
 }
 
 struct Site {
@@ -60,6 +90,7 @@ struct Site {
     home: Option<PathBuf>,
     waiting: Option<SharedString>,
     draft: Draft,
+    held: Option<Choices>,
     base: PathBuf,
     repos: Vec<String>,
 }
@@ -70,6 +101,24 @@ impl Site {
             Some(name) => name.clone().into(),
             None => THIS_MAC.into(),
         }
+    }
+
+    fn choices(&self) -> Choices {
+        let choices = self.held.clone();
+        Choices {
+            machine: self.machine.clone(),
+            ..choices.unwrap_or_else(|| self.draft.choices())
+        }
+    }
+
+    fn restore(&mut self, choices: Choices) {
+        self.held = self.draft.harness().is_none().then(|| choices.clone());
+        self.draft.restore(choices);
+    }
+
+    fn start_over(&mut self, mode: PermissionMode) {
+        self.held = None;
+        self.draft.start_over(mode);
     }
 
     fn shown(&self, folder: &Path) -> String {
@@ -83,6 +132,10 @@ impl Site {
 pub struct HomeView {
     site: Site,
     others: Vec<Site>,
+    drafts: Drafts,
+    page: Page,
+    turning: Option<Turn>,
+    keeping: Option<Task<()>>,
     input: Entity<MessageInput>,
     problem: Option<SharedString>,
     open_menu: Option<HomeMenu>,
@@ -94,7 +147,7 @@ pub struct HomeView {
     waiting: Option<Message>,
     starting: Option<SharedString>,
     listing: Option<Task<()>>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl EventEmitter<HomeEvent> for HomeView {}
@@ -102,6 +155,7 @@ impl EventEmitter<HomeEvent> for HomeView {}
 impl HomeView {
     pub fn new(
         draft: Draft,
+        drafts: Drafts,
         base: PathBuf,
         dictation: Entity<Dictation>,
         known: Entity<KnownChats>,
@@ -109,9 +163,22 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| MessageInput::new("Ask anything", 2, dictation, known, window, cx));
-        let submitted = cx.subscribe(&input, |this, _, event: &MessageInputEvent, cx| {
-            let MessageInputEvent::Submitted(message, _) = event;
-            this.start(message.clone(), cx);
+        let submitted = cx.subscribe_in(
+            &input,
+            window,
+            |this, _, event: &MessageInputEvent, window, cx| match event {
+                MessageInputEvent::Submitted(message, _) => this.start(message.clone(), cx),
+                MessageInputEvent::Changed => this.keep_soon(cx),
+                MessageInputEvent::DictationOver => {
+                    if let Some(turn) = this.turning.take() {
+                        this.turn(turn, window, cx);
+                    }
+                }
+            },
+        );
+        let quitting = cx.on_app_quit(|this, cx| {
+            this.keep(cx);
+            async {}
         });
         let model_picker = ModelPicker::new(window, cx);
         let searched = cx.subscribe_in(
@@ -132,10 +199,15 @@ impl HomeView {
                 home: None,
                 waiting: None,
                 draft,
+                held: None,
                 base,
                 repos: Vec::new(),
             },
             others: Vec::new(),
+            drafts,
+            page: Page::blank(),
+            turning: None,
+            keeping: None,
             starting: None,
             listing: None,
             input,
@@ -147,7 +219,7 @@ impl HomeView {
             greeting_turn: greeting::first_turn(),
             looking: None,
             waiting: None,
-            _subscriptions: [submitted, searched, repo_searched],
+            _subscriptions: [submitted, searched, repo_searched, quitting],
         };
         home.refresh(cx);
         home
@@ -220,6 +292,136 @@ impl HomeView {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
+    fn keep_soon(&mut self, cx: &mut Context<Self>) {
+        if self.keeping.is_some() {
+            return;
+        }
+        self.keeping = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(KEEP_AFTER).await;
+            this.update(cx, |this, cx| this.keep(cx)).ok();
+        }));
+    }
+
+    fn keep(&mut self, cx: &mut Context<Self>) -> bool {
+        self.keeping = None;
+        let message = self.input.read(cx).message(cx);
+        let kept = self
+            .drafts
+            .keep(&self.page.id, &message, self.site.choices());
+        match kept {
+            Ok(changed) => {
+                if changed && self.page.is_listed {
+                    cx.emit(HomeEvent::DraftsChanged);
+                }
+                true
+            }
+            Err(error) => {
+                self.problem = Some(format!("Could not keep this draft: {error:#}").into());
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    pub fn turn(&mut self, turn: Turn, window: &mut Window, cx: &mut Context<Self>) {
+        if self.waiting.is_some() || self.starting.is_some() {
+            return;
+        }
+        if matches!(&turn, Turn::ToDraft(id, _) if *id == self.page.id) {
+            self.turning = None;
+            return;
+        }
+        if self.input.read(cx).is_hearing() {
+            self.turning = Some(turn);
+            self.input.update(cx, |input, cx| input.leave_dictation(cx));
+            return;
+        }
+        if !self.keep(cx) {
+            return;
+        }
+        let was_blank = self.input.read(cx).message(cx).is_blank();
+        match turn {
+            Turn::ToBlank(mode) if was_blank && !self.page.is_listed => {
+                for site in self.sites() {
+                    site.draft.reset_permission_mode(mode);
+                }
+            }
+            Turn::ToBlank(mode) => {
+                self.empty(window, cx);
+                self.start_over(mode);
+                self.look_for_a_repository(cx);
+            }
+            Turn::ToDraft(id, mode) => {
+                let Some(reopened) = self.drafts.reopen(&id) else {
+                    return;
+                };
+                self.empty(window, cx);
+                self.page = Page {
+                    id,
+                    is_listed: true,
+                };
+                self.start_over(mode);
+                let machine = reopened.choices.machine.clone();
+                let is_known = self.go_to(machine.as_deref(), cx) || self.go_to(None, cx);
+                debug_assert!(is_known, "this Mac is always there");
+                let moved = (self.site.machine != machine)
+                    .then_some(machine)
+                    .flatten()
+                    .map(|name| format!("{name} was removed, so this draft is now for this Mac."));
+                self.site.restore(reopened.choices);
+                self.list_repos(cx);
+                self.look_for_a_repository(cx);
+                self.input.update(cx, |input, cx| {
+                    input.put_back(reopened.message, window, cx);
+                });
+                self.problem = reopened.problem.or(moved).map(Into::into);
+            }
+        }
+        cx.emit(HomeEvent::DraftsChanged);
+        cx.notify();
+    }
+
+    fn start_over(&mut self, mode: PermissionMode) {
+        for site in self.sites() {
+            site.start_over(mode);
+        }
+    }
+
+    fn empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.clear(window, cx));
+        self.keeping = None;
+        self.problem = None;
+        self.open_menu = None;
+        self.page = Page::blank();
+    }
+
+    pub fn discard(
+        &mut self,
+        id: &ThreadId,
+        mode: PermissionMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        self.drafts.discard(id)?;
+        if *id == self.page.id {
+            self.empty(window, cx);
+            self.start_over(mode);
+        }
+        cx.emit(HomeEvent::DraftsChanged);
+        cx.notify();
+        Ok(())
+    }
+
+    pub fn listed_drafts(&self) -> impl Iterator<Item = &Unsent> {
+        self.drafts
+            .iter()
+            .filter(|unsent| self.page.is_listed || unsent.id != self.page.id)
+    }
+
+    pub fn open_draft(&self) -> Option<&ThreadId> {
+        self.page.is_listed.then_some(&self.page.id)
+    }
+
     fn start(&mut self, message: Message, cx: &mut Context<Self>) {
         if self.starting.is_some() {
             return;
@@ -228,6 +430,7 @@ impl HomeView {
             self.failed(waiting, cx);
             return;
         }
+        self.turning = None;
         if self.looking.is_some() && self.site.draft.may_want_worktree() {
             self.waiting = Some(message);
             return;
@@ -237,13 +440,17 @@ impl HomeView {
             return;
         };
         meta.machine = self.site.machine.clone();
-        cx.emit(HomeEvent::Started { meta, message });
+        cx.emit(HomeEvent::Started {
+            meta: Box::new(meta),
+            message,
+        });
     }
 
     fn toggle_worktree(&mut self, cx: &mut Context<Self>) {
         self.site
             .draft
             .set_new_worktree(!self.site.draft.wants_worktree());
+        self.keep_soon(cx);
         self.problem = None;
         self.look_for_a_repository(cx);
         cx.notify();
@@ -276,9 +483,13 @@ impl HomeView {
 
     pub fn started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.starting = None;
-        self.problem = None;
+        let discarded = self.drafts.discard(&self.page.id);
+        self.empty(window, cx);
         self.site.draft.set_new_worktree(false);
-        self.input.update(cx, |input, cx| input.clear(window, cx));
+        if let Err(error) = discarded {
+            self.problem = Some(format!("Could not remove the draft: {error:#}").into());
+        }
+        cx.emit(HomeEvent::DraftsChanged);
         cx.notify();
     }
 
@@ -318,6 +529,7 @@ impl HomeView {
             home: None,
             waiting,
             draft,
+            held: None,
             base,
             repos: Vec::new(),
         });
@@ -351,7 +563,14 @@ impl HomeView {
                 .collect::<Vec<_>>()
         };
         if names(&site.draft) != names(&draft) {
+            let chosen = site.held.take().or_else(|| {
+                let has_harness = site.draft.harness().is_some();
+                has_harness.then(|| site.draft.choices())
+            });
             site.draft = draft;
+            if let Some(chosen) = chosen {
+                site.restore(chosen);
+            }
         }
         site.base = base;
         site.home = Some(home);
@@ -377,18 +596,29 @@ impl HomeView {
     }
 
     pub fn select_machine(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
-        let mut others = self.others.iter();
-        if let Some(index) = others.position(|site| site.machine.as_deref() == name) {
-            std::mem::swap(&mut self.site, &mut self.others[index]);
-            self.others.sort_by_key(|site| site.machine.is_some());
+        if self.site.machine.as_deref() != name && self.go_to(name, cx) {
             self.problem = None;
-            let machine = self.site.machine.clone();
-            self.input
-                .update(cx, |input, cx| input.set_machine(machine, cx));
+            self.keep_soon(cx);
             self.list_repos(cx);
             self.look_for_a_repository(cx);
         }
         self.close_menu(cx);
+    }
+
+    fn go_to(&mut self, name: Option<&str>, cx: &mut Context<Self>) -> bool {
+        if self.site.machine.as_deref() == name {
+            return true;
+        }
+        let mut others = self.others.iter();
+        let Some(index) = others.position(|site| site.machine.as_deref() == name) else {
+            return false;
+        };
+        std::mem::swap(&mut self.site, &mut self.others[index]);
+        self.others.sort_by_key(|site| site.machine.is_some());
+        let machine = self.site.machine.clone();
+        self.input
+            .update(cx, |input, cx| input.set_machine(machine, cx));
+        true
     }
 
     fn render_machine_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
@@ -469,6 +699,7 @@ impl HomeView {
 
     fn select_repo(&mut self, repo: Option<String>, cx: &mut Context<Self>) {
         self.site.draft.select_repo(repo);
+        self.keep_soon(cx);
         self.problem = None;
         self.look_for_a_repository(cx);
         self.close_menu(cx);
@@ -563,7 +794,8 @@ impl HomeView {
                                 });
                             })
                     });
-            let list = search_menu::frame("repo-menu", "Repo")
+            let size = size(px(REPO_MENU_SIDE), px(REPO_MENU_SIDE));
+            let list = search_menu::frame("repo-menu", "Repo", size)
                 .child(self.repo_search.field())
                 .child(search_menu::list("repo-list", "Repos", rows));
             let dismiss = cx.listener(|this, _, window, cx| this.close_repos(window, cx));
@@ -608,6 +840,7 @@ impl HomeView {
         match self.model_picker.typed(event, &offer) {
             Some(Searched::Chose(change)) => {
                 self.change_pick(change);
+                self.keep_soon(cx);
                 self.close_models(window, cx);
             }
             Some(Searched::Cancelled) => self.close_models(window, cx),
@@ -621,6 +854,7 @@ impl HomeView {
             .and_then(|offer| self.model_picker.handle(event, &offer, window, cx));
         if let Some(change) = change {
             self.change_pick(change);
+            self.keep_soon(cx);
         }
         cx.notify();
     }
@@ -653,6 +887,11 @@ impl HomeView {
     #[cfg(test)]
     pub(crate) fn is_looking(&self) -> bool {
         self.looking.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn machine(&self) -> Option<&str> {
+        self.site.machine.as_deref()
     }
 
     #[cfg(test)]
@@ -800,6 +1039,7 @@ impl Render for HomeView {
                 cx.listener(|this, _, _, cx| this.toggle_menu(HomeMenu::Permission, cx)),
                 cx.listener(|this, mode: &PermissionMode, _, cx| {
                     this.site.draft.select_permission_mode(*mode);
+                    this.keep_soon(cx);
                     this.close_menu(cx);
                 }),
                 cx.listener(|this, _, _, cx| this.close_menu(cx)),
@@ -813,7 +1053,6 @@ impl Render for HomeView {
             .gap_2()
             .child(
                 div()
-                    .font_family(theme::GREETING_FONT)
                     .text_size(px(theme::GREETING_SIZE))
                     .line_height(relative(1.25))
                     .text_center()

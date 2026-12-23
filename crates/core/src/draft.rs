@@ -2,11 +2,29 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::event::PermissionMode;
 use crate::harness::{Harness, HarnessId, HarnessRegistry};
 use crate::model::{Effort, Model, ModelPick, Toggle};
 use crate::thread::{DEFAULT_TITLE, ThreadId, ThreadMeta};
 use crate::worktree::Source;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choices {
+    #[serde(default)]
+    pub harness: Option<HarnessId>,
+    #[serde(flatten)]
+    pub pick: ModelPick,
+    #[serde(default)]
+    pub permission_mode: PermissionMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new_worktree: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+}
 
 pub struct Draft {
     harnesses: HarnessRegistry,
@@ -51,6 +69,35 @@ impl Draft {
             source: None,
             new_worktree: false,
         }
+    }
+
+    pub fn choices(&self) -> Choices {
+        Choices {
+            harness: self.harness.clone(),
+            pick: self.pick.clone(),
+            permission_mode: self.wanted_mode,
+            repo: self.repo.clone(),
+            new_worktree: self.new_worktree,
+            machine: None,
+        }
+    }
+
+    pub fn restore(&mut self, choices: Choices) {
+        if let Some(harness) = choices.harness
+            && self.harnesses.get(&harness).is_some()
+        {
+            self.harness = Some(harness);
+            self.pick = choices.pick;
+            self.wanted_mode = choices.permission_mode;
+        }
+        self.select_repo(choices.repo);
+        self.new_worktree = choices.new_worktree;
+    }
+
+    pub fn start_over(&mut self, permission_mode: PermissionMode) {
+        self.wanted_mode = permission_mode;
+        self.new_worktree = false;
+        self.pick.switch_all_off();
     }
 
     pub fn harness(&self) -> Option<Arc<dyn Harness>> {
@@ -274,6 +321,39 @@ mod tests {
 
     fn select(draft: &mut Draft, id: &str) {
         draft.select_harness(&HarnessId::new(id));
+    }
+
+    #[test]
+    fn choices_come_back_as_they_were_and_a_new_chat_drops_the_risky_ones() {
+        let mut draft = Draft::new(registry(), &[], None, Ask);
+        draft.select_model(&HarnessId::new("beta"), Some("large"));
+        draft.set_toggle("fast", true);
+        draft.select_permission_mode(FullAccess);
+        draft.select_repo(Some("polar-code".into()));
+        draft.set_new_worktree(true);
+        let choices = draft.choices();
+
+        draft.start_over(Ask);
+        assert_eq!(harness_id(&draft), "beta");
+        assert_eq!(draft.repo(), Some("polar-code"));
+        assert_eq!(draft.permission_mode(), Ask);
+        assert!(!draft.may_want_worktree());
+        assert_eq!(draft.pick().wanted_model(), Some("large"));
+        assert_ne!(draft.choices().pick, choices.pick, "the switch is off");
+
+        select(&mut draft, "alpha");
+        draft.select_repo(None);
+        draft.restore(choices.clone());
+        assert_eq!(draft.choices(), choices);
+
+        let gone = Choices {
+            harness: Some(HarnessId::new("missing")),
+            ..choices
+        };
+        select(&mut draft, "alpha");
+        draft.restore(gone);
+        assert_eq!(harness_id(&draft), "alpha");
+        assert_eq!(draft.pick().wanted_model(), None);
     }
 
     #[test]

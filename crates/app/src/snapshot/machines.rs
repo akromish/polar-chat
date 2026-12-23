@@ -4,7 +4,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use polar_core::{FileLink, Image as Picture, Machine};
+use polar_core::{Choices, FileLink, Image as Picture, Machine, ModelPick};
 use polar_remote::{Connector, Host, HostOptions, Link, Wire};
 use serde_json::json;
 
@@ -129,7 +129,7 @@ fn wait_for_status(app: &mut Harnessed, wanted: &str) {
 
 fn open_beside(pc: &Arc<Pc>) -> Harnessed {
     let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
-    let mut app = open_workspace_after(vec![demo], SIZE, |_| {}, pc.known());
+    let mut app = open_workspace_changed(vec![demo], SIZE, |_| {}, pc.known());
     wait_for_status(&mut app, "Connected");
     app
 }
@@ -449,7 +449,7 @@ fn a_machine_is_added_and_removed_in_the_settings() {
     let pc = Pc::new(&crew);
     let connect = pc.connect();
     let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
-    let mut app = open_workspace_after(
+    let mut app = open_workspace_changed(
         vec![demo],
         TALL,
         |_| {},
@@ -474,14 +474,24 @@ fn a_machine_is_added_and_removed_in_the_settings() {
             .unwrap();
         app.cx.run_until_parked();
     };
+    let scroll_down = |app: &mut Harnessed| {
+        app.mouse(gpui::ScrollEvent {
+            position: point(px(550.), px(750.)),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+            ..Default::default()
+        });
+    };
     add(&mut app, "-oProxyCommand=evil");
     assert_eq!(status(&mut app), "");
+    scroll_down(&mut app);
     app.save_snapshot("machines-settings-refused.png", TALL);
     add(&mut app, "me@pc");
     wait_for_status(&mut app, "Connected");
+    scroll_down(&mut app);
     app.save_snapshot("machines-settings.png", TALL);
     pc.unplug();
     wait_for_status(&mut app, "timed out");
+    scroll_down(&mut app);
     app.save_snapshot("machines-settings-offline.png", TALL);
 
     let file = app._data.path().join("settings.json");
@@ -490,4 +500,120 @@ fn a_machine_is_added_and_removed_in_the_settings() {
     tell_settings(&mut app, SettingsEvent::MachineRemoved("pc".into()));
     assert!(!saved().contains("me@pc"));
     assert_eq!(status(&mut app), "");
+}
+
+fn new_chat(app: &mut Harnessed) {
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.new_chat(window, cx)
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+}
+
+fn open_draft(app: &mut Harnessed, title: &str) {
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            let id = workspace.draft_called(title, cx).expect("it is listed");
+            workspace.open_draft(&id, window, cx);
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+}
+
+fn draft_for(machine: &str) -> Choices {
+    Choices {
+        harness: Some(HarnessId::new("claude")),
+        pick: ModelPick::default(),
+        permission_mode: PermissionMode::Plan,
+        repo: Some("radio".into()),
+        new_worktree: false,
+        machine: Some(machine.into()),
+    }
+}
+
+#[test]
+fn a_draft_reopens_on_the_machine_it_was_written_for() {
+    let crew = Crew::default();
+    let pc = Pc::new(&crew);
+    let mut app = open_beside(&pc);
+    let home = app.home();
+    go_there(&mut app);
+    app.cx
+        .update(|cx| home.update(cx, |home, cx| home.pick_repo(Some("radio"), cx)));
+    app.press("t u n e");
+    new_chat(&mut app);
+    app.cx
+        .update(|cx| home.update(cx, |home, cx| home.select_machine(None, cx)));
+
+    open_draft(&mut app, "tune");
+    app.wait_until("the folders there are listed", |cx| {
+        home.read(cx).repos() == ["radio"]
+    });
+    app.cx.update(|cx| {
+        let home = home.read(cx);
+        assert_eq!((home.machine(), home.repo()), (Some("pc"), Some("radio")));
+    });
+    app.save_snapshot("machines-draft.png", SIZE);
+    app.press("enter");
+    assert_eq!(sent_first(&mut app, &crew).text, "tune");
+    let folder = crew.0.lock().unwrap()[0].options.working_dir.clone();
+    assert_eq!(folder, pc.dir.path().join("git/radio"));
+    let window = app.window;
+    app.wait_until("the draft is gone", |cx| {
+        window.read(cx).draft_titles(cx).is_empty()
+    });
+}
+
+#[test]
+fn a_draft_keeps_its_choices_until_its_machine_can_be_reached() {
+    let crew = Crew::default();
+    let pc = Pc::new(&crew);
+    pc.unplug();
+    let waits = ThreadId::generate();
+    let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
+    let known = pc.known();
+    let mut app = open_workspace_changed(
+        vec![demo],
+        SIZE,
+        |_| {},
+        |options| {
+            known(options);
+            for (id, text, machine) in [
+                (waits.clone(), "Tune the radio", "pc"),
+                (ThreadId::generate(), "Old plans", "attic"),
+            ] {
+                let choices = draft_for(machine);
+                options.drafts.keep(&id, &text.into(), choices).unwrap();
+            }
+        },
+    );
+    wait_for_status(&mut app, "timed out");
+    let home = app.home();
+
+    open_draft(&mut app, "Old plans");
+    app.cx.update(|cx| {
+        let home = home.read(cx);
+        assert_eq!((home.machine(), home.repo()), (None, None));
+        let problem = home.problem().unwrap();
+        assert!(problem.contains("attic was removed"), "{problem}");
+    });
+    app.save_snapshot("machines-draft-removed.png", SIZE);
+
+    open_draft(&mut app, "Tune the radio");
+    new_chat(&mut app);
+    let kept = Drafts::open(app._data.path()).unwrap();
+    assert_eq!(kept.get(&waits).unwrap().choices, draft_for("pc"));
+
+    open_draft(&mut app, "Tune the radio");
+    pc.plug_in();
+    tell_settings(&mut app, SettingsEvent::MachineRetried("pc".into()));
+    wait_for_status(&mut app, "Connected");
+    app.cx.update(|cx| {
+        let home = home.read(cx);
+        assert_eq!((home.machine(), home.repo()), (Some("pc"), Some("radio")));
+        assert_eq!(home.permission_mode(), PermissionMode::Plan);
+    });
+    app.press("enter");
+    assert_eq!(sent_first(&mut app, &crew).text, "Tune the radio");
 }

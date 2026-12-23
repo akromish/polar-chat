@@ -11,8 +11,8 @@ use gpui::{
 use polar_core::{
     Activity, Answer, Attachment, ChatState, Choice, Decision, FileChange, FileLink, FollowUp,
     Group, HarnessId, Headline, Image, Item, ItemKind, Layout, Message, ModelPick, Moment, Now,
-    Origin, PermissionMode, Place, Preparing, Queued, Request, RequestKind, Response, ThreadId,
-    ThreadMeta, ToolStatus, Turn, duration_label, paths,
+    Origin, PermissionMode, Place, PlanStep, Preparing, Queued, Request, RequestKind, Response,
+    ThreadId, ThreadMeta, ToolStatus, Turn, duration_label, paths,
 };
 use polar_engine::{ModelLists, Taken};
 
@@ -23,6 +23,7 @@ use crate::family::{self, Family};
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::panel;
+use crate::plan_card::plan_card;
 use crate::search_menu::Searched;
 use crate::theme;
 use crate::thread::{NOT_CONNECTED, Thread, ThreadEvent};
@@ -53,6 +54,7 @@ pub struct ThreadView {
     open_items: HashSet<String>,
     picked: HashMap<String, BTreeSet<usize>>,
     now: Option<Now>,
+    plan: Vec<PlanStep>,
     clock: Option<Task<()>>,
     copied: Option<(String, Task<()>)>,
     wanted: Option<String>,
@@ -101,8 +103,9 @@ impl ThreadView {
             &input,
             window,
             |this, _, event: &MessageInputEvent, window, cx| {
-                let MessageInputEvent::Submitted(message, how) = event;
-                this.submit(message.clone(), *how, window, cx);
+                if let MessageInputEvent::Submitted(message, how) = event {
+                    this.submit(message.clone(), *how, window, cx);
+                }
             },
         );
 
@@ -134,6 +137,7 @@ impl ThreadView {
             open_items: HashSet::new(),
             picked: HashMap::new(),
             now: None,
+            plan: Vec::new(),
             clock: None,
             copied: None,
             wanted: None,
@@ -454,15 +458,17 @@ impl ThreadView {
             runtime.tool_kind(name)
         });
         let now = layout.now(transcript);
+        let plan = transcript.plan().to_vec();
         let known = self.list_state.item_count();
         let moved = (0..known).any(|index| !layout.arranges_like(&self.layout, index));
         self.layout = layout;
         if moved {
             self.list_state.remeasure();
-        } else if now != self.now && known > 0 {
+        } else if (now != self.now || plan != self.plan) && known > 0 {
             self.list_state.remeasure_items(known - 1..known);
         }
         self.now = now;
+        self.plan = plan;
         match now {
             None => self.clock = None,
             Some(_) if self.clock.is_none() => self.clock = Some(redraw_each_second(cx)),
@@ -543,8 +549,9 @@ impl ThreadView {
                         (None, Now::Between) => Some(DIVING),
                     };
                     let is_working = runtime.preparing().is_none();
-                    Some(now_row(words, is_working.then(|| runtime.now_for())))
+                    Some(now_row(words, is_working.then(|| runtime.turn_for())))
                 }))
+                .children(plan_card(&self.plan))
                 .into_any_element(),
             false => row,
         }
@@ -660,7 +667,7 @@ impl ThreadView {
         let is_now = self.now == Some(Now::Step) && group.is_at_end(items);
         let live_line = |name: String, words: Div| {
             let id = id.clone();
-            let words = words.children(seconds(runtime.now_for()));
+            let words = words.children(seconds(runtime.turn_for()));
             live_disclosure(("group", index), name, open, words).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
                     this.toggle_group(&id, index, cx);
@@ -1698,6 +1705,7 @@ fn seconds(time: Duration) -> Option<Div> {
 pub fn preparing_label(preparing: Preparing) -> &'static str {
     match preparing {
         Preparing::Making => "Making the worktree\u{2026}",
+        Preparing::MakingAgain => "Making the worktree again\u{2026}",
         Preparing::Removing => "Removing the worktree\u{2026}",
     }
 }

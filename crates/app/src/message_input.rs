@@ -29,6 +29,8 @@ const PASTED_IMAGE: &str = "Pasted image";
 
 pub enum MessageInputEvent {
     Submitted(Message, Submit),
+    Changed,
+    DictationOver,
 }
 
 struct Staged {
@@ -84,7 +86,10 @@ impl MessageInput {
             window,
             |this, _, event: &TextInputEvent, window, cx| match event {
                 TextInputEvent::Submitted(text, how) => this.submitted(text, *how, cx),
-                TextInputEvent::Changed => this.look_for_mention(cx),
+                TextInputEvent::Changed => {
+                    this.look_for_mention(cx);
+                    cx.emit(MessageInputEvent::Changed);
+                }
                 TextInputEvent::Menu(key) => this.pressed_in_menu(*key, window, cx),
                 TextInputEvent::PastedChat(text) => this.pasted_chat(text, window, cx),
                 TextInputEvent::PastedFiles(paths) => this.attach_paths(paths, window, cx),
@@ -236,14 +241,22 @@ impl MessageInput {
                 Phase::Downloading { .. } => {}
             }
         }
-        let message = Message {
-            text: text.to_owned(),
-            uploads: self.uploads().cloned().collect(),
-            ..Message::default()
-        };
+        let message = self.message_with(text.to_owned());
         if !message.is_blank() {
             cx.emit(MessageInputEvent::Submitted(message, how));
         }
+    }
+
+    fn message_with(&self, text: String) -> Message {
+        Message {
+            text,
+            uploads: self.uploads().cloned().collect(),
+            ..Message::default()
+        }
+    }
+
+    pub fn message(&self, cx: &App) -> Message {
+        self.message_with(self.text(cx))
     }
 
     pub fn offers_dictation(&self, cx: &App) -> bool {
@@ -256,6 +269,12 @@ impl MessageInput {
 
     pub fn is_dictating(&self) -> bool {
         self.dictating.is_some()
+    }
+
+    pub fn is_hearing(&self) -> bool {
+        self.dictating
+            .as_ref()
+            .is_some_and(|dictating| matches!(dictating.phase, Phase::Listening | Phase::Finishing))
     }
 
     pub fn prepare_dictation(&self, cx: &App) {
@@ -285,6 +304,7 @@ impl MessageInput {
 
     fn cancel_dictation(&mut self, cx: &mut Context<Self>) {
         self.dictating = None;
+        cx.emit(MessageInputEvent::DictationOver);
         cx.notify();
     }
 
@@ -341,6 +361,7 @@ impl MessageInput {
             Event::Failed(problem) => {
                 self.problem = Some(problem.into());
                 self.end_dictation(cx);
+                cx.emit(MessageInputEvent::DictationOver);
             }
             Event::Finished(text) => {
                 let send = dictating.send;
@@ -352,8 +373,9 @@ impl MessageInput {
                         .input
                         .update(cx, |input, cx| input.insert_spoken(&text, window, cx)),
                 }
-                if let Some(how) = send {
-                    self.submit_as(how, cx);
+                match send {
+                    Some(how) if self.has_draft(cx) => self.submit_as(how, cx),
+                    _ => cx.emit(MessageInputEvent::DictationOver),
                 }
             }
         }
@@ -419,6 +441,7 @@ impl MessageInput {
                     preview.claim_asset(cx);
                 }
                 self.staged.push(Staged { upload, preview });
+                cx.emit(MessageInputEvent::Changed);
             }
             Err(error) => {
                 self.problem = Some(format!("Could not attach {name}: {error:#}").into());
@@ -429,6 +452,7 @@ impl MessageInput {
     fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.staged.len() {
             release(self.staged.remove(index), cx);
+            cx.emit(MessageInputEvent::Changed);
         }
         self.problem = None;
         cx.notify();

@@ -5,8 +5,8 @@ use gpui::{
 use std::sync::Arc;
 
 use polar_core::{
-    FollowUp, Harness, HarnessId, HarnessRegistry, Machine, Model, PermissionChoice,
-    PermissionMode, ThemeChoice, TitleChoice, title,
+    CompletedWorktrees, FollowUp, Harness, HarnessId, HarnessRegistry, Machine, Model,
+    PermissionChoice, PermissionMode, ThemeChoice, TitleChoice, title,
 };
 
 use crate::composer;
@@ -23,6 +23,7 @@ pub enum SettingsEvent {
     PermissionModeChosen(PermissionChoice),
     FollowUpChosen(FollowUp),
     TitleModelChosen(TitleChoice),
+    CompletedWorktreesChosen(CompletedWorktrees),
     DictationWordsChosen(Vec<String>),
     MachineAdded { ssh: String, folder: String },
     MachineRemoved(String),
@@ -43,6 +44,7 @@ pub struct SavedChoices {
     pub permission_choice: PermissionChoice,
     pub follow_up: FollowUp,
     pub title_choice: TitleChoice,
+    pub completed_worktrees: CompletedWorktrees,
     pub dictation_words: Vec<String>,
 }
 
@@ -59,6 +61,7 @@ pub struct SettingsView {
     title_harness: Option<Arc<dyn Harness>>,
     title_models: Vec<Model>,
     title_menu_open: bool,
+    completed_worktrees: CompletedWorktrees,
     words: Entity<TextInput>,
     chosen_words: Vec<String>,
     machines: Vec<MachineRow>,
@@ -85,6 +88,7 @@ impl SettingsView {
             permission_choice,
             follow_up,
             title_choice,
+            completed_worktrees,
             dictation_words,
         } = saved;
         let permission_modes = PermissionMode::ALL
@@ -140,6 +144,7 @@ impl SettingsView {
             title_harness: None,
             title_models: Vec::new(),
             title_menu_open: false,
+            completed_worktrees,
             words,
             chosen_words: dictation_words,
             machines: Vec::new(),
@@ -396,6 +401,18 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub(crate) fn choose_completed_worktrees(
+        &mut self,
+        choice: CompletedWorktrees,
+        cx: &mut Context<Self>,
+    ) {
+        if self.completed_worktrees != choice {
+            self.completed_worktrees = choice;
+            cx.emit(SettingsEvent::CompletedWorktreesChosen(choice));
+        }
+        cx.notify();
+    }
+
     #[cfg(test)]
     pub(crate) fn words_input(&self) -> Entity<TextInput> {
         self.words.clone()
@@ -552,6 +569,23 @@ impl SettingsView {
             &options,
             self.follow_up,
             move |choice, _, cx| this.update(cx, |this, cx| this.choose_follow_up(choice, cx)),
+        )
+    }
+
+    fn render_completed_worktrees(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let options = [
+            (CompletedWorktrees::PutAway, "Put away"),
+            (CompletedWorktrees::Keep, "Keep"),
+        ];
+        let this = cx.entity();
+        segments(
+            "completed-worktrees",
+            "Worktrees of completed chats",
+            &options,
+            self.completed_worktrees,
+            move |choice, _, cx| {
+                this.update(cx, |this, cx| this.choose_completed_worktrees(choice, cx))
+            },
         )
     }
 
@@ -769,6 +803,11 @@ impl Render for SettingsView {
                 "Title model",
                 "Names each new chat from its first message, using the default harness.",
                 self.render_title_model(window, cx),
+            ))
+            .child(row(
+                "Worktrees of completed chats",
+                "Put away removes one after a day, if nothing in it would be lost. The chat\u{2019}s next message makes it again.",
+                self.render_completed_worktrees(cx),
             ))
             .child(self.render_machines(window, cx))
             .child(

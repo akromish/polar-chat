@@ -27,7 +27,6 @@ pub struct ChatState {
     pub(crate) stopping: bool,
     pub(crate) preparing: Option<Preparing>,
     pub(crate) turn_started: Option<Instant>,
-    pub(crate) now_started: Option<Instant>,
     pub(crate) last_outcome: Option<TurnOutcome>,
     pub(crate) images: PathBuf,
 }
@@ -41,6 +40,7 @@ pub(crate) struct Next {
 #[serde(rename_all = "snake_case")]
 pub enum Preparing {
     Making,
+    MakingAgain,
     Removing,
 }
 
@@ -70,7 +70,6 @@ impl ChatState {
             stopping: false,
             preparing: None,
             turn_started: None,
-            now_started: None,
             last_outcome: None,
             images,
         }
@@ -105,6 +104,7 @@ impl ChatState {
 
     pub fn activity(&self) -> Activity {
         match (self.transcript.requests(), self.transcript.is_turn_active()) {
+            ([], false) if !self.background.is_idle() => Activity::Background,
             ([], false) => Activity::Idle,
             ([], true) => Activity::Working,
             _ => Activity::Asking,
@@ -115,8 +115,8 @@ impl ChatState {
         self.transcript.is_turn_active() || (!self.queue_paused && !self.meta.queue.is_empty())
     }
 
-    pub fn now_for(&self) -> Duration {
-        self.now_started
+    pub fn turn_for(&self) -> Duration {
+        self.turn_started
             .map_or(Duration::ZERO, |started| started.elapsed())
     }
 
@@ -126,7 +126,7 @@ impl ChatState {
 
     pub fn can_interrupt(&self) -> bool {
         match self.preparing {
-            Some(preparing) => preparing == Preparing::Making,
+            Some(preparing) => preparing != Preparing::Removing,
             None => self.capabilities().interrupt,
         }
     }

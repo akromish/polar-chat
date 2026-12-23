@@ -13,6 +13,7 @@ fn main() -> anyhow::Result<()> {
         &app_tools(),
         |name, _| match name {
             "browser_navigate" | "browser_snapshot" | "browser_back" => ToolOutput::text(PAGE),
+            "plan_update" => ToolOutput::text("The user sees the list."),
             _ => ToolOutput::text("Done."),
         },
     )

@@ -5,6 +5,8 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 use super::*;
+use crate::harness::HarnessId;
+use crate::thread::{ThreadId, ThreadMeta};
 
 struct Desk {
     _folder: TempDir,
@@ -74,7 +76,7 @@ impl Desk {
     }
 
     fn create(&self, title: &str) -> Created {
-        create(&self.app(), title, &Cancel::default()).unwrap()
+        create(&self.app(), title, &[], &Cancel::default()).unwrap()
     }
 
     fn worktree(&self) -> Worktree {
@@ -153,7 +155,7 @@ fn a_worktree_made_from_another_stands_beside_the_repository() {
     git(&first.working_dir, &["commit", "-q", "-m", "Include"]);
 
     let inside = first.working_dir.join("src");
-    let second = create(&inside, "Second", &Cancel::default()).unwrap();
+    let second = create(&inside, "Second", &[], &Cancel::default()).unwrap();
     assert_eq!(
         second.worktree.path,
         desk.root.join(".polar-code/worktrees/app/second")
@@ -229,7 +231,7 @@ fn a_branch_called_polar_does_not_stand_in_the_way() {
 #[test]
 fn a_folder_inside_a_repository_keeps_its_place() {
     let desk = Desk::new();
-    let made = create(&desk.app().join("src"), "Fix it", &Cancel::default()).unwrap();
+    let made = create(&desk.app().join("src"), "Fix it", &[], &Cancel::default()).unwrap();
     assert_eq!(made.working_dir, made.worktree.path.join("src"));
     assert_eq!(made.worktree.source, desk.app());
 }
@@ -303,7 +305,7 @@ fn hook(desk: &Desk, script: &str) {
 fn a_worktree_that_fails_leaves_nothing_behind() {
     let desk = Desk::new();
     hook(&desk, "#!/bin/sh\necho 'fatal: no tool' >&2\nexit 3\n");
-    let error = create(&desk.app(), "Fix it", &Cancel::default()).unwrap_err();
+    let error = create(&desk.app(), "Fix it", &[], &Cancel::default()).unwrap_err();
     assert!(format!("{error:#}").contains("no tool"), "{error:#}");
     desk.assert_untouched();
 }
@@ -315,7 +317,7 @@ fn a_cancelled_worktree_leaves_nothing_behind() {
     let cancel = Cancel::default();
     let maker = thread::spawn({
         let (folder, cancel) = (desk.app(), cancel.clone());
-        move || create(&folder, "Fix it", &cancel)
+        move || create(&folder, "Fix it", &[], &cancel)
     });
     let started = desk.root.join(".polar-code/worktrees/app/fix-it/started");
     while !started.exists() {
@@ -448,16 +450,249 @@ fn a_worktree_deleted_by_hand_is_only_forgotten() {
     assert_eq!((desk.registered(), desk.branches().len()), (0, 1));
 }
 
+fn put_away(worktree: &Worktree) -> Worktree {
+    let left_at = worktree.ready_to_go();
+    assert!(left_at.is_some(), "{:?}", worktree.fate());
+    worktree.set_aside().unwrap().finish().unwrap();
+    assert!(!worktree.path.exists());
+    Worktree {
+        left_at,
+        ..worktree.clone()
+    }
+}
+
+fn bring_back(worktree: &Worktree) -> Vec<String> {
+    worktree.bring_back(&Cancel::default()).unwrap()
+}
+
+fn head(folder: &Path) -> (String, String) {
+    let branch = git(folder, &["branch", "--show-current"]);
+    (branch, git(folder, &["rev-parse", "HEAD"]))
+}
+
 #[test]
-fn it_can_be_brought_back_the_way_the_message_says() {
+fn a_merged_worktree_comes_back_as_it_was_after_its_branch_is_gone() {
+    let desk = Desk::new();
+    write(&desk.app(), &[(INCLUDE_FILE, ".env\n"), (".env", "KEY=1")]);
+    let worktree = desk.worktree();
+    commit(&worktree.path, &[("a", "")]);
+    let before = head(&worktree.path);
+    git(&desk.app(), &["merge", "-q", &worktree.branch]);
+    let gone = put_away(&worktree);
+    desk.assert_untouched();
+    commit(&desk.app(), &[("later", "")]);
+
+    assert_eq!(bring_back(&gone), Vec::<String>::new());
+    assert_eq!(head(&worktree.path), before);
+    assert!(worktree.path.join(".env").is_file());
+    assert!(!worktree.path.join("later").exists());
+    assert_eq!(worktree.fate(), NOTHING_LOST);
+}
+
+#[test]
+fn a_worktree_comes_back_on_its_branch_with_what_was_added_since() {
     let desk = Desk::new();
     let worktree = desk.worktree();
+    commit(&worktree.path, &[("a", "")]);
+    let gone = put_away(&worktree);
+    assert_eq!(desk.branches(), ["main", "polar/fix-it"]);
+    git(&desk.app(), &["checkout", "-q", &worktree.branch]);
+    commit(&desk.app(), &[("b", "")]);
+    let error = gone.bring_back(&Cancel::default()).unwrap_err();
+    assert!(format!("{error:#}").contains("already"), "{error:#}");
+    assert!(!worktree.path.exists());
+    git(&desk.app(), &["checkout", "-q", "main"]);
+    bring_back(&gone);
+    assert!(worktree.path.join("b").exists());
+}
+
+#[test]
+fn a_worktree_comes_back_on_what_the_agent_had_checked_out() {
+    let desk = Desk::new();
+    let worktree = desk.worktree();
+    git(&worktree.path, &["checkout", "-q", "-b", "its-own"]);
+    commit(&worktree.path, &[("a", "")]);
+    let before = head(&worktree.path);
+    let gone = put_away(&worktree);
+    bring_back(&gone);
+    assert_eq!(head(&worktree.path), before);
+
+    git(&worktree.path, &["checkout", "-q", "--detach", "HEAD~1"]);
+    let before = head(&worktree.path);
+    let gone = put_away(&worktree);
+    bring_back(&gone);
+    assert_eq!(head(&worktree.path), before);
+}
+
+#[test]
+fn a_worktree_with_something_to_lose_is_not_ready_to_go() {
+    let desk = Desk::new();
+    let worktree = desk.worktree();
+    write(&worktree.path, &[("new.txt", "")]);
+    assert_eq!(worktree.ready_to_go(), None);
+}
+
+#[test]
+fn a_worktree_deleted_by_hand_comes_back_from_what_git_remembers() {
+    let desk = Desk::new();
+    let worktree = desk.worktree();
+    git(&worktree.path, &["checkout", "-q", "--detach"]);
+    commit(&worktree.path, &[("a", "")]);
+    let before = head(&worktree.path);
     fs::remove_dir_all(&worktree.path).unwrap();
-    let message = worktree.how_to_bring_back();
-    let command = &message[message.find("git -C").unwrap()..];
+    bring_back(&worktree);
+    assert_eq!(head(&worktree.path), before);
+}
+
+#[test]
+fn a_worktree_nobody_remembers_comes_back_once_its_branch_is_made_again() {
+    let desk = Desk::new();
+    let worktree = desk.worktree();
+    worktree.remove().unwrap();
+    let error = worktree.bring_back(&Cancel::default()).unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("polar/fix-it is gone too"), "{error}");
+    desk.assert_untouched();
+    let command = &error[error.find("git -C").unwrap()..].replace("<commit>", "main");
     let shell = Command::new("/bin/sh").args(["-c", command]).output();
     assert!(shell.unwrap().status.success(), "{command}");
+    bring_back(&worktree);
     assert!(worktree.path.join("src/main.rs").exists());
+}
+
+#[test]
+fn what_took_the_place_of_a_worktree_is_left_alone() {
+    let desk = Desk::new();
+    let gone = put_away(&desk.worktree());
+    write(&gone.path, &[("mine", "")]);
+    let error = gone.bring_back(&Cancel::default()).unwrap_err();
+    assert!(error.to_string().contains("something else"), "{error}");
+    assert!(gone.path.join("mine").exists());
+    assert_eq!(desk.branches(), ["main"]);
+}
+
+#[test]
+fn a_worktree_that_fails_to_come_back_leaves_nothing_and_can_be_tried_again() {
+    let desk = Desk::new();
+    let gone = put_away(&desk.worktree());
+    hook(&desk, "#!/bin/sh\nexit 3\n");
+    assert!(gone.bring_back(&Cancel::default()).is_err());
+    desk.assert_untouched();
+    hook(&desk, "#!/bin/sh\n");
+    bring_back(&gone);
+}
+
+#[test]
+fn a_worktree_that_came_back_meanwhile_is_not_taken_away() {
+    let desk = Desk::new();
+    let worktree = desk.worktree();
+    let left_at = worktree.ready_to_go();
+    let aside = worktree.set_aside().unwrap();
+    let gone = Worktree {
+        left_at,
+        ..worktree.clone()
+    };
+    bring_back(&gone);
+    aside.finish().unwrap();
+    assert!(worktree.path.join("src/main.rs").exists());
+    assert_eq!((desk.registered(), desk.branches().len()), (1, 2));
+    let home = worktree.path.parent().unwrap();
+    assert_eq!(fs::read_dir(home).unwrap().count(), 1);
+}
+
+#[test]
+fn a_submodule_comes_back_too() {
+    let desk = Desk::new();
+    let worktree = desk.with_submodule();
+    git(&desk.app(), &["submodule", "update", "-q", "--init"]);
+    let gone = put_away(&worktree);
+    assert_eq!(bring_back(&gone), Vec::<String>::new());
+    assert!(worktree.path.join("lib/src/main.rs").exists());
+}
+
+#[test]
+fn the_name_of_a_worktree_that_may_come_back_is_not_given_away() {
+    let desk = Desk::new();
+    let gone = put_away(&desk.worktree());
+    let named = [gone.path.clone()];
+    let other = create(&desk.app(), "Fix it", &named, &Cancel::default()).unwrap();
+    assert!(other.worktree.path.ends_with("fix-it-2"));
+}
+
+#[test]
+fn a_worktree_saved_before_it_could_be_put_away_still_loads() {
+    let old = r#"{"path":"/t/a","source":"/a","branch":"polar/a","base":"abc"}"#;
+    let worktree: Worktree = serde_json::from_str(old).unwrap();
+    assert_eq!(worktree.left_at, None);
+    assert_eq!(serde_json::to_string(&worktree).unwrap(), old);
+}
+
+const NOW: u64 = 1_000 * 24 * 60 * 60 * 1000;
+const DAY: u64 = 24 * 60 * 60 * 1000;
+
+fn finished(worktree: &Worktree, ago: u64) -> ThreadMeta {
+    let harness = HarnessId::new("replay");
+    let folder = worktree.path.clone();
+    let mut chat = ThreadMeta::new(ThreadId::generate(), "Fix it", harness, folder.clone());
+    chat.work_in(worktree.clone(), folder);
+    chat.completed_at = Some(NOW - ago);
+    chat.updated_at = NOW - ago;
+    chat.created_at = NOW - 2 * DAY;
+    chat
+}
+
+fn due_now(chats: &[ThreadMeta]) -> Vec<ThreadId> {
+    let due = due(chats, NOW, |_| false);
+    due.into_iter().map(|(chat, _)| chat).collect()
+}
+
+#[test]
+fn a_worktree_is_put_away_a_day_after_its_chat_is_completed() {
+    let desk = Desk::new();
+    let worktree = desk.worktree();
+    let chat = finished(&worktree, DAY);
+    let chats = [chat.clone()];
+    assert_eq!(due_now(&chats), std::slice::from_ref(&chat.id));
+    assert!(due(&chats, NOW, |id| *id == chat.id).is_empty(), "in use");
+    assert!(due_now(&[finished(&worktree, DAY - 1)]).is_empty());
+    let mut open = chat;
+    open.completed_at = None;
+    assert!(due_now(&[open]).is_empty());
+    worktree.remove().unwrap();
+    assert!(due_now(&chats).is_empty(), "it is gone already");
+}
+
+#[test]
+fn a_worktree_others_still_work_in_is_not_put_away() {
+    let desk = Desk::new();
+    let worktree = desk.worktree();
+    let parent = finished(&worktree, DAY);
+    let mut subagent = finished(&worktree, DAY);
+    subagent.worktree = None;
+    subagent.completed_at = None;
+    subagent.working_dir = worktree.path.join("src");
+    let chats = [parent.clone(), subagent.clone()];
+    let quiet = std::slice::from_ref(&parent.id);
+    assert_eq!(due_now(&chats), quiet, "it has been quiet");
+    assert!(due(&chats, NOW, |id| *id == subagent.id).is_empty());
+    subagent.updated_at = NOW - 1;
+    assert!(due_now(&[parent, subagent]).is_empty());
+}
+
+#[test]
+fn a_path_two_chats_name_belongs_to_the_later_one() {
+    let desk = Desk::new();
+    let worktree = desk.worktree();
+    let first = finished(&worktree, DAY);
+    let mut second = finished(&worktree, DAY);
+    second.created_at += 1;
+    second.completed_at = None;
+    let mut chats = [first, second.clone()];
+    let holds = |chats: &[ThreadMeta]| holder(&worktree.path, chats).unwrap().id.clone();
+    assert_eq!(holds(&chats), second.id);
+    assert!(due_now(&chats).is_empty());
+    chats[1].completed_at = Some(NOW - DAY);
+    assert_eq!(due_now(&chats), [second.id]);
 }
 
 #[test]

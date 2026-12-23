@@ -159,7 +159,7 @@ fn open_crew(window_size: (f32, f32)) -> (Harnessed, Toolbox, Crew) {
     let sockets = tempfile::tempdir().unwrap();
     let socket = sockets.path().join("tools.sock");
     let tools = polar_engine::AppTools::start_at(socket, "/Applications/Polar Code".into());
-    let mut app = open_workspace_after(
+    let mut app = open_workspace_changed(
         vec![Arc::new(crew.clone())],
         window_size,
         |_| {},

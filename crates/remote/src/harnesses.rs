@@ -62,6 +62,8 @@ pub struct HarnessInfo {
     pub steer: bool,
     #[serde(default)]
     pub background: bool,
+    #[serde(default)]
+    pub plan: bool,
 }
 
 impl HarnessInfo {
@@ -76,6 +78,7 @@ impl HarnessInfo {
             usage,
             steer,
             background,
+            plan,
         } = harness.capabilities();
         Self {
             id: harness.id(),
@@ -89,6 +92,7 @@ impl HarnessInfo {
             usage,
             steer,
             background,
+            plan,
         }
     }
 
@@ -103,6 +107,7 @@ impl HarnessInfo {
             usage: self.usage,
             steer: self.steer,
             background: self.background,
+            plan: self.plan,
         }
     }
 }

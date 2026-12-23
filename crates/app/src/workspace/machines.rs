@@ -595,7 +595,9 @@ impl Workspace {
                 };
                 link.answer_panel(call, self.show_file_for_agent(&chat, link_to, window, cx));
             }
-            AppTool::Chat(_) => refused("Chats are looked after on their own machine.".into()),
+            AppTool::Chat(_) | AppTool::UpdatePlan(_) => {
+                refused("This tool is answered on the chat's own machine.".into())
+            }
         }
     }
 

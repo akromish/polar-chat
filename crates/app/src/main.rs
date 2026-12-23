@@ -13,6 +13,7 @@ mod home_view;
 mod message_input;
 mod model_menu;
 mod panel;
+mod plan_card;
 mod quran_fonts;
 mod quran_keys;
 mod quran_view;
@@ -36,7 +37,7 @@ use gpui::{
     TitlebarOptions, WeakEntity, WindowBounds, WindowOptions, actions, prelude::*, px, size,
 };
 use gpui_platform::application;
-use polar_core::{Settings, ThreadStore, former_name, paths};
+use polar_core::{Drafts, Settings, ThreadStore, former_name, paths};
 use polar_engine::AppTools;
 use polar_quran::Library;
 use polar_remote::installed_harnesses;
@@ -84,6 +85,7 @@ fn start(cx: &mut App) -> Result<()> {
     former_name::move_data(&data_dir)?;
     let browser_stores = former_name::copy_browser_stores();
     let store = ThreadStore::open(&data_dir)?;
+    let drafts = Drafts::open(&data_dir)?;
 
     let settings_file = paths::settings_file(&data_dir);
     let (settings, startup_problem) = match Settings::load(&settings_file) {
@@ -153,6 +155,7 @@ fn start(cx: &mut App) -> Result<()> {
                 Workspace::new(
                     WorkspaceOptions {
                         store,
+                        drafts,
                         harnesses,
                         default_harness: settings.default_harness,
                         working_dir,
@@ -160,6 +163,7 @@ fn start(cx: &mut App) -> Result<()> {
                         theme: settings.theme,
                         follow_up: settings.follow_up,
                         title_model: settings.title_model,
+                        completed_worktrees: settings.completed_worktrees,
                         sidebar_width: settings.sidebar_width,
                         sidebar_hidden: settings.sidebar_hidden,
                         panel_width: settings.panel_width,

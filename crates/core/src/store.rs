@@ -25,7 +25,10 @@ pub struct ThreadStore {
 
 impl ThreadStore {
     pub fn open(data_dir: &Path) -> Result<Self> {
-        let threads_dir = data_dir.join("threads");
+        Self::in_folder(data_dir.join("threads"))
+    }
+
+    pub(crate) fn in_folder(threads_dir: PathBuf) -> Result<Self> {
         fs::create_dir_all(&threads_dir)
             .with_context(|| format!("creating {}", threads_dir.display()))?;
         Ok(Self { threads_dir })
@@ -207,7 +210,7 @@ impl ThreadStore {
         let _ = fs::remove_dir(dir);
     }
 
-    fn thread_dir(&self, id: &ThreadId) -> PathBuf {
+    pub(crate) fn thread_dir(&self, id: &ThreadId) -> PathBuf {
         self.threads_dir.join(id.as_str())
     }
 }

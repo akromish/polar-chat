@@ -45,7 +45,7 @@ gpui-component = "1.0.0"
 
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSAppearance", "NSApplication", "NSGlassEffectView", "NSImage", "NSResponder", "NSView", "NSWorkspace"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSObject", "NSString", "NSUserDefaults", "NSValue"] }
 
 [profile.dev]
 debug = "line-tables-only"

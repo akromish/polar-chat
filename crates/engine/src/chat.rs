@@ -1,7 +1,7 @@
 use anyhow::{Error, Result};
 use polar_core::runtime::{Sent, SessionEvents};
 use polar_core::{
-    ChatState, Created, FollowUp, HarnessEvent, HarnessId, Message, Order, PermissionMode,
+    ChatState, Created, FollowUp, HarnessEvent, HarnessId, LeftAt, Message, Order, PermissionMode,
     Response, RunSettings, Snooze, ThreadId, ThreadRuntime, Update, Worktree,
 };
 use serde::{Deserialize, Serialize};
@@ -240,6 +240,19 @@ impl Chat {
     pub fn set_snoozed(&mut self, snoozed: Option<Snooze>) {
         let update = self.runtime.set_snoozed(snoozed);
         self.publish_if_changed(update);
+    }
+
+    pub fn set_left_at(&mut self, left_at: LeftAt) {
+        let update = self.runtime.set_left_at(left_at);
+        self.publish_if_changed(update);
+    }
+
+    pub fn is_at_rest(&self) -> bool {
+        self.runtime.is_at_rest()
+    }
+
+    pub fn end_session(&mut self) {
+        self.runtime.end_session();
     }
 
     pub fn mark_seen(&mut self) {

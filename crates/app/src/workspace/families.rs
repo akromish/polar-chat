@@ -23,11 +23,16 @@ const DEEPEST_INDENT: usize = 4;
 pub(super) struct Stirring {
     working: usize,
     asking: usize,
+    background: usize,
 }
 
 impl Stirring {
     pub(super) fn is_asking(self) -> bool {
         self.asking > 0
+    }
+
+    pub(super) fn has_background(self) -> bool {
+        self.background > 0
     }
 
     pub(super) fn status(self) -> Option<RowStatus> {
@@ -59,7 +64,7 @@ impl Families {
         let under = self.under(id);
         own != Activity::Asking
             && under.asking == 0
-            && (own == Activity::Working || under.working > 0)
+            && (own != Activity::Idle || under.working > 0 || under.has_background())
     }
 }
 
@@ -77,7 +82,8 @@ impl Workspace {
                 let under = stirring.entry(elder.clone()).or_default();
                 match activity {
                     Activity::Asking => under.asking += 1,
-                    _ => under.working += 1,
+                    Activity::Background => under.background += 1,
+                    Activity::Working | Activity::Idle => under.working += 1,
                 }
             }
         }
@@ -105,6 +111,7 @@ impl Workspace {
     fn wants_attention(&self, meta: &ThreadMeta, families: &Families, cx: &App) -> bool {
         meta.unseen.is_some()
             || self.is_busy(&meta.id, cx)
+            || self.activity(&meta.id, cx) == Activity::Background
             || families.under(&meta.id) != Stirring::default()
     }
 

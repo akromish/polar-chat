@@ -266,6 +266,12 @@ is. Folders that a build or an install makes again, such as `target` and
 `node_modules`, do not count. A branch with commits that are not merged is always
 kept.
 
+Completing the chat frees the space too. A day later the app removes the
+worktree, on the same condition, and keeps the chat. Send a message in it, and the
+worktree is made again in the same place, at the commit it was at, before the
+agent goes on. Dependencies and build output have to be made again then. To keep
+the worktrees of completed chats, choose "Keep" in Settings.
+
 ## Chats on another machine
 
 Chats can run on another computer, such as a Linux PC, while you read and answer
@@ -304,6 +310,7 @@ through all of them.
 - Settings that only the machine reads, such as `harness_paths`, go into
   `~/.local/share/Polar Code/host/settings.json` there.
 - "Usage" shows the plans you are signed in to on this Mac.
+- The worktree of a completed chat stays there until you delete the chat.
 
 If the machine restarts, a turn that was running is lost, and the chat can be
 picked up with a new message. Some Linux systems end everything you started when
@@ -453,7 +460,8 @@ that file as you wrote it.
   own choice (Haiku at medium for Claude Code); `"off"` keeps the first
   line of the first message. Naming sends that message to the default
   harness's provider and uses a little quota.
-
+- **Worktrees of completed chats** (`completed_worktrees`): `"put_away"` (the
+  default) or `"keep"`; see "A worktree for one chat".
 - **Machines** (`machines`): other computers to run chats on; see "Chats on
   another machine".
 - **Dictation words** (`dictation_words`): names to expect when you dictate,
@@ -528,6 +536,4 @@ to others. The [terms of use](TERMS.md) cover using the app.
 
 [MIT](LICENSE). The Quran's text, translations, recordings and fonts are not
 part of this repository: the app downloads them from Quran Foundation, under
-[its terms](https://api-docs.quran.foundation/legal/developer-terms/). The
-greeting's font, Source Serif 4, is under the
-[SIL Open Font License](crates/app/assets/fonts/OFL.txt).
+[its terms](https://api-docs.quran.foundation/legal/developer-terms/).

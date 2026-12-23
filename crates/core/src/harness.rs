@@ -43,6 +43,7 @@ pub struct Capabilities {
     pub usage: bool,
     pub steer: bool,
     pub background: bool,
+    pub plan: bool,
 }
 
 pub const APP_TOOL_SERVER: &str = "polar";

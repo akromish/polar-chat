@@ -6,9 +6,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use polar_core::{
     APP_TOOL_SERVER, BackgroundOutcome, BackgroundTask, Choice, Decision, Effort, FileChange,
-    HarnessEvent, Image, Item, ItemKind, Message, Model, ModelChoice, PermissionMode, Prompt,
-    Request, RequestKind, Response, RunSettings, SessionRef, Toggle, ToolKind, ToolServer,
-    ToolStatus, TurnOutcome, UsageLimit,
+    HarnessEvent, Image, Item, ItemKind, Message, Model, ModelChoice, PLAN_TOOL, PermissionMode,
+    Prompt, Request, RequestKind, Response, RunSettings, SessionRef, Toggle, ToolKind, ToolServer,
+    ToolStatus, TurnOutcome, UsageLimit, plan_from_call,
 };
 use serde_json::{Value, json};
 
@@ -111,6 +111,10 @@ pub fn mcp_config(tools: &ToolServer) -> String {
         }
     })
     .to_string()
+}
+
+pub fn plan_tool() -> String {
+    format!("mcp__{APP_TOOL_SERVER}__{PLAN_TOOL}")
 }
 
 pub fn tool_kind(tool_name: &str) -> ToolKind {
@@ -903,6 +907,12 @@ impl Translator {
                         continue;
                     };
                     let name = block["name"].as_str().unwrap_or("Tool");
+                    if name == plan_tool() {
+                        let plan = plan_from_call(&block["input"]).ok();
+                        let changed = plan.map(|steps| HarnessEvent::PlanChanged { steps });
+                        output.events.extend(changed);
+                        continue;
+                    }
                     let item = Item {
                         id: tool_use_id.to_owned(),
                         kind: ItemKind::ToolCall {

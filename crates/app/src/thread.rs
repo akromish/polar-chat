@@ -174,7 +174,7 @@ impl Thread {
             });
             let left_over = match left_over {
                 Ok(left_over) => left_over,
-                Err(_) => made.and_then(|made| made.ok()).map(|made| made.worktree),
+                Err(_) => made.and_then(|made| made.ok()).and_then(Created::left_over),
             };
             if let Some(worktree) = left_over {
                 cx.background_spawn(async move { worktree.remove() })
@@ -183,6 +183,20 @@ impl Thread {
             }
         })
         .detach();
+    }
+
+    pub fn end_session(&mut self) {
+        if let Kind::Here(chat) = &mut self.kind {
+            self._pump = None;
+            chat.end_session();
+        }
+    }
+
+    pub fn is_at_rest(&self) -> bool {
+        match &self.kind {
+            Kind::Here(chat) => chat.is_at_rest(),
+            Kind::There(_) => false,
+        }
     }
 
     fn pump(&mut self, events: SessionEvents, cx: &mut Context<Self>) {

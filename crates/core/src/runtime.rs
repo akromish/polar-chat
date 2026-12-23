@@ -8,6 +8,7 @@ use async_channel::Receiver;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
+use crate::chats::Activity;
 use crate::delegation::{Mentioned, note};
 use crate::event::{
     Attachment, HarnessEvent, Image, Item, ItemKind, PermissionMode, Response, TurnOutcome,
@@ -21,12 +22,13 @@ use crate::harness::{
 use crate::message::{Message, Upload};
 use crate::model::RunSettings;
 use crate::paths;
+use crate::plan::PLAN_FLAG;
 use crate::snooze::Snooze;
 use crate::state::{ChatState, Next, Preparing};
 use crate::store::ThreadStore;
 use crate::thread::{DEFAULT_TITLE, ThreadId, ThreadMeta, Unseen, now_millis, title_from};
 use crate::transcript::{Change, Transcript};
-use crate::worktree::{Created, Order, Worktree};
+use crate::worktree::{self, Created, LeftAt, Order, Work, Worktree};
 
 pub struct ThreadRuntime {
     state: ChatState,
@@ -49,7 +51,9 @@ impl Deref for ThreadRuntime {
 
 struct AwaitingWorktree {
     message: Message,
-    item_id: String,
+    history: Option<String>,
+    first_item: String,
+    handoff: Option<Handoff>,
     cancel: Cancel,
 }
 
@@ -161,7 +165,8 @@ impl ThreadRuntime {
             bail!("The \"{id}\" harness was not found. It may no longer be installed.");
         };
         let next = Next { harness, settings };
-        if self.state.transcript.is_turn_active() && self.awaiting_worktree.is_none() {
+        let is_new = self.awaiting_worktree.is_some() && self.state.meta.wants_worktree;
+        if self.state.transcript.is_turn_active() && !is_new {
             self.state.next = Some(next);
             return Ok(Update {
                 meta_changed: true,
@@ -311,6 +316,22 @@ impl ThreadRuntime {
         self.meta_update(changed)
     }
 
+    pub fn is_at_rest(&self) -> bool {
+        let can_resume = self.capabilities().resume && self.meta.session.is_some();
+        !self.is_busy()
+            && self.background.running().next().is_none()
+            && (self.session.is_none() || can_resume)
+    }
+
+    pub fn end_session(&mut self) {
+        self.drop_session();
+    }
+
+    pub fn set_left_at(&mut self, left_at: LeftAt) -> Update {
+        let changed = self.state.meta.set_left_at(left_at);
+        self.meta_update(changed)
+    }
+
     fn meta_update(&self, changed: bool) -> Update {
         if !changed {
             return Update::default();
@@ -363,12 +384,18 @@ impl ThreadRuntime {
             Some(_) => None,
             None => self.state.meta.session.clone(),
         };
-        let events = match self.state.meta.wants_worktree {
-            true => None,
-            false => self.deliver(&self.with_notes(&message, history))?,
+        let title = match self.state.meta.title == DEFAULT_TITLE {
+            true => title_from(&message.headline()),
+            false => self.state.meta.title.clone(),
+        };
+        let work = self.worktree_work(&title);
+        let events = match work {
+            Some(_) => None,
+            None => self.deliver(&self.with_notes(&message, history.clone()))?,
         };
         self.carries_history = self.state.meta.handoff.is_some() && !is_command(&message.text);
-        let returnable = self.state.meta.wants_worktree.then(|| message.clone());
+        let returnable = message.clone();
+        let handoff = self.state.meta.handoff.clone();
         self.state
             .meta
             .queue
@@ -377,7 +404,6 @@ impl ThreadRuntime {
         self.state.stopping = false;
 
         let len_before = self.state.transcript.items().len();
-        let title = title_from(&message.headline());
         let switched = self.announce();
         let item = self.state.transcript.push_user_message(
             message.text,
@@ -386,20 +412,22 @@ impl ThreadRuntime {
             message.origin,
         );
         self.state.turn_started = Some(Instant::now());
-        self.state.now_started = self.state.turn_started;
-        if self.state.meta.title == DEFAULT_TITLE {
-            self.state.meta.title = title;
-        }
-        let worktree = returnable.map(|message| {
+        self.state.meta.title = title;
+        let worktree = work.map(|work| {
             let cancel = Cancel::default();
-            let title = self.state.meta.title.clone();
+            self.drop_session();
             self.awaiting_worktree = Some(AwaitingWorktree {
-                message,
-                item_id: item.id.clone(),
+                message: returnable,
+                history,
+                first_item: switched.as_ref().unwrap_or(&item).id.clone(),
+                handoff,
                 cancel: cancel.clone(),
             });
-            self.state.preparing = Some(Preparing::Making);
-            Order::new(self.state.meta.working_dir.clone(), title, cancel)
+            self.state.preparing = Some(match self.state.meta.wants_worktree {
+                true => Preparing::Making,
+                false => Preparing::MakingAgain,
+            });
+            Order::new(work, cancel)
         });
         self.state.meta.set_completed(false);
         if by == SentBy::User {
@@ -431,6 +459,36 @@ impl ThreadRuntime {
         })
     }
 
+    fn worktree_work(&self, title: &str) -> Option<Work> {
+        let working_dir = self.meta.working_dir.clone();
+        if self.meta.wants_worktree {
+            return Some(Work::Make {
+                folder: working_dir,
+                title: title.to_owned(),
+                chats: self.store.clone(),
+            });
+        }
+        let (worktree, is_own) = match &self.meta.worktree {
+            Some(own) => (own.clone(), true),
+            None if working_dir.is_dir() => return None,
+            None => (self.host_worktree()?, false),
+        };
+        (!worktree.is_there()).then_some(Work::BringBack {
+            worktree,
+            working_dir,
+            is_own,
+        })
+    }
+
+    fn host_worktree(&self) -> Option<Worktree> {
+        let chats = self.store.list().ok()?;
+        let around = chats
+            .iter()
+            .filter_map(|chat| chat.worktree.as_ref())
+            .find(|worktree| self.meta.working_dir.starts_with(&worktree.path))?;
+        worktree::holder(&around.path, &chats)?.worktree.clone()
+    }
+
     fn announce(&mut self) -> Option<Item> {
         let handoff = self.state.meta.handoff.as_mut()?;
         let is_new = !handoff.announced && handoff.from != self.state.meta.harness;
@@ -445,14 +503,15 @@ impl ThreadRuntime {
     pub fn worktree_made(&mut self, made: Result<Created>) -> Prepared {
         let Some(awaiting) = self.awaiting_worktree.take() else {
             return Prepared {
-                left_over: made.ok().map(|created| created.worktree),
+                left_over: made.ok().and_then(Created::left_over),
                 ..Prepared::default()
             };
         };
         self.state.preparing = None;
         if awaiting.cancel.is_cancelled() {
+            let is_new = self.meta.wants_worktree;
             return Prepared {
-                left_over: made.ok().map(|created| created.worktree),
+                left_over: made.ok().filter(|_| is_new).and_then(Created::left_over),
                 ..self.take_back(awaiting, None)
             };
         }
@@ -460,13 +519,15 @@ impl ThreadRuntime {
             Ok(created) => created,
             Err(error) => return self.take_back(awaiting, Some(format!("{error:#}"))),
         };
-        self.state
-            .meta
-            .work_in(created.worktree, created.working_dir);
-        match self.deliver(&self.with_notes(&awaiting.message, None)) {
+        if created.goes_with_chat {
+            self.state
+                .meta
+                .work_in(created.worktree, created.working_dir);
+        }
+        let noted = self.with_notes(&awaiting.message, awaiting.history.clone());
+        match self.deliver(&noted) {
             Ok(events) => {
                 self.state.turn_started = Some(Instant::now());
-                self.state.now_started = self.state.turn_started;
                 Prepared {
                     update: self.queue_changed(),
                     events,
@@ -480,7 +541,8 @@ impl ThreadRuntime {
 
     fn take_back(&mut self, awaiting: AwaitingWorktree, problem: Option<String>) -> Prepared {
         let len_before = self.state.transcript.items().len();
-        self.state.transcript.withdraw(&awaiting.item_id);
+        self.state.transcript.withdraw(&awaiting.first_item);
+        self.state.meta.handoff = awaiting.handoff;
         self.state.turn_started = None;
         self.state.stopping = false;
         self.state.queue_paused = true;
@@ -495,9 +557,12 @@ impl ThreadRuntime {
             self.state.meta.set_snoozed(None);
         }
         self.state.meta.status_changed();
+        let next = self.state.next.take();
+        let switched = next.map_or(Ok(()), |next| self.move_to(next));
+        let problem = problem.or(switched.err().map(|error| format!("{error:#}")));
         let save_error = self
             .store
-            .append_rewind(&self.state.meta.id, &awaiting.item_id)
+            .append_rewind(&self.state.meta.id, &awaiting.first_item)
             .and_then(|()| self.store.save_meta(&self.state.meta))
             .err();
         Prepared {
@@ -823,6 +888,9 @@ impl ThreadRuntime {
 
     fn drop_session(&mut self) {
         self.session = None;
+        if self.activity() == Activity::Background {
+            self.state.meta.status_changed();
+        }
         self.state.background.end_all(now_millis());
     }
 
@@ -833,10 +901,14 @@ impl ThreadRuntime {
                 self.state.meta.harness
             );
         };
-        if let Some(worktree) = &self.state.meta.worktree
-            && !self.state.meta.working_dir.is_dir()
-        {
-            bail!("{}", worktree.how_to_bring_back());
+        if let Some(worktree) = &mut self.state.meta.worktree {
+            if !self.state.meta.working_dir.is_dir() {
+                bail!(
+                    "This chat works in {}, but its worktree does not have that folder any more.",
+                    paths::abbreviate_home(&self.state.meta.working_dir)
+                );
+            }
+            worktree.left_at = None;
         }
         if let Some(repo) = &self.state.meta.repo
             && !self.state.meta.working_dir.is_dir()
@@ -854,10 +926,13 @@ impl ThreadRuntime {
             true => self.state.meta.session.clone(),
             false => None,
         };
-        let tools = match capabilities.app_tools {
+        let mut tools = match capabilities.app_tools {
             true => self.tools.clone(),
             false => None,
         };
+        if let Some(tools) = tools.as_mut().filter(|_| capabilities.plan) {
+            tools.args.push(PLAN_FLAG.into());
+        }
         let SessionHandle { session, events } = harness.start(SessionOptions {
             working_dir: self.state.meta.working_dir.clone(),
             model: self.state.meta.model.clone(),
@@ -887,9 +962,10 @@ impl ThreadRuntime {
         if generation != self.generation || self.session.is_none() {
             return Update::default();
         }
+        let ends_background = !self.background.is_idle();
         self.drop_session();
         if !self.state.transcript.is_turn_active() {
-            return Update::default();
+            return self.meta_update(ends_background);
         }
         self.apply(HarnessEvent::TurnEnded {
             outcome: TurnOutcome::Failed {
@@ -902,6 +978,7 @@ impl ThreadRuntime {
         let image_error = self.keep_images(&mut event).err();
         let mut meta_changed = false;
         let mut taken = None;
+        let was = self.activity();
         if let HarnessEvent::TurnEnded { outcome } = &event
             && std::mem::take(&mut self.carries_history)
             && was_read(self.state.transcript.last_turn(), outcome)
@@ -961,23 +1038,7 @@ impl ThreadRuntime {
         }
 
         let turn_ended = matches!(event, HarnessEvent::TurnEnded { .. });
-        let was_working = self.is_working();
-        let len_before = self.state.transcript.items().len();
-        let moves_on = matches!(
-            &event,
-            HarnessEvent::TurnStarted
-                | HarnessEvent::RequestResolved { .. }
-                | HarnessEvent::ItemCompleted {
-                    item: Item {
-                        kind: ItemKind::AssistantMessage { .. },
-                        ..
-                    },
-                }
-        );
         let mut change = self.state.transcript.apply(event);
-        if moves_on || self.state.transcript.items().len() != len_before {
-            self.state.now_started = Some(Instant::now());
-        }
         if let Some(entry) = taken {
             let item = self.state.transcript.push_steered_message(
                 entry.text,
@@ -986,7 +1047,7 @@ impl ThreadRuntime {
             );
             change.finished.push(item);
         }
-        if turn_ended || was_working != self.is_working() {
+        if turn_ended || was != self.activity() {
             self.state.meta.status_changed();
             meta_changed = true;
         }

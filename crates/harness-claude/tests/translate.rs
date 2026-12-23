@@ -1,6 +1,6 @@
 use polar_core::{
     BackgroundOutcome, Capabilities, Decision, Effort, FileChange, HarnessEvent, Image,
-    ImageUpload, Item, ItemKind, Message, Model, PermissionMode, RequestKind, Response,
+    ImageUpload, Item, ItemKind, Message, Model, PermissionMode, PlanStatus, RequestKind, Response,
     RunSettings, SessionRef, ToolStatus, TurnOutcome, Upload,
 };
 use polar_harness_claude::translate::{
@@ -20,6 +20,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     usage: false,
     steer: true,
     background: true,
+    plan: true,
 };
 
 fn fixture(name: &str) -> String {
@@ -1247,6 +1248,63 @@ fn the_apps_browser_tools_are_asked_about_and_their_answers_read() {
             ],
         }
     );
+}
+
+fn plans(events: &[HarnessEvent]) -> Vec<Vec<PlanStatus>> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            HarnessEvent::PlanChanged { steps } => {
+                Some(steps.iter().map(|step| step.status).collect())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_plan_is_reported_and_is_not_a_step_of_the_work() {
+    use PlanStatus::{Done, Pending, Working};
+
+    let events = replay("plan");
+    assert_eq!(outcomes(&events), [&TurnOutcome::Completed]);
+    assert_eq!(
+        plans(&events),
+        [[Working, Pending, Pending], [Done, Working, Pending]],
+        "a plan that makes no sense changes nothing"
+    );
+    let tools: Vec<&str> = completed(&events)
+        .into_iter()
+        .filter_map(|item| match &item.kind {
+            ItemKind::ToolCall { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tools, ["Bash"]);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, HarnessEvent::RequestOpened { .. })),
+        "the user is never asked whether they may see a list"
+    );
+}
+
+#[test]
+fn a_subagents_plan_does_not_replace_the_one_of_its_chat() {
+    let call = fixture("plan")
+        .lines()
+        .map(|raw| serde_json::from_str::<Value>(raw).unwrap()["line"].take())
+        .find(|line| line["type"] == "assistant")
+        .unwrap();
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
+    translator.begin_turn();
+    let own = translator.handle_line(&call.to_string());
+    assert_eq!(plans(&own.events).len(), 1);
+
+    let mut from_subagent = call;
+    from_subagent["parent_tool_use_id"] = "toolu_1".into();
+    let output = translator.handle_line(&from_subagent.to_string());
+    assert_eq!(output, Default::default());
 }
 
 #[test]

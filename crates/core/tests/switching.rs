@@ -5,10 +5,10 @@ use anyhow::{Result, bail};
 use async_channel::Sender;
 use polar_core::runtime::SessionEvents;
 use polar_core::{
-    BackgroundTask, Capabilities, DEFAULT_TITLE, FollowUp, Handoff, Harness, HarnessEvent,
-    HarnessId, HarnessRegistry, Item, ItemKind, Message, PermissionMode, Response, RunSettings,
-    Session, SessionHandle, SessionOptions, SessionRef, ThreadId, ThreadMeta, ThreadRuntime,
-    ThreadStore, ToolKind, ToolStatus, TurnOutcome,
+    BackgroundTask, Capabilities, Created, DEFAULT_TITLE, FollowUp, Handoff, Harness, HarnessEvent,
+    HarnessId, HarnessRegistry, Item, ItemKind, Message, PermissionMode, Preparing, Response,
+    RunSettings, Session, SessionHandle, SessionOptions, SessionRef, ThreadId, ThreadMeta,
+    ThreadRuntime, ThreadStore, ToolKind, ToolStatus, TurnOutcome, Worktree,
 };
 
 #[derive(Default)]
@@ -580,4 +580,117 @@ fn a_tool_call_shows_that_a_failed_turn_read_the_conversation() {
     chat.end(failed());
     chat.talk("Go on", "2");
     assert_eq!(chat.history(CODEX), None);
+}
+
+fn put_away(chat: &mut Chat) -> Created {
+    let path = chat._dir.path().join("fix-it");
+    let worktree = Worktree {
+        path: path.clone(),
+        source: "/work/app".into(),
+        branch: "polar/fix-it".into(),
+        base: "abc".into(),
+        left_at: None,
+    };
+    let mut meta = chat.runtime.meta().clone();
+    meta.work_in(worktree.clone(), path.clone());
+    chat.store.save_meta(&meta).unwrap();
+    chat.reopen();
+    Created {
+        worktree,
+        working_dir: path,
+        problems: Vec::new(),
+        goes_with_chat: true,
+    }
+}
+
+fn stand_in(made: &Created) {
+    fs::create_dir_all(&made.working_dir).unwrap();
+    fs::write(made.working_dir.join(".git"), "").unwrap();
+}
+
+#[test]
+fn a_message_waits_while_the_worktree_of_its_chat_is_made_again() {
+    let mut chat = Chat::new();
+    chat.talk("Fix the build", "It was a typo.");
+    let made = put_away(&mut chat);
+    let sent = chat.runtime.send("Now the docs").unwrap();
+    assert!(sent.worktree.is_some() && sent.events.is_none());
+    assert_eq!(chat.runtime.preparing(), Some(Preparing::MakingAgain));
+    assert!(chat.runtime.can_interrupt());
+
+    stand_in(&made);
+    let prepared = chat.runtime.worktree_made(Ok(made));
+    chat.events = prepared.events;
+    let session = Some("claude-session".to_owned());
+    assert_eq!(chat.resumed(CLAUDE), [None, session], "it goes on");
+    chat.reply("Done.");
+    chat.end(TurnOutcome::Completed);
+    chat.talk("Thanks", "Sure.");
+    assert_eq!(chat.resumed(CLAUDE).len(), 2, "the session stays");
+}
+
+#[test]
+fn a_message_stopped_before_its_worktree_is_back_leaves_no_trace() {
+    let mut chat = Chat::new();
+    chat.talk("Fix the build", "It was a typo.");
+    let made = put_away(&mut chat);
+    chat.pick(CODEX);
+    let before = chat.rows();
+
+    chat.runtime.send("Now the docs").unwrap();
+    chat.runtime.interrupt().unwrap();
+    assert_eq!(chat.runtime.preparing(), Some(Preparing::Removing));
+    stand_in(&made);
+    let prepared = chat.runtime.worktree_made(Ok(made));
+    assert_eq!(prepared.returned, Some("Now the docs".into()));
+    assert!(prepared.left_over.is_none(), "it is there for the next one");
+    assert_eq!(chat.rows(), before);
+    assert!(chat.runtime.hands_over(), "Codex has read nothing yet");
+    chat.reopen();
+    assert_eq!(chat.rows(), before);
+
+    chat.talk("Now the docs", "Done.");
+    assert!(chat.history(CODEX).unwrap().contains("It was a typo."));
+}
+
+#[test]
+fn a_harness_picked_while_the_worktree_is_made_again_gets_the_conversation() {
+    let mut chat = Chat::new();
+    chat.talk("Fix the build", "It was a typo.");
+    put_away(&mut chat);
+    chat.runtime.send("Now the docs").unwrap();
+    chat.pick(CODEX);
+    assert_eq!(chat.current(), CLAUDE, "it waits as in any turn");
+    let failed = Err(anyhow::anyhow!("The disk is full."));
+    let prepared = chat.runtime.worktree_made(failed);
+    assert_eq!(prepared.problem.as_deref(), Some("The disk is full."));
+    assert_eq!(chat.current(), CODEX);
+    assert!(chat.runtime.hands_over());
+    assert_eq!(chat.rows(), ["Fix the build", "It was a typo."]);
+}
+
+#[test]
+fn a_session_is_only_at_rest_if_nothing_is_lost_by_ending_it() {
+    let mut chat = Chat::new();
+    assert!(chat.runtime.is_at_rest());
+    chat.send("Fix the build");
+    assert!(!chat.runtime.is_at_rest(), "a turn runs");
+    chat.reply("It was a typo.");
+    chat.end(TurnOutcome::Completed);
+    assert!(chat.runtime.is_at_rest());
+    let task = BackgroundTask {
+        id: "1".into(),
+        label: "Server".into(),
+        command: None,
+        output: None,
+    };
+    chat.emit(HarnessEvent::BackgroundChanged { tasks: vec![task] });
+    assert!(!chat.runtime.is_at_rest(), "a server runs");
+    chat.emit(HarnessEvent::BackgroundChanged { tasks: Vec::new() });
+
+    chat.pick(FORGETFUL);
+    chat.talk("Now the docs", "Done.");
+    assert!(!chat.runtime.is_at_rest(), "it could not go on");
+    chat.runtime.end_session();
+    assert!(chat.runtime.is_at_rest());
 }

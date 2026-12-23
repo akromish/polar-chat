@@ -57,6 +57,7 @@ impl AppTools {
                 socket: self.server.path().to_owned(),
                 chat: chat.to_string(),
                 token,
+                shows_plan: false,
             }),
         })
     }

@@ -698,7 +698,7 @@ pub fn forget_reports_to(office: &mut dyn Office, id: &ThreadId) {
 
 pub fn look_for_reports(office: &mut dyn Office, id: &ThreadId) {
     let mut receivers = office.reports_owed_by(id);
-    if office.activity(id) != Activity::Idle && !receivers.contains(id) {
+    if office.activity(id).is_in_turn() && !receivers.contains(id) {
         receivers.push(id.clone());
     }
     deliver_reports(office, receivers);

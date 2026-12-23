@@ -22,6 +22,14 @@ pub enum ThemeChoice {
     Dark,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletedWorktrees {
+    #[default]
+    PutAway,
+    Keep,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionChoice {
@@ -98,6 +106,7 @@ pub struct Settings {
     pub theme: ThemeChoice,
     pub follow_up: FollowUp,
     pub title_model: TitleChoice,
+    pub completed_worktrees: CompletedWorktrees,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
@@ -278,6 +287,24 @@ mod tests {
     }
 
     #[test]
+    fn a_completed_chats_worktree_is_put_away_unless_the_file_says_keep() {
+        let read = |json: &str| {
+            serde_json::from_str::<Settings>(json)
+                .unwrap()
+                .completed_worktrees
+        };
+        assert_eq!(read("{}"), CompletedWorktrees::PutAway);
+        assert_eq!(
+            read(r#"{"completed_worktrees": "put_away"}"#),
+            CompletedWorktrees::PutAway
+        );
+        assert_eq!(
+            read(r#"{"completed_worktrees": "keep"}"#),
+            CompletedWorktrees::Keep
+        );
+    }
+
+    #[test]
     fn the_default_permission_mode_is_a_mode_or_last_used_and_absent_means_ask() {
         let read = |json: &str| {
             serde_json::from_str::<Settings>(json)
@@ -351,6 +378,7 @@ mod tests {
             theme: ThemeChoice::Light,
             follow_up: FollowUp::Queue,
             title_model: TitleChoice::Model("haiku".into()),
+            completed_worktrees: CompletedWorktrees::Keep,
             sidebar_width: Some(320.),
             sidebar_hidden: true,
             panel_width: Some(520.),

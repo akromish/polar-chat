@@ -17,6 +17,8 @@ use crate::app_tools::AppTools;
 use crate::chat::{Acted, Action, Chat, Effect};
 use crate::office::{self, Change, ModelLists, Office, Then, Work};
 
+const PLAN_SHOWN: &str = "The user sees the list.";
+
 pub type Input = Box<dyn FnOnce(&mut Engine) + Send>;
 
 pub type Post = Arc<dyn Fn(Input) + Send + Sync>;
@@ -61,8 +63,6 @@ pub struct Glance {
     pub activity: Activity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub busy: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub in_background: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -106,7 +106,6 @@ impl Glance {
         Self {
             activity: state.activity(),
             busy: state.is_busy(),
-            in_background: !state.background().is_idle(),
         }
     }
 }
@@ -318,6 +317,7 @@ impl Engine {
             Ok(AppTool::Browser(_) | AppTool::OpenFile { .. }) => {
                 self.notices.push(Notice::Panel { chat: id, call });
             }
+            Ok(AppTool::UpdatePlan(_)) => call.answer(ToolOutput::text(PLAN_SHOWN)),
             Err(error) => call.answer(ToolOutput::error(error)),
         }
     }
@@ -360,7 +360,7 @@ impl Engine {
         self.with_chat(id, &mut |chat| {
             left_over = made.take().and_then(|made| chat.worktree_made(made));
         });
-        let unclaimed = made.and_then(Result::ok).map(|made| made.worktree);
+        let unclaimed = made.and_then(Result::ok).and_then(Created::left_over);
         if let Some(worktree) = left_over.or(unclaimed) {
             thread::spawn(move || worktree.remove().ok());
         }

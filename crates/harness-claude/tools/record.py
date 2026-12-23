@@ -8,7 +8,7 @@ MCP servers, hooks, plugins and account details of whoever made it.
 
     record.py OUT.jsonl [--resume ID] [--deny] [--interrupt-after N]
               [--model NAME] [--effort LEVEL] [--seed DIR] [--attach NAME]... [--mcp-config JSON]
-              [--local-api [--local-tool COMMAND [--background [--stop-background]]]]
+              [--local-api [--local-tool COMMAND [--background [--stop-background]]] [--local-call NAME JSON]...]
               [--steer TEXT [--stop-steer]] [--history TEXT]
               PROMPT [PROMPT...]
 
@@ -23,7 +23,7 @@ the way the adapter does: an image inline, anything else as a mention at the
 end of the text. Repeat it for more files.
 
 `--mcp-config JSON` offers the session the MCP servers in JSON and no
-others, the way the adapter offers the app's browser tools. The polar-mcp
+others, the way the adapter offers the app's own tools. The polar-mcp
 example `canned_tools` answers like them without an app:
 `cargo build -p polar-mcp --example canned_tools`.
 
@@ -31,6 +31,8 @@ example `canned_tools` answers like them without an app:
 "Reply 1.", "Reply 2." and so on, for a recording of what the CLI itself does.
 It calls no model and leaves nothing in the recorder's Claude Code settings.
 With `--local-tool COMMAND` its first reply runs COMMAND in the shell.
+`--local-call NAME JSON` makes its next reply call the tool NAME with JSON as
+input. Repeat it for more calls, one to a reply, before the text.
 `--background` runs COMMAND in the background and records on until the CLI has
 answered its end with a turn of its own. `--stop-background` stops COMMAND once
 the first turn is over, the way the adapter does. COMMAND has to outlast that
@@ -73,6 +75,7 @@ import base64, http.server, json, os, re, shutil, subprocess, sys, tempfile, thr
 FAKE_SESSION = "00000000-0000-4000-8000-000000000001"
 WORK = "/work"
 STEER_ID = "01900000-0000-7000-8000-000000000001"
+PLAN_TOOL = "mcp__polar__plan_update"
 
 def with_history(content, history):
     if not history:
@@ -97,7 +100,7 @@ def with_attachments(prompt, work_dir, names):
 
 class LocalApi(http.server.BaseHTTPRequestHandler):
     replies = 0
-    tool = None
+    calls = []
     background = False
     slow = False
 
@@ -124,13 +127,12 @@ class LocalApi(http.server.BaseHTTPRequestHandler):
                    "model": request["model"], "content": [], "stop_reason": None, "stop_sequence": None,
                    "usage": {"input_tokens": 1, "output_tokens": 1}}
         first = LocalApi.replies == 1
-        if first and LocalApi.tool:
-            block = {"type": "tool_use", "id": "toolu_local1", "name": "Bash", "input": {}}
-            call = {"command": LocalApi.tool, "description": "Run it"}
+        if LocalApi.replies <= len(LocalApi.calls):
+            name, call = LocalApi.calls[LocalApi.replies - 1]
+            block = {"type": "tool_use", "id": f"toolu_local{LocalApi.replies}", "name": name, "input": {}}
             if LocalApi.background:
-                call["run_in_background"] = True
-            call = json.dumps(call)
-            deltas, stop = [{"type": "input_json_delta", "partial_json": call}], "tool_use"
+                call = dict(call, run_in_background=True)
+            deltas, stop = [{"type": "input_json_delta", "partial_json": json.dumps(call)}], "tool_use"
         else:
             block, stop = {"type": "text", "text": ""}, "end_turn"
             deltas = [{"type": "text_delta", "text": text} for text in ("Reply ", f"{LocalApi.replies}.")]
@@ -174,7 +176,7 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
     if effort:
         cmd += ["--effort", effort]
     if mcp_config:
-        cmd += ["--strict-mcp-config", "--mcp-config", mcp_config]
+        cmd += ["--strict-mcp-config", "--mcp-config", mcp_config, "--allowedTools", PLAN_TOOL]
     if resume:
         cmd += ["--resume", resume]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "MCP_"))}
@@ -537,7 +539,9 @@ def main():
         elif flag == "--local-api":
             local = True
         elif flag == "--local-tool":
-            LocalApi.tool = args.pop(0)
+            LocalApi.calls.append(("Bash", {"command": args.pop(0), "description": "Run it"}))
+        elif flag == "--local-call":
+            LocalApi.calls.append((args.pop(0), json.loads(args.pop(0))))
         elif flag == "--background":
             LocalApi.background = True
         elif flag == "--stop-background":

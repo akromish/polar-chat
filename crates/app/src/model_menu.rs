@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseDownEvent, Role,
-    SharedString, Stateful, Toggled, Window, div, prelude::*, px,
+    SharedString, Stateful, Toggled, Window, div, prelude::*, px, size,
 };
 use polar_core::{Effort, Harness, HarnessId, Model, ModelPick};
 
@@ -15,6 +15,12 @@ use crate::ui::{
     Control, LineInput, LineInputEvent, Placement, SliderEvent, harness_logo, icon_control,
     nearest_stop, popup, slider, stop_position, switch,
 };
+
+const MENU_WIDTH: f32 = 380.;
+
+const MOST_ROWS: usize = 6;
+
+const OPTIONS_HEIGHT: f32 = 36.;
 
 const EFFORT_LABEL_WIDTH: f32 = 40.;
 
@@ -67,6 +73,18 @@ impl Offer<'_> {
 
     fn offers_current(&self) -> bool {
         self.harnesses.iter().any(|item| item.id == self.current)
+    }
+
+    fn menu_height(&self) -> f32 {
+        let models = || self.harnesses.iter().map(|item| self.models_of(&item.id));
+        let longest = models().map(<[Model]>::len).max().unwrap_or(0);
+        let beside_the_rail = self.harnesses.len().saturating_sub(1);
+        let rows = longest.min(MOST_ROWS).max(beside_the_rail).max(1);
+        let options = match models().flatten().any(Model::has_options) {
+            true => OPTIONS_HEIGHT,
+            false => 0.,
+        };
+        search_menu::height_for(rows) + options
     }
 
     pub fn has_choices(&self) -> bool {
@@ -310,7 +328,8 @@ impl Menu<'_> {
         };
         let search = (!browsing_models.is_empty()).then(|| self.search.field());
 
-        search_menu::frame("model-menu", "Model")
+        let size = size(px(MENU_WIDTH), px(offer.menu_height()));
+        search_menu::frame("model-menu", "Model", size)
             .child(
                 div().flex_1().min_h_0().flex().children(rail).child(
                     div()
@@ -356,7 +375,7 @@ impl Menu<'_> {
         let models = self.offer.current_models();
         let pick = &self.offer.pick;
         let model = pick.model(models)?;
-        if model.efforts.is_empty() && model.toggles.is_empty() {
+        if !model.has_options() {
             return None;
         }
         let levels = model.efforts.as_slice();
@@ -414,8 +433,9 @@ impl Menu<'_> {
                 .items_center()
                 .justify_between()
                 .gap_2()
+                .min_h(px(OPTIONS_HEIGHT))
                 .px_2p5()
-                .py_2()
+                .py_1()
                 .border_t_1()
                 .border_color(theme::border())
                 .children(effort_control)

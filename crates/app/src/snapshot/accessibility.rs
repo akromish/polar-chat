@@ -29,12 +29,14 @@ struct Node {
 
 impl Node {
     fn is_control(&self) -> bool {
-        const NOT_CONTROLS: [&str; 12] = [
+        const NOT_CONTROLS: [&str; 14] = [
             "Window",
             "Dialog",
             "AlertDialog",
             "Group",
             "Label",
+            "List",
+            "ListItem",
             "Menu",
             "RadioGroup",
             "TabList",
@@ -415,6 +417,13 @@ fn a_chat_in_every_state() {
     });
     view.update(&mut app.cx, |view, cx| view.open_everything(cx));
     app.check("chat with everything open", &[]);
+    assert_eq!(app.names("List"), ["Plan, 1 of 3 done"]);
+    let steps = app.names("ListItem");
+    assert!(
+        steps.contains(&"Look at how the rows are drawn, done".to_owned())
+            && steps.contains(&"Run the tests, to do".to_owned()),
+        "{steps:?}"
+    );
 }
 
 fn message_with(text: &str, attachments: Vec<Attachment>, origin: Option<Origin>) -> ItemKind {

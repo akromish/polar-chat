@@ -15,6 +15,7 @@ pub mod mirror;
 pub mod model;
 pub mod moment;
 pub mod paths;
+pub mod plan;
 pub mod runtime;
 pub mod search;
 pub mod settings;
@@ -24,6 +25,7 @@ pub mod store;
 pub mod thread;
 pub mod title;
 pub mod transcript;
+pub mod unsent;
 pub mod usage;
 pub mod worktree;
 
@@ -31,7 +33,7 @@ pub use background::{
     BackgroundEnd, BackgroundOutcome, BackgroundRun, BackgroundTask, BackgroundWork,
 };
 pub use chats::{Activity, CHAT_LINK, ChatRef, Origin, linked_chat, mention_at};
-pub use draft::Draft;
+pub use draft::{Choices, Draft};
 pub use event::{
     Attachment, Choice, Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode,
     Request, RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,
@@ -49,9 +51,12 @@ pub use message::{ImageUpload, Message, Upload};
 pub use mirror::{Applied, ItemPatch, Patch, Publisher, Snapshot, Standing};
 pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Toggle};
 pub use moment::Moment;
+pub use plan::{MOST_PLAN_STEPS, PLAN_FLAG, PLAN_TOOL, PlanStatus, PlanStep, plan_from_call};
 pub use runtime::{Prepared, Rewound, Sent, ThreadRuntime, Update};
 pub use search::{Excerpt, Matches, MessageSearch, Query};
-pub use settings::{AgentCommand, Machine, PermissionChoice, Settings, ThemeChoice, TitleChoice};
+pub use settings::{
+    AgentCommand, CompletedWorktrees, Machine, PermissionChoice, Settings, ThemeChoice, TitleChoice,
+};
 pub use snooze::{Snooze, SnoozeChoice, snooze_choices};
 pub use state::{ChatState, Preparing};
 pub use store::ThreadStore;
@@ -59,5 +64,6 @@ pub use thread::{
     DEFAULT_TITLE, Section, Sections, ThreadId, ThreadMeta, Unseen, age_label, now_millis,
 };
 pub use transcript::{Change, Transcript};
+pub use unsent::{Drafts, Reopened, Unsent};
 pub use usage::{Outlook, UsageLimit, countdown_label};
-pub use worktree::{Created, Fate, Order, Source, Worktree};
+pub use worktree::{Created, Fate, LeftAt, Order, SetAside, Source, Worktree};

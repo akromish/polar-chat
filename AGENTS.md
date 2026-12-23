@@ -115,6 +115,10 @@ turns and validates what it emits.
     have its command and the whole path of the file its output goes to.
     `BackgroundEnded` says how a listed one ended; the next list is without it.
 
+17. A harness that declares `plan` reports the steps it means to take with
+    `PlanChanged`, inside a turn. Each report is the whole list, and each step has
+    words. The transcript drops the plan when the turn ends.
+
 - Every adapter crate runs `assert_harness_contract` in its tests.
 - To change a rule, change the validator, its test and this list in the
   same commit.
@@ -296,7 +300,31 @@ turns and validates what it emits.
   - The folder is renamed aside before it is deleted, so it goes whole or not
     at all. `finish_removals` deletes what a quit left half done. Never run
     `git worktree prune`: it forgets worktrees on a disk that is not mounted.
-  - A chat whose worktree is gone is an error that says how to bring it back.
+  - A completed chat gives its worktree up after a day (`worktree::due`), if
+    `Fate` says that nothing would be lost. `workspace/worktrees.rs` looks at start
+    and every hour, and says nothing about one that stays. It is not touched while a
+    chat works in it, has work in the background, a terminal in its panel or a
+    session that could not be resumed, or was active in the last day.
+    With `completed_worktrees` on `keep` none is due (`worktrees_due`), but one that
+    is away still comes back.
+  - Putting one away has an order that must stay: `ready_to_go` looks at it off the
+    main thread, `left_at` (its commit and branch) is saved in `meta.json`, the
+    folder is renamed aside on the main thread, and `SetAside::finish` does the
+    rest off it. So a message sent at any moment finds the folder whole or gone.
+  - The next message brings it back at the same path, which a harness needs to
+    resume its session. It waits like the first message of a new worktree
+    (`Work::BringBack`, `Preparing::MakingAgain`). `Worktree::start` decides where
+    it goes on: what git still has registered, then `left_at`, then its own branch.
+    A branch that is gone is made again at the commit. With none of them it is an
+    error that says which branch to make. This also covers a folder deleted by hand.
+  - Stopping that leaves a worktree that is already whole, because another chat may
+    have started in it. If it fails, nothing is left, and the next message tries again.
+  - Never give a new worktree a path that a chat names in its `meta.json`
+    (`named`), or the old chat would come back into the new one's files. Older
+    versions did, so two chats can name one path: it belongs to the one made later
+    (`worktree::holder`), and only that one puts it away or deletes it.
+  - A subagent without a worktree of its own works in its parent's. It has no
+    `worktree` in its `meta.json`, and its message brings the parent's back.
 - Run git through `core`'s `git.rs`. It clears variables such as `GIT_DIR`,
   never waits for a password, has a time limit or a `Cancel`, and stops git
   together with the programs git started. It blocks, so call it off the main
@@ -306,7 +334,9 @@ turns and validates what it emits.
   The menu that shows them is the `ModelPicker` in `model_menu.rs`, shared by
   both screens: a screen gives it an `Offer` and carries out the `Change` it
   answers with. The search, the list and the
-  fixed size of that menu and of the repo menu are `search_menu.rs`.
+  frame of that menu and of the repo menu are `search_menu.rs`. The model menu's
+  height comes from all the harnesses it offers (`Offer::menu_height`), never from
+  the one that is looked at, or it would jump.
 - A harness that can say how much of its plan is used declares `usage` and
   answers `Harness::usage` with its limits (`UsageLimit`). The usage screen
   asks each time it opens, off the main thread. Pace is worked out in
@@ -388,7 +418,9 @@ turns and validates what it emits.
   runtime turns the harness's lists into runs with times (`BackgroundWork`),
   ends them all with the session, and keeps the last 20 that ended until the
   app quits. Nothing of it is saved. It does not make
-  a chat `is_working`: it may be a server that is meant to keep running.
+  a chat `is_working`, because no turn runs: the chat's `Activity` is then
+  `Background`. The sidebar keeps such a chat in "Running" until the work ends,
+  also if it is a server, but a report to another chat does not wait for it.
   `Session::stop_background` stops one; the harness's next list says so.
 - Claude Code sends the whole list in `background_tasks_changed` each time it
   changes, before the tool call that started a command has its result. That
@@ -400,6 +432,21 @@ turns and validates what it emits.
   starts a turn to report it; after `stop_task` it does not. An interrupt with
   no turn running leaves background work alone. `record.py --background` and
   `--stop-background` record this with `--local-api`.
+- Claude Code has no checklist of its own to report. The one in Claude's desktop
+  app is an MCP tool of that app, so this app offers one too: `plan_update` on the
+  `polar` server. `core`'s `plan` module reads its input, for the server, which
+  tells the model about a mistake, and for the adapter, which makes the call a
+  `PlanChanged` instead of a step. The app itself does nothing with the call.
+  The adapter reads it because only it can tell a subagent's call from the chat's.
+- The CLI loads MCP tools on demand, and a model does not go looking for a
+  checklist. `_meta` with `anthropic/alwaysLoad` puts this one in every prompt, so
+  its description costs tokens in every chat: keep it short. `--allowedTools`
+  names it, and only it, so that nobody is asked whether they may see a list.
+  `record.py --local-call` recorded the `plan` fixture.
+- The server lists `plan_update` only when started with `PLAN_FLAG`, which the
+  runtime adds for a harness that declares `plan`. Codex and OpenCode have plans of
+  their own that their adapters do not read yet; they should report those with
+  `PlanChanged` rather than be given the tool.
 - Permission modes are this app's own four terms (`PermissionMode`). An
   adapter maps them to its harness's names and declares only the ones the
   harness really enforces. Never imitate a mode the harness lacks by
@@ -448,11 +495,14 @@ turns and validates what it emits.
 - Text is `theme::PROSE_SIZE`, `TEXT_SIZE`, `LABEL_SIZE` or `SMALL_SIZE`, never GPUI's
   `text_sm` or `text_xs`, which are smaller here than they look. A test
   enforces this.
+- `ui/thin_text.rs` turns off the thickening of glyphs by registering a default
+  for `AppleFontSmoothing`, which GPUI reads once, at the first glyph. A registered
+  default is not written to disk and gives way to one the user has set
+  (`defaults write dev.polarcode.app AppleFontSmoothing 2`). It has to run before
+  anything is drawn. It matters most on a display that is not Retina, and the
+  off-screen pictures are drawn as on a Retina one.
 - Corners are `theme::SMALL_RADIUS`, `CONTROL_RADIUS`, `CARD_RADIUS` or
   `PANEL_RADIUS`, never GPUI's `rounded_md` and its like. A test enforces this.
-- The greeting's font is in `crates/app/assets/fonts/`, with its license and a
-  `NOTICE.md` that says how it was made. `ui::init` loads it, and it has a family
-  name of its own so that an installed Source Serif is never used instead.
 - What opens over the window and takes the keyboard goes through
   `ui::keep_focus` (`ui::modal` already does), or Tab walks out of it into what
   is behind. An action that moves the focus, such as `Workspace::new_chat`,
@@ -576,8 +626,8 @@ turns and validates what it emits.
   by its first step's id, because groups are renumbered as a turn grows.
 - `Layout::now` decides what the end of a running turn shows (`Now`): the line of
   the live group, a reply being written, or neither, which is the only time the
-  transcript says "Diving…". `ThreadRuntime::now_for` is how long that has been
-  so. The view draws itself again each second only while there is a `Now`.
+  transcript says "Diving…". The time beside it is `ThreadRuntime::turn_for`, how
+  long the whole turn has run. The view draws itself again each second only while there is a `Now`.
 - Searching chats is `core`'s `search` module: `Query` says what matches,
   `Matches` puts the results in order, and `MessageSearch` reads the logs.
   It covers titles and what the user and the assistant said, not reasoning
@@ -647,6 +697,31 @@ turns and validates what it emits.
   real window; off-screen it stays at its starting pose.
 - A new kind of transcript row, or a new state of one, goes into
   `fixtures/gallery.jsonl` so that it shows up in `gallery.png`.
+
+## Drafts
+
+The rules come from how T3 Code does it. `core`'s `unsent` module keeps the drafts,
+`home_view.rs` decides which one is written in, and `workspace/drafts.rs` draws the
+rows. `snapshot/drafts.rs` tests them. `core`'s `Draft` is something else: the
+choices on the home screen, which a draft keeps as its `Choices`.
+
+- The home screen writes on one `Page`. `HomeView::turn` goes to a blank one or to a
+  draft, and saves the one it leaves first. If that fails it stays where it is, so
+  what was written is never lost. Every way off the home screen goes through it.
+- A draft is saved half a second after a change (`KEEP_AFTER`), when it is left and
+  when the app quits. It is kept until it is sent, emptied or discarded; nothing
+  deletes it for being old.
+- It gets its repo, model, level, switches, permission mode and "New worktree" back.
+  A blank page starts over on the default permission mode, with no switches and no
+  worktree. If the draft's harness is gone, its mode is not used on another.
+- A recording that is still being written down when its page is left holds the page
+  back (`turning`) until the words are in, so they land in the right draft.
+- A draft keeps the machine it was written for (`Choices::machine`) and reopens there.
+  Until that machine has said which harnesses it has, its choices are only held
+  (`Site::held`), so that saving the draft meanwhile does not lose them. If the machine
+  was removed, the draft is for this Mac and says so. The drafts themselves are always
+  here.
+- What is written in a chat's own composer is not a draft and is not saved.
 
 ## The terminal
 
@@ -932,6 +1007,9 @@ host program, and `snapshot/machines.rs` drives the app against a host.
 - Nothing of a chat elsewhere is saved here but its images, in the data folder's
   `machines/<name>/<chat>`, which are fetched when they are first shown. They are
   deleted when the machine no longer lists the chat, or is removed.
+- The host does not put away the worktrees of completed chats: only the app does that
+  (`workspace/worktrees.rs`), and only for this Mac's. One that is gone there is still
+  made again with the next message.
 - A message leaves the composer only for a machine that is connected. While it
   is on its way it stands with the queued ones, and one that did not arrive comes
   back to the composer. `deliver` first copies its files to the machine.
@@ -1057,6 +1135,8 @@ host program, and `snapshot/machines.rs` drives the app against a host.
 - `machines` in `settings.json` lists the other machines, each with a `name`, its
   `ssh` name and a `folder`. The name is what the app calls it and is also the
   folder of its images. `last_machine` is where the last new chat was started.
+- A draft is a folder in the data folder's `drafts`: `draft.json`, with a `version`,
+  and its images in `images`, like a chat's. An attached file or folder is only a path.
 - `queue` in `meta.json` holds the messages that wait to be sent, with their
   images already in the chat's `images` folder. Whether one was being steered
   is not saved: after a restart it is an ordinary waiting message.
@@ -1089,7 +1169,9 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   is running after a restart.
 - `worktree` in `meta.json` says which worktree the chat works in: its path, the
   repository it came from, its branch and the commit it started at. The chat's
-  `working_dir` is inside it, and `repo` still names the original.
+  `working_dir` is inside it, and `repo` still names the original. `left_at` in it
+  is where it stood when it was put away, and is cleared when a session starts.
+  It alone does not mean that the folder is gone: ask `Worktree::is_there`.
 - Deleting removes the chat's folder (`ThreadStore::delete`, which refuses
   an id that is not a single folder name). An open chat is deleted through
   `ThreadRuntime::delete`, which stops the session first and saves nothing

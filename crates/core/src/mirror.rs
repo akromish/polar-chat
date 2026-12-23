@@ -9,6 +9,7 @@ use crate::background::BackgroundWork;
 use crate::event::{Item, Request, TurnOutcome};
 use crate::harness::{HarnessId, HarnessRegistry};
 use crate::model::RunSettings;
+use crate::plan::PlanStep;
 use crate::state::{ChatState, Next, Preparing};
 use crate::thread::ThreadMeta;
 use crate::transcript::Transcript;
@@ -23,6 +24,8 @@ pub struct Standing {
     turn_active: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     requests: Vec<Request>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    plan: Vec<PlanStep>,
     background: BackgroundWork,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     next: Option<(HarnessId, RunSettings)>,
@@ -37,7 +40,6 @@ pub struct Standing {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Clocks {
     turn_millis: Option<u64>,
-    now_millis: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -82,7 +84,7 @@ pub struct Applied {
 
 pub struct Publisher {
     standing: Standing,
-    started: (Option<Instant>, Option<Instant>),
+    started: Option<Instant>,
     len: usize,
     streamed: HashMap<String, usize>,
 }
@@ -96,6 +98,7 @@ impl Standing {
             open: state.transcript.open_ids().to_vec(),
             turn_active: state.transcript.is_turn_active(),
             requests: state.transcript.requests().to_vec(),
+            plan: state.transcript.plan().to_vec(),
             background: state.background.clone(),
             next: state
                 .next
@@ -114,7 +117,6 @@ impl Clocks {
         let millis = |started: Option<Instant>| Some(started?.elapsed().as_millis() as u64);
         Self {
             turn_millis: millis(state.turn_started),
-            now_millis: millis(state.now_started),
         }
     }
 }
@@ -133,7 +135,7 @@ impl Publisher {
     pub fn new(state: &ChatState) -> Self {
         Self {
             standing: Standing::of(state),
-            started: (state.turn_started, state.now_started),
+            started: state.turn_started,
             len: state.transcript.items().len(),
             streamed: HashMap::new(),
         }
@@ -164,9 +166,8 @@ impl Publisher {
             patch.standing = Some(standing.clone());
         }
         self.standing = standing;
-        let started = (state.turn_started, state.now_started);
-        if self.started != started {
-            self.started = started;
+        if self.started != state.turn_started {
+            self.started = state.turn_started;
             patch.clocks = Some(Clocks::of(state));
         }
         (patch != Patch::default()).then_some(patch)
@@ -243,8 +244,12 @@ impl ChatState {
             entry.steering = standing.steering.contains(&entry.id);
         }
         self.harness = self.harnesses.get(&self.meta.harness);
-        self.transcript
-            .stand(standing.open, standing.turn_active, standing.requests);
+        self.transcript.stand(
+            standing.open,
+            standing.turn_active,
+            standing.requests,
+            standing.plan,
+        );
         self.background = standing.background;
         self.next = standing.next.and_then(|(harness, settings)| {
             Some(Next {
@@ -259,10 +264,8 @@ impl ChatState {
     }
 
     fn set_clocks(&mut self, clocks: Clocks) {
-        let started =
-            |millis: Option<u64>| Instant::now().checked_sub(Duration::from_millis(millis?));
-        self.turn_started = started(clocks.turn_millis);
-        self.now_started = started(clocks.now_millis);
+        let running = clocks.turn_millis.map(Duration::from_millis);
+        self.turn_started = running.and_then(|running| Instant::now().checked_sub(running));
     }
 }
 

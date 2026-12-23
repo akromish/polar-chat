@@ -1,11 +1,12 @@
 use std::fs;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use polar_core::runtime::SessionEvents;
 use polar_core::{
-    Attachment, BackgroundOutcome, BackgroundTask, Capabilities, Created, DEFAULT_TITLE, Decision,
-    Effort, FollowUp, Harness, HarnessEvent, HarnessId, Image, Item, ItemKind, Message,
+    Activity, Attachment, BackgroundOutcome, BackgroundTask, Capabilities, Created, DEFAULT_TITLE,
+    Decision, Effort, FollowUp, Harness, HarnessEvent, HarnessId, Image, Item, ItemKind, Message,
     PermissionMode, Preparing, Response, RunSettings, SessionHandle, SessionOptions, SessionRef,
     Snooze, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, ToolStatus, TurnOutcome, Unseen,
     Upload, Worktree, now_millis,
@@ -101,37 +102,65 @@ fn a_full_turn_is_saved_and_can_be_reopened() {
     assert!(!reopened.transcript().is_turn_active());
 }
 
-#[test]
-fn a_worktree_that_is_gone_is_reported_with_its_way_back_and_not_created() {
-    let mut fixture = fixture();
-    let path = fixture.dir.path().join("fix-it");
-    let worktree = Worktree {
-        path: path.clone(),
+fn worktree_at(path: &Path) -> Worktree {
+    Worktree {
+        path: path.to_owned(),
         source: "/work/app".into(),
         branch: "polar/fix-it".into(),
         base: "abc".into(),
-    };
-    fixture.meta.work_in(worktree.clone(), path.join("src"));
+        left_at: None,
+    }
+}
+
+#[test]
+fn a_worktree_that_cannot_be_made_again_is_reported_and_nothing_takes_its_place() {
+    let mut fixture = fixture();
+    let path = fixture.dir.path().join("fix-it");
+    fixture.meta.work_in(worktree_at(&path), path.join("src"));
     let mut runtime = open(&fixture, replay(Duration::ZERO));
-    let error = runtime.send("Hello").unwrap_err().to_string();
-    assert!(error.contains("worktree add"), "{error}");
+    let order = runtime.send("Hello").unwrap().worktree.unwrap();
+    let prepared = runtime.worktree_made(order.carry_out());
+    let problem = prepared.problem.unwrap();
+    assert!(problem.contains("could not be made again"), "{problem}");
+    assert_eq!(prepared.returned, Some("Hello".into()));
     assert!(!path.exists());
-    fixture.store.save_meta(&fixture.meta).unwrap();
-    assert_eq!(fixture.store.list().unwrap()[0].worktree, Some(worktree));
+}
+
+#[test]
+fn a_subagent_in_the_folder_of_its_parent_brings_that_worktree_back() {
+    let fixture = fixture();
+    let path = fixture.dir.path().join("fix-it");
+    let mut parent = fixture.meta.clone();
+    parent.work_in(worktree_at(&path), path.clone());
+    fixture.store.save_meta(&parent).unwrap();
+
+    let mut meta = fixture.meta.clone();
+    meta.id = ThreadId::generate();
+    meta.working_dir = path.join("src");
+    let store = fixture.store.clone();
+    let mut runtime = ThreadRuntime::open(meta, store, replay(Duration::ZERO)).unwrap();
+    assert!(runtime.send("Hello").unwrap().worktree.is_some());
+
+    fs::create_dir_all(path.join("src")).unwrap();
+    let prepared = runtime.worktree_made(Ok(Created {
+        worktree: worktree_at(&path),
+        working_dir: path.join("src"),
+        problems: Vec::new(),
+        goes_with_chat: false,
+    }));
+    assert!(prepared.events.is_some());
+    assert_eq!(runtime.meta().worktree, None, "it is still its parent's");
 }
 
 fn created(fixture: &Fixture) -> Created {
     let path = fixture.dir.path().join("fix-it");
     fs::create_dir_all(&path).unwrap();
+    fs::write(path.join(".git"), "").unwrap();
     Created {
-        worktree: Worktree {
-            path: path.clone(),
-            source: "/work/app".into(),
-            branch: "polar/fix-it".into(),
-            base: "abc".into(),
-        },
+        worktree: worktree_at(&path),
         working_dir: path,
         problems: vec!["A submodule is missing.".into()],
+        goes_with_chat: true,
     }
 }
 
@@ -424,7 +453,8 @@ fn background_work_is_listed_while_its_session_lives_and_its_turn_is_timed() {
 
     runtime.handle_event(generation, listed(std::slice::from_ref(&task)));
     assert_eq!(running(&runtime), std::slice::from_ref(&task));
-    assert!(!runtime.is_working(), "it may be a server left running");
+    assert!(!runtime.is_working(), "no turn runs");
+    assert_eq!(runtime.activity(), Activity::Background);
 
     let before = runtime.transcript().items().len();
     let reply = Item {
@@ -457,8 +487,11 @@ fn background_work_is_listed_while_its_session_lives_and_its_turn_is_timed() {
     assert!(matches!(time.kind, ItemKind::TurnTime { .. }), "{time:?}");
 
     runtime.handle_event(generation, listed(&[task]));
-    runtime.session_closed(generation);
+    assert_eq!(runtime.activity(), Activity::Background);
+    let closed = runtime.session_closed(generation);
     assert!(runtime.background().is_idle(), "it ended with the session");
+    assert_eq!(runtime.activity(), Activity::Idle);
+    assert!(closed.meta_changed, "the sidebar orders by when it ended");
     let outcomes: Vec<_> = runtime
         .background()
         .finished()
@@ -467,6 +500,35 @@ fn background_work_is_listed_while_its_session_lives_and_its_turn_is_timed() {
     assert_eq!(outcomes.len(), 2);
     assert!(outcomes.contains(&BackgroundOutcome::Completed));
     assert!(outcomes.contains(&BackgroundOutcome::Stopped));
+}
+
+#[test]
+fn the_time_of_a_running_turn_does_not_start_again_with_each_step() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    assert_eq!(runtime.turn_for(), Duration::ZERO);
+    let generation = runtime.send("one").unwrap().events.unwrap().generation;
+    let mut before = Duration::ZERO;
+    let said = |id: &str| HarnessEvent::ItemCompleted {
+        item: Item {
+            id: id.into(),
+            kind: ItemKind::AssistantMessage { text: id.into() },
+        },
+    };
+    for event in [HarnessEvent::TurnStarted, said("first"), said("second")] {
+        std::thread::sleep(Duration::from_millis(2));
+        runtime.handle_event(generation, event);
+        let now = runtime.turn_for();
+        assert!(now >= before + Duration::from_millis(2), "{now:?}");
+        before = now;
+    }
+    runtime.handle_event(
+        generation,
+        HarnessEvent::TurnEnded {
+            outcome: TurnOutcome::Completed,
+        },
+    );
+    assert_eq!(runtime.turn_for(), Duration::ZERO);
 }
 
 #[test]

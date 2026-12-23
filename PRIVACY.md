@@ -17,6 +17,8 @@ These are in `~/Library/Application Support/Polar Code` unless noted:
 
 - **Chats**, with their attached images, and your **settings**, so you can
   return to them.
+- **Drafts** of new chats, with their attached images, until you send or discard
+  them.
 - **The Quran's text and fonts**, so it opens without a connection.
 - **The verse and reading you were last on**, so the reader can return there.
   This can say something about your religion, which many laws treat as

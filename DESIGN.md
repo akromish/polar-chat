@@ -268,20 +268,26 @@ in the light one.
 
 ## Type
 
-Three families. The UI font is the system's (San Francisco on macOS); the app
+Two families. The UI font is the system's (San Francisco on macOS); the app
 names none and lets GPUI choose. The mono font is `theme::MONO_FONT`,
-Menlo. The greeting alone is in a serif, `theme::GREETING_FONT`: Source
-Serif 4 cut for size 32, a little heavier than Regular so its thin strokes hold. The Quran's Arabic is set in
-quran.com's fonts, which `ui::mushaf_text` draws.
+Menlo. The Quran's Arabic alone is set in quran.com's fonts, which
+`ui::mushaf_text` draws. The greeting was in a serif for a while and looked
+cheap: it is in the UI font like everything else, only larger.
 
 | Size | Weight | Used for |
 | --- | --- | --- |
-| 32 | Regular | The greeting on the home screen, in the serif. Nothing else. `theme::GREETING_SIZE`. |
+| 28 | Regular | The greeting on the home screen. Nothing else. `theme::GREETING_SIZE`. |
 | 17.5 | Medium | The title of a screen or panel, such as Settings. How much of a limit is left, on the usage screen. |
 | 15 | Regular | Replies, the user's messages and the composer, all on 21 px lines. `theme::PROSE_SIZE`, `theme::PROSE_LINE_HEIGHT`. |
-| 14 | Regular | Thoughts, steps of work, a document in the panel, a request's question, the title of the open chat, the name of a setting. `theme::TEXT_SIZE`. |
+| 14 | Regular | Thoughts, steps of work, a plan, a document in the panel, a request's question, the title of the open chat, the name of a setting. `theme::TEXT_SIZE`. |
 | 13 | Regular | Controls, menus, fields of one line, sidebar rows, descriptions. `theme::LABEL_SIZE`. |
 | 12 | Regular | The status line under a title, menu headings and descriptions, tool output, diffs, the terminal (on 16 px lines). `theme::SMALL_SIZE`. |
+
+Text is drawn with the strokes the font has. macOS can thicken them ("font
+smoothing"), and GPUI does so by default, more the lighter the text. On a dark
+ground and a display that is not Retina that lays down almost a quarter more ink
+and makes the page glare, though the colors are the same. `ui::init` turns it
+off. If text feels too heavy or too faint, look there before changing `text`.
 
 Nothing is smaller than 12. GPUI's own `text_sm` and `text_xs` are 12.25 and
 10.5 px here (see Space and layout), so a test keeps them out of the app.
@@ -465,8 +471,10 @@ and a chevron, with no fill until the pointer is over it. It opens a menu.
 The pickers under the composer sit outside its frame, right-aligned.
 
 **Menu with a search** (`search_menu.rs`). What the model and the repo picker
-open: a panel built like a menu, 320 by 320 whatever is in it, so nothing moves
-while it is searched or another harness is looked at. A 36 px search field,
+open: a panel built like a menu, whose size stays the same while it is searched
+or another harness is looked at, so nothing moves. The repo picker's is 320 by
+320. The model picker's is 380 wide and as high as the longest list of models
+any harness has, up to six rows, past which the list scrolls. A 36 px search field,
 "Search models" or "Search repos", stands over a hairline, and the list under
 it takes the room that is left and scrolls. It opens at the current choice with
 the keyboard in the field, which has no accent border because nothing else in
@@ -474,8 +482,8 @@ the panel takes typing. A model is found by the words in its name or its id, a
 repo by its name. An empty list says "No models found" or "No repos found". Up
 and Down move the `button` fill, Return picks and closes, Escape closes, and the
 composer has the keyboard again. The model picker has the reasoning slider and
-the model's switches under another hairline; the switches go on a line of their
-own when they do not fit. With more than one harness their logos stand in a
+the model's switches on one line of 36 px under another hairline; the switches go
+on a line of their own when they do not fit. With more than one harness their logos stand in a
 rail at its left, on the home screen and in a chat alike. Looking at another
 harness changes nothing until one of its models is picked.
 
@@ -536,7 +544,8 @@ then the action, which is `danger` text on the `button` fill and takes the
 Return does the action until Tab has moved to a button, and from then on
 presses that button. The keyboard stays in it, as in a modal. Deleting a
 chat with a worktree adds a paragraph on what happens to the worktree and why, and "Keep worktree" between the two buttons
-unless it stays anyway. Deleting a chat with subagents says that they stay, as
+unless it stays anyway. If the worktree was put away already, the
+paragraph is there only when its branch stays, and there is no "Keep worktree". Deleting a chat with subagents says that they stay, as
 chats of their own.
 
 **Polar scene** (`ui::polar_scene`). The one picture in the app, along the
@@ -661,13 +670,27 @@ there is to say:
 - *Neither yet*: "Diving…", so only between a message or a reply and what comes
   next.
 
-After two seconds the time since that began follows: "12s", "1m 4s".
+After two seconds the time follows: "12s", "1m 4s". It is the time of the whole
+turn and does not start again with a step or a reply.
+
+**Plan** (`plan_card.rs`). While a turn runs, the steps the harness means to take
+stand as a card under the line that says what is happening now, at the very end
+of the transcript: `surface`, a border, radius 10, 14 px text on 20 px lines. A
+step that is done has a 16 px check, the one it is on a filled 8 px dot, and one
+still to come an empty dot, so the state is told by shape and not by color alone.
+Only the step it is on is in `text`; the others, their marks too, are `muted`. A long step runs on
+to more lines. Nothing in the card moves or can be pressed. It is there only if the
+harness sent a plan, stays while a request is open, and goes when the turn ends:
+then the answer is what counts. The call that sent it is not a step of the work.
 
 **Making a worktree.** While a chat's worktree is made, "Making the worktree…"
 stands in Diving's place under the message, and in the chat's sidebar row. After
 Stop it says "Removing the worktree…". The mark is left out, because no harness
 is working. If it is stopped or fails, the message goes back into the chat's
-composer, and a failure is told in the problem banner.
+composer, and a failure is told in the problem banner. When a chat's worktree was
+put away, its next message says "Making the worktree again…" in the same places.
+That it was put away is not announced: only opening a terminal there says so, in
+the panel's banner.
 
 **Switching harness.** A pick in a chat shows in the picker at once. Until it
 has taken effect a line of 13 px `muted` at the left of the pickers says when it
@@ -755,10 +778,21 @@ takes it. Once a result is open and the field has let go of the keyboard, only
 the close button and Escape in the field do. With nothing to show it says "No chats
 found".
 
+**Drafts** (`workspace/drafts.rs`). What was written on the home screen and not
+sent stands above "Ready" under "Drafts" and their count, newest first. A row is
+28 high: the first line of the text, or the name of what is attached, and its age;
+`Icon::Paperclip` in `muted` leads one with attachments. Under the pointer the age
+gives way to a close button, "Discard", which asks first, as does "Discard" in the
+menu of a right click. A draft gets its row when you leave it, not while it is
+first written, so the sidebar does not move under your typing. One that was opened
+from its row keeps it, `selected`. Past about a third of the room the list scrolls.
+With no drafts nothing is drawn.
+
 **Sidebar sections.** The chats stand in four sections: "Ready", "Running",
-"Snoozed" and "Completed". A chat is running while its harness works. It is
-ready when it is your turn: the harness finished, failed, was stopped, or needs
-your answer. Each heading is 13 px `muted`, all but "Ready" with how many chats
+"Snoozed" and "Completed". A chat is running while its harness works, and after
+that for as long as work it left in the background goes on. It is
+ready when it is your turn: the harness finished with nothing left running, failed
+with nothing left running, was stopped, or needs your answer. Each heading is 13 px `muted`, all but "Ready" with how many chats
 they have, and a section with no chats is not drawn. In each but "Snoozed", the
 chat whose status changed last is on top, so one that just finished tops "Ready" whenever it was
 started. A chat whose subagent works is running too, and one whose subagent asks

@@ -10,7 +10,7 @@ use crate::handoff::{Handoff, Parked};
 use crate::harness::HarnessId;
 use crate::model::Effort;
 use crate::snooze::Snooze;
-use crate::worktree::Worktree;
+use crate::worktree::{LeftAt, Worktree};
 
 pub const DEFAULT_TITLE: &str = "New chat";
 
@@ -156,6 +156,14 @@ impl ThreadMeta {
         self.worktree = Some(worktree);
         self.wants_worktree = false;
         self.working_dir = working_dir;
+    }
+
+    pub fn set_left_at(&mut self, left_at: LeftAt) -> bool {
+        let Some(worktree) = &mut self.worktree else {
+            return false;
+        };
+        worktree.left_at = Some(left_at);
+        true
     }
 
     pub fn touch(&mut self) {

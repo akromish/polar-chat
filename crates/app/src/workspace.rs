@@ -1,8 +1,10 @@
 mod beside;
 mod desk;
+mod drafts;
 mod families;
 mod machines;
 mod roster;
+mod worktrees;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -20,11 +22,11 @@ use gpui::{
 };
 use polar_core::delegation::Outline;
 use polar_core::{
-    Activity, ChatRef, Draft, Excerpt, Fate, FileLink, FollowUp, HarnessId, HarnessRegistry,
-    Machine, Matches, Message, MessageSearch, Model, PermissionChoice, Query, Section, Sections,
-    Settings, Snooze, SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore,
-    TitleChoice, Unseen, Worktree, age_label, delegation, files, now_millis, paths, snooze_choices,
-    title, worktree,
+    Activity, ChatRef, CompletedWorktrees, Draft, Drafts, Excerpt, Fate, FileLink, FollowUp,
+    HarnessId, HarnessRegistry, Machine, Matches, Message, MessageSearch, Model, PermissionChoice,
+    Query, Section, Sections, Settings, Snooze, SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta,
+    ThreadRuntime, ThreadStore, TitleChoice, Unseen, Worktree, age_label, delegation, files,
+    now_millis, paths, snooze_choices, title, worktree,
 };
 use polar_engine::office::{self, Change};
 use polar_engine::{AppTools, ModelLists, Office};
@@ -40,7 +42,7 @@ use self::roster::Roster;
 use crate::chat_menu::KnownChats;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
-use crate::home_view::{HomeEvent, HomeView};
+use crate::home_view::{HomeEvent, HomeView, Turn};
 use crate::message_input::MessageInput;
 use crate::panel::{Opened, Panel, PanelEvent};
 use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
@@ -121,6 +123,8 @@ const RUNNING_SHOWN_CLOSED: usize = 2;
 const ASKS: &str = "Asks";
 
 const SUBAGENTS_STAY: &str = "Its subagents stay as chats of their own.";
+
+const ATTACHED_FILES_STAY: &str = "Attached files stay where they are.";
 
 const CHAT_IS_GONE: &str = "That chat has been deleted.";
 
@@ -221,6 +225,7 @@ fn excerpt_text(excerpt: &Excerpt) -> StyledText {
 
 pub struct WorkspaceOptions {
     pub store: ThreadStore,
+    pub drafts: Drafts,
     pub harnesses: HarnessRegistry,
     pub default_harness: Option<HarnessId>,
     pub working_dir: PathBuf,
@@ -228,6 +233,7 @@ pub struct WorkspaceOptions {
     pub theme: ThemeChoice,
     pub follow_up: FollowUp,
     pub title_model: TitleChoice,
+    pub completed_worktrees: CompletedWorktrees,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
@@ -276,6 +282,7 @@ pub struct Workspace {
     permission_choice: PermissionChoice,
     follow_up: FollowUp,
     title_choice: TitleChoice,
+    completed_worktrees: CompletedWorktrees,
     models: Rc<ModelLists>,
     sidebar_width: f32,
     sidebar_hidden: bool,
@@ -343,9 +350,14 @@ enum RowAction {
     Wake,
     CopyLink,
     Delete,
+    Discard,
 }
 
 impl RowAction {
+    fn is_risky(self) -> bool {
+        matches!(self, Self::Delete | Self::Discard)
+    }
+
     fn offered_in(section: Section) -> &'static [Self] {
         match section {
             Section::Ready | Section::Running => {
@@ -364,6 +376,7 @@ impl RowAction {
             Self::Wake => "Wake",
             Self::CopyLink => "Copy link",
             Self::Delete => "Delete",
+            Self::Discard => "Discard",
         }
     }
 }
@@ -377,10 +390,14 @@ enum Question {
         chat: ThreadId,
         item_id: String,
     },
+    Discard {
+        draft: ThreadId,
+    },
 }
 
 struct Doomed {
     worktree: Worktree,
+    is_there: bool,
     fate: Option<Fate>,
 }
 
@@ -389,29 +406,45 @@ impl Doomed {
         matches!(self.fate, Some(Fate::Stays { .. }))
     }
 
-    fn consequence(&self) -> String {
-        match &self.fate {
+    fn may_be_kept(&self) -> bool {
+        self.is_there && !self.stays()
+    }
+
+    fn consequence(&self) -> Option<String> {
+        if !self.is_there {
+            return self.kept_branch();
+        }
+        Some(match &self.fate {
             None => "Its worktree goes too, unless something in it would be lost. Looking\u{2026}"
                 .to_owned(),
             Some(Fate::Goes {
                 unmerged_commits: 0,
             }) => "Its worktree goes too. Nothing in it is uncommitted or unmerged.".to_owned(),
-            Some(Fate::Goes { unmerged_commits }) => {
-                let commits = match unmerged_commits {
-                    1 => "a commit that is".to_owned(),
-                    count => format!("{count} commits that are"),
-                };
-                format!(
-                    "Its worktree goes too. The branch {} stays, because it has {commits} not \
-                     merged yet.",
-                    self.worktree.branch
-                )
+            Some(Fate::Goes { .. }) => {
+                let branch = self.kept_branch().unwrap_or_default();
+                format!("Its worktree goes too. {branch}")
             }
             Some(Fate::Stays { because }) => format!(
                 "Its worktree stays at {}: {because}.",
                 paths::abbreviate_home(&self.worktree.path)
             ),
-        }
+        })
+    }
+
+    fn kept_branch(&self) -> Option<String> {
+        let commits = match self.fate {
+            Some(Fate::Goes {
+                unmerged_commits: 1,
+            }) => "a commit that is".to_owned(),
+            Some(Fate::Goes {
+                unmerged_commits: count @ 2..,
+            }) => format!("{count} commits that are"),
+            _ => return None,
+        };
+        Some(format!(
+            "The branch {} stays, because it has {commits} not merged yet.",
+            self.worktree.branch
+        ))
     }
 }
 
@@ -469,6 +502,7 @@ impl Workspace {
     pub fn new(options: WorkspaceOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let WorkspaceOptions {
             store,
+            drafts,
             harnesses,
             default_harness,
             working_dir,
@@ -476,6 +510,7 @@ impl Workspace {
             theme,
             follow_up,
             title_model,
+            completed_worktrees,
             sidebar_width,
             sidebar_hidden,
             panel_width,
@@ -508,15 +543,19 @@ impl Workspace {
         );
         let dictation =
             cx.new(|_| Dictation::new(dictation, dictation_words.clone(), &working_dir));
-        cx.background_spawn({
-            let base = working_dir.clone();
-            async move { worktree::finish_removals(&base) }
-        })
-        .detach();
+        let base = working_dir.clone();
         let known_chats = cx.new(|_| KnownChats::default());
         let home = cx.new(|cx| {
             let (dictation, known_chats) = (dictation.clone(), known_chats.clone());
-            HomeView::new(draft, working_dir, dictation, known_chats, window, cx)
+            HomeView::new(
+                draft,
+                drafts,
+                working_dir,
+                dictation,
+                known_chats,
+                window,
+                cx,
+            )
         });
         for harness in harnesses.iter() {
             let id = harness.id();
@@ -532,11 +571,16 @@ impl Workspace {
             })
             .detach();
         }
-        let _home_events =
-            cx.subscribe_in(&home, window, |this, _, event: &HomeEvent, window, cx| {
-                let HomeEvent::Started { meta, message } = event;
-                this.start_chat(meta.clone(), message.clone(), window, cx);
-            });
+        let _home_events = cx.subscribe_in(
+            &home,
+            window,
+            |this, _, event: &HomeEvent, window, cx| match event {
+                HomeEvent::Started { meta, message } => {
+                    this.start_chat(*meta.clone(), message.clone(), window, cx)
+                }
+                HomeEvent::DraftsChanged => cx.notify(),
+            },
+        );
 
         let settings = cx.new(|cx| {
             SettingsView::new(
@@ -546,6 +590,7 @@ impl Workspace {
                     permission_choice: permission_mode,
                     follow_up,
                     title_choice: title_model.clone(),
+                    completed_worktrees,
                     dictation_words,
                 },
                 &harnesses,
@@ -630,6 +675,7 @@ impl Workspace {
             permission_choice: permission_mode,
             follow_up,
             title_choice: title_model,
+            completed_worktrees,
             models: Rc::default(),
             sidebar_width: sidebar_width
                 .filter(|width| width.is_finite())
@@ -689,6 +735,7 @@ impl Workspace {
             home.select_machine(last_machine.as_deref(), cx)
         });
         workspace.keep_quran_current(cx);
+        workspace.keep_worktrees_tidy(base, cx);
         workspace.apply_theme(window, cx);
         workspace.focus_home(window, cx);
         workspace.refresh_title_source(cx);
@@ -997,6 +1044,10 @@ impl Workspace {
                 self.open_file_for_agent(call, id, path, line, window, cx);
                 return;
             }
+            Ok(AppTool::UpdatePlan(_)) => {
+                call.answer(ToolOutput::text("The user sees the list."));
+                return;
+            }
             Err(error) => {
                 call.answer(ToolOutput::error(error));
                 return;
@@ -1293,6 +1344,10 @@ impl Workspace {
                 self.tell_how_to_name();
                 Settings::write_one(&self.settings_file, "title_model", choice)
             }
+            SettingsEvent::CompletedWorktreesChosen(choice) => {
+                self.choose_completed_worktrees(*choice, cx);
+                Settings::write_one(&self.settings_file, "completed_worktrees", choice)
+            }
             SettingsEvent::DictationWordsChosen(words) => {
                 self.dictation
                     .update(cx, |dictation, _| dictation.set_words(words.clone()));
@@ -1355,13 +1410,18 @@ impl Workspace {
         if self.dialog.is_some() || self.asking.is_some() {
             return;
         }
-        self.leave_dictation(cx);
-        self.active = None;
-        self.reset_home_permission_mode(cx);
+        let mode = self.permission_choice.resolve(&self.threads);
+        self.show_home(Turn::ToBlank(mode), window, cx);
         self.home.update(cx, |home, cx| {
             home.refresh(cx);
             cx.notify();
         });
+    }
+
+    fn show_home(&mut self, turn: Turn, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_dictation(cx);
+        self.active = None;
+        self.home.update(cx, |home, cx| home.turn(turn, window, cx));
         self.focus_home(window, cx);
         cx.notify();
     }
@@ -1603,6 +1663,11 @@ impl Workspace {
         }
         if self.active.as_ref() != Some(&id) {
             self.leave_dictation(cx);
+        }
+        if self.active.is_none() {
+            let mode = self.permission_choice.resolve(&self.threads);
+            self.home
+                .update(cx, |home, cx| home.turn(Turn::ToBlank(mode), window, cx));
         }
         self.problem.take_if(|problem| problem == CHAT_IS_GONE);
         self.active = Some(id);
@@ -1856,9 +1921,12 @@ impl Workspace {
     }
 
     fn follow_rows(&mut self, cx: &mut Context<Self>) {
-        for meta in self.threads.iter() {
+        let drafts = self.home.read(cx).listed_drafts();
+        let drafts: Vec<ThreadId> = drafts.map(|unsent| unsent.id.clone()).collect();
+        let chats = self.threads.iter().map(|meta| meta.id.clone());
+        for id in chats.chain(drafts) {
             self.row_focus
-                .entry(meta.id.clone())
+                .entry(id)
                 .or_insert_with(|| cx.focus_handle());
         }
     }
@@ -1877,6 +1945,15 @@ impl Workspace {
     }
 
     fn open_row_menu(&mut self, id: ThreadId, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.is_draft(&id, cx) {
+            self.row_menu = Some(RowMenu {
+                id,
+                position,
+                offers: Offers::Actions(&[RowAction::Discard]),
+            });
+            cx.notify();
+            return;
+        }
         let Some(meta) = self.threads.iter().find(|meta| meta.id == id) else {
             return;
         };
@@ -1922,6 +1999,7 @@ impl Workspace {
                 Some(RowAction::Wake) => self.set_snoozed(&id, None, cx),
                 Some(RowAction::CopyLink) => self.copy_link(&id, cx),
                 Some(RowAction::Delete) => self.ask_to_delete(id, window, cx),
+                Some(RowAction::Discard) => self.ask_to_discard(id, window, cx),
                 None => {}
             },
         }
@@ -1937,7 +2015,15 @@ impl Workspace {
 
     fn worktree_of(&self, id: &ThreadId) -> Option<Worktree> {
         let meta = self.threads.iter().find(|meta| meta.id == *id)?;
-        meta.worktree.clone()
+        let worktree = meta.worktree.as_ref()?;
+        let beside: Vec<ThreadMeta> = self
+            .threads
+            .iter()
+            .filter(|other| other.machine == meta.machine)
+            .cloned()
+            .collect();
+        let holder = worktree::holder(&worktree.path, &beside)?;
+        (holder.id == *id).then(|| worktree.clone())
     }
 
     pub(crate) fn ask_to_delete(
@@ -1969,9 +2055,11 @@ impl Workspace {
             })
             .detach();
         }
+        let is_elsewhere = self.machine_of(&id).is_some();
         let question = Question::Delete {
             chat: id,
             worktree: worktree.map(|worktree| Doomed {
+                is_there: is_elsewhere || worktree.is_there(),
                 worktree,
                 fate: None,
             }),
@@ -2007,6 +2095,7 @@ impl Workspace {
                 }
                 cx.notify();
             }
+            Some(Question::Discard { draft }) => self.discard(&draft, window, cx),
             None => {}
         }
     }
@@ -2320,7 +2409,8 @@ impl Workspace {
             .woke_at(families.now)
             .map(|_| RowStatus::new("Woke up", theme::sidebar_accent()));
         unseen.or(woke).or_else(|| {
-            glance.in_background.then(|| {
+            let has_background = under.has_background() || glance.activity == Activity::Background;
+            has_background.then(|| {
                 RowStatus::new("Running in background", theme::sidebar_muted())
                     .briefly("In background")
             })
@@ -2510,6 +2600,7 @@ impl Workspace {
                         .min_h_0()
                         .flex()
                         .flex_col()
+                        .children(self.render_drafts(families.now, window, cx))
                         .children(self.render_ready(&ready, &families, window, cx)),
                 )
                 .children(self.render_running(&running, &families, window, cx))
@@ -2565,7 +2656,7 @@ impl Workspace {
         under_cursor: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let is_active = self.active.as_ref() == Some(id);
+        let is_active = self.active.as_ref() == Some(id) || self.is_open_draft(id, cx);
         div()
             .id(ElementId::Name(format!("thread-{id}").into()))
             .when_some(self.row_focus.get(id), |row, focus| row.track_focus(focus))
@@ -2753,7 +2844,7 @@ impl Workspace {
             Offers::Actions(actions) => {
                 let choices = actions
                     .iter()
-                    .map(|action| Choice::new(action.label()).danger(*action == RowAction::Delete));
+                    .map(|action| Choice::new(action.label()).danger(action.is_risky()));
                 ("Chat", None, choices.collect())
             }
             Offers::Snoozes(snoozes) => {
@@ -2789,9 +2880,10 @@ impl Workspace {
     fn render_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let doomed = match self.asking.as_ref()? {
             Question::Delete { worktree, .. } => worktree.as_ref(),
-            Question::Edit { .. } => None,
+            Question::Edit { .. } | Question::Discard { .. } => None,
         };
         let mut leaves_subagents = false;
+        let mut has_attachments = false;
         let (question, consequence, action) = match self.asking.as_ref()? {
             Question::Delete { chat, .. } => {
                 leaves_subagents = delegation::subagents_of(chat, &self.threads)
@@ -2815,11 +2907,24 @@ impl Workspace {
                     .to_owned(),
                 "Edit",
             ),
+            Question::Discard { draft } => {
+                has_attachments = self
+                    .home
+                    .read(cx)
+                    .listed_drafts()
+                    .any(|unsent| unsent.id == *draft && unsent.attachments() > 0);
+                (
+                    "Discard this draft?".to_owned(),
+                    "What you wrote is removed from this Mac. This cannot be undone.".to_owned(),
+                    "Discard",
+                )
+            }
         };
         let question = SharedString::from(question);
         let more = [
             leaves_subagents.then(|| SUBAGENTS_STAY.to_owned()),
-            doomed.map(Doomed::consequence),
+            has_attachments.then(|| ATTACHED_FILES_STAY.to_owned()),
+            doomed.and_then(Doomed::consequence),
         ];
         let more: Vec<String> = more.into_iter().flatten().collect();
         let description = [consequence.clone()]
@@ -2858,7 +2963,7 @@ impl Workspace {
                     .child(button("cancel-question", "Cancel").on_click(
                         cx.listener(|this, _, window, cx| this.cancel_question(window, cx)),
                     ))
-                    .children(doomed.filter(|doomed| !doomed.stays()).map(|_| {
+                    .children(doomed.filter(|doomed| doomed.may_be_kept()).map(|_| {
                         button("keep-worktree", "Keep worktree").on_click(
                             cx.listener(|this, _, window, cx| this.keep_worktree(window, cx)),
                         )

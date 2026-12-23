@@ -1,8 +1,8 @@
 use anyhow::Result;
 use gpui::{AppContext as _, Context, Window};
 use polar_core::{
-    Activity, ChatState, HarnessId, HarnessRegistry, Model, ThreadId, ThreadMeta, ThreadStore,
-    TitleChoice,
+    Activity, ChatState, HarnessId, HarnessRegistry, LeftAt, Model, ThreadId, ThreadMeta,
+    ThreadStore, TitleChoice,
 };
 use polar_engine::office::{self, Change};
 use polar_engine::{Chat, ModelLists, Office, Work};
@@ -156,6 +156,15 @@ impl Workspace {
                 self.with_chat(id, &mut |chat| change.while_open(chat), cx);
             }
             false => self.change_closed(id, &mut |meta| change.while_closed(meta), cx),
+        }
+    }
+
+    pub(super) fn keep_left_at(&mut self, id: &ThreadId, left_at: &LeftAt, cx: &mut Context<Self>) {
+        match self.open.contains_key(id) {
+            true => {
+                self.with_chat(id, &mut |chat| chat.set_left_at(left_at.clone()), cx);
+            }
+            false => self.change_closed(id, &mut |meta| meta.set_left_at(left_at.clone()), cx),
         }
     }
 

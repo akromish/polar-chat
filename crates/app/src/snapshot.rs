@@ -14,12 +14,12 @@ use gpui::{
     MouseUpEvent, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 use polar_core::{
-    Attachment, BackgroundOutcome, BackgroundTask, Capabilities, ChatRef, Choice, Decision, Effort,
-    Fate, FollowUp, Harness, HarnessEvent, HarnessId, HarnessRegistry, Item, ItemKind, Message,
-    Model, Origin, PermissionChoice, PermissionMode, Request, RequestKind, Response, RunSettings,
-    Section, Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta,
-    ThreadStore, TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UsageLimit, now_millis,
-    snooze_choices,
+    Attachment, BackgroundOutcome, BackgroundTask, Cancel, Capabilities, ChatRef, Choice,
+    CompletedWorktrees, Decision, Drafts, Effort, Fate, FollowUp, Harness, HarnessEvent, HarnessId,
+    HarnessRegistry, Item, ItemKind, Message, Model, Origin, PermissionChoice, PermissionMode,
+    PlanStatus, PlanStep, Request, RequestKind, Response, RunSettings, Section, Session,
+    SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
+    TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UsageLimit, now_millis, snooze_choices,
 };
 use polar_harness_replay::ReplayHarness;
 use polar_quran::{
@@ -28,6 +28,7 @@ use polar_quran::{
 
 mod accessibility;
 mod chats;
+mod drafts;
 mod machines;
 
 use crate::home_view::{HomeMenu, HomeView};
@@ -129,10 +130,10 @@ fn open_workspace_with(
     window_size: (f32, f32),
     seed: impl FnOnce(&ThreadStore),
 ) -> Harnessed {
-    open_workspace_after(harnesses, window_size, seed, |_| {})
+    open_workspace_changed(harnesses, window_size, seed, |_| {})
 }
 
-fn open_workspace_after(
+fn open_workspace_changed(
     harnesses: Vec<Arc<dyn Harness>>,
     window_size: (f32, f32),
     seed: impl FnOnce(&ThreadStore),
@@ -194,6 +195,7 @@ fn stand_in_options(
     std::fs::create_dir_all(working_dir.join("jobradar")).unwrap();
     WorkspaceOptions {
         store,
+        drafts: Drafts::open(data).unwrap(),
         harnesses: registry,
         default_harness: None,
         working_dir,
@@ -201,6 +203,7 @@ fn stand_in_options(
         theme: ThemeChoice::Dark,
         follow_up: FollowUp::default(),
         title_model: TitleChoice::HarnessDefault,
+        completed_worktrees: CompletedWorktrees::default(),
         sidebar_width: None,
         sidebar_hidden: false,
         panel_width: None,
@@ -401,13 +404,6 @@ fn tool_statuses(items: &[Item]) -> Vec<ToolStatus> {
             _ => None,
         })
         .collect()
-}
-
-#[test]
-fn the_greeting_has_its_own_font() {
-    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
-    let fonts = app.cx.update(|cx| cx.text_system().all_font_names());
-    assert!(fonts.iter().any(|name| name == crate::theme::GREETING_FONT));
 }
 
 #[test]
@@ -2087,6 +2083,97 @@ fn deleting_a_chat_removes_its_worktree_unless_something_would_be_lost() {
 }
 
 #[test]
+fn a_finished_chat_gives_up_its_worktree_and_gets_it_back_with_the_next_message() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    const TWO_DAYS: u64 = 2 * 24 * 60 * 60 * 1000;
+    let desk = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(desk.path().join("workspace/jobradar")).unwrap();
+    let repo = make_repository(desk.path());
+    let named = "Fix the login bug";
+    let made = polar_core::worktree::create(&repo, named, &[], &Cancel::default()).unwrap();
+    let path = made.worktree.path.clone();
+    let branch = made.worktree.branch.clone();
+    git(&path, &["commit", "-q", "--allow-empty", "-m", "Work"]);
+    git(&repo, &["merge", "-q", &branch]);
+    let tip = git(&repo, &["rev-parse", "HEAD"]);
+
+    let seed = |store: &ThreadStore| {
+        let harness = HarnessId::new("replay");
+        let mut meta = ThreadMeta::new(ThreadId::generate(), named, harness, repo.clone());
+        meta.work_in(made.worktree, made.working_dir);
+        meta.updated_at -= TWO_DAYS;
+        meta.completed_at = Some(meta.updated_at);
+        store.save_meta(&meta).unwrap();
+        let reply = ItemKind::AssistantMessage {
+            text: "Fixed and merged.".into(),
+        };
+        let item = Item {
+            id: "1".into(),
+            kind: reply,
+        };
+        store.append_item(&meta.id, &item).unwrap();
+    };
+    let harness = Arc::new(ReplayHarness::demo(Duration::ZERO));
+    let mut app = open_workspace_changed(vec![harness], SIZE, seed, |options| {
+        options.completed_worktrees = CompletedWorktrees::Keep;
+    });
+    assert!(path.exists(), "the setting says to keep it");
+    let settings = app
+        .window
+        .update(&mut app.cx, |workspace, _, _| workspace.settings())
+        .unwrap();
+    app.cx.update(|cx| {
+        settings.update(cx, |settings, cx| {
+            settings.choose_completed_worktrees(CompletedWorktrees::PutAway, cx)
+        })
+    });
+    app.wait_until("the worktree is put away", |_| {
+        !repo.parent().unwrap().join(".polar-code").exists()
+    });
+    assert_eq!(git(&repo, &["branch", "--format=%(refname:short)"]), "main");
+
+    let window = app.window;
+    let id = app.store.list().unwrap()[0].id.clone();
+    let panel = window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.select(id.clone(), window, cx);
+            workspace.toggle_panel(window, cx);
+            let (panel, _) = workspace.active_panel().unwrap();
+            panel.update(cx, |panel, cx| panel.open_terminal(window, cx));
+            panel
+        })
+        .unwrap();
+    app.cx
+        .update(|cx| assert!(!panel.read(cx).has_terminal(), "not in another folder"));
+    app.save_snapshot("panel-worktree-away.png", SIZE);
+    window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.toggle_panel(window, cx)
+        })
+        .unwrap();
+    ask_to_delete(&mut app, &id);
+    app.save_snapshot("delete-worktree-away.png", SIZE);
+    app.press("escape");
+
+    let (thread, view) = app.active().unwrap();
+    window
+        .update(&mut app.cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.type_and_submit("One more", window, cx));
+        })
+        .unwrap();
+    assert!(is_preparing(&mut app));
+    app.save_frame("chat-worktree-making-again.png", SIZE);
+    wait_until_prepared(&mut app);
+    assert_eq!(git(&path, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(git(&path, &["branch", "--show-current"]), branch);
+    app.cx.update(|cx| {
+        let thread = thread.read(cx);
+        assert_eq!(thread.problem(), None);
+        assert!(!thread.state().meta().is_completed());
+    });
+}
+
+#[test]
 fn the_home_screen_offers_each_harness_its_models_and_reasoning_levels() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});
@@ -2101,7 +2188,7 @@ fn the_home_screen_offers_each_harness_its_models_and_reasoning_levels() {
         });
     });
     app.save_snapshot("home-models.png", SIZE);
-    app.click(532., 224.);
+    app.click(469., 252.);
     app.save_snapshot("home-models-of-another.png", SIZE);
 
     app.cx.update(|cx| {
@@ -2219,6 +2306,7 @@ fn settings_apply_at_once_and_are_saved() {
             settings.choose_theme(ThemeChoice::Light, cx);
             settings.choose_default_harness(Some(HarnessId::new(ReplayHarness::ID)), cx);
             settings.choose_follow_up(FollowUp::Queue, cx);
+            settings.choose_completed_worktrees(CompletedWorktrees::Keep, cx);
         });
     });
     app.cx.run_until_parked();
@@ -2240,6 +2328,7 @@ fn settings_apply_at_once_and_are_saved() {
             "theme": "light",
             "default_harness": "replay",
             "follow_up": "queue",
+            "completed_worktrees": "keep",
         })
     );
 
@@ -4481,7 +4570,7 @@ fn open_chat_with_tools(window_size: (f32, f32)) -> (Harnessed, Toolbox) {
     let socket = sockets.path().join("tools.sock");
     let tools = polar_engine::AppTools::start_at(socket.clone(), "/Applications/Polar Code".into())
         .unwrap();
-    let mut app = open_workspace_after(
+    let mut app = open_workspace_changed(
         vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],
         window_size,
         |_| {},
@@ -6202,6 +6291,7 @@ impl Harness for Tester {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             background: true,
+            plan: true,
             ..Capabilities::default()
         }
     }
@@ -6246,6 +6336,62 @@ impl Session for Tester {
 }
 
 #[test]
+fn a_plan_stands_at_the_end_of_the_chat_until_its_turn_is_over() {
+    const SIZE: (f32, f32) = (900., 480.);
+    let tester = Tester::default();
+    let mut app = open_workspace(tester.clone(), SIZE, |_| {});
+    let (thread, view) = app.start_chat("Fix the log");
+    app.wait_until("the first turn is over", |cx| {
+        !thread.read(cx).state().transcript().is_turn_active()
+    });
+
+    let plan = |steps: &[&str], current: usize| HarnessEvent::PlanChanged {
+        steps: steps
+            .iter()
+            .enumerate()
+            .map(|(index, text)| PlanStep {
+                text: (*text).into(),
+                status: match index.cmp(&current) {
+                    std::cmp::Ordering::Less => PlanStatus::Done,
+                    std::cmp::Ordering::Equal => PlanStatus::Working,
+                    std::cmp::Ordering::Greater => PlanStatus::Pending,
+                },
+            })
+            .collect(),
+    };
+    let steps = [
+        "Find what writes the log",
+        "Reproduce the cut-off line",
+        "Read the log back from its end",
+        "Skip a line that ends too early",
+        "Test it with a damaged file",
+        "Run the workspace tests",
+    ];
+    let [started, tool, answer, ended] = Tester::turn("second", "The log is whole again.");
+    tester.emit([started, plan(&steps[..1], 0)]);
+    let shown = |cx: &App| thread.read(cx).state().transcript().plan().len();
+    app.wait_until("the first plan is there", |cx| shown(cx) == 1);
+    app.save_snapshot("plan-first.png", SIZE);
+    let before = app.cx.update(|cx| view.read(cx).scroll_place());
+
+    tester.emit([plan(&steps, 2)]);
+    app.wait_until("the longer plan is there", |cx| shown(cx) == steps.len());
+    app.save_snapshot("plan.png", SIZE);
+    let after = app.cx.update(|cx| view.read(cx).scroll_place());
+    assert_ne!(before, after, "the chat makes room for a longer plan");
+
+    tester.emit([tool]);
+    app.wait_until("a step is under way", |cx| {
+        view.read(cx).now() == Some(polar_core::Now::Step)
+    });
+    app.save_snapshot("plan-step.png", SIZE);
+
+    tester.emit([answer, ended]);
+    app.wait_until("the plan went with its turn", |cx| shown(cx) == 0);
+    app.save_snapshot("plan-over.png", SIZE);
+}
+
+#[test]
 fn background_work_is_shown_and_stopped_until_the_harness_reports_back() {
     const SIZE: (f32, f32) = (1100., 720.);
     const LAST_STOP_ABOVE_BOTTOM: f32 = 90.;
@@ -6257,6 +6403,10 @@ fn background_work_is_shown_and_stopped_until_the_harness_reports_back() {
         count(cx) == 2 && !thread.read(cx).state().transcript().is_turn_active()
     });
     app.save_snapshot("background.png", SIZE);
+    let window = app.window;
+    let sections = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).section_titles(cx));
+    let running = [vec![], vec!["Fix the log".to_owned()], vec![]];
+    assert_eq!(sections(&mut app), running, "its work goes on");
 
     app.click(1036., SIZE.1 - LAST_STOP_ABOVE_BOTTOM);
     app.wait_until("one is stopped", |cx| count(cx) == 1);
@@ -6266,6 +6416,8 @@ fn background_work_is_shown_and_stopped_until_the_harness_reports_back() {
     app.wait_until("the harness reported back", |cx| {
         count(cx) == 0 && thread.read(cx).state().transcript().items().len() == 7
     });
+    let ready = [vec!["Fix the log".to_owned()], vec![], vec![]];
+    assert_eq!(sections(&mut app), ready);
     app.save_snapshot("background-over.png", SIZE);
 }
 
