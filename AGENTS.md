@@ -454,6 +454,12 @@ turns and validates what it emits.
   pasted image. A refused message keeps its text and its attachments.
   It reports Return as `Submit::Usual` and Command-Return as
   `Submit::Alternate`; the chat turns that into the setting or its opposite.
+- In a chat `composer::frame` draws one line while the draft fits on it, decided
+  from the page's width and the text, never from what was drawn before, or it
+  could flip back and forth. The text field has the width it has when expanded
+  in both shapes, clipped by the buttons on one line: it takes its last row
+  count as its least height, so a field that wrapped when narrow would stay a
+  row too high.
 - `composer::drop_zone` makes a whole screen take dropped files, and
   `composer::frame` lights up while they are over it. GPUI applies
   `group_drag_over` only to an element with a hitbox, which `.group` gives

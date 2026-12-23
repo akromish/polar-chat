@@ -34,6 +34,7 @@ pub struct ThreadView {
     model_menu_open: bool,
     sidebar_hidden: bool,
     panel_open: bool,
+    page_width: f32,
     follow_up: FollowUp,
     effort_drag: Option<f32>,
     model_search: ListSearch,
@@ -102,6 +103,7 @@ impl ThreadView {
             model_menu_open: false,
             sidebar_hidden: false,
             panel_open: false,
+            page_width: 0.,
             follow_up: FollowUp::default(),
             effort_drag: None,
             model_search,
@@ -122,6 +124,10 @@ impl ThreadView {
     pub fn set_sidebar_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         self.sidebar_hidden = hidden;
         cx.notify();
+    }
+
+    pub fn set_page_width(&mut self, width: f32) {
+        self.page_width = width;
     }
 
     pub fn set_panel_open(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -375,6 +381,12 @@ impl ThreadView {
 
     pub(crate) fn input(&self) -> Entity<MessageInput> {
         self.input.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn type_text(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input
+            .update(cx, |input, cx| input.set_text(text, window, cx));
     }
 
     #[cfg(test)]
@@ -1221,7 +1233,13 @@ impl ThreadView {
             .flex()
             .flex_col()
             .gap_1()
-            .child(composer::frame(&self.input, actions, cx))
+            .child(composer::frame(
+                &self.input,
+                actions,
+                Some(composer::composer_room(self.page_width)),
+                window,
+                cx,
+            ))
             .child(
                 div()
                     .flex()
@@ -1330,7 +1348,7 @@ impl Render for ThreadView {
             .children(problem.map(problem_banner))
             .child(
                 div().flex_none().flex().justify_center().child(
-                    composer::column()
+                    composer::composer_column()
                         .flex()
                         .flex_col()
                         .gap_3()

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use gpui::{
-    App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, Focusable, Image,
+    App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, Focusable, Image, Pixels,
     SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Enter, InputEvent, Textarea, TextareaState};
@@ -9,6 +9,10 @@ use gpui_component::input::{Enter, InputEvent, Textarea, TextareaState};
 use crate::theme;
 
 const MAX_ROWS: usize = 8;
+
+const ROOM_AROUND_TEXT: f32 = 32.;
+
+const LONGEST_ONE_LINE: usize = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Submit {
@@ -102,6 +106,19 @@ impl TextInput {
 
     pub fn is_blank(&self, cx: &App) -> bool {
         self.state.read(cx).value().trim().is_empty()
+    }
+
+    pub fn fits_one_line(&self, width: Pixels, window: &Window, cx: &App) -> bool {
+        let text = self.text(cx);
+        if text.len() > LONGEST_ONE_LINE || text.contains(['\n', '\r']) {
+            return false;
+        }
+        let run = window.text_style().to_run(text.len());
+        let line =
+            window
+                .text_system()
+                .shape_line(text.into(), px(theme::PROSE_SIZE), &[run], None);
+        line.width() + px(ROOM_AROUND_TEXT) <= width
     }
 
     pub fn submit(&mut self, how: Submit, cx: &mut Context<Self>) {
