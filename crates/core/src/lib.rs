@@ -6,6 +6,7 @@ pub mod fold;
 pub mod follow_up;
 pub mod former_name;
 mod git;
+pub mod handoff;
 pub mod harness;
 pub mod message;
 pub mod model;
@@ -33,6 +34,7 @@ pub use files::FileLink;
 pub use fold::{Group, Headline, Layout, Place, Turn, duration_label};
 pub use follow_up::{FollowUp, Queued};
 pub use git::Cancel;
+pub use handoff::{Handoff, Parked};
 pub use harness::{
     APP_TOOL_SERVER, Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle,
     SessionOptions, ToolServer,

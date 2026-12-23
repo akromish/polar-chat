@@ -84,8 +84,8 @@ turns and validates what it emits.
    is an assistant message or reasoning.
 5. `ItemCompleted` keeps the item's kind, and for streamed text the
    completed text equals what was streamed.
-6. Harnesses never emit user messages, error items or turn times. A
-   failure is reported through `TurnEnded`.
+6. Harnesses never emit user messages, error items, turn times or switches of
+   harness. A failure is reported through `TurnEnded`.
 7. A request id is used once. A request about an item names one that is
    still open. An approval offers at least one option. A question offers
    choices or takes typing, and only one with choices takes several.
@@ -96,7 +96,8 @@ turns and validates what it emits.
 11. A harness only reports a permission mode it declares.
 12. A tool call's file changes are well-formed diffs, and its images are
     sent inline with an image media type. Only a thread saves images.
-13. A harness takes a message that carries images, files and folders.
+13. A harness takes a message that carries images, files, folders and the
+    history of a chat.
 14. A harness that declares `rewind` reports its session with a new, non-empty
     `resume_cursor` before each turn that completes ends.
 15. A harness that declares `steer` reports each message it takes with
@@ -203,14 +204,41 @@ turns and validates what it emits.
   `--bare`: it reads no OAuth login, so it fails for subscription users.
   `record.py --complete` records with the same flags; change both together.
 - The model, reasoning level and switches are chosen before a chat starts
-  and saved in its `meta.json`. A chat can change them later, among its own
-  harness's models only, if the harness declares `switch_model`; the change
+  and saved in its `meta.json`. A chat can change them later, if the harness
+  declares `switch_model`; the change
   is sent to a running session (`Session::switch_model`) and saved, so a
   resumed session starts on it. Claude Code takes `set_model`, then
   `apply_flag_settings` with the level and every switch (a null level puts
   the model back on its own default). It answers both on the control
   channel, but the adapter does not read the answers, so a refusal is not
   shown.
+- A chat can move to another harness (`ThreadRuntime::switch`). `core`'s
+  `handoff` module decides what the next one is told; an adapter only delivers
+  `Message::history`, in a block of its own before the text. The rules below
+  come from how T3 Code and Orca do it; `core/tests/switching.rs` tests them.
+  - A pick is only a pick until a message is sent. That message carries the
+    history and puts one `HarnessSwitched` in the transcript before it, so
+    picking around leaves no trace.
+  - While a turn runs the switch waits for its end (`next`, not saved), and
+    what is sent meanwhile waits in the queue for the next harness. It does not
+    happen while the harness has work running in the background, which would be
+    killed: the user is told, and the queue pauses.
+  - The session left behind is kept in `parked` with the last item it saw.
+    Going back resumes it and hands over only what came after that item. A
+    harness without `resume` gets the whole chat again.
+  - `handoff` in `meta.json` stays until a turn shows that the history was read
+    (`was_read`), so a first turn that fails on a missing sign-in does not lose
+    it. A slash command does not count: some never reach the model.
+  - The history is an excerpt with a limit: the first request and the latest
+    exchange first, then the rest from the newest back, with short pieces of
+    tool calls and no reasoning. If something was left out it names the chat's
+    `log.jsonl`, where the agent can read it.
+  - It says that it is background and not a request, and nothing in it can
+    close its tag. Claude Code does not read `@"path"` mentions in it, because
+    it is not the last block. `record.py --history` records this.
+  - The level goes along if the new model has it. Switches never do.
+  - A message sent to an earlier harness can be edited too. The chat then stays
+    on the harness it is on now, which gets what is left as history.
 - A chat works in the base folder (`working_dir` in the settings) or in one of
   its visible subfolders, its `repo`. A new chat starts on the choice of the
   chat created last. `None` is a full choice and is remembered like any other:
@@ -261,8 +289,9 @@ turns and validates what it emits.
   thread.
 - The rules for which model, level and switches are in effect live in
   `core`'s `ModelPick`, shared by the home screen's `Draft` and by a chat.
-  The menu that shows them is `model_menu.rs`, shared by both screens; a
-  chat gives it one harness, so it draws no rail. The search, the list and the
+  The menu that shows them is the `ModelPicker` in `model_menu.rs`, shared by
+  both screens: a screen gives it an `Offer` and carries out the `Change` it
+  answers with. The search, the list and the
   fixed size of that menu and of the repo menu are `search_menu.rs`.
 - A harness that can say how much of its plan is used declares `usage` and
   answers `Harness::usage` with its limits (`UsageLimit`). The usage screen
@@ -523,7 +552,7 @@ turns and validates what it emits.
 - The list in `thread_view.rs` has one entry per transcript item, so an
   index means the same thing everywhere. A hidden item draws as nothing.
   After changing what is hidden, remeasure the entries that changed.
-- A thread times its own turns: the runtime appends a `TurnTime` item when
+- A thread writes its own switches of harness and times its own turns: the runtime appends a `TurnTime` item when
   a turn ends. A harness never emits one.
 - A harness sorts its own tool names into kinds with `Harness::tool_kind`;
   the fold's summary ("ran 2 commands") counts by kind. `core` knows no
@@ -813,6 +842,9 @@ turns and validates what it emits.
   starts on a new line, so the cut-off one stays in the file, and reading skips
   a line that ends too early. Any other damage before the last line is an
   error: do not skip it, or lost messages would go unnoticed.
+- `parked` in `meta.json` holds the sessions of harnesses the chat has left, and
+  `handoff` says that the one it is on has not read the chat yet. Both are left
+  out when empty.
 - `rewound` in `meta.json` says the next session has to go back to the
   chat's `resume_cursor`. It is cleared when that session reports itself.
 - An attached image is copied into the chat's `images` folder before the

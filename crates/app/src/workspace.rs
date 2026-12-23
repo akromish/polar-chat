@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -32,7 +33,7 @@ use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
 use crate::settings_view::{SavedChoices, SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
-use crate::thread_view::{self, ThreadView, ThreadViewEvent};
+use crate::thread_view::{self, ModelLists, ThreadView, ThreadViewEvent};
 use crate::ui::{
     self, Choice, Control, Icon, LineInput, LineInputEvent, Placement, button, control,
     danger_button, disclosure_in, icon, icon_button, icon_button_in, icon_control, menu, popup,
@@ -240,7 +241,7 @@ pub struct Workspace {
     permission_choice: PermissionChoice,
     follow_up: FollowUp,
     title_choice: TitleChoice,
-    models: HashMap<HarnessId, Vec<Model>>,
+    models: Rc<ModelLists>,
     sidebar_width: f32,
     sidebar_hidden: bool,
     glass: Option<Glass>,
@@ -546,7 +547,7 @@ impl Workspace {
             permission_choice: permission_mode,
             follow_up,
             title_choice: title_model,
-            models: HashMap::new(),
+            models: Rc::default(),
             sidebar_width: sidebar_width
                 .filter(|width| width.is_finite())
                 .unwrap_or(SIDEBAR_WIDTH),
@@ -996,13 +997,11 @@ impl Workspace {
     fn models_loaded(&mut self, harness: HarnessId, models: Vec<Model>, cx: &mut Context<Self>) {
         self.home
             .update(cx, |home, cx| home.set_models(&harness, models.clone(), cx));
+        Rc::make_mut(&mut self.models).insert(harness, models);
         for open in self.open.values() {
-            if open.thread.read(cx).runtime().meta().harness == harness {
-                open.view
-                    .update(cx, |view, cx| view.set_models(models.clone(), cx));
-            }
+            open.view
+                .update(cx, |view, cx| view.set_models(self.models.clone(), cx));
         }
-        self.models.insert(harness, models);
         self.refresh_title_source(cx);
     }
 
@@ -1267,9 +1266,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> anyhow::Result<OpenThread> {
         let harness = self.harnesses.get(&meta.harness);
-        let meta_harness = meta.harness.clone();
         let id = meta.id.clone();
         let mut runtime = ThreadRuntime::open(meta, self.store.clone(), harness)?;
+        runtime.offer_harnesses(self.harnesses.clone());
         if let Some(tools) = &mut self.app_tools {
             match tools.for_chat(&id) {
                 Ok(server) => runtime.offer_tools(server),
@@ -1280,7 +1279,7 @@ impl Workspace {
             }
         }
         let thread = cx.new(|_| Thread::new(runtime));
-        let models = self.models.get(&meta_harness).cloned().unwrap_or_default();
+        let models = self.models.clone();
         let sidebar_hidden = self.sidebar_hidden;
         let quran_open = self.quran_open;
         let follow_up = self.follow_up;

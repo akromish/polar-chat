@@ -1,5 +1,6 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FollowMode,
@@ -7,24 +8,26 @@ use gpui::{
     Window, div, list, prelude::*, px, relative,
 };
 use polar_core::{
-    Attachment, Choice, Decision, FileChange, FileLink, FollowUp, Group, Headline, Image, Item,
-    ItemKind, Layout, Message, Model, ModelPick, PermissionMode, Place, Preparing, Queued, Request,
-    RequestKind, Response, ThreadRuntime, ToolStatus, Transcript, Turn, paths,
+    Attachment, Choice, Decision, FileChange, FileLink, FollowUp, Group, HarnessId, Headline,
+    Image, Item, ItemKind, Layout, Message, Model, ModelPick, PermissionMode, Place, Preparing,
+    Queued, Request, RequestKind, Response, ThreadRuntime, ToolStatus, Transcript, Turn, paths,
 };
 
 use crate::composer;
 use crate::dictation::Dictation;
 use crate::message_input::{MessageInput, MessageInputEvent};
-use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
+use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::panel;
-use crate::search_menu::{ListSearch, Searched};
+use crate::search_menu::Searched;
 use crate::theme;
 use crate::thread::{Taken, Thread, ThreadEvent};
 use crate::ui::{
-    self, Icon, LineInputEvent, OpenFile, Placement, SliderEvent, Submit, attachment_chip, button,
-    compact_icon_button, control, disclosure, harness_logo, icon, markdown, popup, problem_banner,
-    round_button, selectable_text, title_bar, working,
+    self, Icon, LineInputEvent, OpenFile, Submit, attachment_chip, button, compact_icon_button,
+    control, disclosure, harness_logo, icon, markdown, problem_banner, round_button,
+    selectable_text, title_bar, working,
 };
+
+pub type ModelLists = BTreeMap<HarnessId, Vec<Model>>;
 
 pub struct ThreadView {
     thread: Entity<Thread>,
@@ -35,9 +38,8 @@ pub struct ThreadView {
     sidebar_hidden: bool,
     panel_open: bool,
     follow_up: FollowUp,
-    effort_drag: Option<f32>,
-    model_search: ListSearch,
-    models: Vec<Model>,
+    model_picker: ModelPicker,
+    models: Rc<ModelLists>,
     layout: Layout,
     open_turns: HashSet<usize>,
     open_groups: HashSet<String>,
@@ -87,9 +89,9 @@ impl ThreadView {
             },
         );
 
-        let model_search = ListSearch::new("Search models", window, cx);
+        let model_picker = ModelPicker::new(window, cx);
         let searched = cx.subscribe_in(
-            model_search.input(),
+            model_picker.input(),
             window,
             |this, _, event: &LineInputEvent, window, cx| this.search_models(event, window, cx),
         );
@@ -103,9 +105,8 @@ impl ThreadView {
             sidebar_hidden: false,
             panel_open: false,
             follow_up: FollowUp::default(),
-            effort_drag: None,
-            model_search,
-            models: Vec::new(),
+            model_picker,
+            models: Rc::default(),
             layout: Layout::default(),
             open_turns: HashSet::new(),
             open_groups: HashSet::new(),
@@ -133,48 +134,48 @@ impl ThreadView {
         self.follow_up = follow_up;
     }
 
-    pub fn set_models(&mut self, models: Vec<Model>, cx: &mut Context<Self>) {
+    pub fn set_models(&mut self, models: Rc<ModelLists>, cx: &mut Context<Self>) {
         self.models = models;
         cx.notify();
     }
 
-    fn pick(&self, cx: &Context<Self>) -> ModelPick {
-        let meta = self.thread.read(cx).runtime().meta();
-        ModelPick::new(meta.model.clone(), meta.effort, meta.toggles.clone())
-    }
-
-    fn change_pick(&mut self, change: impl FnOnce(&mut ModelPick), cx: &mut Context<Self>) {
-        let mut pick = self.pick(cx);
-        change(&mut pick);
-        let settings = pick.settle(&self.models);
-        self.thread
-            .update(cx, |thread, cx| thread.switch_model(settings, cx));
-    }
-
-    fn handle_model_menu(&mut self, event: &ModelMenuEvent, cx: &mut Context<Self>) {
-        match event {
-            ModelMenuEvent::Browse(_) => {}
-            ModelMenuEvent::Model(_, model) => {
-                self.change_pick(|pick| pick.select_model(model.as_deref()), cx);
-                self.model_search.rest_on(&self.models, |listed| {
-                    Some(listed.id.as_str()) == model.as_deref()
-                });
-            }
-            ModelMenuEvent::Effort(SliderEvent::Moved(position)) => {
-                self.effort_drag = Some(*position);
-            }
-            ModelMenuEvent::Effort(SliderEvent::Released(position)) => {
-                self.effort_drag = None;
-                let models = self.models.clone();
-                if let Some(level) = released_effort(&models, &self.pick(cx), *position) {
-                    self.change_pick(|pick| pick.select_effort(&models, level), cx);
+    fn change_pick(&mut self, change: Change, cx: &mut Context<Self>) {
+        let (current, settings) = self.thread.read(cx).runtime().chosen();
+        let mut pick = ModelPick::from(settings);
+        let models_of =
+            |harness: &HarnessId| self.models.get(harness).map_or(&[][..], Vec::as_slice);
+        let harness = match change {
+            Change::Model(harness, None) if harness == current => return,
+            Change::Model(harness, model) => {
+                if harness != current {
+                    pick = pick.for_another_harness(models_of(&harness));
                 }
+                pick.select_model(model.as_deref());
+                harness
             }
-            ModelMenuEvent::Toggle(toggle) => {
-                let models = self.models.clone();
-                let on = self.pick(cx).is_on(&models, toggle);
-                self.change_pick(|pick| pick.set_toggle(toggle, !on), cx);
+            Change::Effort(effort) => {
+                pick.select_effort(models_of(&current), effort);
+                current
             }
+            Change::Toggle(toggle, on) => {
+                pick.set_toggle(&toggle, on);
+                current
+            }
+        };
+        let settings = pick.settle(models_of(&harness));
+        self.thread
+            .update(cx, |thread, cx| thread.switch(&harness, settings, cx));
+    }
+
+    pub(crate) fn handle_model_menu(
+        &mut self,
+        event: &ModelMenuEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offer = offer(&self.models, self.thread.read(cx).runtime());
+        if let Some(change) = self.model_picker.handle(event, &offer, window, cx) {
+            self.change_pick(change, cx);
         }
         cx.notify();
     }
@@ -182,18 +183,14 @@ impl ThreadView {
     pub(crate) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_menu_open = true;
         self.mode_menu_open = false;
-        let pick = self.pick(cx);
-        let selected = pick.model(&self.models).map(|model| model.id.as_str());
-        self.model_search.clear(window, cx);
-        self.model_search
-            .rest_on(&self.models, |model| Some(model.id.as_str()) == selected);
-        self.model_search.focus(window, cx);
+        let offer = offer(&self.models, self.thread.read(cx).runtime());
+        self.model_picker.open(&offer, window, cx);
         cx.notify();
     }
 
     fn close_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_menu_open = false;
-        self.effort_drag = None;
+        self.model_picker.close();
         self.focus_input(window, cx);
         cx.notify();
     }
@@ -204,9 +201,10 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.model_search.handle(event, &self.models) {
-            Some(Searched::Chose(model)) => {
-                self.change_pick(|pick| pick.select_model(Some(&model.id)), cx);
+        let offer = offer(&self.models, self.thread.read(cx).runtime());
+        match self.model_picker.typed(event, &offer) {
+            Some(Searched::Chose(change)) => {
+                self.change_pick(change, cx);
                 self.close_models(window, cx);
             }
             Some(Searched::Cancelled) => self.close_models(window, cx),
@@ -215,50 +213,20 @@ impl ThreadView {
         cx.notify();
     }
 
-    #[cfg(test)]
-    pub(crate) fn menu_event(&mut self, event: ModelMenuEvent, cx: &mut Context<Self>) {
-        self.handle_model_menu(&event, cx);
-    }
-
-    fn render_model_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let runtime = self.thread.read(cx).runtime();
-        if !runtime.capabilities().switch_model || self.models.is_empty() {
-            return None;
-        }
-        let harness = runtime.meta().harness.clone();
-        let harness_name = runtime.harness_name();
-        let pick = self.pick(cx);
-        let trigger =
-            model_menu::trigger("chat-model", &harness, &harness_name, &self.models, &pick)
-                .when(!self.model_menu_open, |trigger| trigger.hint("Model"))
-                .on_click(cx.listener(|this, _, window, cx| this.open_models(window, cx)));
-        Some(
-            div()
-                .relative()
-                .child(trigger)
-                .when(self.model_menu_open, |wrapper| {
-                    let menu = ModelMenu {
-                        rail: vec![RailItem {
-                            id: harness.clone(),
-                            name: harness_name.clone(),
-                        }],
-                        current: harness.clone(),
-                        browsing: harness.clone(),
-                        browsing_name: harness_name.clone(),
-                        browsing_models: &self.models,
-                        current_models: &self.models,
-                        pick: &pick,
-                        effort_drag: self.effort_drag,
-                        search: &self.model_search,
-                    }
-                    .render(cx.listener(
-                        |this, event: &ModelMenuEvent, _, cx| this.handle_model_menu(event, cx),
-                    ));
-                    let dismiss = cx.listener(|this, _, window, cx| this.close_models(window, cx));
-                    wrapper.child(popup(Placement::AboveRight, menu, window, dismiss))
-                })
-                .into_any_element(),
-        )
+    fn render_model_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let offer = offer(&self.models, self.thread.read(cx).runtime());
+        offer.has_choices().then(|| {
+            self.model_picker.render(
+                &offer,
+                self.model_menu_open,
+                window,
+                cx.listener(|this, _, window, cx| this.open_models(window, cx)),
+                cx.listener(|this, event: &ModelMenuEvent, window, cx| {
+                    this.handle_model_menu(event, window, cx)
+                }),
+                cx.listener(|this, _, window, cx| this.close_models(window, cx)),
+            )
+        })
     }
 
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -656,6 +624,31 @@ impl ThreadView {
 
         let body = match &item.kind {
             ItemKind::TurnTime { .. } => return None,
+
+            ItemKind::HarnessSwitched { from, to } => {
+                let rule = || div().flex_1().h(px(1.)).bg(theme::border());
+                div()
+                    .pt_2()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .text_size(px(theme::LABEL_SIZE))
+                    .text_color(theme::muted())
+                    .child(rule())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .children(harness_logo(to.as_str()))
+                            .child(format!(
+                                "Switched from {} to {}",
+                                runtime.name_of(from),
+                                runtime.name_of(to)
+                            )),
+                    )
+                    .child(rule())
+            }
 
             ItemKind::UserMessage {
                 text, attachments, ..
@@ -1216,6 +1209,16 @@ impl ThreadView {
             ))
         });
         let actions = send.into_iter().chain(stop);
+        let handing_over = handing_over(self.thread.read(cx).runtime()).map(|notice| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .px_2()
+                .text_size(px(theme::LABEL_SIZE))
+                .text_color(theme::muted())
+                .child(notice)
+        });
 
         div()
             .flex()
@@ -1225,12 +1228,36 @@ impl ThreadView {
             .child(
                 div()
                     .flex()
+                    .items_center()
                     .justify_end()
                     .gap_1()
+                    .children(handing_over)
                     .children(self.render_model_picker(window, cx))
                     .children(mode_control),
             )
     }
+}
+
+fn offer<'a>(models: &'a ModelLists, runtime: &ThreadRuntime) -> Offer<'a> {
+    let (current, settings) = runtime.chosen();
+    Offer {
+        harnesses: runtime.harness_choices().map(RailItem::of).collect(),
+        models,
+        current_name: runtime.name_of(&current),
+        current,
+        pick: settings.into(),
+    }
+}
+
+fn handing_over(runtime: &ThreadRuntime) -> Option<String> {
+    if !runtime.hands_over() {
+        return None;
+    }
+    let next = runtime.name_of(&runtime.chosen().0);
+    Some(match runtime.is_switch_waiting() {
+        true => format!("{next} takes over when this turn ends"),
+        false => format!("{next} reads this chat with your next message"),
+    })
 }
 
 impl Render for ThreadView {
@@ -1247,7 +1274,8 @@ impl Render for ThreadView {
             None => vec![runtime.harness_name()],
         };
         running_on.extend(runtime.meta().model.as_ref().map(|id| {
-            match self.models.iter().find(|model| model.id == *id) {
+            let listed = self.models.get(&runtime.meta().harness);
+            match listed.and_then(|models| models.iter().find(|model| model.id == *id)) {
                 Some(model) => model.name.clone(),
                 None => id.clone(),
             }

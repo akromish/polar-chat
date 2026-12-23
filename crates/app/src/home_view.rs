@@ -12,12 +12,10 @@ use crate::composer::{self, HOME_WIDTH};
 use crate::dictation::Dictation;
 use crate::greeting;
 use crate::message_input::{MessageInput, MessageInputEvent};
-use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
+use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::search_menu::{self, ListSearch, Searchable, Searched};
 use crate::theme;
-use crate::ui::{
-    Icon, LineInputEvent, Placement, SliderEvent, polar_scene, popup, round_button, switch,
-};
+use crate::ui::{Icon, LineInputEvent, Placement, polar_scene, popup, round_button, switch};
 
 const NO_REPO: &str = "No repo";
 const NO_REPO_MEANS: &str = "The folder that holds them all";
@@ -56,9 +54,7 @@ pub struct HomeView {
     input: Entity<MessageInput>,
     problem: Option<SharedString>,
     open_menu: Option<HomeMenu>,
-    browsing: Option<HarnessId>,
-    effort_drag: Option<f32>,
-    model_search: ListSearch,
+    model_picker: ModelPicker,
     repo_search: ListSearch,
     greeting: &'static str,
     greeting_turn: usize,
@@ -82,9 +78,9 @@ impl HomeView {
             let MessageInputEvent::Submitted(message, _) = event;
             this.start(message.clone(), cx);
         });
-        let model_search = ListSearch::new("Search models", window, cx);
+        let model_picker = ModelPicker::new(window, cx);
         let searched = cx.subscribe_in(
-            model_search.input(),
+            model_picker.input(),
             window,
             |this, _, event: &LineInputEvent, window, cx| this.search_models(event, window, cx),
         );
@@ -101,9 +97,7 @@ impl HomeView {
             input,
             problem: None,
             open_menu: None,
-            browsing: None,
-            effort_drag: None,
-            model_search,
+            model_picker,
             repo_search,
             greeting: "",
             greeting_turn: greeting::first_turn(),
@@ -203,8 +197,7 @@ impl HomeView {
 
     fn close_menu(&mut self, cx: &mut Context<Self>) {
         self.open_menu = None;
-        self.browsing = None;
-        self.effort_drag = None;
+        self.model_picker.close();
         cx.notify();
     }
 
@@ -314,82 +307,29 @@ impl HomeView {
         }))
     }
 
-    fn render_harness_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let harness = self.draft.harness()?;
-        let current = harness.id();
-        let models = self.draft.models(&current);
-        let open = self.open_menu == Some(HomeMenu::Harness);
-        let trigger = model_menu::trigger(
-            "harness",
-            &current,
-            harness.name(),
-            models,
-            self.draft.pick(),
-        )
-        .when(!open, |trigger| trigger.hint("Model"))
-        .on_click(cx.listener(|this, _, window, cx| this.open_models(window, cx)));
-        Some(div().relative().child(trigger).when(open, |wrapper| {
-            let browsing = self.browsed(&current);
-            let browsing_name = self
-                .draft
-                .harnesses()
-                .find(|harness| harness.id() == browsing)
-                .map(|harness| harness.name().to_owned())
-                .unwrap_or_default();
-            let menu = ModelMenu {
-                rail: self
-                    .draft
-                    .harnesses()
-                    .map(|harness| RailItem {
-                        id: harness.id(),
-                        name: harness.name().to_owned(),
-                    })
-                    .collect(),
-                browsing_models: self.draft.models(&browsing),
-                current_models: models,
-                current: current.clone(),
-                browsing,
-                browsing_name,
-                pick: self.draft.pick(),
-                effort_drag: self.effort_drag,
-                search: &self.model_search,
-            }
-            .render(cx.listener(|this, event: &ModelMenuEvent, window, cx| {
+    fn render_model_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        Some(self.model_picker.render(
+            &offer(&self.draft)?,
+            self.open_menu == Some(HomeMenu::Harness),
+            window,
+            cx.listener(|this, _, window, cx| this.open_models(window, cx)),
+            cx.listener(|this, event: &ModelMenuEvent, window, cx| {
                 this.handle_menu(event, window, cx)
-            }));
-            let dismiss = cx.listener(|this, _, window, cx| this.close_models(window, cx));
-            wrapper.child(popup(Placement::AboveRight, menu, window, dismiss))
-        }))
+            }),
+            cx.listener(|this, _, window, cx| this.close_models(window, cx)),
+        ))
     }
 
     pub(crate) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_menu(HomeMenu::Harness, cx);
-        self.model_search.clear(window, cx);
-        self.show_browsed(window, cx);
+        if let Some(offer) = offer(&self.draft) {
+            self.model_picker.open(&offer, window, cx);
+        }
     }
 
     fn close_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(cx);
         self.focus_input(window, cx);
-    }
-
-    fn browsed(&self, current: &HarnessId) -> HarnessId {
-        self.browsing.clone().unwrap_or_else(|| current.clone())
-    }
-
-    fn show_browsed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(current) = self.harness_id() else {
-            return;
-        };
-        let browsed = self.browsed(&current);
-        let models = self.draft.models(&browsed);
-        let selected = self.draft.model().filter(|_| browsed == current);
-        self.model_search.rest_on(models, |model| {
-            Some(&model.id) == selected.map(|model| &model.id)
-        });
-        if !models.is_empty() {
-            self.model_search.focus(window, cx);
-        }
     }
 
     fn search_models(
@@ -398,13 +338,12 @@ impl HomeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(current) = self.harness_id() else {
+        let Some(offer) = offer(&self.draft) else {
             return;
         };
-        let browsed = self.browsed(&current);
-        match self.model_search.handle(event, self.draft.models(&browsed)) {
-            Some(Searched::Chose(model)) => {
-                self.draft.select_model(&browsed, Some(&model.id));
+        match self.model_picker.typed(event, &offer) {
+            Some(Searched::Chose(change)) => {
+                self.change_pick(change);
                 self.close_models(window, cx);
             }
             Some(Searched::Cancelled) => self.close_models(window, cx),
@@ -414,37 +353,19 @@ impl HomeView {
     }
 
     fn handle_menu(&mut self, event: &ModelMenuEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event {
-            ModelMenuEvent::Browse(harness) => {
-                self.browsing = Some(harness.clone());
-                self.show_browsed(window, cx);
-            }
-            ModelMenuEvent::Model(harness, model) => {
-                self.draft.select_model(harness, model.as_deref());
-                self.show_browsed(window, cx);
-            }
-            ModelMenuEvent::Effort(SliderEvent::Moved(position)) => {
-                self.effort_drag = Some(*position);
-            }
-            ModelMenuEvent::Effort(SliderEvent::Released(position)) => {
-                self.effort_drag = None;
-                let models = self.current_models();
-                if let Some(level) = released_effort(&models, self.draft.pick(), *position) {
-                    self.draft.select_effort(level);
-                }
-            }
-            ModelMenuEvent::Toggle(toggle) => {
-                let on = self.draft.is_on(toggle);
-                self.draft.set_toggle(toggle, !on);
-            }
+        let change = offer(&self.draft)
+            .and_then(|offer| self.model_picker.handle(event, &offer, window, cx));
+        if let Some(change) = change {
+            self.change_pick(change);
         }
         cx.notify();
     }
 
-    fn current_models(&self) -> Vec<Model> {
-        match self.draft.harness() {
-            Some(harness) => self.draft.models(&harness.id()).to_vec(),
-            None => Vec::new(),
+    fn change_pick(&mut self, change: Change) {
+        match change {
+            Change::Model(harness, model) => self.draft.select_model(&harness, model.as_deref()),
+            Change::Effort(effort) => self.draft.select_effort(effort),
+            Change::Toggle(toggle, on) => self.draft.set_toggle(&toggle, on),
         }
     }
 
@@ -517,7 +438,7 @@ impl HomeView {
 
     #[cfg(test)]
     pub(crate) fn effort_drag(&self) -> Option<f32> {
-        self.effort_drag
+        self.model_picker.effort_drag()
     }
 
     #[cfg(test)]
@@ -567,6 +488,17 @@ impl HomeView {
     }
 }
 
+fn offer(draft: &Draft) -> Option<Offer<'_>> {
+    let harness = draft.harness()?;
+    Some(Offer {
+        harnesses: draft.harnesses().map(RailItem::of).collect(),
+        models: draft.all_models(),
+        current: harness.id(),
+        current_name: harness.name().to_owned(),
+        pick: draft.pick().clone(),
+    })
+}
+
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let repo = self.render_repo_picker(window, cx);
@@ -582,7 +514,7 @@ impl Render for HomeView {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_worktree(cx))),
             )
         });
-        let harness = self.render_harness_picker(window, cx);
+        let model = self.render_model_picker(window, cx);
         let action = round_button("send", Icon::ArrowUp, "Send", true).on_click(cx.listener(
             |this, _, _, cx| {
                 this.input.update(cx, |input, cx| input.submit(cx));
@@ -633,7 +565,7 @@ impl Render for HomeView {
             .justify_end()
             .children(repo)
             .children(new_worktree)
-            .children(harness)
+            .children(model)
             .children(permission_mode);
         let problem = self.problem.clone().map(|problem| {
             div()

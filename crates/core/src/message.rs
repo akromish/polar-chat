@@ -17,6 +17,7 @@ const IMAGE_HEAD_BYTES: u64 = 12;
 pub struct Message {
     pub text: String,
     pub uploads: Vec<Upload>,
+    pub history: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +38,7 @@ impl From<&str> for Message {
     fn from(text: &str) -> Self {
         Self {
             text: text.to_owned(),
-            uploads: Vec::new(),
+            ..Self::default()
         }
     }
 }

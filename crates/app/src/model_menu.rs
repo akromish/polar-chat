@@ -1,16 +1,19 @@
+use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Div, ElementId, Role, SharedString, Stateful, Toggled, Window, div,
-    prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseDownEvent, Role,
+    SharedString, Stateful, Toggled, Window, div, prelude::*, px,
 };
-use polar_core::{Effort, HarnessId, Model, ModelPick};
+use polar_core::{Effort, Harness, HarnessId, Model, ModelPick};
 
 use crate::composer;
-use crate::search_menu::{self, ListSearch};
+use crate::search_menu::{self, ListSearch, Searched};
 use crate::theme;
 use crate::ui::{
-    Control, SliderEvent, harness_logo, icon_control, nearest_stop, slider, stop_position, switch,
+    Control, LineInput, LineInputEvent, Placement, SliderEvent, harness_logo, icon_control,
+    nearest_stop, popup, slider, stop_position, switch,
 };
 
 const EFFORT_LABEL_WIDTH: f32 = 40.;
@@ -24,33 +27,202 @@ pub enum ModelMenuEvent {
     Toggle(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    Model(HarnessId, Option<String>),
+    Effort(Effort),
+    Toggle(String, bool),
+}
+
 pub struct RailItem {
     pub id: HarnessId,
     pub name: String,
 }
 
-pub struct ModelMenu<'a> {
-    pub rail: Vec<RailItem>,
+impl RailItem {
+    pub fn of(harness: &Arc<dyn Harness>) -> Self {
+        Self {
+            id: harness.id(),
+            name: harness.name().to_owned(),
+        }
+    }
+}
+
+pub struct Offer<'a> {
+    pub harnesses: Vec<RailItem>,
+    pub models: &'a BTreeMap<HarnessId, Vec<Model>>,
     pub current: HarnessId,
-    pub browsing: HarnessId,
-    pub browsing_name: String,
-    pub browsing_models: &'a [Model],
-    pub current_models: &'a [Model],
-    pub pick: &'a ModelPick,
-    pub effort_drag: Option<f32>,
-    pub search: &'a ListSearch,
+    pub current_name: String,
+    pub pick: ModelPick,
+}
+
+impl Offer<'_> {
+    fn models_of(&self, harness: &HarnessId) -> &[Model] {
+        self.models.get(harness).map_or(&[], Vec::as_slice)
+    }
+
+    fn current_models(&self) -> &[Model] {
+        self.models_of(&self.current)
+    }
+
+    fn offers_current(&self) -> bool {
+        self.harnesses.iter().any(|item| item.id == self.current)
+    }
+
+    pub fn has_choices(&self) -> bool {
+        match self.harnesses.as_slice() {
+            [] => false,
+            [only] => only.id != self.current || !self.current_models().is_empty(),
+            _ => true,
+        }
+    }
+}
+
+pub struct ModelPicker {
+    browsing: Option<HarnessId>,
+    effort_drag: Option<f32>,
+    search: ListSearch,
+}
+
+impl ModelPicker {
+    pub fn new<V>(window: &mut Window, cx: &mut Context<V>) -> Self {
+        Self {
+            browsing: None,
+            effort_drag: None,
+            search: ListSearch::new("Search models", window, cx),
+        }
+    }
+
+    pub fn input(&self) -> &Entity<LineInput> {
+        self.search.input()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn effort_drag(&self) -> Option<f32> {
+        self.effort_drag
+    }
+
+    pub fn open(&mut self, offer: &Offer, window: &mut Window, cx: &mut App) {
+        self.close();
+        self.search.clear(window, cx);
+        self.show(offer, window, cx);
+    }
+
+    pub fn close(&mut self) {
+        self.browsing = None;
+        self.effort_drag = None;
+    }
+
+    fn browsed(&self, offer: &Offer) -> HarnessId {
+        let first = || offer.harnesses.first().map(|item| item.id.clone());
+        self.browsing
+            .clone()
+            .or_else(|| first().filter(|_| !offer.offers_current()))
+            .unwrap_or_else(|| offer.current.clone())
+    }
+
+    fn show(&mut self, offer: &Offer, window: &mut Window, cx: &mut App) {
+        let browsed = self.browsed(offer);
+        let models = offer.models_of(&browsed);
+        let selected = offer
+            .pick
+            .model(models)
+            .filter(|_| browsed == offer.current);
+        self.search.rest_on(models, |model| {
+            Some(&model.id) == selected.map(|model| &model.id)
+        });
+        if !models.is_empty() {
+            self.search.focus(window, cx);
+        }
+    }
+
+    pub fn handle(
+        &mut self,
+        event: &ModelMenuEvent,
+        offer: &Offer,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Change> {
+        match event {
+            ModelMenuEvent::Browse(harness) => {
+                self.browsing = Some(harness.clone());
+                self.show(offer, window, cx);
+                None
+            }
+            ModelMenuEvent::Model(harness, model) => {
+                let models = offer.models_of(harness);
+                self.browsing = Some(harness.clone());
+                self.search
+                    .rest_on(models, |listed| Some(&listed.id) == model.as_ref());
+                if !models.is_empty() {
+                    self.search.focus(window, cx);
+                }
+                Some(Change::Model(harness.clone(), model.clone()))
+            }
+            ModelMenuEvent::Effort(SliderEvent::Moved(position)) => {
+                self.effort_drag = Some(*position);
+                None
+            }
+            ModelMenuEvent::Effort(SliderEvent::Released(position)) => {
+                self.effort_drag = None;
+                let levels = offer.pick.effort_choices(offer.current_models());
+                let level = levels.get(nearest_stop(*position, levels.len()))?;
+                Some(Change::Effort(*level))
+            }
+            ModelMenuEvent::Toggle(toggle) => {
+                let on = offer.pick.is_on(offer.current_models(), toggle);
+                Some(Change::Toggle(toggle.clone(), !on))
+            }
+        }
+    }
+
+    pub fn typed(&mut self, event: &LineInputEvent, offer: &Offer) -> Option<Searched<Change>> {
+        let browsed = self.browsed(offer);
+        let searched = self.search.handle(event, offer.models_of(&browsed))?;
+        Some(match searched {
+            Searched::Chose(model) => Searched::Chose(Change::Model(browsed, Some(model.id))),
+            Searched::Cancelled => Searched::Cancelled,
+        })
+    }
+
+    pub fn render(
+        &self,
+        offer: &Offer,
+        open: bool,
+        window: &Window,
+        on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        on_event: impl Fn(&ModelMenuEvent, &mut Window, &mut App) + 'static,
+        on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Div {
+        let trigger = trigger(offer)
+            .when(!open, |trigger| trigger.hint("Model"))
+            .on_click(on_open);
+        div().relative().child(trigger).when(open, |wrapper| {
+            let menu = Menu {
+                offer,
+                browsing: self.browsed(offer),
+                effort_drag: self.effort_drag,
+                search: &self.search,
+            }
+            .render(on_event);
+            wrapper.child(popup(Placement::AboveRight, menu, window, on_dismiss))
+        })
+    }
+}
+
+struct Menu<'a> {
+    offer: &'a Offer<'a>,
+    browsing: HarnessId,
+    effort_drag: Option<f32>,
+    search: &'a ListSearch,
 }
 
 type OnEvent = Rc<dyn Fn(&ModelMenuEvent, &mut Window, &mut App)>;
 
-pub fn trigger(
-    id: impl Into<ElementId>,
-    harness: &HarnessId,
-    harness_name: &str,
-    models: &[Model],
-    pick: &ModelPick,
-) -> Control {
-    let logo = harness_logo(harness.as_str());
+fn trigger(offer: &Offer) -> Control {
+    let logo = harness_logo(offer.current.as_str());
+    let models = offer.current_models();
+    let pick = &offer.pick;
     let (label, detail, color) = match pick.model(models) {
         Some(model) => {
             let mut detail: Vec<&str> = Vec::new();
@@ -65,25 +237,22 @@ pub fn trigger(
             let detail = (!detail.is_empty()).then(|| detail.join(" \u{b7} ").into());
             (model.name.clone(), detail, theme::text())
         }
-        None => (harness_name.to_owned(), None, theme::muted()),
+        None => (offer.current_name.clone(), None, theme::muted()),
     };
-    composer::picker(id, "Model", logo, label, detail, color)
+    composer::picker("model", "Model", logo, label, detail, color)
 }
 
-pub fn released_effort(models: &[Model], pick: &ModelPick, position: f32) -> Option<Effort> {
-    let levels = pick.effort_choices(models);
-    levels.get(nearest_stop(position, levels.len())).copied()
-}
-
-impl ModelMenu<'_> {
-    pub fn render(
+impl Menu<'_> {
+    fn render(
         self,
         on_event: impl Fn(&ModelMenuEvent, &mut Window, &mut App) + 'static,
     ) -> Stateful<Div> {
         let on_event: OnEvent = Rc::new(on_event);
-        let on_current = self.browsing == self.current;
+        let offer = self.offer;
+        let on_current = self.browsing == offer.current;
+        let browsing_models = offer.models_of(&self.browsing);
 
-        let rail = (self.rail.len() > 1).then(|| {
+        let rail = (offer.harnesses.len() > 1).then(|| {
             div()
                 .id("harnesses")
                 .role(Role::RadioGroup)
@@ -95,7 +264,7 @@ impl ModelMenu<'_> {
                 .p_1()
                 .border_r_1()
                 .border_color(theme::border())
-                .children(self.rail.iter().enumerate().map(|(index, item)| {
+                .children(offer.harnesses.iter().enumerate().map(|(index, item)| {
                     let mark = match harness_logo(item.id.as_str()) {
                         Some(logo) => logo.into_any_element(),
                         None => {
@@ -125,24 +294,21 @@ impl ModelMenu<'_> {
                 }))
         });
 
-        let models = match self.browsing_models.is_empty() {
+        let models = match browsing_models.is_empty() {
             true => {
                 let harness = self.browsing.clone();
                 let on_event = on_event.clone();
-                row(
-                    "harness-only",
-                    self.browsing_name.clone().into(),
-                    false,
-                    on_current,
-                )
-                .on_click(move |_, window, cx| {
-                    on_event(&ModelMenuEvent::Model(harness.clone(), None), window, cx)
-                })
-                .into_any_element()
+                let listed = offer.harnesses.iter().find(|item| item.id == harness);
+                let name = listed.map_or(&offer.current_name, |item| &item.name);
+                row("harness-only", name.clone().into(), false, on_current)
+                    .on_click(move |_, window, cx| {
+                        on_event(&ModelMenuEvent::Model(harness.clone(), None), window, cx)
+                    })
+                    .into_any_element()
             }
             false => self.model_list(on_current, &on_event),
         };
-        let search = (!self.browsing_models.is_empty()).then(|| self.search.field());
+        let search = (!browsing_models.is_empty()).then(|| self.search.field());
 
         search_menu::frame("model-menu", "Model")
             .child(
@@ -161,13 +327,14 @@ impl ModelMenu<'_> {
 
     fn model_list(&self, on_current: bool, on_event: &OnEvent) -> AnyElement {
         let selected = self
+            .offer
             .pick
-            .model(self.current_models)
+            .model(self.offer.current_models())
             .filter(|_| on_current)
             .map(|model| model.id.clone());
         let harness = self.browsing.clone();
         let on_event = on_event.clone();
-        let models = self.browsing_models;
+        let models = self.offer.models_of(&self.browsing);
         self.search
             .rows("models", models, "No models found", move |index, model| {
                 let event = ModelMenuEvent::Model(harness.clone(), Some(model.id.clone()));
@@ -183,13 +350,17 @@ impl ModelMenu<'_> {
     }
 
     fn run_options(&self, on_event: &OnEvent) -> Option<Div> {
-        let models = self.current_models;
-        let model = self.pick.model(models)?;
+        if !self.offer.offers_current() {
+            return None;
+        }
+        let models = self.offer.current_models();
+        let pick = &self.offer.pick;
+        let model = pick.model(models)?;
         if model.efforts.is_empty() && model.toggles.is_empty() {
             return None;
         }
         let levels = model.efforts.as_slice();
-        let effort_control = self.pick.effort(models).map(|effort| {
+        let effort_control = pick.effort(models).map(|effort| {
             let selected = levels.iter().position(|level| *level == effort);
             let position = self
                 .effort_drag
@@ -228,7 +399,7 @@ impl ModelMenu<'_> {
 
         let toggles = model.toggles.iter().enumerate().map(|(index, toggle)| {
             let id = toggle.id.clone();
-            let on = self.pick.is_on(models, &toggle.id);
+            let on = pick.is_on(models, &toggle.id);
             let on_event = on_event.clone();
             switch(("toggle", index), toggle.name.clone(), on).on_click(move |_, window, cx| {
                 on_event(&ModelMenuEvent::Toggle(id.clone()), window, cx)

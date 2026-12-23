@@ -170,6 +170,7 @@ fn message_input(message: &Message) -> Vec<Value> {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
+    input.extend(message.history.as_deref().map(text_input));
     if !text.is_empty() {
         input.push(text_input(&text));
     }

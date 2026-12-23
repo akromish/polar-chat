@@ -41,7 +41,8 @@ receives under its own policy.
 - **The coding agent you choose**, such as Claude Code, Codex or OpenCode. It
   gets your messages, attachments and what its tools read, including pages it
   opens in the app's browser. It passes these to the model provider you use it
-  with. Unless you turn titles off, the first message of a chat is also sent to
+  with. If you move a chat to another agent, that one gets what was said and done
+  in it so far. Unless you turn titles off, the first message of a chat is also sent to
   your default agent to name it.
   See the policies of [Anthropic](https://www.anthropic.com/legal/privacy) and
   [OpenAI](https://openai.com/policies/privacy-policy/), or of the provider you

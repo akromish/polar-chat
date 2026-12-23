@@ -394,6 +394,29 @@ fn a_chat_in_every_state() {
 }
 
 #[test]
+fn a_chat_moving_to_another_harness() {
+    let mut app = open(takeover(), |store| {
+        saved_chat(store, "Moving", 1, vec![user_message("Map the coast")]);
+    });
+    let (thread, view) = app.open_first_chat();
+    app.cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.open_models(window, cx));
+    });
+    app.check("chat, model menu", &[]);
+    app.tab_to("Claude Code");
+    app.press("space");
+    app.check("chat, models of another harness", &MODELS);
+    app.click(5., 700.);
+    app.cx.update(|_, cx| {
+        thread.update(cx, |thread, cx| {
+            thread.switch(&HarnessId::new("claude"), RunSettings::default(), cx);
+            thread.send("Go on", cx);
+        });
+    });
+    app.check("chat, moved", &[]);
+}
+
+#[test]
 fn a_question_with_several_answers() {
     let mut app = open(vec![Arc::new(Quizmaster::default())], |_| {});
     app.start_chat("Plan it");

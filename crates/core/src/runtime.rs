@@ -10,12 +10,16 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::background::BackgroundWork;
 use crate::event::{
-    Attachment, HarnessEvent, Image, ItemKind, PermissionMode, Response, SessionRef, ToolKind,
-    TurnOutcome,
+    Attachment, HarnessEvent, Image, Item, ItemKind, PermissionMode, Response, SessionRef,
+    ToolKind, TurnOutcome,
 };
 use crate::follow_up::{FollowUp, Queued};
 use crate::git::Cancel;
-use crate::harness::{Capabilities, Harness, Session, SessionHandle, SessionOptions, ToolServer};
+use crate::handoff::{Handoff, History, Parked, is_command, was_read};
+use crate::harness::{
+    Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle, SessionOptions,
+    ToolServer,
+};
 use crate::message::{Message, Upload};
 use crate::model::RunSettings;
 use crate::paths;
@@ -39,6 +43,14 @@ pub struct ThreadRuntime {
     stopping: bool,
     queue_paused: bool,
     awaiting_worktree: Option<AwaitingWorktree>,
+    harnesses: HarnessRegistry,
+    next: Option<Next>,
+    carries_history: bool,
+}
+
+struct Next {
+    harness: Arc<dyn Harness>,
+    settings: RunSettings,
 }
 
 struct AwaitingWorktree {
@@ -65,7 +77,9 @@ pub struct Prepared {
 struct RewindTarget {
     text: String,
     attachments: Vec<Attachment>,
+    cut_at: String,
     session: Option<SessionRef>,
+    handoff: Option<Handoff>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -79,6 +93,7 @@ pub struct Update {
     pub change: Change,
     pub meta_changed: bool,
     pub save_error: Option<anyhow::Error>,
+    pub problem: Option<String>,
 }
 
 #[derive(Debug)]
@@ -121,11 +136,25 @@ impl ThreadRuntime {
             deleted: false,
             tools: None,
             awaiting_worktree: None,
+            harnesses: HarnessRegistry::default(),
+            next: None,
+            carries_history: false,
         })
     }
 
     pub fn offer_tools(&mut self, tools: ToolServer) {
         self.tools = Some(tools);
+    }
+
+    pub fn offer_harnesses(&mut self, harnesses: HarnessRegistry) {
+        self.harnesses = harnesses;
+    }
+
+    pub fn harness_choices(&self) -> impl Iterator<Item = &Arc<dyn Harness>> {
+        let stays = self.capabilities().switch_model;
+        self.harnesses
+            .iter()
+            .filter(move |harness| stays || harness.id() != self.meta.harness)
     }
 
     pub fn meta(&self) -> &ThreadMeta {
@@ -177,6 +206,14 @@ impl ThreadRuntime {
         }
     }
 
+    pub fn name_of(&self, id: &HarnessId) -> String {
+        match self.harnesses.get(id) {
+            Some(harness) => harness.name().to_owned(),
+            None if *id == self.meta.harness => self.harness_name(),
+            None => id.to_string(),
+        }
+    }
+
     pub fn retitle(&mut self, provisional: &str, title: &str) -> Result<bool> {
         if self.meta.title != provisional || title == provisional {
             return Ok(false);
@@ -187,10 +224,12 @@ impl ThreadRuntime {
     }
 
     pub fn tool_kind(&self, tool_name: &str) -> ToolKind {
-        match &self.harness {
-            Some(harness) => harness.tool_kind(tool_name),
-            None => ToolKind::Other,
-        }
+        self.harness
+            .iter()
+            .chain(self.harnesses.iter())
+            .map(|harness| harness.tool_kind(tool_name))
+            .find(|kind| *kind != ToolKind::Other)
+            .unwrap_or(ToolKind::Other)
     }
 
     pub fn capabilities(&self) -> Capabilities {
@@ -212,6 +251,153 @@ impl ThreadRuntime {
             effort: self.meta.effort,
             toggles: self.meta.toggles.clone(),
         }
+    }
+
+    pub fn chosen(&self) -> (HarnessId, RunSettings) {
+        match &self.next {
+            Some(next) => (next.harness.id(), next.settings.clone()),
+            None => (self.meta.harness.clone(), self.run_settings()),
+        }
+    }
+
+    pub fn is_switch_waiting(&self) -> bool {
+        self.next.is_some()
+    }
+
+    pub fn hands_over(&self) -> bool {
+        let is_new = |handoff: &Handoff| !handoff.announced && handoff.from != self.meta.harness;
+        self.next.is_some() || self.meta.handoff.as_ref().is_some_and(is_new)
+    }
+
+    pub fn switch(&mut self, id: &HarnessId, settings: RunSettings) -> Result<Update> {
+        if self.deleted {
+            bail!("This chat has been deleted.");
+        }
+        if *id == self.meta.harness {
+            let stays = self.next.take().is_some();
+            let mut update = match settings == self.run_settings() {
+                true => Update::default(),
+                false => self.switch_model(settings)?,
+            };
+            update.meta_changed |= stays;
+            return Ok(update);
+        }
+        let Some(harness) = self.harnesses.get(id) else {
+            bail!("The \"{id}\" harness was not found. It may no longer be installed.");
+        };
+        let next = Next { harness, settings };
+        if self.transcript.is_turn_active() && self.awaiting_worktree.is_none() {
+            self.next = Some(next);
+            return Ok(Update {
+                meta_changed: true,
+                ..Update::default()
+            });
+        }
+        self.move_to(next)?;
+        Ok(self.queue_changed())
+    }
+
+    fn move_to(&mut self, next: Next) -> Result<()> {
+        if self.background.running().next().is_some() {
+            bail!(
+                "{} still has work running in the background. Stop it before you switch to {}.",
+                self.harness_name(),
+                next.harness.name()
+            );
+        }
+        let last = match self.awaiting_worktree {
+            Some(_) => None,
+            None => self.transcript.items().last().map(|item| item.id.clone()),
+        };
+        let current = self.meta.harness.clone();
+        let unread = self.meta.handoff.take();
+        if unread.is_none()
+            && self.capabilities().resume
+            && let Some(session) = self.meta.session.take()
+            && let Some(seen) = last.clone()
+        {
+            self.meta.parked.push(Parked {
+                harness: current.clone(),
+                session,
+                rewound: self.meta.rewound,
+                seen,
+            });
+        }
+        let from = match unread {
+            Some(handoff) if !handoff.announced => handoff.from,
+            _ => current,
+        };
+
+        self.drop_session();
+        self.meta.harness = next.harness.id();
+        self.harness = Some(next.harness);
+        self.meta.model = next.settings.model;
+        self.meta.effort = next.settings.effort;
+        self.meta.toggles = next.settings.toggles;
+
+        let parked = self.parked_here().cloned();
+        self.meta.session = parked.as_ref().map(|parked| parked.session.clone());
+        self.meta.rewound = parked.as_ref().is_some_and(|parked| parked.rewound);
+        let seen = parked.map(|parked| parked.seen);
+        let missed_nothing = seen == last;
+        match missed_nothing {
+            true => self.forget_parked_here(),
+            false => {
+                self.meta.handoff = Some(Handoff {
+                    from,
+                    seen,
+                    announced: false,
+                })
+            }
+        }
+        Ok(())
+    }
+
+    fn parked_here(&self) -> Option<&Parked> {
+        let here = |parked: &&Parked| parked.harness == self.meta.harness;
+        self.meta.parked.iter().find(here)
+    }
+
+    fn forget_parked_here(&mut self) {
+        let harness = &self.meta.harness;
+        self.meta.parked.retain(|parked| parked.harness != *harness);
+    }
+
+    fn history(&self) -> Option<String> {
+        let handoff = self.meta.handoff.as_ref()?;
+        History {
+            items: self.transcript.items(),
+            seen: handoff.seen.as_deref(),
+            from: &self.name_of(&handoff.from),
+            image_path: &|file| self.image_path(file),
+            log: self.store.log_path(&self.meta.id),
+        }
+        .written()
+    }
+
+    fn ran_before(&self, index: usize) -> HarnessId {
+        let (before, after) = self.transcript.items().split_at(index);
+        let arrived = before.iter().rev().find_map(|item| match &item.kind {
+            ItemKind::HarnessSwitched { to, .. } => Some(to),
+            _ => None,
+        });
+        let left = || {
+            after.iter().find_map(|item| match &item.kind {
+                ItemKind::HarnessSwitched { from, .. } => Some(from),
+                _ => None,
+            })
+        };
+        let leaving = || {
+            let handoff = self.meta.handoff.as_ref();
+            handoff
+                .filter(|handoff| !handoff.announced)
+                .map(|h| &h.from)
+        };
+        arrived
+            .or_else(left)
+            .or_else(leaving)
+            .unwrap_or(&self.meta.harness)
+            .clone()
     }
 
     pub fn switch_model(&mut self, settings: RunSettings) -> Result<Update> {
@@ -314,11 +500,20 @@ impl ThreadRuntime {
         queued: Option<&str>,
         by: SentBy,
     ) -> Result<Sent> {
-        let sent_from = self.meta.session.clone();
-        let events = match self.meta.wants_worktree {
-            true => None,
-            false => self.deliver(&message)?,
+        let history = self.history();
+        let sent_from = match self.meta.handoff {
+            Some(_) => None,
+            None => self.meta.session.clone(),
         };
+        let events = match (self.meta.wants_worktree, history) {
+            (true, _) => None,
+            (false, None) => self.deliver(&message)?,
+            (false, history) => self.deliver(&Message {
+                history,
+                ..message.clone()
+            })?,
+        };
+        self.carries_history = self.meta.handoff.is_some() && !is_command(&message.text);
         let returnable = self.meta.wants_worktree.then(|| message.clone());
         self.meta.queue.retain(|entry| Some(&*entry.id) != queued);
         self.queue_paused = false;
@@ -326,6 +521,7 @@ impl ThreadRuntime {
 
         let len_before = self.transcript.items().len();
         let title = title_from(&message.headline());
+        let switched = self.announce();
         let item = self
             .transcript
             .push_user_message(message.text, attachments, sent_from);
@@ -350,24 +546,36 @@ impl ThreadRuntime {
         self.meta.unseen = None;
         self.meta.touch();
         self.meta.status_changed();
+        let change = Change {
+            finished: switched.into_iter().chain([item]).collect(),
+            len_before,
+            updated: Vec::new(),
+        };
         let save_error = self
             .store
             .save_meta(&self.meta)
-            .and_then(|()| self.store.append_item(&self.meta.id, &item))
+            .and_then(|()| self.save(&change, false))
             .err();
 
         Ok(Sent {
             update: Update {
-                change: Change {
-                    finished: vec![item],
-                    len_before,
-                    updated: Vec::new(),
-                },
+                change,
                 meta_changed: true,
                 save_error,
+                problem: None,
             },
             events,
             worktree,
+        })
+    }
+
+    fn announce(&mut self) -> Option<Item> {
+        let handoff = self.meta.handoff.as_mut()?;
+        let is_new = !handoff.announced && handoff.from != self.meta.harness;
+        handoff.announced = true;
+        is_new.then(|| {
+            self.transcript
+                .push_switch(handoff.from.clone(), self.meta.harness.clone())
         })
     }
 
@@ -427,6 +635,7 @@ impl ThreadRuntime {
                 },
                 meta_changed: true,
                 save_error,
+                problem: None,
             },
             returned: Some(awaiting.message),
             problem,
@@ -446,6 +655,7 @@ impl ThreadRuntime {
         self.transcript.is_turn_active()
             && self.awaiting_worktree.is_none()
             && !self.stopping
+            && self.next.is_none()
             && self.capabilities().steer
     }
 
@@ -480,7 +690,7 @@ impl ThreadRuntime {
         if !self.transcript.is_turn_active() {
             return self.start_queued(index, SentBy::User);
         }
-        if self.stopping {
+        if self.stopping || self.next.is_some() {
             let entry = self.meta.queue.remove(index);
             self.meta.queue.insert(0, entry);
             self.queue_paused = false;
@@ -549,6 +759,7 @@ impl ThreadRuntime {
         Ok(Message {
             text: entry.text.clone(),
             uploads,
+            history: None,
         })
     }
 
@@ -578,22 +789,40 @@ impl ThreadRuntime {
             text,
             attachments,
             sent_from,
-            ..
+            steered,
         } = &items[index].kind
         else {
             return None;
         };
-        let session =
-            match index {
-                0 => None,
-                _ => Some(sent_from.clone().filter(|session| {
-                    self.capabilities().rewind && session.resume_cursor.is_some()
-                })?),
-            };
+        let is_switch = |item: &Item| matches!(item.kind, ItemKind::HarnessSwitched { .. });
+        let cut = match items[..index].last() {
+            Some(before) if is_switch(before) => index - 1,
+            _ => index,
+        };
+        let sent_here = self.ran_before(index) == self.meta.harness;
+        let session = sent_from.clone().filter(|session| {
+            sent_here && self.capabilities().rewind && session.resume_cursor.is_some()
+        });
+        let was_switched = !sent_here || items[..index].iter().any(is_switch);
+        let (session, handoff) = match session {
+            _ if cut == 0 => (None, None),
+            Some(session) => (Some(session), None),
+            None if was_switched && !steered => {
+                let handoff = Handoff {
+                    from: self.ran_before(cut),
+                    seen: None,
+                    announced: false,
+                };
+                (None, Some(handoff))
+            }
+            None => return None,
+        };
         Some(RewindTarget {
             text: text.clone(),
             attachments: attachments.clone(),
+            cut_at: items[cut].id.clone(),
             session,
+            handoff,
         })
     }
 
@@ -609,10 +838,16 @@ impl ThreadRuntime {
         };
         let uploads = self.read_back(&target.attachments)?;
 
-        self.store.append_rewind(&self.meta.id, item_id)?;
+        self.store.append_rewind(&self.meta.id, &target.cut_at)?;
         let len_before = self.transcript.items().len();
-        self.transcript.cut_before(item_id);
+        self.transcript.cut_before(&target.cut_at);
         self.drop_session();
+        let items = self.transcript.items();
+        self.meta
+            .parked
+            .retain(|parked| items.iter().any(|item| item.id == parked.seen));
+        self.forget_parked_here();
+        self.meta.handoff = target.handoff;
         self.meta.rewound = target.session.is_some();
         self.meta.session = target.session;
         self.meta.unseen = None;
@@ -624,10 +859,12 @@ impl ThreadRuntime {
                 },
                 meta_changed: true,
                 save_error: self.store.save_meta(&self.meta).err(),
+                problem: None,
             },
             message: Message {
                 text: target.text,
                 uploads,
+                history: None,
             },
         })
     }
@@ -779,6 +1016,13 @@ impl ThreadRuntime {
         let image_error = self.keep_images(&mut event).err();
         let mut meta_changed = false;
         let mut taken = None;
+        if let HarnessEvent::TurnEnded { outcome } = &event
+            && std::mem::take(&mut self.carries_history)
+            && was_read(self.transcript.last_turn(), outcome)
+        {
+            self.meta.handoff = None;
+            self.forget_parked_here();
+        }
         match &event {
             HarnessEvent::SessionUpdated { session } => {
                 if self.meta.session.as_ref() != Some(session) || self.meta.rewound {
@@ -841,11 +1085,20 @@ impl ThreadRuntime {
             let millis = started.elapsed().as_millis() as u64;
             change.finished.push(self.transcript.push_turn_time(millis));
         }
+        let mut problem = None;
+        if turn_ended
+            && let Some(next) = self.next.take()
+            && let Err(error) = self.move_to(next)
+        {
+            self.queue_paused = true;
+            problem = Some(format!("{error:#}"));
+        }
         let save_error = self.save(&change, meta_changed).err().or(image_error);
         Update {
             change,
             meta_changed,
             save_error,
+            problem,
         }
     }
 

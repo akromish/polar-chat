@@ -463,7 +463,9 @@ repo by its name. An empty list says "No models found" or "No repos found". Up
 and Down move the `button` fill, Return picks and closes, Escape closes, and the
 composer has the keyboard again. The model picker has the reasoning slider and
 the model's switches under another hairline; the switches go on a line of their
-own when they do not fit.
+own when they do not fit. With more than one harness their logos stand in a
+rail at its left, on the home screen and in a chat alike. Looking at another
+harness changes nothing until one of its models is picked.
 
 On the home screen the repo picker comes first: "No repo" in `muted`, or the
 repo's name in `text`. It starts on the last chat's choice. "No repo" tops its
@@ -597,6 +599,13 @@ stands in Diving's place under the message, and in the chat's sidebar row. After
 Stop it says "Removing the worktree…". The mark is left out, because no harness
 is working. If it is stopped or fails, the message goes back into the chat's
 composer, and a failure is told in the problem banner.
+
+**Switching harness.** A pick in a chat shows in the picker at once. Until it
+has taken effect a line of 13 px `muted` at the left of the pickers says when it
+will: "Codex takes over when this turn ends", then "Codex reads this chat with
+your next message". In the transcript a row between two hairlines, in 13 px
+`muted` with the new harness's logo, says "Switched from Claude Code to Codex"
+above the first message that went to it. It is not there before that message.
 
 **Work.** Everything a harness does on the way to its answer is a step: one
 `muted` line with a chevron (`ui::disclosure`), closed until clicked.

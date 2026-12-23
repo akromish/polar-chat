@@ -415,6 +415,7 @@ fn sending_a_large_image_does_not_wait_for_the_cli_to_read_it() {
     let message = Message {
         text: "look".into(),
         uploads: vec![Upload::from_image("large.png", image).unwrap()],
+        ..Message::default()
     };
     let started = Instant::now();
     handle.session.send(&message).unwrap();

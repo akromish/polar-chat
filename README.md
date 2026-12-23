@@ -4,7 +4,7 @@
 
 A native desktop chat app that sits on top of coding-agent harnesses such as
 Claude Code and Codex. It talks to the real CLIs, not to model APIs directly,
-and each conversation picks its own harness.
+and each conversation picks its own harness, and can move to another.
 
 Built with Rust and [GPUI](https://gpui.rs). macOS first.
 
@@ -76,8 +76,27 @@ The second menu is the permission mode.
 A new chat starts on the model and reasoning level of your last chat on
 that harness. Switches always start off: Fast may use paid credits and
 Ultracode runs many agents, so neither is carried over. A chat is created,
-and appears in the sidebar, when its first message is sent; what it runs on
-is fixed from then on.
+and appears in the sidebar, when its first message is sent.
+
+## Switching model or harness
+
+The same menu is under the message box of every chat. Pick another model, or
+another harness from the logos at its left, and go on in the same chat.
+
+A new harness has not seen the chat, so your next message brings it along: what
+you and the agent said, with short pieces of the latest tool calls. A long chat
+is shortened, and the agent is told where to read the rest. This uses some of the
+new harness's quota. If you go back to a harness, it picks up its own session and
+gets only what it missed.
+
+- During a turn, the switch waits until the turn ends. What you send meanwhile
+  goes to the new harness.
+- A harness with work running in the background cannot be left until you stop
+  that work.
+- The permission mode stays if the new harness has it. If not, Claude Code and
+  Codex ask for approval, and OpenCode and other such agents follow their own
+  configuration (see [Permissions](#permissions)).
+- Files are left as they are.
 
 ## Images and files
 

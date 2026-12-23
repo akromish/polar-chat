@@ -473,6 +473,19 @@ fn opened(options: SessionOptions) -> Codex {
 }
 
 #[test]
+fn an_earlier_conversation_comes_before_the_message() {
+    let message = Message {
+        text: "Go on".into(),
+        history: Some("What was said".into()),
+        ..Message::default()
+    };
+    let sent = opened(options()).send(&message);
+    let input = sent.messages[0]["params"]["input"].as_array().unwrap();
+    let texts: Vec<&Value> = input.iter().map(|part| &part["text"]).collect();
+    assert_eq!(texts, ["What was said", "Go on"]);
+}
+
+#[test]
 fn a_message_sent_before_the_thread_is_open_waits_for_it() {
     let mut codex = Codex::new(options());
     codex.open();

@@ -65,6 +65,12 @@ pub struct ModelPick {
     toggles: BTreeSet<String>,
 }
 
+impl From<RunSettings> for ModelPick {
+    fn from(settings: RunSettings) -> Self {
+        Self::new(settings.model, settings.effort, settings.toggles)
+    }
+}
+
 impl ModelPick {
     pub fn new(
         model: Option<String>,
@@ -75,6 +81,13 @@ impl ModelPick {
             model,
             effort,
             toggles: toggles.into_iter().collect(),
+        }
+    }
+
+    pub fn for_another_harness(&self, models: &[Model]) -> Self {
+        Self {
+            effort: self.effort.filter(|_| !models.is_empty()),
+            ..Self::default()
         }
     }
 
@@ -209,6 +222,24 @@ mod tests {
             pick.settle(&models).toggles,
             ["fast"],
             "a switch the other model lacked comes back with this one"
+        );
+    }
+
+    #[test]
+    fn another_harness_keeps_the_level_if_it_has_it_and_never_a_switch() {
+        let pick = ModelPick::new(Some("theirs".into()), Some(Effort::Low), ["fast".into()]);
+        assert_eq!(
+            pick.for_another_harness(&models()).settle(&models()),
+            RunSettings {
+                model: Some("big".into()),
+                effort: Some(Effort::Low),
+                toggles: Vec::new(),
+            }
+        );
+        assert_eq!(
+            pick.for_another_harness(&[]).settle(&[]),
+            RunSettings::default(),
+            "a harness that lists no models has not said that it knows the level"
         );
     }
 

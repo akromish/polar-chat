@@ -27,6 +27,7 @@ mod accessibility;
 
 use crate::home_view::{HomeMenu, HomeView};
 use crate::message_input::MessageInput;
+use crate::model_menu::ModelMenuEvent;
 use crate::quran_view::{QuranView, Reading};
 use crate::thread::Thread;
 use crate::thread_view::ThreadView;
@@ -272,6 +273,28 @@ impl Harnessed {
             .unwrap();
         self.cx.run_until_parked();
         self.active().expect("the new chat is on screen")
+    }
+
+    fn type_in_chat(&mut self, view: &Entity<ThreadView>, text: &str) {
+        self.window
+            .update(&mut self.cx, |_, window, cx| {
+                view.update(cx, |view, cx| view.type_and_submit(text, window, cx));
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+    }
+
+    fn in_model_menu(&mut self, view: &Entity<ThreadView>, events: &[ModelMenuEvent]) {
+        self.window
+            .update(&mut self.cx, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    for event in events {
+                        view.handle_model_menu(event, window, cx);
+                    }
+                });
+            })
+            .unwrap();
+        self.cx.run_until_parked();
     }
 
     fn mouse(&mut self, event: impl gpui::InputEvent) {
@@ -783,6 +806,10 @@ fn gallery_of_every_transcript_state() {
                 text: "The answer stays in view; the work is under the line above.".into(),
             },
             ItemKind::TurnTime { millis: 68_000 },
+            ItemKind::HarnessSwitched {
+                from: HarnessId::new("claude"),
+                to: HarnessId::new(ReplayHarness::ID),
+            },
             ItemKind::UserMessage {
                 text: "An earlier message with attachments, loaded from disk".into(),
                 attachments: vec![
@@ -857,9 +884,10 @@ fn gallery_of_every_transcript_state() {
                 ItemKind::ToolCall { .. } => "tool",
                 ItemKind::Error { .. } => "error",
                 ItemKind::TurnTime { .. } => "time",
+                ItemKind::HarnessSwitched { .. } => "switch",
             })
             .collect();
-        for kind in ["user", "assistant", "reasoning", "tool", "error"] {
+        for kind in ["user", "assistant", "reasoning", "tool", "error", "switch"] {
             assert!(kinds.contains(&kind), "no {kind} row in {kinds:?}");
         }
         let awaiting = transcript
@@ -2422,7 +2450,6 @@ impl Harness for ReplayWithModels {
 
 #[test]
 fn a_chat_can_switch_model_and_level_on_its_own_harness() {
-    use crate::model_menu::ModelMenuEvent;
     use crate::ui::{SliderEvent, stop_position};
 
     const SIZE: (f32, f32) = (1100., 720.);
@@ -2442,14 +2469,8 @@ fn a_chat_can_switch_model_and_level_on_its_own_harness() {
         assert_eq!(meta.effort, Some(Effort::High));
     });
 
-    app.cx.update(|cx| {
-        view.update(cx, |view, cx| {
-            view.menu_event(
-                ModelMenuEvent::Model(HarnessId::new(ReplayHarness::ID), Some("sonnet".into())),
-                cx,
-            );
-        })
-    });
+    let sonnet = ModelMenuEvent::Model(HarnessId::new(ReplayHarness::ID), Some("sonnet".into()));
+    app.in_model_menu(&view, &[sonnet]);
     app.cx.update(|cx| {
         let meta = thread.read(cx).runtime().meta();
         assert_eq!(meta.model.as_deref(), Some("sonnet"));
@@ -2461,15 +2482,13 @@ fn a_chat_can_switch_model_and_level_on_its_own_harness() {
         assert_eq!(thread.read(cx).problem(), None);
     });
 
-    app.cx.update(|cx| {
-        view.update(cx, |view, cx| {
-            view.menu_event(ModelMenuEvent::Effort(SliderEvent::Moved(0.1)), cx);
-            view.menu_event(
-                ModelMenuEvent::Effort(SliderEvent::Released(stop_position(0, 5))),
-                cx,
-            );
-        })
-    });
+    app.in_model_menu(
+        &view,
+        &[
+            ModelMenuEvent::Effort(SliderEvent::Moved(0.1)),
+            ModelMenuEvent::Effort(SliderEvent::Released(stop_position(0, 5))),
+        ],
+    );
     app.cx.update(|cx| {
         assert_eq!(thread.read(cx).runtime().meta().effort, Some(Effort::Low));
     });
@@ -2492,6 +2511,164 @@ fn a_chat_can_switch_model_and_level_on_its_own_harness() {
     app.press("h i");
     app.cx
         .update(|cx| assert_eq!(view.read(cx).input_text(cx), "hi"));
+}
+
+struct Takeover(Lookalike);
+
+impl Harness for Takeover {
+    fn id(&self) -> HarnessId {
+        self.0.id()
+    }
+
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        ReplayHarness::demo(Duration::ZERO).capabilities()
+    }
+
+    fn models(&self) -> anyhow::Result<Vec<Model>> {
+        self.0.models()
+    }
+
+    fn start(&self, options: SessionOptions) -> anyhow::Result<SessionHandle> {
+        ReplayHarness::from_jsonl(TAKEOVER_SCRIPT, Duration::ZERO)?.start(options)
+    }
+}
+
+const TAKEOVER_SCRIPT: &str = r#"{"type":"turn_started"}
+{"type":"item_started","item":{"id":"over","kind":"assistant_message","text":""}}
+{"type":"text_delta","item_id":"over","delta":"I have read the chat. The coast is mapped, so I will draw the glacier next."}
+{"type":"item_completed","item":{"id":"over","kind":"assistant_message","text":"I have read the chat. The coast is mapped, so I will draw the glacier next."}}
+{"type":"turn_ended","outcome":{"status":"completed"}}"#;
+
+fn takeover() -> Vec<Arc<dyn Harness>> {
+    vec![
+        Arc::new(Takeover(Lookalike)),
+        Arc::new(ReplayHarness::demo(Duration::ZERO)),
+    ]
+}
+
+#[test]
+fn a_chat_can_move_to_another_harness() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let claude = HarnessId::new("claude");
+    let replay = HarnessId::new(ReplayHarness::ID);
+    let mut app = open_workspace_with(takeover(), SIZE, |_| {});
+    let home = app.home();
+    app.wait_until("the models are listed", |cx| {
+        home.read(cx).model_id().is_some()
+    });
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| home.choose(&replay, None, None, cx));
+    });
+    let (thread, view) = app.start_chat("Show me the demo");
+    app.wait_until("the approval request opens", |cx| {
+        !thread.read(cx).runtime().transcript().requests().is_empty()
+    });
+
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.open_models(window, cx));
+        })
+        .unwrap();
+    app.in_model_menu(&view, &[ModelMenuEvent::Browse(claude.clone())]);
+    app.save_snapshot("chat-harnesses.png", SIZE);
+    app.press("f a b enter");
+    app.save_snapshot("chat-switch-waiting.png", SIZE);
+    app.cx.update(|cx| {
+        let runtime = thread.read(cx).runtime();
+        assert_eq!(runtime.meta().harness, replay, "its turn still runs");
+        assert!(runtime.is_switch_waiting());
+        let (harness, settings) = runtime.chosen();
+        assert_eq!(harness, claude);
+        assert_eq!(settings.model.as_deref(), Some("fable"));
+        assert_eq!(settings.effort, Some(Effort::Medium), "the model's own");
+    });
+
+    app.in_model_menu(&view, &[ModelMenuEvent::Toggle("fast".into())]);
+    app.cx.update(|cx| {
+        assert_eq!(thread.read(cx).runtime().chosen().1.toggles, ["fast"]);
+    });
+
+    let request = app.cx.update(|cx| {
+        let requests = thread.read(cx).runtime().transcript().requests();
+        requests[0].id.clone()
+    });
+    app.cx.update(|cx| {
+        thread.update(cx, |thread, cx| {
+            thread.respond(&request, Response::Decision(Decision::Accept), cx)
+        });
+    });
+    app.wait_until("the turn is over", |cx| {
+        !thread.read(cx).runtime().transcript().is_turn_active()
+    });
+    app.cx.update(|cx| {
+        let runtime = thread.read(cx).runtime();
+        assert_eq!(runtime.meta().harness, claude);
+        assert!(runtime.hands_over() && !runtime.is_switch_waiting());
+    });
+    app.save_snapshot("chat-switched.png", SIZE);
+
+    app.type_in_chat(&view, "What is next?");
+    app.wait_until("the new harness answered", |cx| {
+        !thread.read(cx).runtime().transcript().is_turn_active()
+    });
+    app.save_snapshot("chat-taken-over.png", SIZE);
+    app.cx.update(|cx| {
+        let runtime = thread.read(cx).runtime();
+        assert_eq!(thread.read(cx).problem(), None);
+        assert!(!runtime.hands_over());
+        let switches = runtime.transcript().items().iter();
+        let switches = switches.filter(|item| {
+            matches!(&item.kind, ItemKind::HarnessSwitched { from, to } if *from == replay && *to == claude)
+        });
+        assert_eq!(switches.count(), 1);
+    });
+    let saved = app.store.list().unwrap();
+    assert_eq!(saved[0].harness, claude);
+    assert_eq!(saved[0].model.as_deref(), Some("fable"));
+
+    app.in_model_menu(&view, &[ModelMenuEvent::Model(replay.clone(), None)]);
+    app.cx.update(|cx| {
+        let (harness, settings) = thread.read(cx).runtime().chosen();
+        assert_eq!(harness, replay);
+        assert_eq!(settings, RunSettings::default(), "nothing of Claude's");
+    });
+}
+
+#[test]
+fn a_chat_whose_harness_is_gone_offers_the_others() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace_with(takeover(), SIZE, |store| {
+        let gone = HarnessId::new("gone");
+        let meta = ThreadMeta::new(ThreadId::generate(), "Old", gone, "/tmp/old".into());
+        store.save_meta(&meta).unwrap();
+    });
+    let home = app.home();
+    app.wait_until("the models are listed", |cx| {
+        home.read(cx).model_id().is_some()
+    });
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            let id = workspace.threads()[0].id.clone();
+            workspace.select(id, window, cx);
+        })
+        .unwrap();
+    let (thread, view) = app.active().unwrap();
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.open_models(window, cx));
+        })
+        .unwrap();
+    app.save_snapshot("chat-harness-gone.png", SIZE);
+    app.press("s o n enter");
+    app.cx.update(|cx| {
+        let meta = thread.read(cx).runtime().meta();
+        assert_eq!(meta.harness, HarnessId::new("claude"));
+        assert_eq!(meta.model.as_deref(), Some("sonnet"));
+    });
 }
 
 struct Crowded;

@@ -106,6 +106,7 @@ impl MessageInput {
         let message = Message {
             text: text.to_owned(),
             uploads: self.uploads().cloned().collect(),
+            ..Message::default()
         };
         if !message.is_blank() {
             cx.emit(MessageInputEvent::Submitted(message, how));

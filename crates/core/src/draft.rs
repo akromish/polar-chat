@@ -69,6 +69,10 @@ impl Draft {
         self.models.insert(harness.clone(), models);
     }
 
+    pub fn all_models(&self) -> &BTreeMap<HarnessId, Vec<Model>> {
+        &self.models
+    }
+
     pub fn models(&self, harness: &HarnessId) -> &[Model] {
         self.models.get(harness).map_or(&[], Vec::as_slice)
     }

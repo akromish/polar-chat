@@ -374,6 +374,9 @@ impl Acp {
             }
         }
         blocks.extend(message.files().map(link));
+        if let Some(history) = &message.history {
+            blocks.push(json!({ "type": "text", "text": history }));
+        }
         if !message.text.trim().is_empty() {
             blocks.push(json!({ "type": "text", "text": message.text }));
         }

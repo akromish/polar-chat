@@ -313,6 +313,10 @@ fn mode_from_cli(name: &str) -> Option<PermissionMode> {
     }
 }
 
+fn text_block(text: &str) -> Value {
+    json!({ "type": "text", "text": text })
+}
+
 fn message_content(message: &Message) -> Value {
     let text = text_with_paths(message);
     let mut blocks: Vec<Value> = message
@@ -328,11 +332,12 @@ fn message_content(message: &Message) -> Value {
             })
         })
         .collect();
+    blocks.extend(message.history.as_deref().map(text_block));
     if blocks.is_empty() {
         return Value::String(text);
     }
     if !text.is_empty() {
-        blocks.push(json!({ "type": "text", "text": text }));
+        blocks.push(text_block(&text));
     }
     Value::Array(blocks)
 }

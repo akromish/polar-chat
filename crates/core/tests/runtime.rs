@@ -523,6 +523,7 @@ fn with_uploads(text: &str, uploads: Vec<Upload>) -> Message {
     Message {
         text: text.into(),
         uploads,
+        ..Message::default()
     }
 }
 
@@ -1199,6 +1200,7 @@ fn rewinding_brings_the_attachments_back() {
             Upload::from_image("shot.png", PIXEL.to_vec()).unwrap(),
             Upload::File { path: notes },
         ],
+        ..Message::default()
     };
     say(&mut runtime, &mut None, message.clone());
 
@@ -1375,6 +1377,7 @@ fn a_queued_message_can_be_sent_now_edited_or_removed() {
     let message = Message {
         text: "look".into(),
         uploads: vec![picture],
+        ..Message::default()
     };
     runtime.follow_up(message.clone(), FollowUp::Queue).unwrap();
     runtime.follow_up("drop me", FollowUp::Queue).unwrap();

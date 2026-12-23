@@ -117,8 +117,12 @@ impl ThreadStore {
         Ok(items)
     }
 
+    pub fn log_path(&self, id: &ThreadId) -> PathBuf {
+        self.thread_dir(id).join(LOG_FILE)
+    }
+
     pub fn log_len(&self, id: &ThreadId) -> u64 {
-        fs::metadata(self.thread_dir(id).join(LOG_FILE)).map_or(0, |log| log.len())
+        fs::metadata(self.log_path(id)).map_or(0, |log| log.len())
     }
 
     pub fn delete(&self, id: &ThreadId) -> Result<()> {

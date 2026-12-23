@@ -9,7 +9,7 @@ MCP servers, hooks, plugins and account details of whoever made it.
     record.py OUT.jsonl [--resume ID] [--deny] [--interrupt-after N]
               [--model NAME] [--effort LEVEL] [--seed DIR] [--attach NAME]... [--mcp-config JSON]
               [--local-api [--local-tool COMMAND [--background [--stop-background]]]]
-              [--steer TEXT [--stop-steer]]
+              [--steer TEXT [--stop-steer]] [--history TEXT]
               PROMPT [PROMPT...]
 
 Questions Claude asks are answered with their first choice, or the first two
@@ -41,6 +41,9 @@ steers: once a tool has started, or else at the first piece of the reply.
 `--stop-steer` then takes TEXT back and interrupts, as the adapter does when
 the user stops a turn whose last message was not read yet.
 
+`--history TEXT` sends TEXT with the first prompt, in a block of its own before
+it, the way the adapter hands over a chat from another harness.
+
     record.py --sanitize RAW.jsonl OUT.jsonl
     record.py --models OUT.jsonl
     record.py --usage OUT.jsonl [--signed-out]
@@ -70,6 +73,12 @@ import base64, http.server, json, os, re, shutil, subprocess, sys, tempfile, thr
 FAKE_SESSION = "00000000-0000-4000-8000-000000000001"
 WORK = "/work"
 STEER_ID = "01900000-0000-7000-8000-000000000001"
+
+def with_history(content, history):
+    if not history:
+        return content
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+    return [*blocks[:-1], {"type": "text", "text": history}, blocks[-1]]
 
 def with_attachments(prompt, work_dir, names):
     if not names:
@@ -158,7 +167,7 @@ def answered(tool_input):
     return dict(tool_input, answers=answers)
 
 def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mcp_config=None, attach=(), effort=None, extra_env=None,
-           steer=None, stop_steer=False, background=False, stop_background=False):
+           steer=None, stop_steer=False, background=False, stop_background=False, history=None):
     cmd = ["claude", "--print", "--output-format", "stream-json", "--input-format", "stream-json",
            "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio",
            "--thinking-display", "summarized", "--model", model]
@@ -185,7 +194,7 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
         proc.stdin.write(json.dumps(obj) + "\n")
         proc.stdin.flush()
 
-    pending = [with_attachments(prompts[0], work_dir, attach), *prompts[1:]]
+    pending = [with_history(with_attachments(prompts[0], work_dir, attach), history), *prompts[1:]]
 
     def send_next():
         send({"type": "user", "message": {"role": "user", "content": pending.pop(0)},
@@ -508,7 +517,7 @@ def main():
     out_path = args.pop(0)
     resume, deny, interrupt_after, model, seed, mcp_config = None, False, None, "haiku", None, None
     attach, effort, local, steer, stop_steer = [], None, False, None, False
-    stop_background = False
+    stop_background, history = False, None
     while args and args[0].startswith("--"):
         flag = args.pop(0)
         if flag == "--resume":
@@ -535,6 +544,8 @@ def main():
             stop_background = True
         elif flag == "--steer":
             steer, LocalApi.slow = args.pop(0), True
+        elif flag == "--history":
+            history = args.pop(0)
         elif flag == "--stop-steer":
             stop_steer = True
         elif flag == "--mcp-config":
@@ -552,7 +563,7 @@ def main():
         raw_path = os.path.join(scratch, "raw.jsonl")
         extra_env = local_api(os.path.join(scratch, "config")) if local else None
         record(raw_path, work_dir, args, resume, deny, interrupt_after, model, mcp_config, attach, effort, extra_env,
-               steer, stop_steer, LocalApi.background, stop_background)
+               steer, stop_steer, LocalApi.background, stop_background, history)
         sanitize(raw_path, out_path, work_dir)
 
 if __name__ == "__main__":

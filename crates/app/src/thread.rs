@@ -1,7 +1,7 @@
 use gpui::{AppContext, Context, EventEmitter, SharedString, Task};
 use polar_core::runtime::{Sent, SessionEvents};
 use polar_core::{
-    Created, FollowUp, Message, Order, PermissionMode, Response, RunSettings, Snooze,
+    Created, FollowUp, HarnessId, Message, Order, PermissionMode, Response, RunSettings, Snooze,
     ThreadRuntime, Update, Worktree,
 };
 
@@ -230,8 +230,9 @@ impl Thread {
         }
     }
 
-    pub fn switch_model(&mut self, settings: RunSettings, cx: &mut Context<Self>) {
-        match self.runtime.switch_model(settings) {
+    pub fn switch(&mut self, harness: &HarnessId, settings: RunSettings, cx: &mut Context<Self>) {
+        self.problem = None;
+        match self.runtime.switch(harness, settings) {
             Ok(update) => self.publish(update, cx),
             Err(error) => self.report(error, cx),
         }
@@ -309,6 +310,9 @@ impl Thread {
     }
 
     fn publish(&mut self, update: Update, cx: &mut Context<Self>) {
+        if let Some(problem) = update.problem {
+            self.problem = Some(problem.into());
+        }
         if let Some(error) = update.save_error {
             self.problem = Some(format!("Could not save this chat: {error:#}").into());
         }

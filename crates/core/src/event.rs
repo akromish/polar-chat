@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::background::{BackgroundOutcome, BackgroundTask};
+use crate::harness::HarnessId;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
@@ -44,6 +45,10 @@ pub enum ItemKind {
     },
     TurnTime {
         millis: u64,
+    },
+    HarnessSwitched {
+        from: HarnessId,
+        to: HarnessId,
     },
 }
 

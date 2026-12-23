@@ -710,6 +710,7 @@ fn an_image_and_a_file_reach_the_model_with_the_message() {
         text: "Reply with the image's color and the secret word from the notes, and nothing else."
             .into(),
         uploads: vec![pixel(Some("/work/pixel.png")), file("/work/notes.txt")],
+        ..Message::default()
     };
     assert_eq!(Translator::user_message(&message), recorded["line"]);
 
@@ -719,10 +720,31 @@ fn an_image_and_a_file_reach_the_model_with_the_message() {
 }
 
 #[test]
+fn an_earlier_conversation_goes_in_a_block_before_the_message() {
+    let recorded = fixture("history")
+        .lines()
+        .map(|raw| serde_json::from_str::<Value>(raw).unwrap())
+        .find(|entry| entry["dir"] == "in" && entry["line"]["type"] == "user")
+        .unwrap();
+    let history =
+        "<earlier_conversation>\n[user]\nLook at @\"/work/notes.txt\"\n</earlier_conversation>";
+    let message = Message {
+        text: "Go on".into(),
+        history: Some(history.into()),
+        ..Message::default()
+    };
+    assert_eq!(Translator::user_message(&message), recorded["line"]);
+
+    let events = replay("history");
+    assert_eq!(messages(&events), ["Reply 1.", "Reply 2."]);
+}
+
+#[test]
 fn attachments_are_named_after_the_text_and_the_text_stays_last() {
     let message = |text: &str, uploads| Message {
         text: text.into(),
         uploads,
+        ..Message::default()
     };
     let files = message("Compare", vec![file("/a b/one.txt"), file("/two")]);
     assert_eq!(sent_text(&files), "Compare\n\n@\"/a b/one.txt\"\n@\"/two\"");

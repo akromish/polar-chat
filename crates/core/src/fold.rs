@@ -64,7 +64,7 @@ impl Layout {
         let mut start = 0;
         for (index, item) in items.iter().enumerate() {
             let end = match item.kind {
-                ItemKind::UserMessage { .. } => index,
+                ItemKind::UserMessage { .. } | ItemKind::HarnessSwitched { .. } => index,
                 ItemKind::TurnTime { .. } => index + 1,
                 _ => continue,
             };
@@ -327,6 +327,7 @@ fn phrase(kind: ToolKind, count: usize) -> String {
 mod tests {
     use super::Place::{Hidden, Shown, Work};
     use super::*;
+    use crate::harness::HarnessId;
 
     fn item(id: usize, kind: ItemKind) -> Item {
         Item {
@@ -440,6 +441,25 @@ mod tests {
         let layout = layout(vec![user(), says(), time(900)], false);
         assert_eq!(places(&layout, 3), [Shown, Shown, Hidden]);
         assert!(layout.turn(0).is_none());
+    }
+
+    #[test]
+    fn a_switch_of_harness_stands_between_the_turns_and_is_never_folded() {
+        let switched = ItemKind::HarnessSwitched {
+            from: HarnessId::new("a"),
+            to: HarnessId::new("b"),
+        };
+        let kinds = [
+            vec![user(), ran("Bash", "ls"), says(), time(900), switched],
+            vec![user(), ran("Bash", "ls"), says()],
+        ];
+        let after = [Shown, Work(0), Shown, Hidden, Shown, Shown];
+        let ended = places(&layout(kinds.concat(), false), 8);
+        assert_eq!(ended[..6], after);
+        assert_eq!(ended[6..], [Work(1), Shown]);
+        let running = places(&layout(kinds.concat(), true), 8);
+        assert_eq!(running[..6], after);
+        assert_eq!(running[6..], [Shown, Shown]);
     }
 
     #[test]

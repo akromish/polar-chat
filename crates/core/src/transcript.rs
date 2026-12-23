@@ -2,6 +2,7 @@ use crate::event::{
     Attachment, HarnessEvent, Item, ItemKind, Request, RequestKind, SessionRef, ToolStatus,
     TurnOutcome,
 };
+use crate::harness::HarnessId;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Transcript {
@@ -130,6 +131,24 @@ impl Transcript {
         };
         self.items.push(item.clone());
         item
+    }
+
+    pub fn push_switch(&mut self, from: HarnessId, to: HarnessId) -> Item {
+        let item = Item {
+            id: new_item_id(),
+            kind: ItemKind::HarnessSwitched { from, to },
+        };
+        self.items.push(item.clone());
+        item
+    }
+
+    pub fn last_turn(&self) -> &[Item] {
+        let start = self
+            .items
+            .iter()
+            .rposition(|item| matches!(item.kind, ItemKind::UserMessage { steered: false, .. }))
+            .map_or(0, |index| index + 1);
+        &self.items[start..]
     }
 
     pub fn apply(&mut self, event: HarnessEvent) -> Change {

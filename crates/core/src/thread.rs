@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::event::{PermissionMode, SessionRef, TurnOutcome};
 use crate::follow_up::Queued;
+use crate::handoff::{Handoff, Parked};
 use crate::harness::HarnessId;
 use crate::model::Effort;
 use crate::snooze::Snooze;
@@ -77,6 +78,10 @@ pub struct ThreadMeta {
     pub session: Option<SessionRef>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rewound: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<Handoff>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parked: Vec<Parked>,
     #[serde(default)]
     pub permission_mode: PermissionMode,
     pub created_at: u64,
@@ -119,6 +124,8 @@ impl ThreadMeta {
             wants_worktree: false,
             session: None,
             rewound: false,
+            handoff: None,
+            parked: Vec::new(),
             permission_mode: PermissionMode::default(),
             created_at: now,
             updated_at: now,

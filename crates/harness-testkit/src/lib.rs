@@ -278,6 +278,7 @@ fn check_kind(item: &Item) -> Result<(), String> {
             Err("harnesses report failure through TurnEnded, not error items".into())
         }
         ItemKind::TurnTime { .. } => Err("only a thread times its turns".into()),
+        ItemKind::HarnessSwitched { .. } => Err("only a thread switches harness".into()),
         ItemKind::ToolCall {
             changes, images, ..
         } => {
@@ -396,13 +397,17 @@ pub fn assert_harness_contract(harness: &dyn Harness, options: SessionOptions) {
 }
 
 fn send(handle: &mut SessionHandle, turn: usize, uploads: Vec<Upload>) -> Result<(), String> {
-    let with = match uploads.is_empty() {
-        true => "",
-        false => " with an image and a folder",
+    let (with, history) = match uploads.is_empty() {
+        true => ("", None),
+        false => (
+            " with an image, a folder and the history of a chat",
+            Some("<earlier_conversation>\n[user]\nHi\n</earlier_conversation>".into()),
+        ),
     };
     let message = Message {
         text: "Contract check: reply briefly.".into(),
         uploads,
+        history,
     };
     handle
         .session
@@ -714,7 +719,7 @@ mod tests {
     }
 
     #[test]
-    fn a_harness_must_take_images_and_files() {
+    fn a_harness_must_take_images_files_and_history() {
         let options = SessionOptions {
             working_dir: "/work".into(),
             model: None,
@@ -726,7 +731,10 @@ mod tests {
             rewind: false,
         };
         let refusal = check_harness(&TextOnly, options).unwrap_err();
-        assert!(refusal.contains("an image and a folder"), "{refusal}");
+        assert!(
+            refusal.contains("an image, a folder and the history"),
+            "{refusal}"
+        );
     }
 
     #[test]
@@ -759,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn harnesses_do_not_emit_user_messages_or_errors() {
+    fn harnesses_do_not_emit_what_only_a_thread_writes() {
         let user = Item {
             id: "u1".into(),
             kind: ItemKind::UserMessage {
@@ -777,6 +785,14 @@ mod tests {
         };
         rejects(vec![TurnStarted, started(user)], "user messages");
         rejects(vec![TurnStarted, completed(error)], "through TurnEnded");
+        let switched = Item {
+            id: "s1".into(),
+            kind: ItemKind::HarnessSwitched {
+                from: HarnessId::new("a"),
+                to: HarnessId::new("b"),
+            },
+        };
+        rejects(vec![TurnStarted, completed(switched)], "switches harness");
     }
 
     #[test]

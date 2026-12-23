@@ -473,6 +473,19 @@ fn an_agent_that_cannot_resume_loads_and_the_replayed_history_is_not_shown_again
 }
 
 #[test]
+fn an_earlier_conversation_comes_before_the_message() {
+    let message = Message {
+        text: "Go on".into(),
+        history: Some("What was said".into()),
+        ..Message::default()
+    };
+    let sent = opened(json!({ "protocolVersion": 1 })).send(&message);
+    let prompt = sent.messages[0]["params"]["prompt"].as_array().unwrap();
+    let texts: Vec<&Value> = prompt.iter().map(|part| &part["text"]).collect();
+    assert_eq!(texts, ["What was said", "Go on"]);
+}
+
+#[test]
 fn an_agent_without_images_gets_the_file_or_says_no() {
     let mut acp = opened(json!({ "protocolVersion": 1 }));
     let pasted = Message {
@@ -480,6 +493,7 @@ fn an_agent_without_images_gets_the_file_or_says_no() {
         uploads: Upload::from_image("pixel.png", PIXEL.to_vec())
             .into_iter()
             .collect(),
+        ..Message::default()
     };
     let output = acp.send(&pasted);
     assert_eq!(
