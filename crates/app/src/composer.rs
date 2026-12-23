@@ -21,6 +21,11 @@ pub fn column() -> Div {
         .px_6()
 }
 
+pub fn column_room(page_width: f32) -> f32 {
+    const GUTTERS: f32 = 3. * theme::TEXT_SIZE;
+    (page_width * COLUMN_SHARE).min(CONTENT_WIDTH) - GUTTERS
+}
+
 pub const HOME_WIDTH: f32 = 570.;
 
 const DROP_ZONE: &str = "drop-zone";

@@ -962,6 +962,112 @@ fn a_tool_image_of_any_shape_stays_whole_and_clear_of_the_next_row() {
     assert!(tall_bottom < wide_top, "the images overlap");
 }
 
+#[test]
+fn every_image_in_a_chat_opens_in_the_panel() {
+    const SIZE: (f32, f32) = (1280., 1000.);
+    const SENT: [u8; 4] = [255, 0, 0, 255];
+    const RETURNED: [u8; 4] = [0, 255, 0, 255];
+    const WRITTEN: [u8; 4] = [0, 0, 255, 255];
+    let folder = tempfile::tempdir().unwrap();
+    let written = folder.path().join("chart.png");
+    std::fs::write(&written, solid_png(3000, 600, WRITTEN)).unwrap();
+    let (mut sent_file, mut returned_file) = (String::new(), String::new());
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |store| {
+        let id = ThreadId::generate();
+        let harness = HarnessId::new(ReplayHarness::ID);
+        let meta = ThreadMeta::new(id.clone(), "Images", harness, folder.path().into());
+        store.save_meta(&meta).unwrap();
+        let save = |color| {
+            store
+                .save_image(&id, "image/png", &solid_png(400, 200, color))
+                .unwrap()
+        };
+        sent_file = save(SENT);
+        returned_file = save(RETURNED);
+        let saved = [
+            ItemKind::UserMessage {
+                text: "What is this?".into(),
+                attachments: vec![Attachment::Image {
+                    name: "red.png".into(),
+                    media_type: "image/png".into(),
+                    file: sent_file.clone(),
+                }],
+                sent_from: None,
+                steered: false,
+            },
+            ItemKind::ToolCall {
+                name: "Read".into(),
+                input: "green.png".into(),
+                output: None,
+                status: ToolStatus::Succeeded,
+                changes: Vec::new(),
+                images: vec![polar_core::Image::Saved {
+                    media_type: "image/png".into(),
+                    file: returned_file.clone(),
+                }],
+            },
+            ItemKind::AssistantMessage {
+                text: "Here is the chart:\n\n![The chart](chart.png)\n\nIt is blue.".into(),
+            },
+        ];
+        for (index, kind) in saved.into_iter().enumerate() {
+            let id_of_item = format!("saved-{index}");
+            let item = Item {
+                id: id_of_item,
+                kind,
+            };
+            store.append_item(&id, &item).unwrap();
+        }
+    });
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            let id = workspace.threads()[0].id.clone();
+            workspace.select(id, window, cx);
+        })
+        .unwrap();
+    let (_, view) = app.active().expect("the saved chat is on screen");
+    app.cx
+        .update(|cx| view.update(cx, |view, cx| view.open_everything(cx)));
+    app.save_snapshot("chat-images.png", SIZE);
+    let shot = app.cx.capture_screenshot(app.window.into()).unwrap();
+    let scale = shot.width() as f32 / SIZE.0;
+    let columns = || {
+        let painted = shot.enumerate_pixels();
+        painted
+            .filter(|pixel| pixel.2.0 == WRITTEN)
+            .map(|pixel| pixel.0)
+    };
+    let width = columns().max().unwrap() - columns().min().unwrap() + 1;
+    assert_eq!(
+        (width as f32 / scale).round(),
+        718.,
+        "a wide image in a reply is as wide as the column"
+    );
+    with_app_keys(&mut app);
+    let mut chat_ends = SIZE.0;
+    for (color, file) in [
+        (SENT, sent_file.as_str()),
+        (RETURNED, returned_file.as_str()),
+        (WRITTEN, "chart.png"),
+    ] {
+        let shot = app.cx.capture_screenshot(app.window.into()).unwrap();
+        let scale = shot.width() as f32 / SIZE.0;
+        let (x, y, _) = shot
+            .enumerate_pixels()
+            .find(|(x, _, pixel)| pixel.0 == color && (*x as f32 / scale) < chat_ends)
+            .expect("the image is drawn");
+        app.click(x as f32 / scale + 10., y as f32 / scale + 10.);
+        let opened = file_of(&mut app);
+        app.wait_until("the picture is read", |cx| {
+            opened.read(cx).can_add_to_chat()
+        });
+        let label = app.cx.update(|cx| opened.read(cx).label().to_string());
+        assert_eq!(label, file);
+        chat_ends = SIZE.0 - 480.;
+    }
+    app.save_snapshot("chat-image-open.png", SIZE);
+}
+
 const RUNNING_STEPS_SCRIPT: &str = r#"
 {"type":"turn_started"}
 {"type":"item_completed","item":{"id":"say","kind":"assistant_message","text":"The new chat button points to polar-code, so I'll start there."}}
@@ -1274,7 +1380,7 @@ fn two_harnesses() -> Vec<Arc<dyn Harness>> {
 #[test]
 fn the_home_screen_stands_over_its_scene_at_every_window_size() {
     for (name, size) in [
-        ("home-smallest", (620., 480.)),
+        ("home-smallest", (660., 480.)),
         ("home-usual", (1100., 720.)),
         ("home-wide", (1900., 1100.)),
     ] {
@@ -1343,24 +1449,49 @@ fn a_chat_starts_in_the_picked_repo_and_so_does_the_next_one() {
         });
     });
     const PICKER: (f32, f32) = (690., 433.);
-    const FIRST_REPO: (f32, f32) = (506., 151.);
+    const FIRST_REPO: (f32, f32) = (506., 165.);
     const LAST_REPO: (f32, f32) = (506., 390.);
     app.click(PICKER.0, PICKER.1);
     app.save_snapshot("home-repos.png", SIZE);
-    app.mouse(gpui::ScrollEvent {
-        position: point(px(LAST_REPO.0), px(LAST_REPO.1)),
-        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-5000.))),
-        ..Default::default()
-    });
+    let scroll = |app: &mut Harnessed, by: f32| {
+        app.mouse(gpui::ScrollEvent {
+            position: point(px(LAST_REPO.0), px(LAST_REPO.1)),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))),
+            ..Default::default()
+        });
+    };
+    scroll(&mut app, -5000.);
     app.save_snapshot("home-repos-scrolled.png", SIZE);
     app.click(LAST_REPO.0, LAST_REPO.1);
     app.cx
         .update(|cx| assert_eq!(home.read(cx).repo(), Some("project-23")));
     app.click(PICKER.0, PICKER.1);
+    app.save_snapshot("home-repos-at-current.png", SIZE);
+    scroll(&mut app, 5000.);
     app.click(FIRST_REPO.0, FIRST_REPO.1);
     app.cx
         .update(|cx| assert_eq!(home.read(cx).repo(), Some("jobradar")));
     app.save_snapshot("home-repo-picked.png", SIZE);
+
+    app.click(PICKER.0, PICKER.1);
+    app.press("1 7");
+    app.save_snapshot("home-repos-search.png", SIZE);
+    app.press("enter");
+    app.cx
+        .update(|cx| assert_eq!(home.read(cx).repo(), Some("project-17")));
+    app.click(PICKER.0, PICKER.1);
+    app.press("z z z enter");
+    app.save_snapshot("home-repos-none.png", SIZE);
+    app.press("escape h i");
+    app.cx.update(|cx| {
+        assert_eq!(home.read(cx).repo(), Some("project-17"));
+        assert_eq!(home.read(cx).input_text(cx), "hi");
+    });
+    app.press("backspace backspace");
+    app.click(PICKER.0, PICKER.1);
+    app.press("j o b r a d a r enter");
+    app.cx
+        .update(|cx| assert_eq!(home.read(cx).repo(), Some("jobradar")));
 
     let (within, _) = app.start_chat("Fix the login bug");
     app.cx.update(|cx| {
@@ -1809,6 +1940,8 @@ fn the_home_screen_offers_each_harness_its_models_and_reasoning_levels() {
         });
     });
     app.save_snapshot("home-models.png", SIZE);
+    app.click(532., 224.);
+    app.save_snapshot("home-models-of-another.png", SIZE);
 
     app.cx.update(|cx| {
         home.update(cx, |home, cx| {
@@ -2397,7 +2530,7 @@ impl Harness for Crowded {
 
 #[test]
 fn a_long_list_of_models_stays_in_the_window_and_is_searched() {
-    const SIZE: (f32, f32) = (620., 480.);
+    const SIZE: (f32, f32) = (660., 480.);
     let harnesses: Vec<Arc<dyn Harness>> = vec![Arc::new(Crowded), Arc::new(Lookalike)];
     let mut app = open_workspace_with(harnesses, SIZE, |_| {});
     let home = app.home();
@@ -2505,12 +2638,13 @@ fn the_sidebar_hides_and_its_edge_can_be_dragged() {
     app.mouse(up(20.));
     assert_eq!(
         sidebar(&mut app),
-        (200., false),
+        (240., false),
         "no narrower than its minimum"
     );
 
-    app.mouse(down(197., 2));
-    app.mouse(up(197.));
+    app.save_snapshot("sidebar-narrowest.png", SIZE);
+    app.mouse(down(237., 2));
+    app.mouse(up(237.));
     assert_eq!(
         sidebar(&mut app),
         (260., false),
@@ -2779,30 +2913,27 @@ fn a_reply_that_arrives_while_away_is_marked_until_its_chat_is_opened() {
 }
 
 #[test]
-fn a_double_click_on_the_title_bar_leaves_settings_open() {
+fn a_press_anywhere_outside_settings_closes_it() {
     let mut app = open_workspace_with(two_harnesses(), (1100., 720.), |_| {});
     let window = app.window;
-    window
-        .update(&mut app.cx, |workspace, window, cx| {
-            workspace.open_settings(window, cx)
-        })
-        .unwrap();
-    app.cx.run_until_parked();
     let is_open = |app: &mut Harnessed| {
         app.cx
             .update(|cx| window.read(cx).dialog() == Some(Dialog::Settings))
     };
 
-    app.mouse(MouseDownEvent {
-        button: MouseButton::Left,
-        position: gpui::point(px(550.), px(20.)),
-        modifiers: Modifiers::default(),
-        click_count: 2,
-        first_mouse: false,
-    });
-    assert!(is_open(&mut app), "the title bar takes the press");
-    app.click(550., 60.);
-    assert!(!is_open(&mut app), "the backdrop closes the dialog");
+    for (x, y) in [(550., 20.), (550., 60.), (60., 400.), (1050., 700.)] {
+        window
+            .update(&mut app.cx, |workspace, window, cx| {
+                workspace.open_settings(window, cx)
+            })
+            .unwrap();
+        app.cx.run_until_parked();
+        app.cx.capture_screenshot(window.into()).unwrap();
+        app.click(550., 360.);
+        assert!(is_open(&mut app), "a press inside it does not close it");
+        app.click(x, y);
+        assert!(!is_open(&mut app), "a press at {x}, {y} closes it");
+    }
 }
 
 const WORKS_UNTIL_STOPPED: &str = r#"
