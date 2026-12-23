@@ -9,8 +9,8 @@ use polar_core::{Effort, HarnessId, Model, ModelPick, Query};
 use crate::composer;
 use crate::theme;
 use crate::ui::{
-    self, Control, Icon, LineInput, LineInputEvent, SliderEvent, control, harness_logo, icon,
-    icon_control, nearest_stop, slider, stop_position, switch,
+    self, Control, Icon, LineInput, LineInputEvent, SliderEvent, check_slot, control, harness_logo,
+    icon, icon_control, nearest_stop, slider, stop_position, switch,
 };
 
 const MENU_WIDTH: f32 = 320.;
@@ -432,7 +432,5 @@ fn row(id: impl Into<ElementId>, name: SharedString, is_default: bool, selected:
         .child(div().truncate().child(name))
         .when(is_default, |row| row.child(default_badge()))
         .child(div().flex_1())
-        .child(div().flex_none().size_4().when(selected, |mark| {
-            mark.child(icon(Icon::Check).text_color(theme::accent()))
-        }))
+        .child(check_slot(selected))
 }

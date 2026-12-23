@@ -23,7 +23,7 @@ use crate::theme;
 use crate::thread::{Taken, Thread, ThreadEvent};
 use crate::ui::{
     self, Icon, LineInputEvent, OpenFile, Placement, SliderEvent, Submit, attachment_chip, button,
-    control, disclosure, harness_logo, icon, icon_button, markdown, popup, problem_banner,
+    compact_icon_button, control, disclosure, harness_logo, icon, markdown, popup, problem_banner,
     round_button, selectable_text, title_bar, working,
 };
 
@@ -766,8 +766,7 @@ impl ThreadView {
                 false => (Icon::Copy, "Copy message"),
             };
             let (id, text) = (id.to_owned(), text.to_owned());
-            icon_button(SharedString::from(format!("copy-{id}")), glyph, name)
-                .size(px(MESSAGE_ACTION_SIZE))
+            compact_icon_button(SharedString::from(format!("copy-{id}")), glyph, name)
                 .on_click(cx.listener(move |this, _, _, cx| this.copy_message(&id, &text, cx)))
         });
         let edit = runtime.can_rewind_to(id).then(|| {
@@ -776,23 +775,27 @@ impl ThreadView {
             match runtime.transcript().is_turn_active() {
                 true => control(edit, Role::Button, EDIT_MESSAGE)
                     .unavailable()
-                    .size(px(MESSAGE_ACTION_SIZE))
+                    .size(px(ui::COMPACT_ICON_BUTTON_SIZE))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon(Icon::Pencil).text_color(theme::border())),
-                false => icon_button(edit, Icon::Pencil, EDIT_MESSAGE)
-                    .size(px(MESSAGE_ACTION_SIZE))
-                    .on_click(cx.listener(move |_, _, _, cx| {
+                    .child(
+                        icon(Icon::Pencil)
+                            .size(px(theme::COMPACT_ICON_SIZE))
+                            .text_color(theme::border()),
+                    ),
+                false => compact_icon_button(edit, Icon::Pencil, EDIT_MESSAGE).on_click(
+                    cx.listener(move |_, _, _, cx| {
                         cx.emit(ThreadViewEvent::EditRequested(id.clone()));
-                    })),
+                    }),
+                ),
             }
         });
         div()
             .id(SharedString::from(format!("actions-{id}")))
             .focusable()
             .on_any_mouse_down(|_, window, _| window.prevent_default())
-            .h(px(MESSAGE_ACTION_SIZE))
+            .h(px(ui::COMPACT_ICON_BUTTON_SIZE))
             .mt(px(-4.))
             .flex()
             .gap_1()
@@ -991,7 +994,11 @@ impl ThreadView {
             .pl_3()
             .pr_1p5()
             .when(!entry.attachments.is_empty(), |row| {
-                row.child(icon(Icon::Paperclip).size_3().text_color(theme::muted()))
+                row.child(
+                    icon(Icon::Paperclip)
+                        .size(px(theme::SMALL_ICON_SIZE))
+                        .text_color(theme::muted()),
+                )
             })
             .child(
                 div()
@@ -1024,19 +1031,17 @@ impl ThreadView {
         let (edited, removed) = (entry.id.clone(), entry.id.clone());
         row.children(send)
             .child(
-                icon_button(("edit-queued", index), Icon::Pencil, "Edit waiting message")
-                    .size(px(MESSAGE_ACTION_SIZE))
+                compact_icon_button(("edit-queued", index), Icon::Pencil, "Edit waiting message")
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.edit_queued(&edited, window, cx);
                     })),
             )
             .child(
-                icon_button(
+                compact_icon_button(
                     ("remove-queued", index),
                     Icon::Close,
                     "Remove waiting message",
                 )
-                .size(px(MESSAGE_ACTION_SIZE))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.thread
                         .update(cx, |thread, cx| thread.remove_queued(&removed, cx));
@@ -1465,13 +1470,11 @@ const USER_MESSAGE: &str = "user-message";
 
 const REPO_MAX_WIDTH: f32 = 200.;
 
-const MESSAGE_ACTION_SIZE: f32 = 24.;
-
 const TRANSCRIPT_START: f32 = 16.;
 
 const TRANSCRIPT_END: f32 = 16.;
 
-const DETAIL_INDENT: f32 = 18.;
+const DETAIL_INDENT: f32 = 22.;
 
 const MONO_SIZE: f32 = 12.;
 
@@ -1614,7 +1617,11 @@ fn render_change((step, nth): (usize, usize), change: &FileChange, working_dir: 
         .on_click(move |_, window, cx| {
             window.dispatch_action(Box::new(OpenFile(link.clone())), cx);
         })
-        .child(icon(Icon::File).size_3p5().text_color(theme::muted()))
+        .child(
+            icon(Icon::File)
+                .size(px(theme::COMPACT_ICON_SIZE))
+                .text_color(theme::muted()),
+        )
         .child(ui::title_text(change.path.clone()));
     let total = change.diff.lines().count();
     let rows = change.diff.lines().take(MAX_DIFF_LINES).map(|line| {

@@ -293,7 +293,11 @@ impl BackgroundView {
                                 .on_click(move |_, window, cx| {
                                     window.dispatch_action(Box::new(OpenFile(link.clone())), cx);
                                 })
-                                .child(ui::icon(Icon::File).size_3().text_color(theme::muted()))
+                                .child(
+                                    ui::icon(Icon::File)
+                                        .size(px(theme::SMALL_ICON_SIZE))
+                                        .text_color(theme::muted()),
+                                )
                                 .child(OPEN_AS_A_FILE),
                         )
                     }),
