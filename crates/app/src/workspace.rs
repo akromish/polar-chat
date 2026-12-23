@@ -217,10 +217,11 @@ pub struct WorkspaceOptions {
     pub startup_problem: Option<SharedString>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Dialog {
     Settings,
     Usage,
+    Image(ui::ShowImage),
 }
 
 pub struct Workspace {
@@ -262,6 +263,7 @@ pub struct Workspace {
     row_menu: Option<RowMenu>,
     asking: Option<Question>,
     prompt_focus: FocusHandle,
+    image_focus: FocusHandle,
     row_focus: HashMap<ThreadId, FocusHandle>,
     running_open: bool,
     snoozed_open: bool,
@@ -573,6 +575,7 @@ impl Workspace {
             row_menu: None,
             asking: None,
             prompt_focus: cx.focus_handle(),
+            image_focus: cx.focus_handle(),
             running_open: false,
             snoozed_open: false,
             completed_open: false,
@@ -1074,6 +1077,28 @@ impl Workspace {
         self.usage.update(cx, |usage, cx| usage.refresh(cx));
         let focus = self.usage.read(cx).focus_handle();
         self.open_dialog(Dialog::Usage, &focus, window, cx);
+    }
+
+    pub fn show_image(
+        &mut self,
+        image: ui::ShowImage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focus = self.image_focus.clone();
+        self.open_dialog(Dialog::Image(image), &focus, window, cx);
+    }
+
+    fn render_full_image(
+        &self,
+        image: ui::ShowImage,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let close = cx.listener(|this, _: &(), window, cx| this.close_dialog(window, cx));
+        ui::full_image(image, &self.image_focus, window, move |window, cx| {
+            close(&(), window, cx)
+        })
     }
 
     fn open_dialog(
@@ -1853,7 +1878,7 @@ impl Workspace {
 
     #[cfg(test)]
     pub(crate) fn dialog(&self) -> Option<Dialog> {
-        self.dialog
+        self.dialog.clone()
     }
 
     #[cfg(test)]
@@ -2992,9 +3017,10 @@ impl Render for Workspace {
             .child(self.render_sidebar_toggle(window, cx))
             .when(has_toggle, |root| root.child(self.render_panel_toggle(cx)))
             .children(self.resizing.map(|edge| self.render_resizing(edge, cx)))
-            .children(self.dialog.map(|dialog| match dialog {
+            .children(self.dialog.clone().map(|dialog| match dialog {
                 Dialog::Settings => self.settings.clone().into_any_element(),
                 Dialog::Usage => self.usage.clone().into_any_element(),
+                Dialog::Image(image) => self.render_full_image(image, window, cx),
             }))
             .children(self.render_row_menu(window, cx))
             .children(self.render_question(cx))

@@ -372,6 +372,21 @@ fn handle_workspace_actions(
             });
         }
     });
+    cx.on_action({
+        let workspace = workspace.clone();
+        move |image: &ui::ShowImage, cx| {
+            let (workspace, image) = (workspace.clone(), image.clone());
+            cx.defer(move |cx| {
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        workspace
+                            .update(cx, |workspace, cx| workspace.show_image(image, window, cx))
+                            .ok();
+                    })
+                    .ok();
+            });
+        }
+    });
     cx.on_action(move |_: &TogglePanel, cx| {
         let workspace = workspace.clone();
         cx.defer(move |cx| {

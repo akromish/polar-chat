@@ -963,7 +963,7 @@ fn a_tool_image_of_any_shape_stays_whole_and_clear_of_the_next_row() {
 }
 
 #[test]
-fn every_image_in_a_chat_opens_in_the_panel() {
+fn every_image_in_a_chat_lights_up_and_opens_over_the_window() {
     const SIZE: (f32, f32) = (1280., 1000.);
     const SENT: [u8; 4] = [255, 0, 0, 255];
     const RETURNED: [u8; 4] = [0, 255, 0, 255];
@@ -1044,28 +1044,53 @@ fn every_image_in_a_chat_opens_in_the_panel() {
         "a wide image in a reply is as wide as the column"
     );
     with_app_keys(&mut app);
-    let mut chat_ends = SIZE.0;
-    for (color, file) in [
-        (SENT, sent_file.as_str()),
-        (RETURNED, returned_file.as_str()),
-        (WRITTEN, "chart.png"),
+    let window = app.window;
+    let shown = |app: &mut Harnessed| match app.cx.update(|cx| window.read(cx).dialog()) {
+        Some(Dialog::Image(image)) => Some(polar_core::paths::file_name(&image.path)),
+        _ => None,
+    };
+    for (color, file, height) in [
+        (SENT, sent_file.as_str(), 592.),
+        (RETURNED, returned_file.as_str(), 592.),
+        (WRITTEN, "chart.png", 237.),
     ] {
         let shot = app.cx.capture_screenshot(app.window.into()).unwrap();
         let scale = shot.width() as f32 / SIZE.0;
         let (x, y, _) = shot
             .enumerate_pixels()
-            .find(|(x, _, pixel)| pixel.0 == color && (*x as f32 / scale) < chat_ends)
+            .find(|(_, _, pixel)| pixel.0 == color)
             .expect("the image is drawn");
-        app.click(x as f32 / scale + 10., y as f32 / scale + 10.);
-        let opened = file_of(&mut app);
-        app.wait_until("the picture is read", |cx| {
-            opened.read(cx).can_add_to_chat()
+        let (left, top) = (x as f32 / scale + 10., y as f32 / scale + 10.);
+        app.mouse(MouseMoveEvent {
+            position: point(px(left), px(top)),
+            ..Default::default()
         });
-        let label = app.cx.update(|cx| opened.read(cx).label().to_string());
-        assert_eq!(label, file);
-        chat_ends = SIZE.0 - 480.;
+        app.save_snapshot("chat-image-hovered.png", SIZE);
+        let lit = app.cx.capture_screenshot(app.window.into()).unwrap();
+        let under = lit.get_pixel(x + 40, y + 40).0;
+        assert_ne!(under, color, "{file} is highlighted under the pointer");
+
+        app.click(left, top);
+        assert_eq!(shown(&mut app).as_deref(), Some(file));
+        app.save_snapshot("chat-image-open.png", SIZE);
+        let full = app.cx.capture_screenshot(app.window.into()).unwrap();
+        let rows = || full.enumerate_pixels().filter(|pixel| pixel.2.0 == color);
+        let columns = rows().map(|pixel| pixel.0);
+        let width = columns.clone().max().unwrap() - columns.min().unwrap() + 1;
+        assert!((width as f32 / scale - (SIZE.0 - 96.)).abs() <= 1.);
+        let lines = rows().map(|pixel| pixel.1);
+        let drawn = lines.clone().max().unwrap() - lines.min().unwrap() + 1;
+        assert!((drawn as f32 / scale - height).abs() <= 1.);
+
+        app.click(SIZE.0 / 2., SIZE.1 / 2.);
+        assert!(shown(&mut app).is_some(), "a press on the image keeps it");
+        match color {
+            SENT => app.press("escape"),
+            RETURNED => app.click(SIZE.0 - 24., 24.),
+            _ => app.click(20., SIZE.1 / 2.),
+        }
+        assert_eq!(shown(&mut app), None);
     }
-    app.save_snapshot("chat-image-open.png", SIZE);
 }
 
 const RUNNING_STEPS_SCRIPT: &str = r#"

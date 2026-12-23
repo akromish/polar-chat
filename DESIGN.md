@@ -169,6 +169,8 @@ functions in `theme.rs`; never write a hex value in a view.
 | `added` | `#1c2a1a` | `#e6f2df` | Behind an added line. |
 | `removed` | `#331d1a` | `#fae4df` | Behind a removed line. |
 | `scrim` | black at 55% | black at 25% | Over the window, under a modal. |
+| `image_scrim` | black at 80% | black at 80% | Over the window, under a full image. What stands on it is white (`on_image_scrim`). |
+| `image_highlight` | `text` at 8% | `text` at 8% | Over an image under the pointer. |
 
 The scene behind the home screen has five shades of its own, read through
 `theme::scene_glow()` and its siblings and used for nothing else. `glow` is
@@ -338,6 +340,7 @@ Fixed measures:
 | An attached image in the transcript | 320 by 240 at most, never enlarged |
 | An image a tool returned | 480 by 320 at most, never enlarged |
 | An image in a reply | As wide as the column at most, never enlarged |
+| A full image | As large as the window allows with 48 on every side, enlarged if it is smaller |
 | Round button | 32 |
 | Icon | 20, or 16 and 14 where [Icons](#icons) says so |
 
@@ -620,7 +623,7 @@ composer, and a failure is told in the problem banner.
   status at the right, and the latest thought stands above it in `muted`,
   at most three lines. Open, the steps hang from a 1 px rule.
 - *An image* a tool returned, like one that was attached or is in a reply, opens
-  in the panel when it is clicked. It is shown under its step, or under the line its
+  as a full image when it is clicked. It is shown under its step, or under the line its
   step is behind, without opening either.
 - *A finished turn's steps* fold under one line: "Worked for 1m 8s", then
   a count of what was done ("ran 2 commands, read 3 files"). Open, the
@@ -915,6 +918,12 @@ still moves the window. The keyboard stays in it while it is open: Tab
 goes round its controls, and a shortcut that would move the keyboard elsewhere
 does nothing. A body taller than the panel scrolls under
 the title.
+
+**Full image** (`ui::full_image`). An image in a chat takes `image_highlight` and
+a `muted` border under the pointer, also through its transparent parts. A click
+shows it over the whole window, on `image_scrim`, with a white close button at the
+top right. It closes on that button, on Escape and on a press beside the image,
+and is a modal in every other way.
 
 **Focus.** Everything that can be pressed can be reached with Tab. Where the
 keyboard is shows as an accent border inside the control's edge, in place of

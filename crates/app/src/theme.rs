@@ -199,6 +199,9 @@ pub fn sidebar() -> Rgba {
     rgb(palette().sidebar)
 }
 
+const IMAGE_SCRIM: f32 = 0.8;
+const ON_IMAGE_SCRIM: u32 = 0xffffff;
+
 pub fn surface() -> Rgba {
     rgb(palette().surface)
 }
@@ -345,6 +348,28 @@ pub fn scrim() -> Rgba {
             Scheme::Light => 0.25,
         },
     }
+}
+
+pub fn image_scrim() -> Rgba {
+    Rgba {
+        a: IMAGE_SCRIM,
+        ..rgb(0x000000)
+    }
+}
+
+pub fn on_image_scrim() -> Rgba {
+    rgb(ON_IMAGE_SCRIM)
+}
+
+pub fn on_image_scrim_hover() -> Rgba {
+    Rgba {
+        a: 0.15,
+        ..on_image_scrim()
+    }
+}
+
+pub fn image_highlight() -> Rgba {
+    Rgba { a: 0.08, ..text() }
 }
 
 thread_local! {
@@ -499,6 +524,13 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn what_stands_on_the_image_scrim_meets_the_contrast_floor_over_any_page() {
+        let lightest = (255. * (1. - IMAGE_SCRIM)).round() as u32;
+        let ground = lightest << 16 | lightest << 8 | lightest;
+        assert!(contrast(ON_IMAGE_SCRIM, ground) >= 4.5);
     }
 
     #[test]

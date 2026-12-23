@@ -31,7 +31,7 @@ use gpui_component::theme::{Theme, ThemeMode};
 
 pub use assets::Assets;
 pub use control::{Control, control, icon_control, pane};
-pub use fitted_image::open_image;
+pub use fitted_image::{ShowImage, full_image, open_image};
 pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent, field_border};
 pub use markdown::{COPIED_FOR, Document, OpenFile, markdown, set_reply_width};
 pub use menu::{Choice, Placement, menu, popup};

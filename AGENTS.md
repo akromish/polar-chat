@@ -462,8 +462,11 @@ turns and validates what it emits.
   dragged in from another app do not end that, so a drop after typing would
   be ignored. The drop zone sends itself a mouse move to end it.
 - `ui::open_image` draws every image in a chat. A click on it dispatches
-  `ui::OpenFile`. It sizes the image from its decoded pixels. GPUI's own
+  `ui::ShowImage`, which the workspace answers with `ui::full_image` over the
+  window, as a `Dialog`. It sizes the image from its decoded pixels. GPUI's own
   `max_w` with `max_h` limits each side alone and leaves empty bands.
+  An image drawn larger than it is shows a line of whatever lies beside it in
+  GPUI's texture, so `fitted_image.rs` leaves out its outermost pixels then.
 - The markdown library measures an element of ours in a line without telling it
   how much room there is. An image in a reply therefore takes its greatest width
   from `ui::set_reply_width`, which the workspace sets each time it draws.
