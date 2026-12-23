@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use polar_core::{
     Activity, Capabilities, FollowUp, Harness, HarnessId, HarnessRegistry, Item, ItemKind, Message,
-    ModelChoice, Origin, Prompt, SessionHandle, SessionOptions, Snapshot, ThreadId, ThreadMeta,
-    ThreadStore,
+    ModelChoice, Origin, Prompt, SessionHandle, SessionOptions, SessionRef, Snapshot, ThreadId,
+    ThreadMeta, ThreadStore,
 };
 use polar_engine::{Action, AppTools, Engine, EngineOptions, Input, Notice, Taken};
 use polar_harness_replay::ReplayHarness;
@@ -27,12 +27,14 @@ struct Rig {
     inputs: Receiver<Input>,
     notices: Vec<Notice>,
     offered: Arc<Mutex<Vec<BridgeArgs>>>,
+    sessions: Arc<Mutex<Vec<Option<SessionRef>>>>,
     dir: tempfile::TempDir,
 }
 
 struct WithTools {
     replay: ReplayHarness,
     offered: Arc<Mutex<Vec<BridgeArgs>>>,
+    sessions: Arc<Mutex<Vec<Option<SessionRef>>>>,
 }
 
 impl Harness for WithTools {
@@ -66,6 +68,7 @@ impl Harness for WithTools {
             let bridge = bridge_args(&args).expect("the server is started as the bridge");
             self.offered.lock().unwrap().push(bridge);
         }
+        self.sessions.lock().unwrap().push(options.resume.clone());
         self.replay.start(options)
     }
 }
@@ -75,9 +78,11 @@ fn rig(tools: impl FnOnce(&tempfile::TempDir) -> Option<AppTools>) -> Rig {
     let mut harnesses = HarnessRegistry::default();
     let replay = ReplayHarness::from_jsonl(SCRIPT, Duration::from_millis(2)).unwrap();
     let offered = Arc::new(Mutex::new(Vec::new()));
+    let sessions = Arc::new(Mutex::new(Vec::new()));
     harnesses.register(Arc::new(WithTools {
         replay: replay.with_title("A fine title"),
         offered: offered.clone(),
+        sessions: sessions.clone(),
     }));
     let (sender, inputs) = mpsc::channel();
     let engine = Engine::new(EngineOptions {
@@ -94,6 +99,7 @@ fn rig(tools: impl FnOnce(&tempfile::TempDir) -> Option<AppTools>) -> Rig {
         inputs,
         notices: Vec::new(),
         offered,
+        sessions,
         dir,
     }
 }
@@ -209,6 +215,51 @@ fn a_queued_message_goes_out_when_the_turn_ends() {
     rig.until(|rig| rig.is_idle(&id));
     let items = rig.items(&id);
     assert_eq!(said(&items), ["One", "Two"]);
+}
+
+#[test]
+fn a_chat_moves_to_an_updated_harness_once_its_turn_is_over() {
+    let mut rig = rig(|_| None);
+    let harness = HarnessId::new(ReplayHarness::ID);
+    let say = |rig: &mut Rig, id: &ThreadId, text: &str| {
+        let message = Message::from(text);
+        let how = FollowUp::Queue;
+        let submit = Action::Submit { message, how };
+        rig.engine.act(id, submit).unwrap();
+        rig.until(|rig| rig.is_idle(id));
+    };
+    let id = rig.start("One");
+    rig.until(|rig| rig.is_idle(&id));
+    say(&mut rig, &id, "Two");
+    let sessions = rig.sessions.clone();
+    let started = || sessions.lock().unwrap().len();
+    assert_eq!(started(), 1, "a session is kept between turns");
+
+    let other = HarnessId::new("other");
+    rig.engine.harness_updated(&other);
+    say(&mut rig, &id, "Three");
+    assert_eq!(started(), 1);
+
+    rig.engine.harness_updated(&harness);
+    say(&mut rig, &id, "Four");
+    assert_eq!(started(), 2, "an idle chat moves at once");
+    assert!(sessions.lock().unwrap()[1].is_some(), "and is resumed");
+
+    let message = Message::from("Five");
+    let how = FollowUp::Queue;
+    rig.engine
+        .act(&id, Action::Submit { message, how })
+        .unwrap();
+    rig.engine.harness_updated(&harness);
+    rig.until(|rig| rig.is_idle(&id));
+    let replies = rig.items(&id);
+    let replies = replies
+        .iter()
+        .filter(|item| matches!(item.kind, ItemKind::AssistantMessage { .. }));
+    assert_eq!(replies.count(), 5, "the turn that ran was finished");
+    assert_eq!(started(), 2);
+    say(&mut rig, &id, "Six");
+    assert_eq!(started(), 3);
 }
 
 #[test]

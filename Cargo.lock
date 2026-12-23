@@ -4749,6 +4749,7 @@ dependencies = [
  "polar-harness-replay",
  "polar-mcp",
  "polar-quran",
+ "polar-releases",
  "polar-remote",
  "polar-speech",
  "polar-terminal",
@@ -4895,6 +4896,18 @@ dependencies = [
  "serde_json",
  "swash",
  "tempfile",
+ "ureq",
+]
+
+[[package]]
+name = "polar-releases"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "polar-core",
+ "polar-harness-acp",
+ "polar-harness-claude",
+ "polar-harness-codex",
  "ureq",
 ]
 

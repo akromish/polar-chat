@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::event::{HarnessEvent, PermissionMode, Response, SessionRef, ToolKind};
 use crate::message::Message;
 use crate::model::{Effort, Model, ModelChoice, Prompt, RunSettings};
+use crate::update::{Installed, Version, Way};
 use crate::usage::UsageLimit;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -92,6 +93,18 @@ pub trait Harness: Send + Sync {
 
     fn usage(&self) -> Result<Vec<UsageLimit>> {
         bail!("{} does not report usage.", self.name())
+    }
+
+    fn installed(&self) -> Result<Option<Installed>> {
+        Ok(None)
+    }
+
+    fn way_to_update(&self, _installed: &Installed) -> Option<Way> {
+        None
+    }
+
+    fn update(&self, _wanted: Version) -> Result<Version> {
+        bail!("{} cannot be updated from here.", self.name())
     }
 
     fn start(&self, options: SessionOptions) -> Result<SessionHandle>;

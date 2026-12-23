@@ -10,6 +10,7 @@ pub struct Chat {
     runtime: ThreadRuntime,
     problem: Option<String>,
     effects: Vec<Effect>,
+    is_outdated: bool,
 }
 
 #[derive(Debug)]
@@ -72,6 +73,7 @@ impl Chat {
             runtime,
             problem: None,
             effects: Vec::new(),
+            is_outdated: false,
         }
     }
 
@@ -255,6 +257,20 @@ impl Chat {
         self.runtime.end_session();
     }
 
+    pub fn harness_updated(&mut self, harness: &HarnessId) {
+        if self.runtime.meta().harness == *harness {
+            self.is_outdated = true;
+            self.leave_old_version();
+        }
+    }
+
+    fn leave_old_version(&mut self) {
+        if self.is_outdated && self.runtime.is_at_rest() {
+            self.is_outdated = false;
+            self.runtime.end_session();
+        }
+    }
+
     pub fn mark_seen(&mut self) {
         let update = self.runtime.mark_seen();
         self.publish_if_changed(update);
@@ -298,12 +314,14 @@ impl Chat {
         let update = self.runtime.handle_event(generation, event);
         self.publish(update);
         self.send_next();
+        self.leave_old_version();
     }
 
     pub fn session_closed(&mut self, generation: u64) {
         let update = self.runtime.session_closed(generation);
         self.publish(update);
         self.send_next();
+        self.leave_old_version();
     }
 
     pub fn worktree_made(&mut self, made: Result<Created>) -> Option<Worktree> {

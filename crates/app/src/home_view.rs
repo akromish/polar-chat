@@ -1307,6 +1307,12 @@ impl HomeView {
     }
 
     #[cfg(test)]
+    pub(crate) fn model_names(&self) -> Vec<String> {
+        let models = self.site.draft.all_models().values().flatten();
+        models.map(|model| model.name.clone()).collect()
+    }
+
+    #[cfg(test)]
     pub(crate) fn model_id(&self) -> Option<String> {
         Some(self.site.draft.model()?.id.clone())
     }

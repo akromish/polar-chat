@@ -1,0 +1,16 @@
+[package]
+name = "polar-releases"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+polar-core.workspace = true
+anyhow.workspace = true
+ureq = "3"
+
+[dev-dependencies]
+polar-harness-acp.workspace = true
+polar-harness-claude.workspace = true
+polar-harness-codex.workspace = true

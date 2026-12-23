@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use anyhow::{Result, bail};
 use polar_core::{
-    AgentCommand, Capabilities, Harness, HarnessId, HarnessRegistry, Model, PermissionMode,
-    SessionHandle, SessionOptions, Settings, ToolKind, UsageLimit,
+    AgentCommand, Capabilities, Harness, HarnessId, HarnessRegistry, Installed, Model,
+    PermissionMode, SessionHandle, SessionOptions, Settings, ToolKind, UsageLimit, Version, Way,
 };
 use polar_harness_acp::AcpHarness;
 use polar_harness_claude::ClaudeHarness;
@@ -182,6 +182,19 @@ impl Harness for RemoteHarness {
 
     fn usage(&self) -> Result<Vec<UsageLimit>> {
         self.link.ask(Ask::Usage(self.id())).wait()
+    }
+
+    fn installed(&self) -> Result<Option<Installed>> {
+        self.link.ask(Ask::Installed(self.id())).wait()
+    }
+
+    fn way_to_update(&self, installed: &Installed) -> Option<Way> {
+        self.adapter.way_to_update(installed)
+    }
+
+    fn update(&self, wanted: Version) -> Result<Version> {
+        let harness = self.id();
+        self.link.ask(Ask::Update { harness, wanted }).wait()
     }
 
     fn tool_kind(&self, tool_name: &str) -> ToolKind {

@@ -4,6 +4,7 @@ mod drafts;
 mod families;
 mod machines;
 mod roster;
+mod updates;
 mod worktrees;
 
 use std::collections::HashMap;
@@ -25,8 +26,8 @@ use polar_core::{
     Activity, ChatRef, CompletedWorktrees, Draft, Drafts, Excerpt, Fate, FileLink, FollowUp,
     HarnessId, HarnessRegistry, Machine, Matches, Message, MessageSearch, Model, PermissionChoice,
     Query, Section, Sections, Settings, Snooze, SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta,
-    ThreadRuntime, ThreadStore, TitleChoice, Unseen, Worktree, age_label, delegation, files,
-    now_millis, paths, snooze_choices, title, worktree,
+    ThreadRuntime, ThreadStore, TitleChoice, Unseen, UpdateChecks, Worktree, age_label, delegation,
+    files, now_millis, paths, snooze_choices, title, worktree,
 };
 use polar_engine::office::{self, Change};
 use polar_engine::{AppTools, ModelLists, Office};
@@ -56,6 +57,7 @@ use crate::ui::{
     danger_button, disclosure_in, icon, icon_button, icon_button_in, icon_control, menu, popup,
     problem_banner, quiet_icon_button_in, shortcut_on_hover, small_icon_button, title_bar,
 };
+use crate::updates_view::{FindOffer, UpdatesEvent, UpdatesView};
 use crate::usage_view::{UsageClosed, UsageView};
 
 const SIDEBAR_WIDTH: f32 = 260.;
@@ -235,6 +237,7 @@ pub struct WorkspaceOptions {
     pub follow_up: FollowUp,
     pub title_model: TitleChoice,
     pub completed_worktrees: CompletedWorktrees,
+    pub update_checks: UpdateChecks,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
@@ -251,6 +254,7 @@ pub struct WorkspaceOptions {
     pub read_load: ReadLoad,
     pub machines_dir: PathBuf,
     pub connect: Connect,
+    pub find_offer: FindOffer,
     pub settings_file: PathBuf,
     pub startup_problem: Option<SharedString>,
 }
@@ -259,6 +263,7 @@ pub struct WorkspaceOptions {
 pub(crate) enum Dialog {
     Settings,
     Usage,
+    Updates,
     Quran,
     Image(ui::ShowImage),
 }
@@ -274,6 +279,7 @@ pub struct Workspace {
     known_chats: Entity<KnownChats>,
     settings: Entity<SettingsView>,
     usage: Entity<UsageView>,
+    updates: Entity<UpdatesView>,
     dialog: Option<Dialog>,
     settings_file: PathBuf,
     machines: Vec<Connection>,
@@ -322,7 +328,7 @@ pub struct Workspace {
     search_focused: bool,
     search: Option<Search>,
     search_scroll: ScrollHandle,
-    _subscriptions: [Subscription; 7],
+    _subscriptions: [Subscription; 9],
 }
 
 struct Search {
@@ -515,6 +521,7 @@ impl Workspace {
             follow_up,
             title_model,
             completed_worktrees,
+            update_checks,
             sidebar_width,
             sidebar_hidden,
             panel_width,
@@ -531,6 +538,7 @@ impl Workspace {
             read_load,
             machines_dir,
             connect,
+            find_offer,
             settings_file,
             startup_problem,
         } = options;
@@ -561,18 +569,7 @@ impl Workspace {
             HomeView::new(here, drafts, dictation, known_chats, window, cx)
         });
         for harness in harnesses.iter() {
-            let id = harness.id();
-            let harness = harness.clone();
-            let listing = cx
-                .background_executor()
-                .spawn(async move { harness.models() });
-            cx.spawn(async move |this, cx| {
-                if let Ok(models) = listing.await {
-                    this.update(cx, |this, cx| this.models_loaded(id, models, cx))
-                        .ok();
-                }
-            })
-            .detach();
+            Self::load_models(harness, cx);
         }
         let _home_events = cx.subscribe_in(
             &home,
@@ -602,6 +599,7 @@ impl Workspace {
                     follow_up,
                     title_choice: title_model.clone(),
                     completed_worktrees,
+                    update_checks,
                     dictation_words,
                 },
                 &harnesses,
@@ -619,6 +617,13 @@ impl Workspace {
             cx.subscribe_in(&usage, window, |this, _, _: &UsageClosed, window, cx| {
                 this.close_dialog(window, cx)
             });
+        let updates = cx.new(|cx| UpdatesView::new(&harnesses, find_offer, update_checks, cx));
+        let updates_events = cx.subscribe_in(
+            &updates,
+            window,
+            |this, _, event: &UpdatesEvent, window, cx| this.handle_updates(event, window, cx),
+        );
+        let updates_changes = cx.observe(&updates, |_, _, cx| cx.notify());
         let search_input = cx.new(|cx| {
             LineInput::new("Search chats", window, cx).placeholder_ink(theme::sidebar_muted)
         });
@@ -675,6 +680,7 @@ impl Workspace {
             known_chats,
             settings,
             usage,
+            updates,
             dialog: None,
             settings_file,
             machines: Vec::new(),
@@ -731,6 +737,8 @@ impl Workspace {
                 _home_events,
                 settings_events,
                 usage_events,
+                updates_events,
+                updates_changes,
                 activation,
                 appearance,
                 search_events,
@@ -751,6 +759,7 @@ impl Workspace {
         });
         workspace.keep_quran_current(cx);
         workspace.keep_worktrees_tidy(base, cx);
+        workspace.keep_updates_known(cx);
         workspace.apply_theme(window, cx);
         workspace.focus_home(window, cx);
         workspace.refresh_title_source(cx);
@@ -1362,6 +1371,11 @@ impl Workspace {
             SettingsEvent::CompletedWorktreesChosen(choice) => {
                 self.choose_completed_worktrees(*choice, cx);
                 Settings::write_one(&self.settings_file, "completed_worktrees", choice)
+            }
+            SettingsEvent::UpdateChecksChosen(choice) => {
+                self.updates
+                    .update(cx, |updates, cx| updates.choose_checks(*choice, cx));
+                Settings::write_one(&self.settings_file, "update_checks", choice)
             }
             SettingsEvent::DictationWordsChosen(words) => {
                 self.dictation
@@ -2584,6 +2598,12 @@ impl Workspace {
             .on_sidebar()
             .on_click(cx.listener(|this, _, window, cx| this.toggle_quran(window, cx)));
 
+        let updates = self.updates.read(cx).has_offers().then(|| {
+            icon_button_in(theme::sidebar_muted(), "updates", Icon::Download, "Updates")
+                .on_sidebar()
+                .on_click(cx.listener(|this, _, window, cx| this.open_updates(window, cx)))
+        });
+
         let families = self.families(cx);
         let Sections {
             ready,
@@ -2655,7 +2675,8 @@ impl Workspace {
                     .py_2()
                     .child(settings)
                     .children(usage)
-                    .child(quran),
+                    .child(quran)
+                    .children(updates),
             )
     }
 
@@ -3410,6 +3431,7 @@ impl Render for Workspace {
             .children(self.dialog.clone().and_then(|dialog| match dialog {
                 Dialog::Settings => Some(self.settings.clone().into_any_element()),
                 Dialog::Usage => Some(self.usage.clone().into_any_element()),
+                Dialog::Updates => Some(self.updates.clone().into_any_element()),
                 Dialog::Quran => self.render_large_quran(cx),
                 Dialog::Image(image) => Some(self.render_full_image(image, window, cx)),
             }))

@@ -1,5 +1,6 @@
 mod ask;
 pub mod translate;
+mod update;
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -7,8 +8,8 @@ use std::process::Command;
 
 use anyhow::{Result, bail};
 use polar_core::{
-    Capabilities, Harness, HarnessId, Message, Model, ModelChoice, PermissionMode, Prompt,
-    Response, RunSettings, Session, SessionHandle, SessionOptions, ToolKind,
+    Capabilities, Harness, HarnessId, Installed, Message, Model, ModelChoice, PermissionMode,
+    Prompt, Response, RunSettings, Session, SessionHandle, SessionOptions, ToolKind, Version, Way,
 };
 use polar_json_rpc::Connection;
 
@@ -90,6 +91,18 @@ impl Harness for CodexHarness {
         let mut command = app_server(self.binary()?);
         command.args(ask::COMPLETE_ARGS);
         ask::complete(command, prompt)
+    }
+
+    fn installed(&self) -> Result<Option<Installed>> {
+        self.binary.as_deref().map_or(Ok(None), update::installed)
+    }
+
+    fn way_to_update(&self, installed: &Installed) -> Option<Way> {
+        update::way(installed)
+    }
+
+    fn update(&self, wanted: Version) -> Result<Version> {
+        update::run(self.binary()?, wanted)
     }
 
     fn start(&self, options: SessionOptions) -> Result<SessionHandle> {

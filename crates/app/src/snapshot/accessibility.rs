@@ -4,9 +4,10 @@ use gpui::{
     Bounds, KeyUpEvent, TestAppContext, TestDispatcher, VisualTestContext, WindowBounds,
     WindowOptions,
 };
-use polar_core::FileLink;
+use polar_core::{FileLink, How};
 use serde_json::Value;
 
+use super::updates::{Dated, offer_new};
 use super::*;
 
 const SIZE: (f32, f32) = (1280., 1400.);
@@ -178,6 +179,13 @@ impl Reader {
             assert!(Instant::now() < deadline, "timed out waiting until {what}");
             thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    fn wait_until_offered(&mut self) {
+        let workspace = self.workspace.clone();
+        self.wait_until("the update is offered", |cx| {
+            workspace.read(cx).updates().read(cx).has_offers()
+        });
     }
 
     fn press(&mut self, keystrokes: &'static str) {
@@ -382,6 +390,47 @@ fn settings_usage_and_a_full_image() {
         workspace.show_image(image, window, cx);
     });
     app.check("a full image", &[]);
+}
+
+#[test]
+fn updates_by_the_app_and_by_hand() {
+    let command = "brew upgrade --cask claude-code@latest";
+    for (how, button) in [
+        (How::ByTheApp, "Update Claude Code"),
+        (How::ByHand(command), "Copy the command for Claude Code"),
+    ] {
+        let mut app = open_after(vec![Arc::new(Dated::new(how))], |_| {}, offer_new);
+        app.wait_until_offered();
+        assert!(app.names("Button").contains(&"Updates".to_owned()));
+        app.act(|workspace, window, cx| workspace.open_updates(window, cx));
+        app.check(&format!("updates, {button}"), &[]);
+        app.tab_to(button);
+    }
+}
+
+#[test]
+fn updates_here_and_on_another_machine() {
+    let pc = super::machines::Pc::with(Arc::new(Dated::new(How::ByTheApp)));
+    let here = Arc::new(Dated::new(How::ByTheApp));
+    let mut app = open_after(
+        vec![here],
+        |_| {},
+        |options| {
+            pc.known()(options);
+            offer_new(options);
+        },
+    );
+    let workspace = app.workspace.clone();
+    app.wait_until("both are offered", |cx| {
+        let updates = workspace.read(cx).updates().read(cx);
+        [None, Some("pc")]
+            .iter()
+            .all(|machine| updates.offer_for(*machine, "claude").is_some())
+    });
+    app.act(|workspace, window, cx| workspace.open_updates(window, cx));
+    app.check("updates, two machines", &[]);
+    app.tab_to("Update Claude Code");
+    app.tab_to("Update Claude Code on pc");
 }
 
 #[test]

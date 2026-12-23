@@ -8,6 +8,11 @@ and each conversation picks its own harness, and can move to another.
 
 Built with Rust and [GPUI](https://gpui.rs). macOS first.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-dark.png">
+  <img src="docs/screenshots/home-light.png" alt="The home screen: running and completed chats in the sidebar, and a message box with menus for the machine, repo, model and permission mode">
+</picture>
+
 ## Status
 
 Early, but usable with Claude Code: you can chat with it, approve or deny its
@@ -83,6 +88,11 @@ A new chat starts on the model and reasoning level of your last chat on
 that harness. Switches always start off: Fast may use paid credits and
 Ultracode runs many agents, so neither is carried over. A chat is created,
 and appears in the sidebar, when its first message is sent.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-focused-dark.png">
+  <img src="docs/screenshots/home-focused-light.png" alt="The home screen with the sidebar hidden">
+</picture>
 
 ## Switching model or harness
 
@@ -452,6 +462,24 @@ going. It is read from the harness each time you open it and costs no quota.
 Only Claude Code reports it so far, and only when signed in with a
 subscription.
 
+## Updating Claude Code, Codex and OpenCode
+
+When a newer version of an installed harness is out, a button named "Updates"
+appears at the bottom of the sidebar. It lists what you have and what is new. The app
+looks when it starts and once an hour.
+
+- **Claude Code and Codex from their own installers**: press "Update". A chat that
+  is working finishes on the version it started with. The others use the new one
+  from their next message.
+- **Anything from npm or Homebrew, and OpenCode**: the app shows the command to run
+  in a terminal, because these replace the files a working chat is using.
+
+Other machines you added are listed too, and "Update" updates the harness there. It
+goes on if the connection is lost. A machine that is not connected is not looked at.
+
+The app follows Claude Code's `autoUpdatesChannel`, and offers nothing if
+`DISABLE_UPDATES` is set. "Look for harness updates" in Settings turns all of this off.
+
 ## Settings
 
 "Settings" at the bottom of the sidebar opens the settings screen. A change
@@ -470,6 +498,8 @@ that file as you wrote it.
   harness's provider and uses a little quota.
 - **Worktrees of completed chats** (`completed_worktrees`): `"put_away"` (the
   default) or `"keep"`; see "A worktree for one chat".
+- **Look for harness updates** (`update_checks`): `"on"` (the default) or `"off"`;
+  see "Updating Claude Code, Codex and OpenCode".
 - **Machines** (`machines`): other computers to run chats on; see "Chats on
   another machine".
 - **Dictation words** (`dictation_words`): names to expect when you dictate,

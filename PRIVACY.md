@@ -70,6 +70,17 @@ receives under its own policy.
   recording, which says which word it is. The recording is not saved on your
   Mac: it is forgotten when the app quits.
   See [its privacy policy](https://quran.com/privacy).
+- **Where your coding agents are released**, when the app starts and about once an
+  hour while it runs, to see whether there is a newer version. It asks only about
+  the agents installed on this Mac and on other machines you added, and only the
+  place yours came from:
+  `downloads.claude.ai` ([Anthropic](https://www.anthropic.com/legal/privacy)),
+  `releases.openai.com` ([OpenAI](https://openai.com/policies/privacy-policy/)),
+  `registry.npmjs.org` ([npm](https://docs.npmjs.com/policies/privacy))
+  or `formulae.brew.sh` (Homebrew). The request says which agent it is about, and not
+  which version you have. You can turn this off in Settings. When you press "Update",
+  the agent's own updater downloads the new version from its maker, on the machine
+  that is being updated.
 - **Hugging Face**, once, to download the dictation model when you first use
   dictation. See [its privacy policy](https://huggingface.co/privacy).
 - **Websites you or your agent open** in the app's browser. Words typed in its

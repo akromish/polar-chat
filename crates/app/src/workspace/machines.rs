@@ -251,6 +251,8 @@ impl Workspace {
         self.threads.set_machine(name, Vec::new());
         self.home
             .update(cx, |home, cx| home.remove_machine(name, cx));
+        self.updates
+            .update(cx, |updates, cx| updates.forget_machine(name, cx));
         let images = gone.place.images;
         cx.background_spawn(async move { std::fs::remove_dir_all(images).ok() })
             .detach();
@@ -316,6 +318,8 @@ impl Workspace {
         }
         self.home
             .update(cx, |home, cx| home.machine_waits(name, waiting, cx));
+        self.updates
+            .update(cx, |updates, cx| updates.set_online(name, is_online, cx));
         self.show_machines(cx);
         if is_online {
             self.mark_shown_chats_seen(cx);
@@ -375,6 +379,9 @@ impl Workspace {
         })
         .detach();
 
+        self.updates.update(cx, |updates, cx| {
+            updates.set_harnesses(name, &harnesses, cx)
+        });
         let draft = self.new_draft(harnesses, &metas);
         self.home.update(cx, |view, cx| {
             view.machine_ready(name, draft, folder, home, cx);

@@ -109,7 +109,7 @@ corner radius, centered on a 1024 canvas.
 
 - **The tip** is flat and has two tones, a lit side and a shaded one.
 - **The lines** are amber, as if lit from inside, and darken with depth.
-- **The sky and the water** are two flat warm charcoals. Where they meet is
+- **The sky and the water** are two flat neutral charcoals. Where they meet is
   the waterline.
 
 To rebuild the raster files after changing `app-icon.svg`, render it at
@@ -464,7 +464,9 @@ in it.
 
 **Sidebar's bottom row.** Settings, Usage and Quran, in that order, are 28 px
 icon buttons on one line, 8 apart, from the left. They have no label; the
-tooltip names them. Their icons line up with the one of "New chat".
+tooltip names them. Their icons line up with the one of "New chat". Updates comes
+last and is there only while a harness has a newer version, so nothing else moves
+when it appears. It stays `muted`: an update can wait.
 
 **Picker** (`composer::picker`). A label, an optional detail in `muted`,
 and a chevron, with no fill until the pointer is over it. It opens a menu.
@@ -1109,6 +1111,19 @@ words, never by a color or an arrow alone: "Lasts until it resets" in
 `muted`, "Runs out in 2h 56m at this pace" in `text`, or "Used up" in
 `danger`. At its right is when the limit resets. The bar is never
 `accent`: it is a quantity, not a warning or a choice.
+
+**Updates** (`updates_view.rs`). A modal opened from the sidebar. One line in `muted`
+says what happens to chats that are working. Under it each harness that has a
+newer version is a `surface` card with radius 10: its logo, its name in Medium, the
+two versions in `muted` ("2.1.352 → 2.1.357") and "Update" at the right. In the
+button's place stands "updating" in `muted` and then "updated" in `success`, and the
+card stays until the list is opened again. If it failed, the button says "Try again",
+and under the line is what happened in `danger`, then what the installer said in 12 px
+mono. A harness the app does not update itself has no button, but the command to run,
+in mono with a copy button. The list can be closed while an update runs. With other
+machines in Settings, the cards stand 8 apart under the machine's name in 12 px
+`muted`, "This Mac" first, and 16 between machines. A machine that cannot be reached
+has a line at the end: "pc is not connected and was not looked at".
 
 **Modal** (`ui::modal`). A `background` panel with a border, radius 14 and a shadow, over
 the scrim. It has a 17.5 px Medium title and a close button, and closes on
