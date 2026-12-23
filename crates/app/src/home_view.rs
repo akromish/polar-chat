@@ -668,7 +668,7 @@ impl Render for HomeView {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(composer::frame(&self.input, [action], cx))
+                            .child(composer::frame(&self.input, [action], None, window, cx))
                             .child(choices)
                             .children(problem),
                     ),

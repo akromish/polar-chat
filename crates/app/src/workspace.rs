@@ -2227,7 +2227,7 @@ impl Workspace {
                 .group(NEW_CHAT)
                 .children(shortcut_on_hover(NEW_CHAT, &crate::NewChat, window))
                 .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)));
-        let settings = quiet_icon_button_in(
+        let settings = icon_button_in(
             theme::sidebar_muted(),
             "settings",
             Icon::Settings,
@@ -2237,12 +2237,13 @@ impl Workspace {
         .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)));
 
         let usage = self.usage.read(cx).has_reports().then(|| {
-            quiet_icon_button_in(theme::sidebar_muted(), "usage", Icon::Gauge, "Usage")
+            icon_button_in(theme::sidebar_muted(), "usage", Icon::Gauge, "Usage")
                 .on_sidebar()
                 .on_click(cx.listener(|this, _, window, cx| this.open_usage(window, cx)))
         });
 
-        let quran = quiet_icon_button_in(theme::sidebar_muted(), "quran", Icon::Book, "Quran")
+        let quran = icon_button_in(theme::sidebar_muted(), "quran", Icon::Book, "Quran")
+            .hint_with_shortcut("Quran", crate::ToggleQuran)
             .on_sidebar()
             .on_click(cx.listener(|this, _, window, cx| this.toggle_quran(window, cx)));
 
@@ -2310,18 +2311,12 @@ impl Workspace {
                 div()
                     .flex_none()
                     .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .px_2()
+                    .gap_2()
+                    .px_4()
                     .py_2()
-                    .child(quran)
-                    .child(
-                        div()
-                            .flex()
-                            .gap_0p5()
-                            .child(settings.flex_1().min_w_0())
-                            .children(usage.map(|usage| usage.flex_1().min_w_0())),
-                    ),
+                    .child(settings)
+                    .children(usage)
+                    .child(quran),
             )
     }
 
@@ -2948,13 +2943,6 @@ impl Render for Workspace {
         self.follow_rows(cx);
         let on_glass = self.glass_shown().is_some();
         theme::set_sidebar_on_glass(on_glass);
-        let main = div().relative().flex_1().min_w_0().h_full();
-        let main = match self.active_open() {
-            Some(open) => main.child(open.view.clone()),
-            None => main
-                .child(self.home.clone())
-                .child(title_bar().absolute().top_0().left_0().right_0()),
-        };
         let panel = self
             .beside_chat()
             .map(|content| self.render_panel(content, window, cx));
@@ -2964,6 +2952,16 @@ impl Render for Workspace {
         };
         let page_width = self.width_beside_sidebar(window) - beside_page;
         ui::set_reply_width(composer::column_room(page_width));
+        let main = div().relative().flex_1().min_w_0().h_full();
+        let main = match self.active_open().map(|open| open.view.clone()) {
+            Some(view) => {
+                view.update(cx, |view, _| view.set_page_width(page_width));
+                main.child(view)
+            }
+            None => main
+                .child(self.home.clone())
+                .child(title_bar().absolute().top_0().left_0().right_0()),
+        };
         let has_toggle = self.quran_open || self.active_open().is_some();
 
         div()

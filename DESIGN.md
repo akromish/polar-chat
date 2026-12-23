@@ -316,7 +316,7 @@ sizes, icon sizes, radii, and measures the code gives with `px(..)`, are as writ
 | 8 | Between an icon and its label, between buttons, between stacked cards. Above and below a list row. |
 | 12 | Left and right of text inside a button, a row or a card. |
 | 16 | Between transcript rows. |
-| 24 | The gutter either side of the transcript column. |
+| 12 | The gutter either side of the composer. The transcript is 20 further in. |
 | 32 | The padding of a modal panel. |
 
 Fixed measures:
@@ -327,7 +327,8 @@ Fixed measures:
 | Sidebar | 260 wide by default; dragged from 240 to 480 |
 | Panel | 480 wide by default; dragged from 320 to 960 |
 | Title bar | 48 high |
-| Transcript column | 760 at most and 90% of the page, centered; the composer shares it |
+| Composer in a chat | 768 at most, centered; on a narrower page, all of it but the gutters. Requests, background work and waiting messages share it |
+| Transcript column | 728 at most, centered: 20 narrower than the composer on each side |
 | Home column | 570 |
 | The user's bubble | 80% of the column at most |
 | Menu | 200 to 300 wide |
@@ -445,8 +446,12 @@ its left, and Stop keeps its place, so it never moves under the pointer.
 
 **Quiet button** (`ui::quiet_icon_button`). An icon and a label in `muted`
 with no fill. Under the pointer it gains the `hover` fill and `text`. For
-navigation in the sidebar and for what the panel can do with the thing open
+"New chat" in the sidebar and for what the panel can do with the thing open
 in it.
+
+**Sidebar's bottom row.** Settings, Usage and Quran, in that order, are 28 px
+icon buttons on one line, 8 apart, from the left. They have no label; the
+tooltip names them. Their icons line up with the one of "New chat".
 
 **Picker** (`composer::picker`). A label, an optional detail in `muted`,
 and a chevron, with no fill until the pointer is over it. It opens a menu.
@@ -527,14 +532,19 @@ chosen segment is `surface` with `text`; the others are `muted`. For two to
 four exclusive choices that fit on a line.
 
 **Composer** (`composer::frame`). `surface`, a border, radius 14. The input
-grows with its text up to eight rows. Its foot is one row, 32 high, with
+grows with its text up to eight rows. In a chat it starts as a single line,
+46 high: the paperclip, the text, the microphone and the round button. Once the
+text does not fit between them, or has a line break, an attachment, or a line
+about dictation, the text takes the full width and the buttons move to a foot
+under it. It goes back to one line when that is over. The buttons keep their
+places as it grows. On the home screen it always has its foot. The foot is one row, 32 high, with
 a paperclip (`Icon::Paperclip`) at the left that opens the file picker, and
 at the right the microphone and then the round button. It shows no status
 of the harness: what that is doing is shown in the transcript. What is attached sits above the text, in
 a row that wraps; why something could not be attached is a line of `danger`
 text under it. While files are dragged over the page, anywhere on it, the
 frame's border is `accent` and "Drop to attach" in `accent` stands beside
-the paperclip. Nothing else on the page changes.
+the paperclip, in place of the text while the composer is one line. Nothing else on the page changes.
 
 **Dictation.** The microphone (`Icon::Microphone`, `ui::icon_switch`) is a 28
 px switch, not a second round button: `muted` with no fill when off, `accent`
@@ -715,7 +725,7 @@ when the harness asks something new, a turn fails, or you write to it or answer
 it, and then stands on top of its section. Opening it does not wake it.
 
 **Completed chats.** They leave "Ready" or "Running" for a section pinned to the
-bottom of the sidebar, above Quran, then Settings and Usage side by side, under a hairline like the one under
+bottom of the sidebar, above the row of Settings, Usage and Quran, under a hairline like the one under
 "New chat": a disclosure, "Completed" and how many, closed when the app
 starts. Open, it grows upward and lists them with the most recently
 completed first, in the same rows. "Snoozed" and "Completed" take half the
@@ -815,7 +825,7 @@ any inline code, in `accent`, and is underlined under the pointer. A click
 opens the file in the panel, and so does a link to a file on this machine.
 
 **Quran** (`quran_view.rs`). The Quran beside the chat, for reading while a
-harness works. "Quran" with `Icon::Book` at the bottom of the sidebar opens
+harness works. `Icon::Book` at the bottom of the sidebar opens
 and closes it, as does Cmd+Shift+R. There is one for the whole window: it
 stands where the panel does, at the panel's width, over the home screen or
 any chat, and stays open from one chat to the next. A chat's own panel is
@@ -895,7 +905,7 @@ bindings, never written out.
 hairline. No fill and no icon.
 
 **Usage** (`usage_view.rs`). A modal opened from the sidebar, beside
-Settings on its line; the button is there only if a harness reports usage. Each such
+Settings in its row; the button is there only if a harness reports usage. Each such
 harness has its logo and name in Medium, then a `surface` card with radius 10
 for each limit: its name, and how much is left as a 17.5 px figure. Beside
 them is a 24 px bar with radius 8: what is left in `muted`, what is used as
