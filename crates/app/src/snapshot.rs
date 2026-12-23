@@ -1,6 +1,8 @@
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,7 +31,7 @@ use crate::home_view::{HomeMenu, HomeView};
 use crate::message_input::MessageInput;
 use crate::model_menu::ModelMenuEvent;
 use crate::quran_view::{QuranView, Reading};
-use crate::thread::Thread;
+use crate::thread::{Thread, ThreadEvent};
 use crate::thread_view::ThreadView;
 use crate::workspace::{Dialog, Workspace, WorkspaceOptions};
 
@@ -265,13 +267,21 @@ impl Harnessed {
     }
 
     fn start_chat(&mut self, text: &str) -> (Entity<Thread>, Entity<ThreadView>) {
+        let started = self.start_chat_without_its_events(text);
+        self.cx.run_until_parked();
+        started
+    }
+
+    fn start_chat_without_its_events(
+        &mut self,
+        text: &str,
+    ) -> (Entity<Thread>, Entity<ThreadView>) {
         let home = self.home();
         self.window
             .update(&mut self.cx, |_, window, cx| {
                 home.update(cx, |home, cx| home.type_and_submit(text, window, cx));
             })
             .unwrap();
-        self.cx.run_until_parked();
         self.active().expect("the new chat is on screen")
     }
 
@@ -3265,35 +3275,41 @@ fn chats_move_between_sections_with_the_latest_change_on_top() {
 
 #[test]
 fn a_chat_that_asks_is_ready_until_it_is_answered() {
-    let mut app = open_workspace(
-        ReplayHarness::demo(Duration::from_millis(20)),
-        (900., 600.),
-        |_| {},
-    );
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (900., 600.), |_| {});
     let window = app.window;
-    let (thread, _) = app.start_chat("Asks");
+    let (thread, _) = app.start_chat_without_its_events("Asks");
     let running = [vec![], vec!["Asks".to_owned()], vec![]];
     let ready = [vec!["Asks".to_owned()], vec![], vec![]];
     let sections = move |cx: &mut App| window.read(cx).section_titles(cx);
-    assert_eq!(app.cx.update(sections), running);
+    let seen = Rc::new(RefCell::new(vec![app.cx.update(sections)]));
+    let _changes = app.cx.update(|cx| {
+        let seen = seen.clone();
+        cx.subscribe(&thread, move |_, _: &ThreadEvent, cx| {
+            let now = sections(cx);
+            let mut seen = seen.borrow_mut();
+            if seen.last() != Some(&now) {
+                seen.push(now);
+            }
+        })
+    });
     app.wait_until("it asks", |cx| {
         !thread.read(cx).runtime().transcript().requests().is_empty()
     });
-    assert_eq!(app.cx.update(sections), ready);
+    assert_eq!(*seen.borrow(), [running.clone(), ready.clone()]);
     app.cx.update(|cx| {
         thread.update(cx, |thread, cx| {
             let request = thread.runtime().transcript().requests()[0].id.clone();
             thread.respond(&request, Response::Decision(Decision::Accept), cx);
         })
     });
-    app.wait_until("it works again", |cx| {
-        thread.read(cx).runtime().is_working()
-    });
-    assert_eq!(app.cx.update(sections), running);
     app.wait_until("it finishes", |cx| {
         !thread.read(cx).runtime().transcript().is_turn_active()
     });
-    assert_eq!(app.cx.update(sections), ready);
+    assert_eq!(
+        *seen.borrow(),
+        [running.clone(), ready.clone(), running, ready],
+        "it works again before it finishes"
+    );
 }
 
 #[test]
