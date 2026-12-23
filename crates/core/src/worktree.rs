@@ -1,6 +1,6 @@
 mod removal;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -206,27 +206,90 @@ fn fill(git: &Git, source: &Source, worktree: &Worktree, cancel: &Cancel) -> Res
 
 fn fetch_submodules(source: &Source, worktree: &Worktree, cancel: &Cancel) -> Result<()> {
     let git = Git::until_cancelled(&worktree.path, cancel);
-    let mut in_use: Vec<OsString> = submodules(&git, "HEAD")?
-        .into_iter()
-        .filter(|submodule| {
-            let checkout = source.root.join(&submodule.path);
-            checkout.join(".git").symlink_metadata().is_ok()
-        })
-        .map(|submodule| {
-            let mut literally = OsString::from(":(literal)");
-            literally.push(&submodule.path);
-            literally
-        })
-        .collect();
+    let mut in_use = submodules(&git, "HEAD")?;
+    in_use.retain(|submodule| {
+        let checkout = source.root.join(&submodule.path);
+        checkout.join(".git").symlink_metadata().is_ok()
+    });
     if in_use.is_empty() {
         return Ok(());
+    }
+    let names = submodule_names(&git).unwrap_or_default();
+    for submodule in &in_use {
+        if let Some(name) = names.get(&submodule.path) {
+            clone_from_original(&git, source, worktree, &submodule.path, name)?;
+        }
     }
     let mut args: Vec<OsString> = ["submodule", "update", "--init", "--recursive", "--"]
         .map(OsString::from)
         .to_vec();
-    args.append(&mut in_use);
+    args.extend(in_use.iter().map(|submodule| literally(&submodule.path)));
     git.run(args)?;
     Ok(())
+}
+
+fn clone_from_original(
+    git: &Git,
+    source: &Source,
+    worktree: &Worktree,
+    path: &Path,
+    name: &OsStr,
+) -> Result<()> {
+    let original = source.root.join(path);
+    let Ok(remote) = Git::at(&original).line(["config", "--get", "remote.origin.url"]) else {
+        return Ok(());
+    };
+    let mut from_original = OsString::from("submodule.");
+    from_original.push(name);
+    from_original.push(".url=");
+    from_original.push(&original);
+    git.run([
+        OsStr::new("-c"),
+        OsStr::new("protocol.file.allow=always"),
+        OsStr::new("-c"),
+        &from_original,
+        OsStr::new("submodule"),
+        OsStr::new("update"),
+        OsStr::new("--init"),
+        OsStr::new("--"),
+        &literally(path),
+    ])
+    .ok();
+    let copy = worktree.path.join(path);
+    if copy.join(".git").symlink_metadata().is_ok() {
+        Git::at(&copy).run(["remote", "set-url", "origin", &remote])?;
+    }
+    Ok(())
+}
+
+fn literally(path: &Path) -> OsString {
+    let mut literally = OsString::from(":(literal)");
+    literally.push(path);
+    literally
+}
+
+fn submodule_names(git: &Git) -> Result<HashMap<PathBuf, OsString>> {
+    let paths = git.run([
+        "config",
+        "-z",
+        "--file",
+        ".gitmodules",
+        "--get-regexp",
+        r"^submodule\..*\.path$",
+    ])?;
+    Ok(paths
+        .split(|byte| *byte == 0)
+        .filter_map(|entry| {
+            let line = entry.iter().position(|byte| *byte == b'\n')?;
+            let name = entry[..line]
+                .strip_prefix(b"submodule.")?
+                .strip_suffix(b".path")?;
+            Some((
+                PathBuf::from(OsStr::from_bytes(&entry[line + 1..])),
+                OsStr::from_bytes(name).to_owned(),
+            ))
+        })
+        .collect())
 }
 
 fn copy_included(from: &Path, to: &Path, cancel: &Cancel) -> Result<()> {
