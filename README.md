@@ -8,6 +8,11 @@ and each conversation picks its own harness, and can move to another.
 
 Built with Rust and [GPUI](https://gpui.rs). macOS first.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-dark.png">
+  <img src="docs/screenshots/home-light.png" alt="The home screen: running and completed chats in the sidebar, and a message box with menus for the machine, repo, model and permission mode">
+</picture>
+
 ## Status
 
 Early, but usable with Claude Code: you can chat with it, approve or deny its
@@ -83,6 +88,11 @@ A new chat starts on the model and reasoning level of your last chat on
 that harness. Switches always start off: Fast may use paid credits and
 Ultracode runs many agents, so neither is carried over. A chat is created,
 and appears in the sidebar, when its first message is sent.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-focused-dark.png">
+  <img src="docs/screenshots/home-focused-light.png" alt="The home screen with the sidebar hidden">
+</picture>
 
 ## Switching model or harness
 
