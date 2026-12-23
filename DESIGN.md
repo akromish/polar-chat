@@ -30,8 +30,9 @@ is above the line keeps one form, whichever harness a chat runs on.
 1. **Still.** The chrome does not move, glow or ask for attention. Motion
    and strong color mean something is happening or something needs you.
    If neither is true, the window is at rest.
-2. **One light.** The app's own surfaces and ink are near-neutral: warm
-   charcoal in the dark, paper in the light. Amber is the one strong color
+2. **One light.** The app's own surfaces and ink are neutral grays with a
+   trace of blue, never cream or brown, so the window looks crisp and the
+   light one airy. Amber is the one strong color
    the app owns, like a lit window, and it means something wants you. Any
    other strong color belongs to someone else (a harness's logo, an image a
    tool returned) or reports a status.
@@ -93,8 +94,8 @@ under its MIT license.
 
 | Where | Lines | Tip |
 | --- | --- | --- |
-| Dark background | `accent` `#f2b84b` | `text` `#f0ece6` |
-| Light background | `accent` `#865400` | `text` `#211e1a` |
+| Dark background | `accent` `#f2b84b` | `text` `#eeeef0` |
+| Light background | `accent` `#865400` | `text` `#1c1c1f` |
 | One color | the color of the text beside it | the same |
 
 The two-color mark follows the palette. If `accent` or `text` changes in
@@ -149,18 +150,18 @@ functions in `theme.rs`; never write a hex value in a view.
 
 | Role | Dark | Light | What it is for |
 | --- | --- | --- | --- |
-| `sidebar` | `#100f0e` | `#f3f0ea` | The deepest layer: the sidebar. |
-| `background` | `#161514` | `#fbfaf7` | The page: the transcript, the home screen, a modal panel. |
-| `surface` | `#1f1d1b` | `#ffffff` | Something placed on the page: the composer, a tool card, a menu. |
-| `border` | `#35322e` | `#ddd7cc` | Every hairline. |
-| `text` | `#f0ece6` | `#211e1a` | What is read. |
-| `muted` | `#a09888` | `#6a6257` | What is glanced at: labels, details, resting icons, tool input and output. |
-| `hover` | `#1c1a18` | `#ece8e0` | A row under the pointer. |
-| `selected` | `#2a2724` | `#e5dfd4` | The current row. |
+| `sidebar` | `#0f0f10` | `#f5f5f6` | The deepest layer: the sidebar. |
+| `background` | `#161617` | `#fcfcfd` | The page: the transcript, the home screen, a modal panel. |
+| `surface` | `#1e1e20` | `#ffffff` | Something placed on the page: the composer, a tool card, a menu. |
+| `border` | `#333336` | `#e0e0e3` | Every hairline. |
+| `text` | `#eeeef0` | `#1c1c1f` | What is read. |
+| `muted` | `#9c9ca1` | `#626267` | What is glanced at: labels, details, resting icons, tool input and output. |
+| `hover` | `#1b1b1d` | `#ededef` | A row under the pointer. |
+| `selected` | `#28282b` | `#e3e3e6` | The current row. |
 | `selection` | `#3f3524` | `#f0dfb8` | Text you selected, in the composer and the terminal. |
-| `button` | `#2b2825` | `#ece8e0` | A resting button, a track, a control under the pointer. |
-| `button_hover` | `#37332f` | `#ded7ca` | A button under the pointer. |
-| `user_bubble` | `#38322a` | `#f3e6cb` | What the user said. |
+| `button` | `#2a2a2d` | `#ededef` | A resting button, a track, a control under the pointer. |
+| `button_hover` | `#353539` | `#dedee1` | A button under the pointer. |
+| `user_bubble` | `#2e2e32` | `#f0f0f2` | What the user said. |
 | `bubble_selection` | `#6e5526` | `#e2c27c` | Text you selected in your own message, where `selection` would not show. |
 | `accent` | `#f2b84b` | `#865400` | Yours to act on. |
 | `aurora` | `#b4b8f0` | `#5556b0` | The harness's own default. |
@@ -174,18 +175,18 @@ functions in `theme.rs`; never write a hex value in a view.
 
 The scene behind the home screen has five shades of its own, read through
 `theme::scene_glow()` and its siblings and used for nothing else. `glow` is
-the moon in dark and the sun in light. The ice is a plain gray, which looks
-cool beside the warm page. A tall message can push the pickers down over the
+the moon in dark and the sun in light. The sun is
+the one warm shade among them. A tall message can push the pickers down over the
 scene, so a test holds the text drawn there to the contrast floor on all
 five.
 
 | Scene | Dark | Light |
 | --- | --- | --- |
-| `glow` | `#302f2d` | `#f5ecdb` |
-| `range` | `#1b1b1a` | `#f2f1ed` |
-| `water` | `#121212` | `#f5f5f2` |
-| `ice` | `#2a2a2a` | `#e9e9e6` |
-| `shade` | `#222221` | `#e1e1de` |
+| `glow` | `#2f2f31` | `#f5ecdb` |
+| `range` | `#1b1b1c` | `#f3f3f4` |
+| `water` | `#111112` | `#f7f7f8` |
+| `ice` | `#2a2a2c` | `#e9e9eb` |
+| `shade` | `#222224` | `#e0e0e3` |
 
 On the sidebar's glass, four roles use a stronger shade, because the desktop
 can be any color. Read them through `theme::sidebar_muted()` and its
@@ -195,7 +196,7 @@ measured over plain white, black, yellow and blue desktops.
 
 | Role on glass | Dark | Light |
 | --- | --- | --- |
-| `muted` | `#b8b0a2` | `#4f483e` |
+| `muted` | `#b6b6bc` | `#47474c` |
 | `accent` | `#f2b84b` | `#6b4300` |
 | `success` | `#8ccb86` | `#205524` |
 | `danger` | `#f89a91` | `#8f241b` |
@@ -210,7 +211,7 @@ measured over plain white, black, yellow and blue desktops.
   nothing is chosen: the word "Default" beside a model, and the stop for a
   model's default level on a slider. It is the one color beside accent
   that is not a status, so it is used for nothing else. It is a soft
-  periwinkle, the one cool color, so it cannot be taken for accent. On a fill
+  periwinkle, far from amber, so it cannot be taken for accent. On a fill
   of `text` (the filled part of a slider) use the other palette's aurora,
   `theme::aurora_on_text`, which is the one that shows there.
 - **One accent fill per screen.** Only the primary round button is filled
@@ -233,7 +234,7 @@ measured over plain white, black, yellow and blue desktops.
   is near accent, so a logo never stands where accent would mean something.
 - **The terminal's 16 colors are theirs.** Programs choose them, so in
   a terminal a color carries none of the meanings above. Each palette has
-  its own set (`theme::ansi`), tuned to sit with the warm ground: the
+  its own set (`theme::ansi`), tuned to sit with the neutral ground: the
   normal colors are soft, the bright ones lighter in the dark palette and
   darker in the light one, where lighter would wash out. Bright black is a
   touch lighter than `muted` in the dark palette and darker in the light
@@ -242,10 +243,10 @@ measured over plain white, black, yellow and blue desktops.
 
   | | Black | Red | Green | Yellow | Blue | Magenta | Cyan | White |
   | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-  | Dark | `#2b2825` | `#f58a80` | `#8fcf8a` | `#e5c07b` | `#8fb4f5` | `#d0a6f0` | `#7fd0cc` | `#d0c9be` |
-  | Dark bright | `#a89f92` | `#ff9f96` | `#acdfa6` | `#f2d699` | `#b0caff` | `#e0c5fa` | `#a6e3df` | `#f0ece6` |
-  | Light | `#211e1a` | `#ae3326` | `#2f6b2c` | `#7a5200` | `#2a5bb0` | `#863f9e` | `#0b6668` | `#d6cfc3` |
-  | Light bright | `#5c554b` | `#a12f23` | `#2a5f27` | `#704b00` | `#24509c` | `#743688` | `#0a5a5c` | `#ece8e0` |
+  | Dark | `#2a2a2d` | `#f58a80` | `#8fcf8a` | `#e5c07b` | `#8fb4f5` | `#d0a6f0` | `#7fd0cc` | `#cbcbd0` |
+  | Dark bright | `#a4a4aa` | `#ff9f96` | `#acdfa6` | `#f2d699` | `#b0caff` | `#e0c5fa` | `#a6e3df` | `#eeeef0` |
+  | Light | `#1c1c1f` | `#ae3326` | `#2f6b2c` | `#7a5200` | `#2a5bb0` | `#863f9e` | `#0b6668` | `#d2d2d6` |
+  | Light bright | `#55555a` | `#a12f23` | `#2a5f27` | `#704b00` | `#24509c` | `#743688` | `#0a5a5c` | `#ededef` |
 - **A new color goes in both palettes** and gets a row in the table above.
   Before adding one, check that an existing role does not already say it.
 

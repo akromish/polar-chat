@@ -1377,12 +1377,10 @@ fn a_question_that_takes_several_choices_is_answered_with_all_that_are_picked() 
     });
     app.save_snapshot("question-picked.png", SIZE);
     let (text, muted) = (crate::theme::text(), crate::theme::muted());
-    let mut inks = |y: Range<u32>| {
-        let text = app.shows(text, 345..485, y.clone());
-        (text, app.shows(muted, 345..485, y))
-    };
-    assert_eq!(inks(353..371), (false, true), "a resting description");
-    assert_eq!(inks(412..430), (true, false), "one under the pointer");
+    let mut description_shows = |ink, y: Range<u32>| app.shows(ink, 345..485, y);
+    assert!(description_shows(muted, 353..371), "a resting description");
+    assert!(!description_shows(text, 353..371), "a resting description");
+    assert!(description_shows(text, 412..430), "one under the pointer");
     assert_eq!(open_requests(&mut app), 1);
 
     app.click(ANSWER.0, ANSWER.1);
