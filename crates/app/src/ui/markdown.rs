@@ -15,9 +15,9 @@ use gpui_component::text::{
     MarkdownParseContext, MarkdownPlugin, TextView, TextViewState, TextViewStyle,
     markdown_ast::Node,
 };
-use polar_core::FileLink;
+use polar_core::{FileLink, paths};
 
-use super::{Icon, control, icon_button};
+use super::{Icon, control, icon_button, open_image};
 use crate::theme;
 
 pub const COPIED_FOR: Duration = Duration::from_secs(2);
@@ -27,6 +27,7 @@ const CODE_LINE_HEIGHT: f32 = 16.;
 const COPY_BUTTON_SIZE: f32 = 24.;
 const COPY_BUTTON_ROOM: f32 = 40.;
 const MENTION: &str = "file-mention";
+const LOCAL_IMAGE: &str = "local-image";
 const MENTION_SCALE: f32 = 0.875;
 const DOCUMENT_PADDING: f32 = 24.;
 const DOCUMENT_TOP: f32 = 12.;
@@ -36,20 +37,41 @@ const DOCUMENT_MAX_WIDTH: f32 = 720.;
 #[action(namespace = files, no_json)]
 pub struct OpenFile(pub FileLink);
 
-static EXTENSIONS: LazyLock<Mutex<HashMap<Vec<PathBuf>, MarkdownExtensions>>> =
-    LazyLock::new(Mutex::default);
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Place {
+    Reply,
+    Document,
+}
 
-fn extensions(folders: &[PathBuf]) -> MarkdownExtensions {
+type Extensions = HashMap<(Place, Vec<PathBuf>), MarkdownExtensions>;
+
+static EXTENSIONS: LazyLock<Mutex<Extensions>> = LazyLock::new(Mutex::default);
+
+thread_local! {
+    static REPLY_WIDTH: Cell<f32> = const { Cell::new(f32::MAX) };
+}
+
+pub fn set_reply_width(width: f32) {
+    REPLY_WIDTH.set(width);
+}
+
+fn extensions(place: Place, folders: &[PathBuf]) -> MarkdownExtensions {
     let mut made = EXTENSIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    made.entry(folders.to_vec())
+    made.entry((place, folders.to_vec()))
         .or_insert_with(|| {
-            MarkdownExtensions::default()
+            let extensions = MarkdownExtensions::default()
                 .raw_html(false)
                 .frontmatter()
                 .plugin(FrontmatterPlugin::new())
                 .plugin(FileMentions {
                     folders: folders.to_vec(),
-                })
+                });
+            match place {
+                Place::Reply => extensions.plugin(LocalImages {
+                    folder: folders.first().cloned().unwrap_or_default(),
+                }),
+                Place::Document => extensions,
+            }
         })
         .clone()
 }
@@ -59,13 +81,18 @@ pub fn markdown(
     text: impl Into<SharedString>,
     base_dir: &Path,
 ) -> AnyElement {
-    dressed(TextView::markdown(id, text), &[base_dir.to_owned()]).into_any_element()
+    dressed(
+        TextView::markdown(id, text),
+        Place::Reply,
+        &[base_dir.to_owned()],
+    )
+    .into_any_element()
 }
 
-fn dressed(view: TextView, folders: &[PathBuf]) -> TextView {
+fn dressed(view: TextView, place: Place, folders: &[PathBuf]) -> TextView {
     let image_folder = folders.first().cloned().unwrap_or_default();
     let link_folders = folders.to_vec();
-    view.markdown_extensions(extensions(folders))
+    view.markdown_extensions(extensions(place, folders))
         .image_source(move |uri| match local_image(uri, &image_folder) {
             Some(path) => ImageSource::from(path),
             None => ImageSource::from(|_: &mut Window, _: &mut App| None),
@@ -155,6 +182,51 @@ impl MarkdownPlugin for FileMentions {
     }
 }
 
+struct LocalImages {
+    folder: PathBuf,
+}
+
+impl MarkdownPlugin for LocalImages {
+    fn name(&self) -> &str {
+        LOCAL_IMAGE
+    }
+
+    fn parse(&self, node: &Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+        let Node::Image(image) = node else {
+            return None;
+        };
+        let path = local_image(&image.url.clone().into(), &self.folder)?;
+        let source = cx.node_source(node).unwrap_or(&image.alt).to_owned();
+        Some(
+            MarkdownNode::new(LOCAL_IMAGE, path)
+                .text(image.alt.clone())
+                .markdown(source),
+        )
+    }
+
+    fn render_inline(
+        &self,
+        node: &MarkdownNode,
+        _: &InlineRenderContext,
+        _: &mut Window,
+        _: &mut App,
+    ) -> Option<InlineElement> {
+        let path = node.data::<PathBuf>()?.clone();
+        let start = node.source_range().map_or(0, |range| range.start);
+        let name = match node.as_text() {
+            "" => paths::file_name(&path),
+            alt => alt.to_owned(),
+        };
+        let room = (REPLY_WIDTH.get(), f32::MAX);
+        Some(InlineElement::new(open_image(
+            (LOCAL_IMAGE, start),
+            name,
+            path,
+            room,
+        )))
+    }
+}
+
 pub struct Document {
     state: Entity<TextViewState>,
     folders: Vec<PathBuf>,
@@ -218,7 +290,8 @@ impl Document {
 
 impl Render for Document {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let view = dressed(TextView::new(&self.state), &self.folders).scrollable(true);
+        let view =
+            dressed(TextView::new(&self.state), Place::Document, &self.folders).scrollable(true);
         div().size_full().flex().justify_center().child(
             div()
                 .size_full()

@@ -14,6 +14,7 @@ mod source_view;
 mod text_input;
 mod tooltip;
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,9 +31,9 @@ use gpui_component::theme::{Theme, ThemeMode};
 
 pub use assets::Assets;
 pub use control::{Control, control, icon_control, pane};
-pub use fitted_image::fitted_image;
+pub use fitted_image::open_image;
 pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent, field_border};
-pub use markdown::{COPIED_FOR, Document, OpenFile, markdown};
+pub use markdown::{COPIED_FOR, Document, OpenFile, markdown, set_reply_width};
 pub use menu::{Choice, Placement, menu, popup};
 pub use modal::{keep_focus, modal};
 pub use mushaf_text::{MushafLayout, MushafWord, mushaf_text};
@@ -359,14 +360,64 @@ pub fn title_bar() -> Div {
         })
 }
 
-pub fn title_bar_over_dialog() -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(title_bar())
+const WINDOW_DRAG_START: f32 = 4.;
+
+type OnPress = Box<dyn Fn(&mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+pub struct TitleBarOverDialog {
+    on_press: OnPress,
+}
+
+pub fn title_bar_over_dialog(
+    on_press: impl Fn(&mut Window, &mut App) + 'static,
+) -> TitleBarOverDialog {
+    TitleBarOverDialog {
+        on_press: Box::new(on_press),
+    }
+}
+
+impl RenderOnce for TitleBarOverDialog {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let on_press = self.on_press;
+        let pressed = window
+            .use_keyed_state("title-bar-over-dialog", cx, |_, _| {
+                Rc::new(Cell::new(None::<Point<Pixels>>))
+            })
+            .read(cx)
+            .clone();
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(TITLE_BAR_HEIGHT))
+            .on_mouse_down(MouseButton::Left, {
+                let pressed = pressed.clone();
+                move |event, _, cx| {
+                    cx.stop_propagation();
+                    pressed.set(Some(event.position));
+                }
+            })
+            .on_mouse_move({
+                let pressed = pressed.clone();
+                move |event, window, _| {
+                    let is_dragged = event.pressed_button == Some(MouseButton::Left)
+                        && pressed.get().is_some_and(|start| {
+                            (event.position - start).magnitude() > f64::from(WINDOW_DRAG_START)
+                        });
+                    if is_dragged {
+                        pressed.set(None);
+                        window.start_window_move();
+                    }
+                }
+            })
+            .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                if pressed.take().is_some() {
+                    on_press(window, cx);
+                }
+            })
+    }
 }
 
 pub fn keep_double_click(event: &MouseDownEvent, _: &mut Window, cx: &mut App) {

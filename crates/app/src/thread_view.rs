@@ -15,10 +15,9 @@ use polar_core::{
 use crate::composer;
 use crate::dictation::Dictation;
 use crate::message_input::{MessageInput, MessageInputEvent};
-use crate::model_menu::{
-    self, ModelMenu, ModelMenuEvent, ModelSearch, RailItem, Searched, released_effort,
-};
+use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
 use crate::panel;
+use crate::search_menu::{ListSearch, Searched};
 use crate::theme;
 use crate::thread::{Taken, Thread, ThreadEvent};
 use crate::ui::{
@@ -37,7 +36,7 @@ pub struct ThreadView {
     panel_open: bool,
     follow_up: FollowUp,
     effort_drag: Option<f32>,
-    model_search: ModelSearch,
+    model_search: ListSearch,
     models: Vec<Model>,
     layout: Layout,
     open_turns: HashSet<usize>,
@@ -88,7 +87,7 @@ impl ThreadView {
             },
         );
 
-        let model_search = ModelSearch::new(window, cx);
+        let model_search = ListSearch::new("Search models", window, cx);
         let searched = cx.subscribe_in(
             model_search.input(),
             window,
@@ -157,7 +156,9 @@ impl ThreadView {
             ModelMenuEvent::Browse(_) => {}
             ModelMenuEvent::Model(_, model) => {
                 self.change_pick(|pick| pick.select_model(model.as_deref()), cx);
-                self.model_search.rest_on(&self.models, model.as_deref());
+                self.model_search.rest_on(&self.models, |listed| {
+                    Some(listed.id.as_str()) == model.as_deref()
+                });
             }
             ModelMenuEvent::Effort(SliderEvent::Moved(position)) => {
                 self.effort_drag = Some(*position);
@@ -184,7 +185,8 @@ impl ThreadView {
         let pick = self.pick(cx);
         let selected = pick.model(&self.models).map(|model| model.id.as_str());
         self.model_search.clear(window, cx);
-        self.model_search.rest_on(&self.models, selected);
+        self.model_search
+            .rest_on(&self.models, |model| Some(model.id.as_str()) == selected);
         self.model_search.focus(window, cx);
         cx.notify();
     }
@@ -204,7 +206,7 @@ impl ThreadView {
     ) {
         match self.model_search.handle(event, &self.models) {
             Some(Searched::Chose(model)) => {
-                self.change_pick(|pick| pick.select_model(Some(&model)), cx);
+                self.change_pick(|pick| pick.select_model(Some(&model.id)), cx);
                 self.close_models(window, cx);
             }
             Some(Searched::Cancelled) => self.close_models(window, cx),
@@ -665,7 +667,7 @@ impl ThreadView {
                 .items_end()
                 .gap_2()
                 .when(!attachments.is_empty(), |message| {
-                    message.child(render_attachments(attachments, runtime))
+                    message.child(render_attachments(&item.id, attachments, runtime))
                 })
                 .when(!text.trim().is_empty(), |message| {
                     message.child(
@@ -1519,7 +1521,13 @@ fn render_images(item: &Item, runtime: &ThreadRuntime) -> Option<AnyElement> {
     };
     (!images.is_empty()).then(|| {
         div()
-            .children(images.iter().map(|image| render_image(image, runtime)))
+            .id(SharedString::from(format!("images-{}", item.id)))
+            .children(
+                images
+                    .iter()
+                    .enumerate()
+                    .map(|(index, image)| render_image(index, image, runtime)),
+            )
             .into_any_element()
     })
 }
@@ -1639,13 +1647,25 @@ fn render_change((step, nth): (usize, usize), change: &FileChange, working_dir: 
         })
 }
 
-fn render_attachments(attachments: &[Attachment], runtime: &ThreadRuntime) -> impl IntoElement {
+fn render_attachments(
+    item_id: &str,
+    attachments: &[Attachment],
+    runtime: &ThreadRuntime,
+) -> impl IntoElement {
     let mut images = Vec::new();
     let mut chips = Vec::new();
     for attachment in attachments {
         match attachment {
             Attachment::Image { name, file, .. } => match runtime.image_path(file) {
-                Some(path) => images.push(ui::fitted_image(path, MAX_ATTACHED_IMAGE_SIZE)),
+                Some(path) => {
+                    let id = ("attached-image", images.len());
+                    images.push(ui::open_image(
+                        id,
+                        name.clone(),
+                        path,
+                        MAX_ATTACHED_IMAGE_SIZE,
+                    ));
+                }
                 None => chips.push(attachment_chip(None, name.clone(), None)),
             },
             Attachment::File { path } => {
@@ -1656,6 +1676,7 @@ fn render_attachments(attachments: &[Attachment], runtime: &ThreadRuntime) -> im
     }
     let row = || div().flex().flex_wrap().justify_end().gap_2();
     div()
+        .id(SharedString::from(format!("attached-{item_id}")))
         .flex()
         .flex_col()
         .items_end()
@@ -1668,7 +1689,7 @@ fn render_attachments(attachments: &[Attachment], runtime: &ThreadRuntime) -> im
         })
 }
 
-fn render_image(image: &Image, runtime: &ThreadRuntime) -> AnyElement {
+fn render_image(index: usize, image: &Image, runtime: &ThreadRuntime) -> AnyElement {
     let path = match image {
         Image::Saved { file, .. } => runtime.image_path(file),
         Image::Inline { .. } => None,
@@ -1676,7 +1697,13 @@ fn render_image(image: &Image, runtime: &ThreadRuntime) -> AnyElement {
     let frame = div().pl(px(DETAIL_INDENT)).py_1();
     match path {
         Some(path) => frame
-            .child(ui::fitted_image(path, MAX_IMAGE_SIZE))
+            .flex()
+            .child(ui::open_image(
+                ("image", index),
+                "image",
+                path,
+                MAX_IMAGE_SIZE,
+            ))
             .into_any_element(),
         None => frame
             .text_size(px(theme::SMALL_SIZE))

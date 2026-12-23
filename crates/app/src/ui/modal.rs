@@ -95,8 +95,13 @@ pub fn modal(
                 }
             }
         })
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| on_close(window, cx))
-        .child(title_bar_over_dialog())
+        .on_mouse_down(MouseButton::Left, {
+            let on_close = on_close.clone();
+            move |_, window, cx| on_close(window, cx)
+        })
+        .child(title_bar_over_dialog(move |window, cx| {
+            on_close(window, cx)
+        }))
         .child(panel);
     keep_focus("modal", Role::Dialog, title, focus, menu_open, dialog).into_any_element()
 }

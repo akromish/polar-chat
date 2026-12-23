@@ -1,25 +1,17 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, Role, ScrollStrategy, SharedString, Stateful,
-    Toggled, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, App, Div, ElementId, Role, SharedString, Stateful, Toggled, Window, div,
+    prelude::*, px,
 };
-use polar_core::{Effort, HarnessId, Model, ModelPick, Query};
+use polar_core::{Effort, HarnessId, Model, ModelPick};
 
 use crate::composer;
+use crate::search_menu::{self, ListSearch};
 use crate::theme;
 use crate::ui::{
-    self, Control, Icon, LineInput, LineInputEvent, SliderEvent, control, harness_logo, icon,
-    icon_control, nearest_stop, slider, stop_position, switch,
+    Control, SliderEvent, harness_logo, icon_control, nearest_stop, slider, stop_position, switch,
 };
-
-const MENU_WIDTH: f32 = 320.;
-
-const LIST_MAX_HEIGHT: f32 = 320.;
-
-const ROW_HEIGHT: f32 = 28.;
-
-const SEARCH_HEIGHT: f32 = 36.;
 
 const EFFORT_LABEL_WIDTH: f32 = 40.;
 
@@ -30,87 +22,6 @@ pub enum ModelMenuEvent {
     Model(HarnessId, Option<String>),
     Effort(SliderEvent),
     Toggle(String),
-}
-
-pub struct ModelSearch {
-    input: Entity<LineInput>,
-    query: Option<Query>,
-    cursor: usize,
-    scroll: UniformListScrollHandle,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Searched {
-    Chose(String),
-    Cancelled,
-}
-
-impl ModelSearch {
-    pub fn new<T>(window: &mut Window, cx: &mut Context<T>) -> Self {
-        Self {
-            input: cx.new(|cx| LineInput::new("Search models", window, cx)),
-            query: None,
-            cursor: 0,
-            scroll: UniformListScrollHandle::new(),
-        }
-    }
-
-    pub fn input(&self) -> &Entity<LineInput> {
-        &self.input
-    }
-
-    pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
-        self.query = None;
-        self.input
-            .update(cx, |input, cx| input.set_text("", window, cx));
-    }
-
-    pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.input.update(cx, |input, cx| input.focus(window, cx));
-    }
-
-    pub fn rest_on(&mut self, models: &[Model], selected: Option<&str>) {
-        let at = self
-            .found(models)
-            .iter()
-            .position(|model| Some(model.id.as_str()) == selected);
-        self.move_to(at.unwrap_or(0));
-    }
-
-    pub fn handle(&mut self, event: &LineInputEvent, models: &[Model]) -> Option<Searched> {
-        match event {
-            LineInputEvent::Changed(text) => {
-                let query = Query::parse(text);
-                if query != self.query {
-                    self.query = query;
-                    self.move_to(0);
-                }
-                None
-            }
-            LineInputEvent::Stepped(step) => {
-                let last = self.found(models).len().saturating_sub(1);
-                self.move_to(self.cursor.saturating_add_signed(*step).min(last));
-                None
-            }
-            LineInputEvent::Submitted(_) => self
-                .found(models)
-                .get(self.cursor)
-                .map(|model| Searched::Chose(model.id.clone())),
-            LineInputEvent::Cancelled => Some(Searched::Cancelled),
-        }
-    }
-
-    fn found<'a>(&self, models: &'a [Model]) -> Vec<&'a Model> {
-        models
-            .iter()
-            .filter(|model| self.query.as_ref().is_none_or(|query| model.matches(query)))
-            .collect()
-    }
-
-    fn move_to(&mut self, index: usize) {
-        self.cursor = index;
-        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
-    }
 }
 
 pub struct RailItem {
@@ -127,7 +38,7 @@ pub struct ModelMenu<'a> {
     pub current_models: &'a [Model],
     pub pick: &'a ModelPick,
     pub effort_drag: Option<f32>,
-    pub search: &'a ModelSearch,
+    pub search: &'a ListSearch,
 }
 
 type OnEvent = Rc<dyn Fn(&ModelMenuEvent, &mut Window, &mut App)>;
@@ -231,109 +142,44 @@ impl ModelMenu<'_> {
             }
             false => self.model_list(on_current, &on_event),
         };
-        let search = (!self.browsing_models.is_empty()).then(|| self.search_field());
+        let search = (!self.browsing_models.is_empty()).then(|| self.search.field());
 
-        div()
-            .id("model-menu")
-            .role(Role::Group)
-            .aria_label("Model")
-            .w(px(MENU_WIDTH))
-            .flex()
-            .flex_col()
-            .rounded(px(theme::PANEL_RADIUS))
-            .border_1()
-            .border_color(theme::border())
-            .bg(theme::surface())
-            .shadow_lg()
-            .text_size(px(theme::LABEL_SIZE))
-            .text_color(theme::text())
+        search_menu::frame("model-menu", "Model")
             .child(
-                div().flex().children(rail).child(
+                div().flex_1().min_h_0().flex().children(rail).child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
                         .flex_col()
                         .children(search)
-                        .child(
-                            div()
-                                .id("model-list")
-                                .role(Role::Menu)
-                                .aria_label("Models")
-                                .p_1()
-                                .child(models),
-                        ),
+                        .child(search_menu::list("model-list", "Models", models)),
                 ),
             )
             .children(self.run_options(&on_event))
     }
 
-    fn search_field(&self) -> Div {
-        div()
-            .flex_none()
-            .h(px(SEARCH_HEIGHT))
-            .flex()
-            .items_center()
-            .gap_2()
-            .px(px(14.))
-            .border_b_1()
-            .border_color(theme::border())
-            .child(icon(Icon::Search).text_color(theme::muted()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .ml(px(-ui::LINE_INPUT_PADDING))
-                    .child(self.search.input.clone()),
-            )
-    }
-
     fn model_list(&self, on_current: bool, on_event: &OnEvent) -> AnyElement {
-        let height = px((self.browsing_models.len() as f32 * ROW_HEIGHT).min(LIST_MAX_HEIGHT));
-        let found: Vec<Model> = self
-            .search
-            .found(self.browsing_models)
-            .into_iter()
-            .cloned()
-            .collect();
-        if found.is_empty() {
-            return div()
-                .h(height)
-                .px_2p5()
-                .py_1()
-                .text_color(theme::muted())
-                .child("No models found")
-                .into_any_element();
-        }
         let selected = self
             .pick
             .model(self.current_models)
             .filter(|_| on_current)
             .map(|model| model.id.clone());
-        let cursor = self.search.cursor;
         let harness = self.browsing.clone();
         let on_event = on_event.clone();
-        uniform_list("models", found.len(), move |range, _, _| {
-            range
-                .filter_map(|index| Some((index, found.get(index)?)))
-                .map(|(index, model)| {
-                    let event = ModelMenuEvent::Model(harness.clone(), Some(model.id.clone()));
-                    let on_event = on_event.clone();
-                    row(
-                        ("model", index),
-                        model.name.clone().into(),
-                        model.is_default,
-                        selected.as_ref() == Some(&model.id),
-                    )
-                    .reached_by_arrows()
-                    .when(index == cursor, |row| row.bg(theme::button()))
-                    .on_click(move |_, window, cx| on_event(&event, window, cx))
-                })
-                .collect()
-        })
-        .h(height)
-        .track_scroll(&self.search.scroll)
-        .into_any_element()
+        let models = self.browsing_models;
+        self.search
+            .rows("models", models, "No models found", move |index, model| {
+                let event = ModelMenuEvent::Model(harness.clone(), Some(model.id.clone()));
+                let on_event = on_event.clone();
+                row(
+                    ("model", index),
+                    model.name.clone().into(),
+                    model.is_default,
+                    selected.as_ref() == Some(&model.id),
+                )
+                .on_click(move |_, window, cx| on_event(&event, window, cx))
+            })
     }
 
     fn run_options(&self, on_event: &OnEvent) -> Option<Div> {
@@ -391,6 +237,7 @@ impl ModelMenu<'_> {
 
         Some(
             div()
+                .flex_none()
                 .flex()
                 .flex_wrap()
                 .items_center()
@@ -406,33 +253,13 @@ impl ModelMenu<'_> {
     }
 }
 
-fn default_badge() -> Div {
-    div()
-        .flex_none()
-        .text_size(px(theme::SMALL_SIZE))
-        .text_color(theme::aurora())
-        .child(DEFAULT)
-}
-
 fn row(id: impl Into<ElementId>, name: SharedString, is_default: bool, selected: bool) -> Control {
-    let spoken = match is_default {
-        true => format!("{name}, {DEFAULT}").into(),
-        false => name.clone(),
+    let (spoken, badge) = match is_default {
+        true => (
+            format!("{name}, {DEFAULT}").into(),
+            Some(div().text_color(theme::aurora()).child(DEFAULT)),
+        ),
+        false => (name.clone(), None),
     };
-    control(id, Role::MenuItemRadio, spoken)
-        .aria_toggled(Toggled::from(selected))
-        .w_full()
-        .h(px(ROW_HEIGHT))
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_2p5()
-        .rounded(px(theme::CONTROL_RADIUS))
-        .hover(|style| style.bg(theme::button()))
-        .child(div().truncate().child(name))
-        .when(is_default, |row| row.child(default_badge()))
-        .child(div().flex_1())
-        .child(div().flex_none().size_4().when(selected, |mark| {
-            mark.child(icon(Icon::Check).text_color(theme::accent()))
-        }))
+    search_menu::row(id, name, spoken, badge, selected)
 }
