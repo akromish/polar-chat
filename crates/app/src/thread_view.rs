@@ -1653,6 +1653,7 @@ fn seconds(time: Duration) -> Option<Div> {
 pub fn preparing_label(preparing: Preparing) -> &'static str {
     match preparing {
         Preparing::Making => "Making the worktree\u{2026}",
+        Preparing::MakingAgain => "Making the worktree again\u{2026}",
         Preparing::Removing => "Removing the worktree\u{2026}",
     }
 }

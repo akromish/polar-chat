@@ -14,12 +14,12 @@ use gpui::{
     MouseUpEvent, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 use polar_core::{
-    Attachment, BackgroundOutcome, BackgroundTask, Capabilities, ChatRef, Choice, Decision, Drafts,
-    Effort, Fate, FollowUp, Harness, HarnessEvent, HarnessId, HarnessRegistry, Item, ItemKind,
-    Message, Model, Origin, PermissionChoice, PermissionMode, Request, RequestKind, Response,
-    RunSettings, Section, Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId,
-    ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UsageLimit,
-    now_millis, snooze_choices,
+    Attachment, BackgroundOutcome, BackgroundTask, Cancel, Capabilities, ChatRef, Choice,
+    CompletedWorktrees, Decision, Drafts, Effort, Fate, FollowUp, Harness, HarnessEvent, HarnessId,
+    HarnessRegistry, Item, ItemKind, Message, Model, Origin, PermissionChoice, PermissionMode,
+    Request, RequestKind, Response, RunSettings, Section, Session, SessionHandle, SessionOptions,
+    Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus,
+    TurnOutcome, Unseen, UsageLimit, now_millis, snooze_choices,
 };
 use polar_harness_replay::ReplayHarness;
 use polar_quran::{
@@ -141,21 +141,30 @@ fn open_workspace_with_tools(
         async_channel::Receiver<polar_mcp::Call>,
     )>,
 ) -> Harnessed {
+    open_workspace_changed(harnesses, window_size, seed, |options| {
+        options.app_tools = app_tools;
+    })
+}
+
+fn open_workspace_changed(
+    harnesses: Vec<Arc<dyn Harness>>,
+    window_size: (f32, f32),
+    seed: impl FnOnce(&ThreadStore),
+    change: impl FnOnce(&mut WorkspaceOptions),
+) -> Harnessed {
     let data = tempfile::tempdir().unwrap();
     let store = ThreadStore::open(data.path()).unwrap();
     seed(&store);
     let microphone = Arc::new(StandInMicrophone::default());
     let quran = Arc::new(StandInQuran::default());
-    let options = WorkspaceOptions {
-        app_tools,
-        ..stand_in_options(
-            data.path(),
-            store.clone(),
-            harnesses,
-            quran.clone(),
-            microphone.clone(),
-        )
-    };
+    let mut options = stand_in_options(
+        data.path(),
+        store.clone(),
+        harnesses,
+        quran.clone(),
+        microphone.clone(),
+    );
+    change(&mut options);
 
     let mut cx = HeadlessAppContext::with_platform(
         Arc::new(gpui_platform_apple::AppleTextSystem::new()),
@@ -207,6 +216,7 @@ fn stand_in_options(
         theme: ThemeChoice::Dark,
         follow_up: FollowUp::default(),
         title_model: TitleChoice::HarnessDefault,
+        completed_worktrees: CompletedWorktrees::default(),
         sidebar_width: None,
         sidebar_hidden: false,
         panel_width: None,
@@ -2082,6 +2092,97 @@ fn deleting_a_chat_removes_its_worktree_unless_something_would_be_lost() {
 }
 
 #[test]
+fn a_finished_chat_gives_up_its_worktree_and_gets_it_back_with_the_next_message() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    const TWO_DAYS: u64 = 2 * 24 * 60 * 60 * 1000;
+    let desk = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(desk.path().join("workspace/jobradar")).unwrap();
+    let repo = make_repository(desk.path());
+    let named = "Fix the login bug";
+    let made = polar_core::worktree::create(&repo, named, &[], &Cancel::default()).unwrap();
+    let path = made.worktree.path.clone();
+    let branch = made.worktree.branch.clone();
+    git(&path, &["commit", "-q", "--allow-empty", "-m", "Work"]);
+    git(&repo, &["merge", "-q", &branch]);
+    let tip = git(&repo, &["rev-parse", "HEAD"]);
+
+    let seed = |store: &ThreadStore| {
+        let harness = HarnessId::new("replay");
+        let mut meta = ThreadMeta::new(ThreadId::generate(), named, harness, repo.clone());
+        meta.work_in(made.worktree, made.working_dir);
+        meta.updated_at -= TWO_DAYS;
+        meta.completed_at = Some(meta.updated_at);
+        store.save_meta(&meta).unwrap();
+        let reply = ItemKind::AssistantMessage {
+            text: "Fixed and merged.".into(),
+        };
+        let item = Item {
+            id: "1".into(),
+            kind: reply,
+        };
+        store.append_item(&meta.id, &item).unwrap();
+    };
+    let harness = Arc::new(ReplayHarness::demo(Duration::ZERO));
+    let mut app = open_workspace_changed(vec![harness], SIZE, seed, |options| {
+        options.completed_worktrees = CompletedWorktrees::Keep;
+    });
+    assert!(path.exists(), "the setting says to keep it");
+    let settings = app
+        .window
+        .update(&mut app.cx, |workspace, _, _| workspace.settings())
+        .unwrap();
+    app.cx.update(|cx| {
+        settings.update(cx, |settings, cx| {
+            settings.choose_completed_worktrees(CompletedWorktrees::PutAway, cx)
+        })
+    });
+    app.wait_until("the worktree is put away", |_| {
+        !repo.parent().unwrap().join(".polar-code").exists()
+    });
+    assert_eq!(git(&repo, &["branch", "--format=%(refname:short)"]), "main");
+
+    let window = app.window;
+    let id = app.store.list().unwrap()[0].id.clone();
+    let panel = window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.select(id.clone(), window, cx);
+            workspace.toggle_panel(window, cx);
+            let (panel, _) = workspace.active_panel().unwrap();
+            panel.update(cx, |panel, cx| panel.open_terminal(window, cx));
+            panel
+        })
+        .unwrap();
+    app.cx
+        .update(|cx| assert!(!panel.read(cx).has_terminal(), "not in another folder"));
+    app.save_snapshot("panel-worktree-away.png", SIZE);
+    window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.toggle_panel(window, cx)
+        })
+        .unwrap();
+    ask_to_delete(&mut app, &id);
+    app.save_snapshot("delete-worktree-away.png", SIZE);
+    app.press("escape");
+
+    let (thread, view) = app.active().unwrap();
+    window
+        .update(&mut app.cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.type_and_submit("One more", window, cx));
+        })
+        .unwrap();
+    assert!(is_preparing(&mut app));
+    app.save_frame("chat-worktree-making-again.png", SIZE);
+    wait_until_prepared(&mut app);
+    assert_eq!(git(&path, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(git(&path, &["branch", "--show-current"]), branch);
+    app.cx.update(|cx| {
+        let thread = thread.read(cx);
+        assert_eq!(thread.problem(), None);
+        assert!(!thread.runtime().meta().is_completed());
+    });
+}
+
+#[test]
 fn the_home_screen_offers_each_harness_its_models_and_reasoning_levels() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});
@@ -2214,6 +2315,7 @@ fn settings_apply_at_once_and_are_saved() {
             settings.choose_theme(ThemeChoice::Light, cx);
             settings.choose_default_harness(Some(HarnessId::new(ReplayHarness::ID)), cx);
             settings.choose_follow_up(FollowUp::Queue, cx);
+            settings.choose_completed_worktrees(CompletedWorktrees::Keep, cx);
         });
     });
     app.cx.run_until_parked();
@@ -2235,6 +2337,7 @@ fn settings_apply_at_once_and_are_saved() {
             "theme": "light",
             "default_harness": "replay",
             "follow_up": "queue",
+            "completed_worktrees": "keep",
         })
     );
 

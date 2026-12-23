@@ -532,7 +532,8 @@ then the action, which is `danger` text on the `button` fill and takes the
 Return does the action until Tab has moved to a button, and from then on
 presses that button. The keyboard stays in it, as in a modal. Deleting a
 chat with a worktree adds a paragraph on what happens to the worktree and why, and "Keep worktree" between the two buttons
-unless it stays anyway. Deleting a chat with subagents says that they stay, as
+unless it stays anyway. If the worktree was put away already, the
+paragraph is there only when its branch stays, and there is no "Keep worktree". Deleting a chat with subagents says that they stay, as
 chats of their own.
 
 **Polar scene** (`ui::polar_scene`). The one picture in the app, along the
@@ -664,7 +665,10 @@ turn and does not start again with a step or a reply.
 stands in Diving's place under the message, and in the chat's sidebar row. After
 Stop it says "Removing the worktree…". The mark is left out, because no harness
 is working. If it is stopped or fails, the message goes back into the chat's
-composer, and a failure is told in the problem banner.
+composer, and a failure is told in the problem banner. When a chat's worktree was
+put away, its next message says "Making the worktree again…" in the same places.
+That it was put away is not announced: only opening a terminal there says so, in
+the panel's banner.
 
 **Switching harness.** A pick in a chat shows in the picker at once. Until it
 has taken effect a line of 13 px `muted` at the left of the pickers says when it

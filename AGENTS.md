@@ -290,7 +290,31 @@ turns and validates what it emits.
   - The folder is renamed aside before it is deleted, so it goes whole or not
     at all. `finish_removals` deletes what a quit left half done. Never run
     `git worktree prune`: it forgets worktrees on a disk that is not mounted.
-  - A chat whose worktree is gone is an error that says how to bring it back.
+  - A completed chat gives its worktree up after a day (`worktree::due`), if
+    `Fate` says that nothing would be lost. `workspace/worktrees.rs` looks at start
+    and every hour, and says nothing about one that stays. It is not touched while a
+    chat works in it, has work in the background, a terminal in its panel or a
+    session that could not be resumed, or was active in the last day.
+    With `completed_worktrees` on `keep` none is due (`worktrees_due`), but one that
+    is away still comes back.
+  - Putting one away has an order that must stay: `ready_to_go` looks at it off the
+    main thread, `left_at` (its commit and branch) is saved in `meta.json`, the
+    folder is renamed aside on the main thread, and `SetAside::finish` does the
+    rest off it. So a message sent at any moment finds the folder whole or gone.
+  - The next message brings it back at the same path, which a harness needs to
+    resume its session. It waits like the first message of a new worktree
+    (`Work::BringBack`, `Preparing::MakingAgain`). `Worktree::start` decides where
+    it goes on: what git still has registered, then `left_at`, then its own branch.
+    A branch that is gone is made again at the commit. With none of them it is an
+    error that says which branch to make. This also covers a folder deleted by hand.
+  - Stopping that leaves a worktree that is already whole, because another chat may
+    have started in it. If it fails, nothing is left, and the next message tries again.
+  - Never give a new worktree a path that a chat names in its `meta.json`
+    (`named`), or the old chat would come back into the new one's files. Older
+    versions did, so two chats can name one path: it belongs to the one made later
+    (`worktree::holder`), and only that one puts it away or deletes it.
+  - A subagent without a worktree of its own works in its parent's. It has no
+    `worktree` in its `meta.json`, and its message brings the parent's back.
 - Run git through `core`'s `git.rs`. It clears variables such as `GIT_DIR`,
   never waits for a password, has a time limit or a `Cancel`, and stops git
   together with the programs git started. It blocks, so call it off the main
@@ -1045,7 +1069,9 @@ the sidebar's rows. `core/tests/chats.rs` and `snapshot/chats.rs` test them.
   is running after a restart.
 - `worktree` in `meta.json` says which worktree the chat works in: its path, the
   repository it came from, its branch and the commit it started at. The chat's
-  `working_dir` is inside it, and `repo` still names the original.
+  `working_dir` is inside it, and `repo` still names the original. `left_at` in it
+  is where it stood when it was put away, and is cleared when a session starts.
+  It alone does not mean that the folder is gone: ask `Worktree::is_there`.
 - Deleting removes the chat's folder (`ThreadStore::delete`, which refuses
   an id that is not a single folder name). An open chat is deleted through
   `ThreadRuntime::delete`, which stops the session first and saves nothing

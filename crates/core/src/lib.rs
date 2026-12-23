@@ -49,7 +49,9 @@ pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Togg
 pub use moment::Moment;
 pub use runtime::{Prepared, Preparing, Rewound, Sent, ThreadRuntime, Update};
 pub use search::{Excerpt, Matches, MessageSearch, Query};
-pub use settings::{AgentCommand, PermissionChoice, Settings, ThemeChoice, TitleChoice};
+pub use settings::{
+    AgentCommand, CompletedWorktrees, PermissionChoice, Settings, ThemeChoice, TitleChoice,
+};
 pub use snooze::{Snooze, SnoozeChoice, snooze_choices};
 pub use store::ThreadStore;
 pub use thread::{
@@ -58,4 +60,4 @@ pub use thread::{
 pub use transcript::{Change, Transcript};
 pub use unsent::{Drafts, Reopened, Unsent};
 pub use usage::{Outlook, UsageLimit, countdown_label};
-pub use worktree::{Created, Fate, Order, Source, Worktree};
+pub use worktree::{Created, Fate, LeftAt, Order, SetAside, Source, Worktree};

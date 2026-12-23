@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use super::{FOLDER, Worktree, nul_paths, submodules};
+use super::put_away::one_at_a_time;
+use super::{FOLDER, Worktree, delete_branch, nul_paths, submodules};
 use crate::git::Git;
 
 const MADE_AGAIN_FOLDERS: [&str; 38] = [
@@ -97,9 +98,39 @@ pub fn finish_removals(base: &Path) {
 
 pub(super) struct Registered {
     pub(super) path: PathBuf,
-    branch: Option<String>,
-    head: Option<String>,
+    pub(super) branch: Option<String>,
+    pub(super) head: Option<String>,
     locked: bool,
+}
+
+#[must_use]
+#[derive(Debug)]
+pub struct SetAside {
+    worktree: Worktree,
+    folder: Option<PathBuf>,
+}
+
+impl SetAside {
+    pub fn finish(self) -> Result<()> {
+        let Self { worktree, folder } = self;
+        let branch = {
+            let _alone = one_at_a_time();
+            match worktree.is_there() {
+                true => Ok(()),
+                false => {
+                    let git = Git::at(&worktree.source);
+                    worktree.unregister(&git, folder.as_deref())?;
+                    worktree.remove_merged_branch(&git)
+                }
+            }
+        };
+        if let Some(aside) = folder {
+            fs::remove_dir_all(&aside)
+                .with_context(|| format!("Some of it is still at {}", aside.display()))?;
+        }
+        worktree.remove_empty_folders();
+        branch
+    }
 }
 
 impl Worktree {
@@ -110,39 +141,19 @@ impl Worktree {
 
     pub fn remove(&self) -> Result<Fate> {
         let fate = self.fate();
-        if let Fate::Stays { .. } = fate {
-            return Ok(fate);
+        if let Fate::Goes { .. } = fate {
+            self.set_aside()?.finish()?;
         }
-        let git = Git::at(&self.source);
-        let aside = self.set_aside()?;
-        if self.registration(&git)?.is_some() {
-            let removed = git.run([
-                OsStr::new("worktree"),
-                OsStr::new("remove"),
-                OsStr::new("--"),
-                self.path.as_os_str(),
-            ]);
-            if let Err(error) = removed {
-                if let Some(aside) = &aside {
-                    fs::rename(aside, &self.path)
-                        .with_context(|| format!("The worktree is now at {}", aside.display()))?;
-                }
-                return Err(error);
-            }
-        }
-        let branch = self.remove_merged_branch(&git);
-        if let Some(aside) = aside {
-            fs::remove_dir_all(&aside)
-                .with_context(|| format!("Some of it is still at {}", aside.display()))?;
-        }
-        self.remove_empty_folders();
-        branch?;
         Ok(fate)
     }
 
-    fn set_aside(&self) -> Result<Option<PathBuf>> {
+    pub fn set_aside(&self) -> Result<SetAside> {
+        let set_aside = |folder| SetAside {
+            worktree: self.clone(),
+            folder,
+        };
         if self.path.symlink_metadata().is_err() {
-            return Ok(None);
+            return Ok(set_aside(None));
         }
         let name = self.path.file_name().context("it has no name")?;
         let aside = (1..)
@@ -154,7 +165,24 @@ impl Worktree {
             .find(|aside| aside.symlink_metadata().is_err())
             .context("no name is free")?;
         fs::rename(&self.path, &aside)?;
-        Ok(Some(aside))
+        Ok(set_aside(Some(aside)))
+    }
+
+    pub(super) fn unregister(&self, git: &Git, aside: Option<&Path>) -> Result<()> {
+        if self.registration(git)?.is_none() {
+            return Ok(());
+        }
+        let removed = git.run([
+            OsStr::new("worktree"),
+            OsStr::new("remove"),
+            OsStr::new("--"),
+            self.path.as_os_str(),
+        ]);
+        if let (Err(_), Some(aside)) = (&removed, aside) {
+            fs::rename(aside, &self.path)
+                .with_context(|| format!("The worktree is now at {}", aside.display()))?;
+        }
+        removed.map(drop)
     }
 
     fn remove_merged_branch(&self, git: &Git) -> Result<()> {
@@ -168,10 +196,10 @@ impl Worktree {
         if in_use || self.unmerged(git, &tip)? > 0 {
             return Ok(());
         }
-        self.delete_branch_at(git, &tip)
+        delete_branch(git, &self.branch, &tip)
     }
 
-    fn registration(&self, git: &Git) -> Result<Option<Registered>> {
+    pub(super) fn registration(&self, git: &Git) -> Result<Option<Registered>> {
         Ok(registrations(git)?.into_iter().skip(1).find(|registered| {
             registered.path == self.path || same_file(&registered.path, &self.path)
         }))

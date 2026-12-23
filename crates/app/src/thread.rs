@@ -1,8 +1,8 @@
 use gpui::{AppContext, Context, EventEmitter, SharedString, Task};
 use polar_core::runtime::{Sent, SessionEvents};
 use polar_core::{
-    Created, FollowUp, HarnessId, Message, Order, PermissionMode, Response, RunSettings, Snooze,
-    ThreadId, ThreadRuntime, Update, Worktree,
+    Created, FollowUp, HarnessId, LeftAt, Message, Order, PermissionMode, Response, RunSettings,
+    Snooze, ThreadId, ThreadRuntime, Update, Worktree,
 };
 
 pub enum ThreadEvent {
@@ -154,7 +154,7 @@ impl Thread {
             });
             let left_over = match left_over {
                 Ok(left_over) => left_over,
-                Err(_) => made.and_then(|made| made.ok()).map(|made| made.worktree),
+                Err(_) => made.and_then(|made| made.ok()).and_then(Created::left_over),
             };
             if let Some(worktree) = left_over {
                 cx.background_spawn(async move { worktree.remove() })
@@ -255,6 +255,16 @@ impl Thread {
     pub fn set_snoozed(&mut self, snoozed: Option<Snooze>, cx: &mut Context<Self>) {
         let update = self.runtime.set_snoozed(snoozed);
         self.publish_if_changed(update, cx);
+    }
+
+    pub fn set_left_at(&mut self, left_at: LeftAt, cx: &mut Context<Self>) {
+        let update = self.runtime.set_left_at(left_at);
+        self.publish_if_changed(update, cx);
+    }
+
+    pub fn end_session(&mut self) {
+        self._pump = None;
+        self.runtime.end_session();
     }
 
     pub fn mark_seen(&mut self, cx: &mut Context<Self>) {
