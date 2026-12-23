@@ -492,7 +492,9 @@ harness changes nothing until one of its models is picked.
 With other machines in Settings, the machine picker comes before all the others:
 "Any machine", then "This Mac", then the machines by name, in `text`. "Any machine"
 has "Starts where there is the most room." under it. A machine's row says how busy
-it was when the menu opened: "3 of 8 cores busy, 11 GB of memory free." One that
+it was when the menu opened: "3 of 8 cores busy, 11 GB of memory free." Until that
+is known for the first time it says "Measuring how busy it is…", so that the rows do
+not move under the pointer. One that
 cannot be reached says why instead and can still be picked. The line under the
 greeting then says so too, in the interface font and not in mono, since it is no
 path. Without other machines there is no such picker.

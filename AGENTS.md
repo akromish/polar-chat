@@ -1064,14 +1064,19 @@ start elsewhere, `home_view.rs` asks the machines and `workspace/machines.rs` pi
 - "Any machine" is a choice of the home screen, not a machine. The pick is made
   when the message is sent, from numbers asked for at that moment (`Ask::Load`, and
   `Load::read` for this Mac). Never pick from numbers kept from before.
-- `Load` is the cores, the load average of the last minute, and the memory that is
-  free. Linux reads `/proc`. A Mac runs `sysctl`, whose `kern.memorystatus_level` is
-  the share of memory macOS calls free. No crate and no C code, so the host still
-  builds for Linux from a Mac.
+- `Load` is the cores, how many of them were in use during one second, and the
+  memory that is free. Linux reads `/proc`. A Mac runs `iostat`, whose first line is
+  the average since it started and is skipped, and `sysctl`, whose
+  `kern.memorystatus_level` is the share of memory macOS calls free. No crate and no C
+  code, so the host still builds for Linux from a Mac.
+- Never use the load average for this. On a Mac it counts threads that only wait
+  a moment for their turn: it can say 6 while seven of eight cores are idle.
+- `Load::read` takes that second, so call it off the main thread. A row of the machine
+  menu keeps its place with "Measuring how busy it is…" until the first answer.
 - `Load::room` is how many more chats fit: the cores that are not busy, or the free
   memory at 2 GB a chat, whichever is less. A chat that works counts as one busy
-  core even while it waits for its model, because the load average shows a new chat
-  only after a minute. Without that, chats sent one after the other all land on the
+  core even while it waits for its model, because it uses hardly any CPU then and will
+  again later. Without that, chats sent one after the other all land on the
   same machine. The workspace counts them (`chats_working_on`), since only it knows
   every machine's chats.
 - A busy machine is still picked if it is the least busy. Nothing is refused for

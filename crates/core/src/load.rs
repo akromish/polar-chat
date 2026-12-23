@@ -17,10 +17,10 @@ pub struct Load {
 impl Load {
     pub fn read() -> Result<Self> {
         let cores = thread::available_parallelism().map_or(1, |cores| cores.get() as u32);
-        let (busy_cores, memory, free_memory) = measured()?;
+        let (busy_share, memory, free_memory) = measured()?;
         Ok(Self {
             cores,
-            busy_cores,
+            busy_cores: busy_share * cores as f32,
             memory,
             free_memory,
         })
@@ -67,52 +67,85 @@ pub fn most_room(machines: &[(Option<Load>, usize)]) -> Option<usize> {
     best
 }
 
-fn first_number(text: &str) -> Option<f32> {
-    text.split_whitespace().find_map(|word| word.parse().ok())
+#[cfg(any(target_os = "linux", test))]
+fn busy_share_of_linux(before: &str, after: &str) -> Option<f32> {
+    let ticks = |stat: &str| {
+        let line = stat.lines().find_map(|line| line.strip_prefix("cpu "))?;
+        let ticks: Option<Vec<u64>> = line
+            .split_whitespace()
+            .take(8)
+            .map(|word| word.parse().ok())
+            .collect();
+        let ticks = ticks?;
+        let idle = ticks.get(3)? + ticks.get(4)?;
+        Some((ticks.iter().sum::<u64>(), idle))
+    };
+    let ((all_before, idle_before), (all_after, idle_after)) = (ticks(before)?, ticks(after)?);
+    let all = all_after.checked_sub(all_before).filter(|all| *all > 0)?;
+    let idle = idle_after.saturating_sub(idle_before).min(all);
+    Some((all - idle) as f32 / all as f32)
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn of_linux(loadavg: &str, meminfo: &str) -> Option<(f32, u64, u64)> {
+fn memory_of_linux(meminfo: &str) -> Option<(u64, u64)> {
     let kilobytes = |name: &str| {
         let line = meminfo.lines().find_map(|line| line.strip_prefix(name))?;
         let number = line.split_whitespace().next()?;
         Some(number.parse::<u64>().ok()? * 1024)
     };
-    Some((
-        first_number(loadavg)?,
-        kilobytes("MemTotal:")?,
-        kilobytes("MemAvailable:")?,
-    ))
+    Some((kilobytes("MemTotal:")?, kilobytes("MemAvailable:")?))
 }
 
 #[cfg(any(target_os = "macos", test))]
-const SYSCTL_NAMES: [&str; 3] = ["vm.loadavg", "hw.memsize", "kern.memorystatus_level"];
+const IOSTAT_ARGS: [&str; 6] = ["-n", "0", "-c", "2", "-w", "1"];
 
 #[cfg(any(target_os = "macos", test))]
-fn of_macos(sysctl: &str) -> Option<(f32, u64, u64)> {
+const SYSCTL_NAMES: [&str; 2] = ["hw.memsize", "kern.memorystatus_level"];
+
+#[cfg(any(target_os = "macos", test))]
+fn busy_share_of_macos(iostat: &str) -> Option<f32> {
+    let is_number = |line: &&str| line.trim_start().starts_with(|c: char| c.is_ascii_digit());
+    let last = iostat.lines().filter(is_number).nth(1)?;
+    let idle: f32 = last.split_whitespace().nth(2)?.parse().ok()?;
+    Some((1. - idle / 100.).clamp(0., 1.))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn memory_of_macos(sysctl: &str) -> Option<(u64, u64)> {
     let mut lines = sysctl.lines();
-    let busy = first_number(lines.next()?)?;
     let memory = lines.next()?.trim().parse::<u64>().ok()?;
     let free_percent = lines.next()?.trim().parse::<u64>().ok()?.min(100);
-    Some((busy, memory, memory / 100 * free_percent))
+    Some((memory, memory / 100 * free_percent))
 }
 
 #[cfg(target_os = "linux")]
 fn measured() -> Result<(f32, u64, u64)> {
-    let loadavg = std::fs::read_to_string("/proc/loadavg").context("reading /proc/loadavg")?;
+    let stat = || std::fs::read_to_string("/proc/stat").context("reading /proc/stat");
+    let before = stat()?;
+    thread::sleep(std::time::Duration::from_secs(1));
+    let busy = busy_share_of_linux(&before, &stat()?)
+        .context("/proc/stat did not say how busy this machine is")?;
     let meminfo = std::fs::read_to_string("/proc/meminfo").context("reading /proc/meminfo")?;
-    of_linux(&loadavg, &meminfo).context("/proc did not say how busy this machine is")
+    let (memory, free) =
+        memory_of_linux(&meminfo).context("/proc/meminfo did not say how much memory is free")?;
+    Ok((busy, memory, free))
 }
 
 #[cfg(target_os = "macos")]
 fn measured() -> Result<(f32, u64, u64)> {
-    let output = std::process::Command::new("/usr/sbin/sysctl")
-        .arg("-n")
-        .args(SYSCTL_NAMES)
-        .output()
-        .context("running sysctl")?;
-    of_macos(&String::from_utf8_lossy(&output.stdout))
-        .context("sysctl did not say how busy this Mac is")
+    let output_of = |program: &str, args: &[&str]| {
+        let output = std::process::Command::new(program)
+            .args(args)
+            .output()
+            .with_context(|| format!("running {program}"))?;
+        anyhow::Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    let busy = busy_share_of_macos(&output_of("/usr/sbin/iostat", &IOSTAT_ARGS)?)
+        .context("iostat did not say how busy this Mac is")?;
+    let [memsize, free] = SYSCTL_NAMES;
+    let (memory, free) = memory_of_macos(&output_of("/usr/sbin/sysctl", &["-n", memsize, free])?)
+        .context("sysctl did not say how much memory is free")?;
+    Ok((busy, memory, free))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -137,7 +170,7 @@ mod tests {
     fn this_machine_says_how_busy_it_is() {
         let load = Load::read().unwrap();
         assert!(load.cores >= 1);
-        assert!(load.busy_cores >= 0.);
+        assert!((0. ..=load.cores as f32).contains(&load.busy_cores));
         assert!(load.memory > 0);
         assert!(load.free_memory <= load.memory);
     }
@@ -146,17 +179,31 @@ mod tests {
     fn linux_is_read_from_proc() {
         let meminfo = "MemTotal:       65756460 kB\nMemFree:         1203948 kB\n\
                        MemAvailable:   52428800 kB\nBuffers:          812340 kB\n";
-        let read = of_linux("0.52 0.58 0.59 1/467 12345\n", meminfo);
-        assert_eq!(read, Some((0.52, 65_756_460 * 1024, 50 * GIGABYTE)));
-        assert_eq!(of_linux("", meminfo), None);
-        assert_eq!(of_linux("0.52 0.58 0.59", "MemTotal: 1 kB\n"), None);
+        let read = memory_of_linux(meminfo);
+        assert_eq!(read, Some((65_756_460 * 1024, 50 * GIGABYTE)));
+        assert_eq!(memory_of_linux("MemTotal: 1 kB\n"), None);
+        let before = "cpu  1000 10 500 8000 200 0 5 0 300 0\ncpu0 1 1 1 1 1 1 1 1 0 0\n";
+        let after = "cpu  1150 10 545 8700 300 0 10 0 400 0\ncpu0 9 9 9 9 9 9 9 9 0 0\n";
+        assert_eq!(busy_share_of_linux(before, after), Some(0.2));
+        assert_eq!(busy_share_of_linux(before, before), None);
+        assert_eq!(busy_share_of_linux("", after), None);
     }
 
     #[test]
-    fn a_mac_is_read_from_sysctl() {
-        let read = of_macos("{ 2.52 2.57 2.60 }\n17179869184\n71\n");
-        assert_eq!(read, Some((2.52, 16 * GIGABYTE, 171_798_691 * 71)));
-        assert_eq!(of_macos("{ 2.52 2.57 2.60 }\n17179869184\n"), None);
+    fn a_mac_is_read_from_iostat_and_sysctl() {
+        let read = memory_of_macos("17179869184\n71\n");
+        assert_eq!(read, Some((16 * GIGABYTE, 171_798_691 * 71)));
+        assert_eq!(memory_of_macos("17179869184\n"), None);
+    }
+
+    #[test]
+    fn a_mac_with_a_high_load_average_and_idle_cores_is_not_busy() {
+        let since_start = "      cpu    load average\n us sy id   1m   5m   15m\n \
+                           14  6 79  6.62 5.97 5.23\n";
+        let iostat = format!("{since_start}  8  5 87  6.62 5.97 5.23\n");
+        let busy = busy_share_of_macos(&iostat).unwrap();
+        assert!((busy - 0.13).abs() < 0.001);
+        assert_eq!(busy_share_of_macos(since_start), None);
     }
 
     #[test]

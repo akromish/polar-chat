@@ -30,6 +30,7 @@ const NO_REPO_MEANS: &str = "The folder that holds them all";
 const THIS_MAC: &str = "This Mac";
 const ANY_MACHINE: &str = "Any machine";
 const ANY_MACHINE_MEANS: &str = "Starts where there is the most room.";
+const MEASURING: &str = "Measuring how busy it is\u{2026}";
 const LOOKING_FOR_ROOM: &str = "Looking for the machine with the most room\u{2026}";
 pub(crate) const NO_ROOM_FOUND: &str =
     "No machine could take this chat right now. Pick one yourself, or try again.";
@@ -116,6 +117,7 @@ struct Site {
     base: PathBuf,
     repos: Vec<String>,
     load: Option<Load>,
+    is_measuring: bool,
 }
 
 struct Placing {
@@ -308,6 +310,7 @@ impl HomeView {
                 base,
                 repos: Vec::new(),
                 load: None,
+                is_measuring: false,
             },
             others: Vec::new(),
             any: false,
@@ -739,6 +742,7 @@ impl HomeView {
             base,
             repos: Vec::new(),
             load: None,
+            is_measuring: false,
         });
         cx.notify();
     }
@@ -798,6 +802,7 @@ impl HomeView {
         let is_reached = waiting.is_none();
         site.waiting = waiting;
         site.load = None;
+        site.is_measuring = false;
         let is_shown = self.site.machine.as_deref() == Some(name);
         if is_shown && is_reached {
             self.problem = None;
@@ -875,8 +880,9 @@ impl HomeView {
 
     fn measure(&mut self, cx: &mut Context<Self>) {
         self.measuring.clear();
-        for site in std::iter::once(&self.site).chain(&self.others) {
-            if site.waiting.is_some() {
+        for site in std::iter::once(&mut self.site).chain(&mut self.others) {
+            site.is_measuring = site.waiting.is_none();
+            if !site.is_measuring {
                 continue;
             }
             let machine = site.machine.clone();
@@ -886,6 +892,7 @@ impl HomeView {
                 this.update(cx, |this, cx| {
                     if let Some(site) = this.site_of(machine.as_deref()) {
                         site.load = load;
+                        site.is_measuring = false;
                         cx.notify();
                     }
                 })
@@ -949,7 +956,8 @@ impl HomeView {
                 let row = Choice::new(site.label()).selected(is_shown);
                 let said = site.waiting.clone();
                 let said = said.or_else(|| self.why_not_on(site));
-                match said.or_else(|| site.load.map(|load| load.describe().into())) {
+                let said = said.or_else(|| site.load.map(|load| load.describe().into()));
+                match said.or_else(|| site.is_measuring.then(|| MEASURING.into())) {
                     Some(said) => row.description(said),
                     None => row,
                 }

@@ -725,6 +725,7 @@ fn a_chat_for_any_machine_starts_where_there_is_the_most_room() {
     let home = app.home();
     app.cx
         .update(|cx| home.update(cx, |home, cx| home.open_machines(cx)));
+    app.save_frame("machines-home-any-measuring.png", SIZE);
     app.wait_until("both say how busy they are", |cx| {
         let home = home.read(cx);
         home.load_of(None) == Some(MAC_LOAD) && home.load_of(Some("pc")) == Some(PC_LOAD)
