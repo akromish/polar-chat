@@ -31,6 +31,8 @@
 - `crates/quran`: the Quran from quran.com: signing in, keeping a copy of the
   text and fonts, drawing a font's glyphs, finding a surah or verse, and
   playing a word's recording. No GPUI.
+- `crates/releases`: asks each harness's release feed for its newest version. The
+  only part of updating that uses the network itself. No GPUI.
 - `crates/app`: the GPUI window, and the only crate that depends on GPUI.
 
 Put logic in `core`, where it is tested without a window. In `app`,
@@ -447,6 +449,37 @@ turns and validates what it emits.
   runtime adds for a harness that declares `plan`. Codex and OpenCode have plans of
   their own that their adapters do not read yet; they should report those with
   `PlanChanged` rather than be given the tool.
+- A harness says what is installed (`Harness::installed`), where its newest version
+  is named and who updates it (`way_to_update`). `core`'s `update` module holds the
+  rules; `crates/releases` looks the version up; `updates_view.rs` draws the offers.
+  The rules come from how T3 Code and Orca do it.
+  - The app updates only an install that keeps its versions side by side
+    (`How::ByTheApp`): Claude Code's own installer and Codex's. A chat at work then
+    keeps the files it started from. npm, Homebrew and OpenCode replace them in
+    place, so the app only shows the command (`How::ByHand`).
+  - The path behind the links says how it was installed. A path that is not known for
+    certain gets no offer, and neither does one that names a single version.
+  - An update worked if the version is now the wanted one, whatever the exit code
+    was. With `DISABLE_UPDATES` Claude Code changes nothing and exits with 0; the
+    adapter then offers nothing.
+  - Only an older version gets an offer. With `autoUpdatesChannel` on `stable`,
+    `claude update` goes back to an older version than the one installed.
+  - An installer runs in its own process group with its output in a file, so quitting
+    the app does not break it off.
+  - After an update the models are listed again, and each open chat of that harness
+    ends its session once it `is_at_rest` (`Chat::harness_updated`), so its next message
+    resumes on the new version. One that cannot resume keeps its session.
+  - Another machine only says what is installed there (`Ask::Installed`) and runs its
+    own updater (`Ask::Update`). The feed and the command to copy come from the app's
+    adapter, never from the machine, which is not trusted. A machine asks no feed.
+  - The host runs one update of a harness at a time and is not idle meanwhile, so it is
+    not replaced during one. A lost connection does not stop an update or repeat it.
+  - A failed update is followed by another look, because the machine may have finished
+    it after all.
+  - With `update_checks` off no feed is asked and nothing is offered.
+  - The `update*.txt` fixtures are what the real installers printed.
+    `cargo test -p polar-releases -- --ignored live` asks the real feeds. It uses no
+    quota. Run it after changing a feed.
 - Permission modes are this app's own four terms (`PermissionMode`). An
   adapter maps them to its harness's names and declares only the ones the
   harness really enforces. Never imitate a mode the harness lacks by

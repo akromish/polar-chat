@@ -1,4 +1,5 @@
 mod ask;
+mod opencode;
 pub mod translate;
 
 use std::env;
@@ -7,8 +8,8 @@ use std::process::Command;
 
 use anyhow::{Result, bail};
 use polar_core::{
-    AgentCommand, Capabilities, Harness, HarnessId, Message, Model, PermissionMode, Response,
-    RunSettings, Session, SessionHandle, SessionOptions, ToolKind,
+    AgentCommand, Capabilities, Harness, HarnessId, Installed, Message, Model, PermissionMode,
+    Response, RunSettings, Session, SessionHandle, SessionOptions, ToolKind, Way,
 };
 use polar_json_rpc::Connection;
 
@@ -46,6 +47,10 @@ impl AcpHarness {
             takes_steers: true,
             ..Self::new(HarnessId::new(Self::OPENCODE), agent)
         })
+    }
+
+    fn is_opencode(&self) -> bool {
+        self.id.as_str() == Self::OPENCODE
     }
 
     fn command(&self, folder: &Path) -> Command {
@@ -86,6 +91,17 @@ impl Harness for AcpHarness {
 
     fn tool_kind(&self, tool_name: &str) -> ToolKind {
         translate::tool_kind(tool_name)
+    }
+
+    fn installed(&self) -> Result<Option<Installed>> {
+        match self.is_opencode() {
+            true => opencode::installed(&self.command),
+            false => Ok(None),
+        }
+    }
+
+    fn way_to_update(&self, installed: &Installed) -> Option<Way> {
+        self.is_opencode().then(|| opencode::way(installed))?
     }
 
     fn start(&self, options: SessionOptions) -> Result<SessionHandle> {

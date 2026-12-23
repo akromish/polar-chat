@@ -26,6 +26,7 @@ pub mod thread;
 pub mod title;
 pub mod transcript;
 pub mod unsent;
+pub mod update;
 pub mod usage;
 pub mod worktree;
 
@@ -55,7 +56,8 @@ pub use plan::{MOST_PLAN_STEPS, PLAN_FLAG, PLAN_TOOL, PlanStatus, PlanStep, plan
 pub use runtime::{Prepared, Rewound, Sent, ThreadRuntime, Update};
 pub use search::{Excerpt, Matches, MessageSearch, Query};
 pub use settings::{
-    AgentCommand, CompletedWorktrees, Machine, PermissionChoice, Settings, ThemeChoice, TitleChoice,
+    AgentCommand, CompletedWorktrees, Machine, PermissionChoice, Settings, ThemeChoice,
+    TitleChoice, UpdateChecks,
 };
 pub use snooze::{Snooze, SnoozeChoice, snooze_choices};
 pub use state::{ChatState, Preparing};
@@ -65,5 +67,6 @@ pub use thread::{
 };
 pub use transcript::{Change, Transcript};
 pub use unsent::{Drafts, Reopened, Unsent};
+pub use update::{Channel, Feed, How, Installed, InstalledBy, Offer, Version, Way};
 pub use usage::{Outlook, UsageLimit, countdown_label};
 pub use worktree::{Created, Fate, LeftAt, Order, SetAside, Source, Worktree};

@@ -3,7 +3,9 @@ use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, bail};
 use polar_core::delegation::Outline;
-use polar_core::{Excerpt, HarnessId, Message, Model, ThreadId, ThreadMeta, TitleChoice, message};
+use polar_core::{
+    Excerpt, HarnessId, Message, Model, ThreadId, ThreadMeta, TitleChoice, Version, message,
+};
 use polar_engine::{Acted, Action, Glance, News, Watched};
 use polar_mcp::ToolOutput;
 use serde::de::DeserializeOwned;
@@ -12,7 +14,7 @@ use serde_json::Value;
 
 use crate::harnesses::HarnessInfo;
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 pub const BUILD: &str = env!("POLAR_HOST_BUILD");
 
@@ -74,6 +76,11 @@ pub enum Ask {
     Source(PathBuf),
     Outline(ThreadId),
     Usage(HarnessId),
+    Installed(HarnessId),
+    Update {
+        harness: HarnessId,
+        wanted: Version,
+    },
     Models(HarnessId),
     Search(String),
     Image {
@@ -103,6 +110,7 @@ impl Ask {
                 | Self::Delete { .. }
                 | Self::TakeReturned(_)
                 | Self::Keep { .. }
+                | Self::Update { .. }
         )
     }
 }

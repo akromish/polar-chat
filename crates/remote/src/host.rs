@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result};
 use polar_core::delegation::Outline;
 use polar_core::{
-    Fate, FileLink, HarnessRegistry, MessageSearch, Query, Source, ThreadId, ThreadStore,
-    Transcript, files, paths, worktree,
+    Fate, FileLink, HarnessId, HarnessRegistry, MessageSearch, Query, Source, ThreadId,
+    ThreadStore, Transcript, Version, files, paths, worktree,
 };
 use polar_engine::{AppTools, Engine, EngineOptions, Input, Notice, Office};
 use polar_mcp::{AppTool, Call, ToolOutput};
@@ -30,6 +30,7 @@ const SILENCE_MEANS_GONE: Duration = Duration::from_secs(45);
 const CLIENT_IS_FORGOTTEN_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 const MODELS_ARE_FRESH_FOR: Duration = Duration::from_secs(10 * 60);
 const LAST_WORDS_TAKE: Duration = Duration::from_secs(1);
+const NOT_INSTALLED: &str = "this harness is not installed";
 const NOBODY_TO_SHOW: &str = "The app that shows this chat is not connected to this machine right now, so nothing can be shown.";
 
 type Discover = Box<dyn Fn() -> HarnessRegistry + Send>;
@@ -53,6 +54,7 @@ enum Event {
     Frame { connection: u64, frame: ToHost },
     Left(u64),
     Done(Done),
+    Updated { harness: HarnessId, done: Done },
 }
 
 struct Done {
@@ -97,6 +99,7 @@ struct Desk {
     messages: Arc<Mutex<MessageSearch>>,
     models_asked: Option<Instant>,
     tidied: HashSet<PathBuf>,
+    updating: HashSet<HarnessId>,
 }
 
 fn answer(value: impl Serialize) -> Answer {
@@ -149,6 +152,7 @@ impl Host {
             last_panel_call: 0,
             models_asked: None,
             tidied: HashSet::new(),
+            updating: HashSet::new(),
         };
         let running = thread::Builder::new()
             .name("host".into())
@@ -215,7 +219,7 @@ impl Desk {
                     connection,
                     frame: ToHost::Retire { only_if_idle },
                 } => {
-                    let retires = !only_if_idle || self.engine.is_idle();
+                    let retires = !only_if_idle || self.is_idle();
                     self.send(connection, ToApp::Retiring(retires));
                     if retires {
                         return self.retire();
@@ -224,8 +228,13 @@ impl Desk {
                 Event::Frame { connection, frame } => self.frame(connection, frame),
                 Event::Left(connection) => self.left(connection),
                 Event::Done(done) => self.done(done),
+                Event::Updated { harness, done } => self.updated(&harness, done),
             }
         }
+    }
+
+    fn is_idle(&self) -> bool {
+        self.engine.is_idle() && self.updating.is_empty()
     }
 
     fn retire(self) {
@@ -298,7 +307,7 @@ impl Desk {
                 let status = HostStatus {
                     protocol: PROTOCOL,
                     build: BUILD.to_owned(),
-                    is_idle: self.engine.is_idle(),
+                    is_idle: self.is_idle(),
                 };
                 self.send(connection, ToApp::Status(status));
             }
@@ -617,17 +626,25 @@ impl Desk {
             Ask::Models(harness) => {
                 let harness = Office::harnesses(&self.engine).get(&harness);
                 self.in_background(client, id, move || {
-                    let harness = harness.context("this harness is not installed");
+                    let harness = harness.context(NOT_INSTALLED);
                     answered(harness.and_then(|harness| harness.models()))
                 })
             }
             Ask::Usage(harness) => {
                 let harness = Office::harnesses(&self.engine).get(&harness);
                 self.in_background(client, id, move || {
-                    let harness = harness.context("this harness is not installed");
+                    let harness = harness.context(NOT_INSTALLED);
                     answered(harness.and_then(|harness| harness.usage()))
                 })
             }
+            Ask::Installed(harness) => {
+                let harness = Office::harnesses(&self.engine).get(&harness);
+                self.in_background(client, id, move || {
+                    let harness = harness.context(NOT_INSTALLED);
+                    answered(harness.and_then(|harness| harness.installed()))
+                })
+            }
+            Ask::Update { harness, wanted } => self.update(harness, wanted, client, id),
             Ask::Keep { chat, files } => {
                 let store = self.store.clone();
                 self.in_background(client, id, move || {
@@ -671,6 +688,42 @@ impl Desk {
                 answer(located)
             }),
         }
+    }
+
+    fn update(
+        &mut self,
+        id_of_harness: HarnessId,
+        wanted: Version,
+        client: &str,
+        id: u64,
+    ) -> Option<Answer> {
+        let Some(harness) = Office::harnesses(&self.engine).get(&id_of_harness) else {
+            return Some(Err(NOT_INSTALLED.to_owned()));
+        };
+        if !self.updating.insert(id_of_harness.clone()) {
+            let name = harness.name();
+            return Some(Err(format!("{name} is already being updated there.")));
+        }
+        let events = self.events.clone();
+        let client = client.to_owned();
+        thread::spawn(move || {
+            let result = answered(harness.update(wanted));
+            let updated = Event::Updated {
+                harness: id_of_harness,
+                done: Done { client, id, result },
+            };
+            events.send(updated).ok();
+        });
+        None
+    }
+
+    fn updated(&mut self, harness: &HarnessId, done: Done) {
+        self.updating.remove(harness);
+        if done.result.is_ok() {
+            let harness = harness.clone();
+            self.take(Box::new(move |engine| engine.harness_updated(&harness)));
+        }
+        self.done(done);
     }
 
     fn in_background(

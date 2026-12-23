@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use polar_core::{
     CompletedWorktrees, FollowUp, Harness, HarnessId, HarnessRegistry, Machine, Model,
-    PermissionChoice, PermissionMode, ThemeChoice, TitleChoice, title,
+    PermissionChoice, PermissionMode, ThemeChoice, TitleChoice, UpdateChecks, title,
 };
 
 use crate::composer;
@@ -24,6 +24,7 @@ pub enum SettingsEvent {
     FollowUpChosen(FollowUp),
     TitleModelChosen(TitleChoice),
     CompletedWorktreesChosen(CompletedWorktrees),
+    UpdateChecksChosen(UpdateChecks),
     DictationWordsChosen(Vec<String>),
     MachineAdded { ssh: String, folder: String },
     MachineRemoved(String),
@@ -45,6 +46,7 @@ pub struct SavedChoices {
     pub follow_up: FollowUp,
     pub title_choice: TitleChoice,
     pub completed_worktrees: CompletedWorktrees,
+    pub update_checks: UpdateChecks,
     pub dictation_words: Vec<String>,
 }
 
@@ -62,6 +64,7 @@ pub struct SettingsView {
     title_models: Vec<Model>,
     title_menu_open: bool,
     completed_worktrees: CompletedWorktrees,
+    update_checks: UpdateChecks,
     words: Entity<TextInput>,
     chosen_words: Vec<String>,
     machines: Vec<MachineRow>,
@@ -89,6 +92,7 @@ impl SettingsView {
             follow_up,
             title_choice,
             completed_worktrees,
+            update_checks,
             dictation_words,
         } = saved;
         let permission_modes = PermissionMode::ALL
@@ -145,6 +149,7 @@ impl SettingsView {
             title_models: Vec::new(),
             title_menu_open: false,
             completed_worktrees,
+            update_checks,
             words,
             chosen_words: dictation_words,
             machines: Vec::new(),
@@ -413,6 +418,14 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub(crate) fn choose_update_checks(&mut self, choice: UpdateChecks, cx: &mut Context<Self>) {
+        if self.update_checks != choice {
+            self.update_checks = choice;
+            cx.emit(SettingsEvent::UpdateChecksChosen(choice));
+        }
+        cx.notify();
+    }
+
     #[cfg(test)]
     pub(crate) fn words_input(&self) -> Entity<TextInput> {
         self.words.clone()
@@ -586,6 +599,18 @@ impl SettingsView {
             move |choice, _, cx| {
                 this.update(cx, |this, cx| this.choose_completed_worktrees(choice, cx))
             },
+        )
+    }
+
+    fn render_update_checks(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let options = [(UpdateChecks::On, "On"), (UpdateChecks::Off, "Off")];
+        let this = cx.entity();
+        segments(
+            "update-checks",
+            "Look for harness updates",
+            &options,
+            self.update_checks,
+            move |choice, _, cx| this.update(cx, |this, cx| this.choose_update_checks(choice, cx)),
         )
     }
 
@@ -808,6 +833,11 @@ impl Render for SettingsView {
                 "Worktrees of completed chats",
                 "Put away removes one after a day, if nothing in it would be lost. The chat\u{2019}s next message makes it again.",
                 self.render_completed_worktrees(cx),
+            ))
+            .child(row(
+                "Look for harness updates",
+                "Asks once an hour, where your harnesses are released, whether there is a newer version.",
+                self.render_update_checks(cx),
             ))
             .child(self.render_machines(window, cx))
             .child(

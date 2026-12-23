@@ -19,7 +19,8 @@ use polar_core::{
     HarnessRegistry, Item, ItemKind, Message, Model, Origin, PermissionChoice, PermissionMode,
     PlanStatus, PlanStep, Request, RequestKind, Response, RunSettings, Section, Session,
     SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
-    TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UsageLimit, now_millis, snooze_choices,
+    TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UpdateChecks, UsageLimit, now_millis,
+    snooze_choices,
 };
 use polar_harness_replay::ReplayHarness;
 use polar_quran::{
@@ -30,6 +31,7 @@ mod accessibility;
 mod chats;
 mod drafts;
 mod machines;
+mod updates;
 
 use crate::home_view::{HomeMenu, HomeView};
 use crate::message_input::MessageInput;
@@ -204,6 +206,7 @@ fn stand_in_options(
         follow_up: FollowUp::default(),
         title_model: TitleChoice::HarnessDefault,
         completed_worktrees: CompletedWorktrees::default(),
+        update_checks: UpdateChecks::default(),
         sidebar_width: None,
         sidebar_hidden: false,
         panel_width: None,
@@ -218,6 +221,7 @@ fn stand_in_options(
         last_machine: None,
         machines_dir: data.join("machines"),
         connect: crate::workspace::over_ssh(),
+        find_offer: Arc::new(|_| Ok(None)),
         settings_file: data.join("settings.json"),
         startup_problem: None,
     }
@@ -2307,6 +2311,7 @@ fn settings_apply_at_once_and_are_saved() {
             settings.choose_default_harness(Some(HarnessId::new(ReplayHarness::ID)), cx);
             settings.choose_follow_up(FollowUp::Queue, cx);
             settings.choose_completed_worktrees(CompletedWorktrees::Keep, cx);
+            settings.choose_update_checks(UpdateChecks::Off, cx);
         });
     });
     app.cx.run_until_parked();
@@ -2329,6 +2334,7 @@ fn settings_apply_at_once_and_are_saved() {
             "default_harness": "replay",
             "follow_up": "queue",
             "completed_worktrees": "keep",
+            "update_checks": "off",
         })
     );
 

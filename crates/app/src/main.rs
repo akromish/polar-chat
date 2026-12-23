@@ -26,6 +26,7 @@ mod theme;
 mod thread;
 mod thread_view;
 mod ui;
+mod updates_view;
 mod usage_view;
 mod workspace;
 
@@ -37,9 +38,10 @@ use gpui::{
     TitlebarOptions, WeakEntity, WindowBounds, WindowOptions, actions, prelude::*, px, size,
 };
 use gpui_platform::application;
-use polar_core::{Drafts, Settings, ThreadStore, former_name, paths};
+use polar_core::{Drafts, Harness, Settings, ThreadStore, former_name, paths};
 use polar_engine::AppTools;
 use polar_quran::Library;
+use polar_releases::Releases;
 use polar_remote::installed_harnesses;
 use polar_speech::Parakeet;
 
@@ -134,6 +136,9 @@ fn start(cx: &mut App) -> Result<()> {
 
     let machines_dir = paths::machines_dir(&data_dir);
 
+    let releases = Releases::default();
+    let find_offer = Arc::new(move |harness: &dyn Harness| releases.offer_for(harness));
+
     let quran = Arc::new(Library::new(paths::quran_dir(&data_dir)));
 
     let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
@@ -164,6 +169,7 @@ fn start(cx: &mut App) -> Result<()> {
                         follow_up: settings.follow_up,
                         title_model: settings.title_model,
                         completed_worktrees: settings.completed_worktrees,
+                        update_checks: settings.update_checks,
                         sidebar_width: settings.sidebar_width,
                         sidebar_hidden: settings.sidebar_hidden,
                         panel_width: settings.panel_width,
@@ -178,6 +184,7 @@ fn start(cx: &mut App) -> Result<()> {
                         last_machine: settings.last_machine,
                         machines_dir,
                         connect: over_ssh(),
+                        find_offer,
                         settings_file,
                         startup_problem,
                     },

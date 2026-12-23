@@ -30,6 +30,14 @@ pub enum CompletedWorktrees {
     Keep,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChecks {
+    #[default]
+    On,
+    Off,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionChoice {
@@ -107,6 +115,7 @@ pub struct Settings {
     pub follow_up: FollowUp,
     pub title_model: TitleChoice,
     pub completed_worktrees: CompletedWorktrees,
+    pub update_checks: UpdateChecks,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
@@ -305,6 +314,18 @@ mod tests {
     }
 
     #[test]
+    fn updates_are_looked_for_unless_the_file_says_off() {
+        let read = |json: &str| {
+            serde_json::from_str::<Settings>(json)
+                .unwrap()
+                .update_checks
+        };
+        assert_eq!(read("{}"), UpdateChecks::On);
+        assert_eq!(read(r#"{"update_checks": "on"}"#), UpdateChecks::On);
+        assert_eq!(read(r#"{"update_checks": "off"}"#), UpdateChecks::Off);
+    }
+
+    #[test]
     fn the_default_permission_mode_is_a_mode_or_last_used_and_absent_means_ask() {
         let read = |json: &str| {
             serde_json::from_str::<Settings>(json)
@@ -379,6 +400,7 @@ mod tests {
             follow_up: FollowUp::Queue,
             title_model: TitleChoice::Model("haiku".into()),
             completed_worktrees: CompletedWorktrees::Keep,
+            update_checks: UpdateChecks::Off,
             sidebar_width: Some(320.),
             sidebar_hidden: true,
             panel_width: Some(520.),

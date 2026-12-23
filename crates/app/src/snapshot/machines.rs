@@ -45,11 +45,15 @@ impl Connector for Cable {
 
 impl Pc {
     pub(super) fn new(crew: &Crew) -> Arc<Self> {
-        Self::with_tools(crew, |_| None)
+        Self::with(Arc::new(crew.clone()))
+    }
+
+    pub(super) fn with(harness: Arc<dyn Harness>) -> Arc<Self> {
+        Self::with_tools(harness, |_| None)
     }
 
     fn with_tools(
-        crew: &Crew,
+        harness: Arc<dyn Harness>,
         tools: impl FnOnce(
             &Path,
         ) -> Option<(
@@ -59,12 +63,11 @@ impl Pc {
     ) -> Arc<Self> {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("git/radio")).unwrap();
-        let crew = crew.clone();
         let options = HostOptions {
             store: ThreadStore::open(&dir.path().join("data")).unwrap(),
             discover: Box::new(move || {
                 let mut harnesses = HarnessRegistry::default();
-                harnesses.register(Arc::new(crew.clone()));
+                harnesses.register(harness.clone());
                 harnesses
             }),
             tools: tools(dir.path()),
@@ -119,7 +122,7 @@ fn status(app: &mut Harnessed) -> String {
         .unwrap_or_default()
 }
 
-fn wait_for_status(app: &mut Harnessed, wanted: &str) {
+pub(super) fn wait_for_status(app: &mut Harnessed, wanted: &str) {
     let window = app.window;
     app.wait_until(&format!("the machine is {wanted}"), |cx| {
         let status = window.read(cx).machine_status("pc");
@@ -395,7 +398,7 @@ fn a_file_there_is_shown_here_and_the_browser_stays_shut() {
     let crew = Crew::default();
     let sockets = tempfile::tempdir().unwrap();
     let socket = sockets.path().join("pc.sock");
-    let pc = Pc::with_tools(&crew, |_| {
+    let pc = Pc::with_tools(Arc::new(crew.clone()), |_| {
         Some(polar_engine::AppTools::start_at(socket, "/usr/bin/false".into()).unwrap())
     });
     std::fs::write(pc.dir.path().join("git/plan.md"), "# The plan\n\nWalk.").unwrap();

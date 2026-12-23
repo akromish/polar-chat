@@ -28,7 +28,7 @@ const RETRY_AFTER: [Duration; 5] = [
     Duration::from_secs(30),
 ];
 const NOT_CONNECTED: &str = "This machine is not connected right now.";
-const UNKNOWN_OUTCOME: &str = "The machine was restarted before it answered, so this may not have been done. Look at the chat before you try again.";
+const UNKNOWN_OUTCOME: &str = "The machine was restarted before it answered, so this may not have been done. Look before you try again.";
 const NO_ANSWER: &str = "The connection to this machine was closed.";
 
 pub struct Wire {

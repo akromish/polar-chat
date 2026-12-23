@@ -1,0 +1,5 @@
+Current version: 2.1.357
+Checking for updates to latest version…
+Error: Failed to install native update
+TelemetrySafeError: Failed to fetch version from https://downloads.claude.ai/claude-code-releases/latest after 3 attempt(s): connect ECONNREFUSED 127.0.0.1:9
+Try running "claude doctor" for diagnostics

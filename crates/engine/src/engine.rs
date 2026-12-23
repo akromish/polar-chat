@@ -6,9 +6,9 @@ use anyhow::{Context as _, Result};
 use polar_core::delegation::Outline;
 use polar_core::runtime::SessionEvents;
 use polar_core::{
-    Activity, ChatState, Created, Fate, HarnessId, HarnessRegistry, Message, Model, Order, Patch,
-    Publisher, Snapshot, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, Worktree,
-    paths,
+    Activity, ChatState, Created, Fate, Harness, HarnessId, HarnessRegistry, Message, Model, Order,
+    Patch, Publisher, Snapshot, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice,
+    Worktree, paths,
 };
 use polar_mcp::{AppTool, Call, ToolOutput};
 use serde::{Deserialize, Serialize};
@@ -134,15 +134,28 @@ impl Engine {
 
     pub fn list_models(&self) {
         for harness in self.harnesses.iter() {
-            let harness = harness.clone();
-            let post = self.post.clone();
-            thread::spawn(move || {
-                if let Ok(models) = harness.models() {
-                    post(Box::new(move |engine| {
-                        engine.learn_models(harness.id(), models);
-                    }));
-                }
-            });
+            self.list_models_of(harness);
+        }
+    }
+
+    fn list_models_of(&self, harness: &Arc<dyn Harness>) {
+        let harness = harness.clone();
+        let post = self.post.clone();
+        thread::spawn(move || {
+            if let Ok(models) = harness.models() {
+                post(Box::new(move |engine| {
+                    engine.learn_models(harness.id(), models);
+                }));
+            }
+        });
+    }
+
+    pub fn harness_updated(&mut self, id: &HarnessId) {
+        if let Some(harness) = self.harnesses.get(id) {
+            self.list_models_of(&harness);
+        }
+        for chat in self.open.keys().cloned().collect::<Vec<_>>() {
+            self.with_chat(&chat, &mut |chat| chat.harness_updated(id));
         }
     }
 

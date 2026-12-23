@@ -20,6 +20,7 @@ polar-json-rpc = { path = "crates/json-rpc" }
 polar-browser = { path = "crates/browser" }
 polar-mcp = { path = "crates/mcp" }
 polar-quran = { path = "crates/quran" }
+polar-releases = { path = "crates/releases" }
 polar-remote = { path = "crates/remote" }
 polar-speech = { path = "crates/speech" }
 polar-terminal = { path = "crates/terminal" }
