@@ -1,5 +1,6 @@
 mod beside;
 mod chat_tools;
+mod drafts;
 mod families;
 
 use std::collections::HashMap;
@@ -18,11 +19,11 @@ use gpui::{
 };
 use polar_core::delegation::Outline;
 use polar_core::{
-    ChatRef, Draft, Excerpt, Fate, FileLink, FollowUp, HarnessId, HarnessRegistry, Matches,
-    Message, MessageSearch, Model, PermissionChoice, Query, Section, Sections, Settings, Snooze,
-    SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice,
-    Unseen, Worktree, age_label, delegation, files, now_millis, paths, snooze_choices, title,
-    worktree,
+    Activity, ChatRef, Draft, Drafts, Excerpt, Fate, FileLink, FollowUp, HarnessId,
+    HarnessRegistry, Matches, Message, MessageSearch, Model, PermissionChoice, Query, Section,
+    Sections, Settings, Snooze, SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime,
+    ThreadStore, TitleChoice, Unseen, Worktree, age_label, delegation, files, now_millis, paths,
+    snooze_choices, title, worktree,
 };
 use polar_mcp::{AppTool, Call, ToolOutput};
 use polar_quran::QuranSource;
@@ -34,7 +35,7 @@ use crate::app_tools::AppTools;
 use crate::chat_menu::KnownChats;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
-use crate::home_view::{HomeEvent, HomeView};
+use crate::home_view::{HomeEvent, HomeView, Turn};
 use crate::message_input::MessageInput;
 use crate::panel::{Opened, Panel, PanelEvent};
 use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
@@ -114,6 +115,8 @@ const RUNNING_SHOWN_CLOSED: usize = 2;
 const ASKS: &str = "Asks";
 
 const SUBAGENTS_STAY: &str = "Its subagents stay as chats of their own.";
+
+const ATTACHED_FILES_STAY: &str = "Attached files stay where they are.";
 
 const CHAT_IS_GONE: &str = "That chat has been deleted.";
 
@@ -212,6 +215,7 @@ fn excerpt_text(excerpt: &Excerpt) -> StyledText {
 
 pub struct WorkspaceOptions {
     pub store: ThreadStore,
+    pub drafts: Drafts,
     pub harnesses: HarnessRegistry,
     pub default_harness: Option<HarnessId>,
     pub working_dir: PathBuf,
@@ -326,9 +330,14 @@ enum RowAction {
     Wake,
     CopyLink,
     Delete,
+    Discard,
 }
 
 impl RowAction {
+    fn is_risky(self) -> bool {
+        matches!(self, Self::Delete | Self::Discard)
+    }
+
     fn offered_in(section: Section) -> &'static [Self] {
         match section {
             Section::Ready | Section::Running => {
@@ -347,6 +356,7 @@ impl RowAction {
             Self::Wake => "Wake",
             Self::CopyLink => "Copy link",
             Self::Delete => "Delete",
+            Self::Discard => "Discard",
         }
     }
 }
@@ -359,6 +369,9 @@ enum Question {
     Edit {
         chat: ThreadId,
         item_id: String,
+    },
+    Discard {
+        draft: ThreadId,
     },
 }
 
@@ -452,6 +465,7 @@ impl Workspace {
     pub fn new(options: WorkspaceOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let WorkspaceOptions {
             store,
+            drafts,
             harnesses,
             default_harness,
             working_dir,
@@ -495,7 +509,15 @@ impl Workspace {
         let known_chats = cx.new(|_| KnownChats::default());
         let home = cx.new(|cx| {
             let (dictation, known_chats) = (dictation.clone(), known_chats.clone());
-            HomeView::new(draft, working_dir, dictation, known_chats, window, cx)
+            HomeView::new(
+                draft,
+                drafts,
+                working_dir,
+                dictation,
+                known_chats,
+                window,
+                cx,
+            )
         });
         for harness in harnesses.iter() {
             let id = harness.id();
@@ -511,11 +533,16 @@ impl Workspace {
             })
             .detach();
         }
-        let _home_events =
-            cx.subscribe_in(&home, window, |this, _, event: &HomeEvent, window, cx| {
-                let HomeEvent::Started { meta, message } = event;
-                this.start_chat(meta.clone(), message.clone(), window, cx);
-            });
+        let _home_events = cx.subscribe_in(
+            &home,
+            window,
+            |this, _, event: &HomeEvent, window, cx| match event {
+                HomeEvent::Started { meta, message } => {
+                    this.start_chat(*meta.clone(), message.clone(), window, cx)
+                }
+                HomeEvent::DraftsChanged => cx.notify(),
+            },
+        );
 
         let settings = cx.new(|cx| {
             SettingsView::new(
@@ -1312,13 +1339,18 @@ impl Workspace {
         if self.dialog.is_some() || self.asking.is_some() {
             return;
         }
-        self.leave_dictation(cx);
-        self.active = None;
-        self.reset_home_permission_mode(cx);
+        let mode = self.permission_choice.resolve(&self.threads);
+        self.show_home(Turn::ToBlank(mode), window, cx);
         self.home.update(cx, |home, cx| {
             home.refresh(cx);
             cx.notify();
         });
+    }
+
+    fn show_home(&mut self, turn: Turn, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_dictation(cx);
+        self.active = None;
+        self.home.update(cx, |home, cx| home.turn(turn, window, cx));
         self.focus_home(window, cx);
         cx.notify();
     }
@@ -1527,6 +1559,11 @@ impl Workspace {
         }
         if self.active.as_ref() != Some(&id) {
             self.leave_dictation(cx);
+        }
+        if self.active.is_none() {
+            let mode = self.permission_choice.resolve(&self.threads);
+            self.home
+                .update(cx, |home, cx| home.turn(Turn::ToBlank(mode), window, cx));
         }
         self.problem.take_if(|problem| problem == CHAT_IS_GONE);
         self.active = Some(id);
@@ -1767,9 +1804,12 @@ impl Workspace {
     }
 
     fn follow_rows(&mut self, cx: &mut Context<Self>) {
-        for meta in &self.threads {
+        let drafts = self.home.read(cx).listed_drafts();
+        let drafts: Vec<ThreadId> = drafts.map(|unsent| unsent.id.clone()).collect();
+        let chats = self.threads.iter().map(|meta| meta.id.clone());
+        for id in chats.chain(drafts) {
             self.row_focus
-                .entry(meta.id.clone())
+                .entry(id)
                 .or_insert_with(|| cx.focus_handle());
         }
     }
@@ -1824,6 +1864,15 @@ impl Workspace {
     }
 
     fn open_row_menu(&mut self, id: ThreadId, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.is_draft(&id, cx) {
+            self.row_menu = Some(RowMenu {
+                id,
+                position,
+                offers: Offers::Actions(&[RowAction::Discard]),
+            });
+            cx.notify();
+            return;
+        }
         let Some(meta) = self.threads.iter().find(|meta| meta.id == id) else {
             return;
         };
@@ -1869,6 +1918,7 @@ impl Workspace {
                 Some(RowAction::Wake) => self.set_snoozed(&id, None, cx),
                 Some(RowAction::CopyLink) => self.copy_link(&id, cx),
                 Some(RowAction::Delete) => self.ask_to_delete(id, window, cx),
+                Some(RowAction::Discard) => self.ask_to_discard(id, window, cx),
                 None => {}
             },
         }
@@ -1952,6 +2002,7 @@ impl Workspace {
                 }
                 cx.notify();
             }
+            Some(Question::Discard { draft }) => self.discard(&draft, window, cx),
             None => {}
         }
     }
@@ -2266,9 +2317,9 @@ impl Workspace {
             .woke_at(families.now)
             .map(|_| RowStatus::new("Woke up", theme::sidebar_accent()));
         unseen.or(woke).or_else(|| {
-            let open = self.open.get(&meta.id)?;
-            let work = open.thread.read(cx).runtime().background();
-            (!work.is_idle()).then(|| {
+            let has_background =
+                under.has_background() || self.activity(&meta.id, cx) == Activity::Background;
+            has_background.then(|| {
                 RowStatus::new("Running in background", theme::sidebar_muted())
                     .briefly("In background")
             })
@@ -2458,6 +2509,7 @@ impl Workspace {
                         .min_h_0()
                         .flex()
                         .flex_col()
+                        .children(self.render_drafts(families.now, window, cx))
                         .children(self.render_ready(&ready, &families, window, cx)),
                 )
                 .children(self.render_running(&running, &families, window, cx))
@@ -2513,7 +2565,7 @@ impl Workspace {
         under_cursor: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let is_active = self.active.as_ref() == Some(id);
+        let is_active = self.active.as_ref() == Some(id) || self.is_open_draft(id, cx);
         div()
             .id(ElementId::Name(format!("thread-{id}").into()))
             .when_some(self.row_focus.get(id), |row, focus| row.track_focus(focus))
@@ -2692,7 +2744,7 @@ impl Workspace {
             Offers::Actions(actions) => {
                 let choices = actions
                     .iter()
-                    .map(|action| Choice::new(action.label()).danger(*action == RowAction::Delete));
+                    .map(|action| Choice::new(action.label()).danger(action.is_risky()));
                 ("Chat", None, choices.collect())
             }
             Offers::Snoozes(snoozes) => {
@@ -2728,9 +2780,10 @@ impl Workspace {
     fn render_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let doomed = match self.asking.as_ref()? {
             Question::Delete { worktree, .. } => worktree.as_ref(),
-            Question::Edit { .. } => None,
+            Question::Edit { .. } | Question::Discard { .. } => None,
         };
         let mut leaves_subagents = false;
+        let mut has_attachments = false;
         let (question, consequence, action) = match self.asking.as_ref()? {
             Question::Delete { chat, .. } => {
                 leaves_subagents = delegation::subagents_of(chat, &self.threads)
@@ -2750,10 +2803,23 @@ impl Workspace {
                  Files that were changed stay as they are.",
                 "Edit",
             ),
+            Question::Discard { draft } => {
+                has_attachments = self
+                    .home
+                    .read(cx)
+                    .listed_drafts()
+                    .any(|unsent| unsent.id == *draft && unsent.attachments() > 0);
+                (
+                    "Discard this draft?".to_owned(),
+                    "What you wrote is removed from this Mac. This cannot be undone.",
+                    "Discard",
+                )
+            }
         };
         let question = SharedString::from(question);
         let more = [
             leaves_subagents.then(|| SUBAGENTS_STAY.to_owned()),
+            has_attachments.then(|| ATTACHED_FILES_STAY.to_owned()),
             doomed.map(Doomed::consequence),
         ];
         let more: Vec<String> = more.into_iter().flatten().collect();

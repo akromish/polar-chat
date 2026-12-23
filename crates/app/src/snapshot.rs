@@ -14,12 +14,12 @@ use gpui::{
     MouseUpEvent, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 use polar_core::{
-    Attachment, BackgroundOutcome, BackgroundTask, Capabilities, ChatRef, Choice, Decision, Effort,
-    Fate, FollowUp, Harness, HarnessEvent, HarnessId, HarnessRegistry, Item, ItemKind, Message,
-    Model, Origin, PermissionChoice, PermissionMode, Request, RequestKind, Response, RunSettings,
-    Section, Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta,
-    ThreadStore, TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UsageLimit, now_millis,
-    snooze_choices,
+    Attachment, BackgroundOutcome, BackgroundTask, Capabilities, ChatRef, Choice, Decision, Drafts,
+    Effort, Fate, FollowUp, Harness, HarnessEvent, HarnessId, HarnessRegistry, Item, ItemKind,
+    Message, Model, Origin, PermissionChoice, PermissionMode, Request, RequestKind, Response,
+    RunSettings, Section, Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId,
+    ThreadMeta, ThreadStore, TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UsageLimit,
+    now_millis, snooze_choices,
 };
 use polar_harness_replay::ReplayHarness;
 use polar_quran::{
@@ -28,6 +28,7 @@ use polar_quran::{
 
 mod accessibility;
 mod chats;
+mod drafts;
 
 use crate::home_view::{HomeMenu, HomeView};
 use crate::message_input::MessageInput;
@@ -198,6 +199,7 @@ fn stand_in_options(
     std::fs::create_dir_all(working_dir.join("jobradar")).unwrap();
     WorkspaceOptions {
         store,
+        drafts: Drafts::open(data).unwrap(),
         harnesses: registry,
         default_harness: None,
         working_dir,
@@ -401,13 +403,6 @@ fn tool_statuses(items: &[Item]) -> Vec<ToolStatus> {
             _ => None,
         })
         .collect()
-}
-
-#[test]
-fn the_greeting_has_its_own_font() {
-    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), (1100., 720.), |_| {});
-    let fonts = app.cx.update(|cx| cx.text_system().all_font_names());
-    assert!(fonts.iter().any(|name| name == crate::theme::GREETING_FONT));
 }
 
 #[test]
@@ -2101,7 +2096,7 @@ fn the_home_screen_offers_each_harness_its_models_and_reasoning_levels() {
         });
     });
     app.save_snapshot("home-models.png", SIZE);
-    app.click(532., 224.);
+    app.click(469., 252.);
     app.save_snapshot("home-models-of-another.png", SIZE);
 
     app.cx.update(|cx| {
@@ -6249,6 +6244,10 @@ fn background_work_is_shown_and_stopped_until_the_harness_reports_back() {
         count(cx) == 2 && !thread.read(cx).runtime().transcript().is_turn_active()
     });
     app.save_snapshot("background.png", SIZE);
+    let window = app.window;
+    let sections = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).section_titles(cx));
+    let running = [vec![], vec!["Fix the log".to_owned()], vec![]];
+    assert_eq!(sections(&mut app), running, "its work goes on");
 
     app.click(1036., SIZE.1 - LAST_STOP_ABOVE_BOTTOM);
     app.wait_until("one is stopped", |cx| count(cx) == 1);
@@ -6258,6 +6257,8 @@ fn background_work_is_shown_and_stopped_until_the_harness_reports_back() {
     app.wait_until("the harness reported back", |cx| {
         count(cx) == 0 && thread.read(cx).runtime().transcript().items().len() == 7
     });
+    let ready = [vec!["Fix the log".to_owned()], vec![], vec![]];
+    assert_eq!(sections(&mut app), ready);
     app.save_snapshot("background-over.png", SIZE);
 }
 

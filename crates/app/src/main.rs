@@ -37,7 +37,7 @@ use gpui::{
     TitlebarOptions, WeakEntity, WindowBounds, WindowOptions, actions, prelude::*, px, size,
 };
 use gpui_platform::application;
-use polar_core::{HarnessId, HarnessRegistry, Settings, ThreadStore, former_name, paths};
+use polar_core::{Drafts, HarnessId, HarnessRegistry, Settings, ThreadStore, former_name, paths};
 use polar_harness_acp::AcpHarness;
 use polar_harness_claude::ClaudeHarness;
 use polar_harness_codex::CodexHarness;
@@ -87,6 +87,7 @@ fn start(cx: &mut App) -> Result<()> {
     former_name::move_data(&data_dir)?;
     let browser_stores = former_name::copy_browser_stores();
     let store = ThreadStore::open(&data_dir)?;
+    let drafts = Drafts::open(&data_dir)?;
 
     let settings_file = paths::settings_file(&data_dir);
     let (settings, startup_problem) = match Settings::load(&settings_file) {
@@ -173,6 +174,7 @@ fn start(cx: &mut App) -> Result<()> {
                 Workspace::new(
                     WorkspaceOptions {
                         store,
+                        drafts,
                         harnesses,
                         default_harness: settings.default_harness,
                         working_dir,

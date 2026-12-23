@@ -80,6 +80,10 @@ pub struct Model {
 }
 
 impl Model {
+    pub fn has_options(&self) -> bool {
+        !self.efforts.is_empty() || !self.toggles.is_empty()
+    }
+
     pub fn matches(&self, query: &Query) -> bool {
         query.matches(&format!("{} {}", self.name, self.id))
     }
@@ -92,10 +96,13 @@ pub struct RunSettings {
     pub toggles: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelPick {
+    #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
     effort: Option<Effort>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     toggles: BTreeSet<String>,
 }
 
@@ -175,6 +182,10 @@ impl ModelPick {
             true => self.toggles.insert(toggle.to_owned()),
             false => self.toggles.remove(toggle),
         };
+    }
+
+    pub fn switch_all_off(&mut self) {
+        self.toggles.clear();
     }
 
     pub fn settle(&self, models: &[Model]) -> RunSettings {

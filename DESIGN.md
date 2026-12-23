@@ -268,15 +268,15 @@ in the light one.
 
 ## Type
 
-Three families. The UI font is the system's (San Francisco on macOS); the app
+Two families. The UI font is the system's (San Francisco on macOS); the app
 names none and lets GPUI choose. The mono font is `theme::MONO_FONT`,
-Menlo. The greeting alone is in a serif, `theme::GREETING_FONT`: Source
-Serif 4 cut for size 32, a little heavier than Regular so its thin strokes hold. The Quran's Arabic is set in
-quran.com's fonts, which `ui::mushaf_text` draws.
+Menlo. The Quran's Arabic alone is set in quran.com's fonts, which
+`ui::mushaf_text` draws. The greeting was in a serif for a while and looked
+cheap: it is in the UI font like everything else, only larger.
 
 | Size | Weight | Used for |
 | --- | --- | --- |
-| 32 | Regular | The greeting on the home screen, in the serif. Nothing else. `theme::GREETING_SIZE`. |
+| 28 | Regular | The greeting on the home screen. Nothing else. `theme::GREETING_SIZE`. |
 | 17.5 | Medium | The title of a screen or panel, such as Settings. How much of a limit is left, on the usage screen. |
 | 15 | Regular | Replies, the user's messages and the composer, all on 21 px lines. `theme::PROSE_SIZE`, `theme::PROSE_LINE_HEIGHT`. |
 | 14 | Regular | Thoughts, steps of work, a document in the panel, a request's question, the title of the open chat, the name of a setting. `theme::TEXT_SIZE`. |
@@ -465,8 +465,10 @@ and a chevron, with no fill until the pointer is over it. It opens a menu.
 The pickers under the composer sit outside its frame, right-aligned.
 
 **Menu with a search** (`search_menu.rs`). What the model and the repo picker
-open: a panel built like a menu, 320 by 320 whatever is in it, so nothing moves
-while it is searched or another harness is looked at. A 36 px search field,
+open: a panel built like a menu, whose size stays the same while it is searched
+or another harness is looked at, so nothing moves. The repo picker's is 320 by
+320. The model picker's is 380 wide and as high as the longest list of models
+any harness has, up to six rows, past which the list scrolls. A 36 px search field,
 "Search models" or "Search repos", stands over a hairline, and the list under
 it takes the room that is left and scrolls. It opens at the current choice with
 the keyboard in the field, which has no accent border because nothing else in
@@ -474,8 +476,8 @@ the panel takes typing. A model is found by the words in its name or its id, a
 repo by its name. An empty list says "No models found" or "No repos found". Up
 and Down move the `button` fill, Return picks and closes, Escape closes, and the
 composer has the keyboard again. The model picker has the reasoning slider and
-the model's switches under another hairline; the switches go on a line of their
-own when they do not fit. With more than one harness their logos stand in a
+the model's switches on one line of 36 px under another hairline; the switches go
+on a line of their own when they do not fit. With more than one harness their logos stand in a
 rail at its left, on the home screen and in a chat alike. Looking at another
 harness changes nothing until one of its models is picked.
 
@@ -655,7 +657,8 @@ there is to say:
 - *Neither yet*: "Diving…", so only between a message or a reply and what comes
   next.
 
-After two seconds the time since that began follows: "12s", "1m 4s".
+After two seconds the time follows: "12s", "1m 4s". It is the time of the whole
+turn and does not start again with a step or a reply.
 
 **Making a worktree.** While a chat's worktree is made, "Making the worktree…"
 stands in Diving's place under the message, and in the chat's sidebar row. After
@@ -749,10 +752,21 @@ takes it. Once a result is open and the field has let go of the keyboard, only
 the close button and Escape in the field do. With nothing to show it says "No chats
 found".
 
+**Drafts** (`workspace/drafts.rs`). What was written on the home screen and not
+sent stands above "Ready" under "Drafts" and their count, newest first. A row is
+28 high: the first line of the text, or the name of what is attached, and its age;
+`Icon::Paperclip` in `muted` leads one with attachments. Under the pointer the age
+gives way to a close button, "Discard", which asks first, as does "Discard" in the
+menu of a right click. A draft gets its row when you leave it, not while it is
+first written, so the sidebar does not move under your typing. One that was opened
+from its row keeps it, `selected`. Past about a third of the room the list scrolls.
+With no drafts nothing is drawn.
+
 **Sidebar sections.** The chats stand in four sections: "Ready", "Running",
-"Snoozed" and "Completed". A chat is running while its harness works. It is
-ready when it is your turn: the harness finished, failed, was stopped, or needs
-your answer. Each heading is 13 px `muted`, all but "Ready" with how many chats
+"Snoozed" and "Completed". A chat is running while its harness works, and after
+that for as long as work it left in the background goes on. It is
+ready when it is your turn: the harness finished with nothing left running, failed
+with nothing left running, was stopped, or needs your answer. Each heading is 13 px `muted`, all but "Ready" with how many chats
 they have, and a section with no chats is not drawn. In each but "Snoozed", the
 chat whose status changed last is on top, so one that just finished tops "Ready" whenever it was
 started. A chat whose subagent works is running too, and one whose subagent asks

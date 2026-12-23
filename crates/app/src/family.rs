@@ -61,10 +61,10 @@ impl Standing {
         Some(match (activity, &outline?.ended) {
             (Activity::Working, _) => Self::Works,
             (Activity::Asking, _) => Self::Asks,
-            (Activity::Idle, Ended::Finished) => Self::Done,
-            (Activity::Idle, Ended::Failed(_)) => Self::Failed,
-            (Activity::Idle, Ended::Stopped) => Self::Stopped,
-            (Activity::Idle, Ended::CutOff) => Self::CutOff,
+            (_, Ended::Finished) => Self::Done,
+            (_, Ended::Failed(_)) => Self::Failed,
+            (_, Ended::Stopped) => Self::Stopped,
+            (_, Ended::CutOff) => Self::CutOff,
         })
     }
 
@@ -282,7 +282,7 @@ fn stop_button(
     on_stop: impl Fn(&ThreadId, &mut Window, &mut App) + 'static,
 ) -> Option<Control> {
     let chat = subagent.chat.id.clone();
-    (subagent.activity != Activity::Idle).then(|| {
+    subagent.activity.is_in_turn().then(|| {
         button(("stop-subagent", index), "Stop")
             .flex_none()
             .px_2()

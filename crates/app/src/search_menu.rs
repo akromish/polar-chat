@@ -1,19 +1,23 @@
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, Role, ScrollStrategy, SharedString, Stateful,
-    Toggled, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, App, Context, Div, ElementId, Entity, Pixels, Role, ScrollStrategy, SharedString,
+    Size, Stateful, Toggled, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use polar_core::{Model, Query};
 
 use crate::theme;
 use crate::ui::{self, Control, Icon, LineInput, LineInputEvent, check_slot, control, icon};
 
-const MENU_WIDTH: f32 = 320.;
-
-const MENU_HEIGHT: f32 = 320.;
-
 const ROW_HEIGHT: f32 = 28.;
 
 const SEARCH_HEIGHT: f32 = 36.;
+
+const LIST_PADDING: f32 = 4.;
+
+const BORDERS: f32 = 2.;
+
+pub fn height_for(rows: usize) -> f32 {
+    SEARCH_HEIGHT + LIST_PADDING * 2. + ROW_HEIGHT * rows as f32 + BORDERS
+}
 
 pub trait Searchable {
     fn matches(&self, query: &Query) -> bool;
@@ -159,13 +163,13 @@ impl ListSearch {
     }
 }
 
-pub fn frame(id: &'static str, name: &'static str) -> Stateful<Div> {
+pub fn frame(id: &'static str, name: &'static str, size: Size<Pixels>) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Group)
         .aria_label(name)
-        .w(px(MENU_WIDTH))
-        .h(px(MENU_HEIGHT))
+        .w(size.width)
+        .h(size.height)
         .flex()
         .flex_col()
         .rounded(px(theme::PANEL_RADIUS))
@@ -184,7 +188,7 @@ pub fn list(id: &'static str, name: &'static str, rows: AnyElement) -> Stateful<
         .aria_label(name)
         .flex_1()
         .min_h_0()
-        .p_1()
+        .p(px(LIST_PADDING))
         .child(rows)
 }
 
