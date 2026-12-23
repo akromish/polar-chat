@@ -304,6 +304,7 @@ fn user_message(text: &str) -> ItemKind {
     }
 }
 
+const REPOS: [&str; 2] = ["No repo, The folder that holds them all", "jobradar"];
 const MODELS: [&str; 4] = ["Fable 5.2", "Haiku 5.5", "Opus 5.5, Default", "Sonnet 5.5"];
 
 #[test]
@@ -313,7 +314,7 @@ fn the_home_screen_and_its_menus() {
 
     let home = app.home();
     for (menu, beyond_tab) in [
-        (HomeMenu::Repo, &[][..]),
+        (HomeMenu::Repo, &REPOS[..]),
         (HomeMenu::Harness, &MODELS),
         (HomeMenu::Permission, &[]),
     ] {

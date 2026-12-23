@@ -14,6 +14,7 @@ mod panel;
 mod quran_fonts;
 mod quran_keys;
 mod quran_view;
+mod search_menu;
 mod settings_view;
 #[cfg(all(test, target_os = "macos"))]
 mod snapshot;

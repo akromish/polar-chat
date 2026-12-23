@@ -22,6 +22,7 @@ use polar_speech::Dictate;
 use polar_terminal::Command;
 
 use crate::app_tools::AppTools;
+use crate::composer;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
 use crate::home_view::{HomeEvent, HomeView};
@@ -40,7 +41,7 @@ use crate::ui::{
 use crate::usage_view::{UsageClosed, UsageView};
 
 const SIDEBAR_WIDTH: f32 = 260.;
-const SIDEBAR_MIN_WIDTH: f32 = 200.;
+const SIDEBAR_MIN_WIDTH: f32 = 240.;
 const SIDEBAR_MAX_WIDTH: f32 = 480.;
 const MAIN_MIN_WIDTH: f32 = 420.;
 const PANEL_WIDTH: f32 = 480.;
@@ -2314,8 +2315,13 @@ impl Workspace {
                     .px_2()
                     .py_2()
                     .child(quran)
-                    .children(usage)
-                    .child(settings),
+                    .child(
+                        div()
+                            .flex()
+                            .gap_0p5()
+                            .child(settings.flex_1().min_w_0())
+                            .children(usage.map(|usage| usage.flex_1().min_w_0())),
+                    ),
             )
     }
 
@@ -2595,6 +2601,7 @@ impl Workspace {
                         cx.listener(|this, _, window, cx| this.confirm_question(window, cx)),
                     )),
             );
+        let cancel = cx.listener(|this, _: &(), window, cx| this.cancel_question(window, cx));
         let dialog = div()
             .absolute()
             .inset_0()
@@ -2618,7 +2625,9 @@ impl Workspace {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.cancel_question(window, cx)),
             )
-            .child(ui::title_bar_over_dialog())
+            .child(ui::title_bar_over_dialog(move |window, cx| {
+                cancel(&(), window, cx)
+            }))
             .child(panel);
         let dialog = ui::keep_focus(
             "question",
@@ -2794,12 +2803,19 @@ impl Workspace {
         }
     }
 
-    fn render_panel(&self, content: AnyElement, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn width_beside_sidebar(&self, window: &Window) -> f32 {
         let window_width = f32::from(window.viewport_size().width);
-        let beside_sidebar = match self.sidebar_hidden {
+        match self.sidebar_hidden {
             true => window_width,
             false => window_width - sidebar_width_within(self.sidebar_width, window_width),
-        };
+        }
+    }
+
+    fn shown_panel_width(&self, window: &Window) -> f32 {
+        panel_width_within(self.panel_width, self.width_beside_sidebar(window))
+    }
+
+    fn render_panel(&self, content: AnyElement, window: &Window, cx: &mut Context<Self>) -> Div {
         let resizing = self.resizing == Some(Edge::Panel);
         let resize_handle = div()
             .id("panel-resize")
@@ -2836,7 +2852,7 @@ impl Workspace {
         div()
             .relative()
             .flex_none()
-            .w(px(panel_width_within(self.panel_width, beside_sidebar)))
+            .w(px(self.shown_panel_width(window)))
             .h_full()
             .border_l_1()
             .border_color(theme::border())
@@ -2942,6 +2958,12 @@ impl Render for Workspace {
         let panel = self
             .beside_chat()
             .map(|content| self.render_panel(content, window, cx));
+        let beside_page = match panel {
+            Some(_) => self.shown_panel_width(window),
+            None => 0.,
+        };
+        let page_width = self.width_beside_sidebar(window) - beside_page;
+        ui::set_reply_width(composer::column_room(page_width));
         let has_toggle = self.quran_open || self.active_open().is_some();
 
         div()

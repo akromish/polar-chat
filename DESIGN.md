@@ -321,19 +321,21 @@ Fixed measures:
 
 | Thing | Size |
 | --- | --- |
-| Window | 620 by 480 at least: the narrowest sidebar beside the narrowest page |
-| Sidebar | 260 wide by default; dragged from 200 to 480 |
+| Window | 660 by 480 at least: the narrowest sidebar beside the narrowest page |
+| Sidebar | 260 wide by default; dragged from 240 to 480 |
 | Panel | 480 wide by default; dragged from 320 to 960 |
 | Title bar | 48 high |
 | Transcript column | 760 at most and 90% of the page, centered; the composer shares it |
 | Home column | 570 |
 | The user's bubble | 80% of the column at most |
 | Menu | 200 to 300 wide |
+| Menu with a search | 320 by 320, always |
 | Modal panel | 80% of the window, 860 by 640 at most |
 | Confirmation | 380 wide |
 | Attachment | 48 high, 240 wide at most |
 | An attached image in the transcript | 320 by 240 at most, never enlarged |
 | An image a tool returned | 480 by 320 at most, never enlarged |
+| An image in a reply | As wide as the column at most, never enlarged |
 | Round button | 32 |
 | Icon | 20, or 16 and 14 where [Icons](#icons) says so |
 
@@ -446,20 +448,24 @@ in it.
 
 **Picker** (`composer::picker`). A label, an optional detail in `muted`,
 and a chevron, with no fill until the pointer is over it. It opens a menu.
-The pickers under the composer sit outside its frame, right-aligned. The
-model picker opens a wider panel, 320, built like a menu: a 36 px search
-field, "Search models", over a hairline, then the models in a list, and under
-another hairline the reasoning slider and the model's switches, which go on a
-line of their own when they do not fit. Past 320 high the list scrolls under
-the field. It opens at the current model with the keyboard in the field, which
-has no accent border because nothing else in the panel takes typing. A model
-is found by the words in its name or its id. The list keeps its height while
-it is searched, so the field stays put, and says "No models found" when it is
-empty. Up and Down move the `button` fill, Return picks and closes, Escape
-closes, and the composer has the keyboard again.
+The pickers under the composer sit outside its frame, right-aligned.
+
+**Menu with a search** (`search_menu.rs`). What the model and the repo picker
+open: a panel built like a menu, 320 by 320 whatever is in it, so nothing moves
+while it is searched or another harness is looked at. A 36 px search field,
+"Search models" or "Search repos", stands over a hairline, and the list under
+it takes the room that is left and scrolls. It opens at the current choice with
+the keyboard in the field, which has no accent border because nothing else in
+the panel takes typing. A model is found by the words in its name or its id, a
+repo by its name. An empty list says "No models found" or "No repos found". Up
+and Down move the `button` fill, Return picks and closes, Escape closes, and the
+composer has the keyboard again. The model picker has the reasoning slider and
+the model's switches under another hairline; the switches go on a line of their
+own when they do not fit.
+
 On the home screen the repo picker comes first: "No repo" in `muted`, or the
 repo's name in `text`. It starts on the last chat's choice. "No repo" tops its
-menu. A long repo name is cut short so that the row stays as wide as the
+menu, with "The folder that holds them all" beside it in 12 px `muted`. A long repo name is cut short so that the row stays as wide as the
 composer. The path under the greeting
 follows the choice. With no folders to offer, the picker is not drawn.
 A repo that uses git has the switch "New worktree" after its picker, off for
@@ -611,7 +617,8 @@ composer, and a failure is told in the problem banner.
   instead ("Running" in Medium, then the command in 12 px mono) with its
   status at the right, and the latest thought stands above it in `muted`,
   at most three lines. Open, the steps hang from a 1 px rule.
-- *An image* a tool returned is shown under its step, or under the line its
+- *An image* a tool returned, like one that was attached or is in a reply, opens
+  in the panel when it is clicked. It is shown under its step, or under the line its
   step is behind, without opening either.
 - *A finished turn's steps* fold under one line: "Worked for 1m 8s", then
   a count of what was done ("ran 2 commands, read 3 files"). Open, the
@@ -706,7 +713,7 @@ when the harness asks something new, a turn fails, or you write to it or answer
 it, and then stands on top of its section. Opening it does not wake it.
 
 **Completed chats.** They leave "Ready" or "Running" for a section pinned to the
-bottom of the sidebar, above Quran, Usage and Settings, under a hairline like the one under
+bottom of the sidebar, above Quran, then Settings and Usage side by side, under a hairline like the one under
 "New chat": a disclosure, "Completed" and how many, closed when the app
 starts. Open, it grows upward and lists them with the most recently
 completed first, in the same rows. "Snoozed" and "Completed" take half the
@@ -885,8 +892,8 @@ bindings, never written out.
 **Problem banner** (`ui::problem_banner`). One line of `danger` text over a
 hairline. No fill and no icon.
 
-**Usage** (`usage_view.rs`). A modal opened from the sidebar, above
-Settings; the button is there only if a harness reports usage. Each such
+**Usage** (`usage_view.rs`). A modal opened from the sidebar, beside
+Settings on its line; the button is there only if a harness reports usage. Each such
 harness has its logo and name in Medium, then a `surface` card with radius 10
 for each limit: its name, and how much is left as a 17.5 px figure. Beside
 them is a 24 px bar with radius 8: what is left in `muted`, what is used as
@@ -901,7 +908,8 @@ words, never by a color or an arrow alone: "Lasts until it resets" in
 
 **Modal** (`ui::modal`). A `background` panel with a border, radius 14 and a shadow, over
 the scrim. It has a 17.5 px Medium title and a close button, and closes on
-Escape or on a press outside it. The keyboard stays in it while it is open: Tab
+Escape or on a press outside it, along the window's top edge too, where a drag
+still moves the window. The keyboard stays in it while it is open: Tab
 goes round its controls, and a shortcut that would move the keyboard elsewhere
 does nothing. A body taller than the panel scrolls under
 the title.
@@ -977,7 +985,7 @@ an entry when it is fixed.
    setting while the app runs takes effect the next time it is opened.
 3. **Menus are only half usable from the keyboard.** Tab reaches their rows,
    but the keyboard does not move into a menu when it opens, and Up, Down and
-   Escape do nothing in it, apart from the search in the model picker. "Delete"
+   Escape do nothing in it, apart from the menus with a search. "Delete"
    and "Reopen" are only in the menu that a right click opens.
 4. **A long screen does not follow the keyboard.** Tab can reach a control that
    is scrolled out of view, in Settings for example.

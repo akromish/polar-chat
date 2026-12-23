@@ -4,23 +4,39 @@ use gpui::{
     Context, Div, Entity, EventEmitter, SharedString, Subscription, Task, Window, div, prelude::*,
     px, relative,
 };
-use polar_core::{Draft, HarnessId, Message, Model, PermissionMode, Source, ThreadMeta, paths};
+use polar_core::{
+    Draft, HarnessId, Message, Model, PermissionMode, Query, Source, ThreadMeta, paths,
+};
 
 use crate::composer::{self, HOME_WIDTH};
 use crate::dictation::Dictation;
 use crate::greeting;
 use crate::message_input::{MessageInput, MessageInputEvent};
-use crate::model_menu::{
-    self, ModelMenu, ModelMenuEvent, ModelSearch, RailItem, Searched, released_effort,
-};
+use crate::model_menu::{self, ModelMenu, ModelMenuEvent, RailItem, released_effort};
+use crate::search_menu::{self, ListSearch, Searchable, Searched};
 use crate::theme;
 use crate::ui::{
-    Choice, Icon, LineInputEvent, Placement, SliderEvent, menu, polar_scene, popup, round_button,
-    switch,
+    Icon, LineInputEvent, Placement, SliderEvent, polar_scene, popup, round_button, switch,
 };
 
 const NO_REPO: &str = "No repo";
+const NO_REPO_MEANS: &str = "The folder that holds them all";
 const NEW_WORKTREE: &str = "New worktree";
+
+#[derive(Clone, PartialEq, Eq)]
+struct RepoChoice(Option<String>);
+
+impl RepoChoice {
+    fn label(&self) -> &str {
+        self.0.as_deref().unwrap_or(NO_REPO)
+    }
+}
+
+impl Searchable for RepoChoice {
+    fn matches(&self, query: &Query) -> bool {
+        query.matches(self.label())
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HomeMenu {
@@ -42,12 +58,13 @@ pub struct HomeView {
     open_menu: Option<HomeMenu>,
     browsing: Option<HarnessId>,
     effort_drag: Option<f32>,
-    model_search: ModelSearch,
+    model_search: ListSearch,
+    repo_search: ListSearch,
     greeting: &'static str,
     greeting_turn: usize,
     looking: Option<Task<()>>,
     waiting: Option<Message>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<HomeEvent> for HomeView {}
@@ -65,11 +82,17 @@ impl HomeView {
             let MessageInputEvent::Submitted(message, _) = event;
             this.start(message.clone(), cx);
         });
-        let model_search = ModelSearch::new(window, cx);
+        let model_search = ListSearch::new("Search models", window, cx);
         let searched = cx.subscribe_in(
             model_search.input(),
             window,
             |this, _, event: &LineInputEvent, window, cx| this.search_models(event, window, cx),
+        );
+        let repo_search = ListSearch::new("Search repos", window, cx);
+        let repo_searched = cx.subscribe_in(
+            repo_search.input(),
+            window,
+            |this, _, event: &LineInputEvent, window, cx| this.search_repos(event, window, cx),
         );
         let mut home = Self {
             draft,
@@ -81,11 +104,12 @@ impl HomeView {
             browsing: None,
             effort_drag: None,
             model_search,
+            repo_search,
             greeting: "",
             greeting_turn: greeting::first_turn(),
             looking: None,
             waiting: None,
-            _subscriptions: [submitted, searched],
+            _subscriptions: [submitted, searched, repo_searched],
         };
         home.refresh(cx);
         home
@@ -170,9 +194,6 @@ impl HomeView {
     }
 
     fn toggle_menu(&mut self, menu: HomeMenu, cx: &mut Context<Self>) {
-        if menu == HomeMenu::Repo {
-            self.repos = paths::visible_folders(&self.base);
-        }
         self.open_menu = match self.open_menu {
             Some(open) if open == menu => None,
             _ => Some(menu),
@@ -199,6 +220,49 @@ impl HomeView {
         self.close_menu(cx);
     }
 
+    fn repo_choices(&self) -> Vec<RepoChoice> {
+        std::iter::once(RepoChoice(None))
+            .chain(
+                self.repos
+                    .iter()
+                    .cloned()
+                    .map(|repo| RepoChoice(Some(repo))),
+            )
+            .collect()
+    }
+
+    fn open_repos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.repos = paths::visible_folders(&self.base);
+        self.toggle_menu(HomeMenu::Repo, cx);
+        self.repo_search.clear(window, cx);
+        let current = RepoChoice(self.draft.repo().map(str::to_owned));
+        self.repo_search
+            .rest_on(&self.repo_choices(), |choice| *choice == current);
+        self.repo_search.focus(window, cx);
+    }
+
+    fn close_repos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(cx);
+        self.focus_input(window, cx);
+    }
+
+    fn search_repos(
+        &mut self,
+        event: &LineInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.repo_search.handle(event, &self.repo_choices()) {
+            Some(Searched::Chose(RepoChoice(repo))) => {
+                self.select_repo(repo, cx);
+                self.focus_input(window, cx);
+            }
+            Some(Searched::Cancelled) => self.close_repos(window, cx),
+            None => {}
+        }
+        cx.notify();
+    }
+
     fn render_repo_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let current = self.draft.repo();
         if self.repos.is_empty() && current.is_none() {
@@ -214,32 +278,38 @@ impl HomeView {
             .flex_shrink(1.)
             .min_w_0()
             .when(!open, |trigger| trigger.hint(folder))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(HomeMenu::Repo, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.open_repos(window, cx)));
         let wrapper = div().relative().flex().min_w_0().child(trigger);
         Some(wrapper.when(open, |wrapper| {
-            let none = Choice::new(NO_REPO)
-                .description("Starts in the folder that holds them all.")
-                .selected(current.is_none());
+            let current = RepoChoice(current.map(str::to_owned));
+            let this = cx.entity();
+            let choices = self.repo_choices();
             let rows =
-                std::iter::once(none)
-                    .chain(self.repos.iter().map(|repo| {
-                        Choice::new(repo.clone()).selected(current == Some(repo.as_str()))
-                    }))
-                    .collect();
-            let offered: Vec<Option<String>> = std::iter::once(None)
-                .chain(self.repos.iter().cloned().map(Some))
-                .collect();
-            let list = menu(
-                "Repo",
-                Some("Repo"),
-                rows,
-                cx.listener(move |this, index: &usize, _, cx| {
-                    if let Some(repo) = offered.get(*index) {
-                        this.select_repo(repo.clone(), cx);
-                    }
-                }),
-            );
-            let dismiss = cx.listener(|this, _, _, cx| this.close_menu(cx));
+                self.repo_search
+                    .rows("repos", &choices, "No repos found", move |index, choice| {
+                        let this = this.clone();
+                        let picked = choice.clone();
+                        let name = SharedString::from(choice.label().to_owned());
+                        let (spoken, detail) = match choice.0 {
+                            None => (
+                                format!("{name}, {NO_REPO_MEANS}").into(),
+                                Some(div().text_color(theme::muted()).child(NO_REPO_MEANS)),
+                            ),
+                            Some(_) => (name.clone(), None),
+                        };
+                        let is_current = *choice == current;
+                        search_menu::row(("repo", index), name, spoken, detail, is_current)
+                            .on_click(move |_, window, cx| {
+                                this.update(cx, |this, cx| {
+                                    this.select_repo(picked.0.clone(), cx);
+                                    this.focus_input(window, cx);
+                                });
+                            })
+                    });
+            let list = search_menu::frame("repo-menu", "Repo")
+                .child(self.repo_search.field())
+                .child(search_menu::list("repo-list", "Repos", rows));
+            let dismiss = cx.listener(|this, _, window, cx| this.close_repos(window, cx));
             wrapper.child(popup(Placement::AboveRight, list, window, dismiss))
         }))
     }
@@ -314,8 +384,9 @@ impl HomeView {
         let browsed = self.browsed(&current);
         let models = self.draft.models(&browsed);
         let selected = self.draft.model().filter(|_| browsed == current);
-        self.model_search
-            .rest_on(models, selected.map(|model| model.id.as_str()));
+        self.model_search.rest_on(models, |model| {
+            Some(&model.id) == selected.map(|model| &model.id)
+        });
         if !models.is_empty() {
             self.model_search.focus(window, cx);
         }
@@ -333,7 +404,7 @@ impl HomeView {
         let browsed = self.browsed(&current);
         match self.model_search.handle(event, self.draft.models(&browsed)) {
             Some(Searched::Chose(model)) => {
-                self.draft.select_model(&browsed, Some(&model));
+                self.draft.select_model(&browsed, Some(&model.id));
                 self.close_models(window, cx);
             }
             Some(Searched::Cancelled) => self.close_models(window, cx),

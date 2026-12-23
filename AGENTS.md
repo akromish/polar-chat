@@ -262,7 +262,8 @@ turns and validates what it emits.
 - The rules for which model, level and switches are in effect live in
   `core`'s `ModelPick`, shared by the home screen's `Draft` and by a chat.
   The menu that shows them is `model_menu.rs`, shared by both screens; a
-  chat gives it one harness, so it draws no rail.
+  chat gives it one harness, so it draws no rail. The search, the list and the
+  fixed size of that menu and of the repo menu are `search_menu.rs`.
 - A harness that can say how much of its plan is used declares `usage` and
   answers `Harness::usage` with its limits (`UsageLimit`). The usage screen
   asks each time it opens, off the main thread. Pace is worked out in
@@ -460,8 +461,12 @@ turns and validates what it emits.
 - GPUI counts nothing as hovered while the last input was a key, and files
   dragged in from another app do not end that, so a drop after typing would
   be ignored. The drop zone sends itself a mouse move to end it.
-- `ui::fitted_image` sizes an image from its decoded pixels. GPUI's own
+- `ui::open_image` draws every image in a chat. A click on it dispatches
+  `ui::OpenFile`. It sizes the image from its decoded pixels. GPUI's own
   `max_w` with `max_h` limits each side alone and leaves empty bands.
+- The markdown library measures an element of ours in a line without telling it
+  how much room there is. An image in a reply therefore takes its greatest width
+  from `ui::set_reply_width`, which the workspace sets each time it draws.
 - Menus are this app's own (`ui/menu.rs`), not the library's. `ui::popup`
   must be a child of a `.relative()` element wrapping the control it opens
   from, added only while open. It catches every press outside the menu, so
@@ -544,7 +549,9 @@ turns and validates what it emits.
   `app_owns_titlebar_drag`. Without it AppKit drags the window too and logs
   "Window move completed without beginning". A screen with no
   `ui::title_bar` along its top cannot be dragged there; a dialog whose
-  backdrop covers the window adds `ui::title_bar_over_dialog`.
+  backdrop covers the window adds `ui::title_bar_over_dialog`. That one starts
+  to move the window only once the pointer is dragged, because a press there
+  closes the dialog like a press anywhere else on the backdrop.
 - GPUI is pre-1.0 and thinly documented. Read the crate source in
   `~/.cargo/registry/src/*/gpui-0.3.0` (start with `examples/`) instead of
   guessing an API.
