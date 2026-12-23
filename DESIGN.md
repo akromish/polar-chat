@@ -330,12 +330,14 @@ Fixed measures:
 | Sidebar | 260 wide by default; dragged from 240 to 480 |
 | Panel | 480 wide by default; dragged from 320 to 960 |
 | Title bar | 48 high |
-| Composer in a chat | 768 at most, centered; on a narrower page, all of it but the gutters. Requests, background work and waiting messages share it |
+| Composer in a chat | 768 at most, centered; on a narrower page, all of it but the gutters. Requests, subagents, background work and waiting messages share it |
 | Transcript column | 728 at most, centered: 20 narrower than the composer on each side |
 | Home column | 570 |
 | The user's bubble | 80% of the column at most |
 | Menu | 200 to 300 wide |
 | Menu with a search | 320 by 320, always |
+| Menu of chats to mention | 360 wide |
+| A subagent's row in the sidebar | 28 high |
 | Modal panel | 80% of the window, 860 by 640 at most |
 | Confirmation | 380 wide |
 | Attachment | 48 high, 240 wide at most |
@@ -500,6 +502,15 @@ one a harness declares, or "New worktree". Off, the knob is at the left and
 label, outline and knob are `muted`. On, the knob is at the right, outline and
 knob are `accent` and the label is `text`.
 
+**Menu of chats to mention** (`chat_menu.rs`). Typing `@` at the start of a word
+opens a menu above the composer, 360 wide, with up to eight chats: those whose
+title has the words typed after the `@`, the ones that are not completed first,
+then by their last activity. A row is `Icon::Chat` in `muted`, the title, and "completed" in 12 px `muted`
+where that is so. Up and Down move the `button` fill, Return, Tab and a click
+pick, Escape closes it until the next `@`, and the keyboard never leaves the
+text. A picked chat's title stands in the text in quotation marks, and the chat
+is attached. With no match there is no menu.
+
 **Menu** (`ui::menu`). `surface`, a border, radius 14, a shadow, 4 of
 padding. A row has radius 8 and takes the `button` fill under the pointer.
 The current choice carries an accent check at the right edge. A row may
@@ -518,7 +529,8 @@ then the action, which is `danger` text on the `button` fill and takes the
 Return does the action until Tab has moved to a button, and from then on
 presses that button. The keyboard stays in it, as in a modal. Deleting a
 chat with a worktree adds a paragraph on what happens to the worktree and why, and "Keep worktree" between the two buttons
-unless it stays anyway.
+unless it stays anyway. Deleting a chat with subagents says that they stay, as
+chats of their own.
 
 **Polar scene** (`ui::polar_scene`). The one picture in the app, along the
 bottom of the home screen: a low sun or a crescent moon, a far range, three
@@ -579,11 +591,28 @@ button. There is no working mark: the harness is not working, and what runs
 may be a server that never ends. The row goes when the work ends. A click on
 it opens the panel's "Background" tab.
 
+**Subagents** (`family::subagents_box`). The chats this one started, while it
+still waits for their reports, in a box like the waiting messages', above the
+background work and in the order they were started. A row has the harness's logo,
+the chat's title, what it runs on in `muted`, cut at 220, and how it stands: the working
+mark, "needs your answer" in `accent`, "done", "stopped" or "cut off" in
+`muted`, or "failed" in `danger`. Where there is no room for all of it, what it
+runs on gives way first. One that works or asks has a small "Stop". A click on a
+row opens that chat in the panel. The box goes when the reports arrive.
+
+**Report** (`family::reported_back`). What subagents report is no message of
+yours, so it has no bubble. It is one line in `muted`, a disclosure like a step's,
+closed until clicked: "“Parser with Opus 5.6” reported back", or "2 chats
+reported back". Open, it shows what the agent was told, as markdown, with each
+chat's title as a link to it. The turn it starts is drawn like any other.
+
 **Attachment** (`ui::attachment_chip`). A `background` box with a border and
 radius 10: a 38 px square of the image, cropped to fill it, or `Icon::File`
 in `muted`; then the name, and under it the folder it is in, in 12 px
 `muted`, both cut in the middle. A pasted image has no folder. In the
-composer a 14 px close mark takes it out again.
+composer a 14 px close mark takes it out again. Another chat is attached the
+same way, with `Icon::Chat`, its title as it is now, and "Chat" under it. In the
+transcript a click on it opens that chat.
 
 **User message.** Right-aligned in a `user_bubble` with radius 14. What was
 attached stands above the bubble, right-aligned: images first, shown whole
@@ -594,7 +623,9 @@ message or the keyboard is on one of them: copy, which turns into a check for tw
 (`Icon::Pencil`). The row always takes its space, so nothing moves when it
 appears. Edit is in `border` and does nothing while a turn runs, and is left
 out where the chat cannot go back. It asks for confirmation, then the message
-returns to the composer, under anything already typed there.
+returns to the composer, under anything already typed there. A message that
+another chat sent has the same bubble, and over it, right-aligned in 13 px
+`muted`, a link to that chat: `Icon::Chat` and "From Compare the two parsers".
 
 **Assistant message.** Prose on the page with no box, at the full width of
 the column, drawn by `ui::markdown`. A block of code in it is a `surface` box
@@ -723,7 +754,8 @@ ready when it is your turn: the harness finished, failed, was stopped, or needs
 your answer. Each heading is 13 px `muted`, all but "Ready" with how many chats
 they have, and a section with no chats is not drawn. In each but "Snoozed", the
 chat whose status changed last is on top, so one that just finished tops "Ready" whenever it was
-started. "Running" is pinned to the bottom, just above "Snoozed" and
+started. A chat whose subagent works is running too, and one whose subagent asks
+something is ready, because that also waits for you. "Running" is pinned to the bottom, just above "Snoozed" and
 "Completed" and under the same hairline, and a long "Ready" scrolls on its own above it. It shows
 the two chats that started working last. With more than two its heading is a
 disclosure, like "Completed", closed when the app starts: the count tells how
@@ -745,10 +777,22 @@ which opens the choices for snoozing it, and "Complete" with a check, in 12 px
 fill, and its word and icon turn `text`: the row under it is already
 `hover`, which in the light palette is the same as `button`, so the button
 needs the darker step to stand apart. A right click opens a menu with
-"Complete", "Snooze…" and "Delete" in `danger`, which asks for confirmation. A
+"Complete", "Snooze…", "Copy link" and "Delete" in `danger`, which asks for confirmation. A
 snoozed chat's has "Wake" first and no "Snooze…"; a completed chat's has
-"Reopen" and "Delete". The keyboard on a row, or on a button in it, shows the
-same buttons as the pointer does.
+"Reopen", "Copy link" and "Delete". The keyboard on a row, or on a button in it, shows the
+same buttons as the pointer does. A chat that does nothing itself while its
+subagents do says so on its status line: "2 subagents working", or "A subagent
+needs your answer" in `accent`.
+
+**Subagent's row** (`workspace/families.rs`). A chat that another one started
+stands under it, 28 high, on one line: its logo, its title in 13 px and, at the
+right, the working mark, one word about it, or its age. The line starts 24 in, and 12 more for each
+generation after the first. The words are the shortest that will do, because the title
+needs the room: "Asks", "Starting…", "Failed". Under the pointer they give way to
+"Complete"; the menu is the one of any row. A subagent is there while it works, asks or has something you
+have not seen, and all that are not completed are there while a chat of their
+family is open. Otherwise the sidebar lists only the chat you started. If that one is
+snoozed or completed, a subagent that wants attention has a row of its own.
 
 **Snoozed chats.** For a chat to come back to later. The clock on its row, or
 "Snooze…" in its menu, opens a menu at the pointer: "In 1 hour", "In 3 hours",
@@ -776,7 +820,10 @@ top of "Ready".
 **Chat header.** The title in Medium, then the chat's repo if it has one, the
 branch of its worktree if it has one, and
 the harness's logo and what the chat runs on, all in 13 px `muted`, over a
-hairline. The repo and the branch are each cut short at 200. The transcript scrolls
+hairline. The repo and the branch are each cut short at 200. In a chat that
+another one started, that one's title comes first, in `muted` and cut short at
+200 too, then a 14 px chevron. It turns `text` under the pointer, and a click goes back
+to that chat. The transcript scrolls
 under the hairline with no fade. Its first message sits 24 below the
 hairline (16 above the row's own 8), and the last row ends 16 above the
 row's own bottom space, so scrolled to the end it clears the composer by
@@ -792,7 +839,8 @@ at the end of its tabs, it lists what it can open under "Open beside this
 chat": a row with the thing's icon, its name, a 12 px detail in `muted`
 (in mono for the folder a terminal starts in) and its key at the right.
 Background work is offered only for a harness that reports it, with how much
-runs and how much has finished.
+runs and how much has finished. Subagents are offered only in a chat that has
+some, with how they stand: "1 working, 1 done".
 Under "Changed in this chat" come the files the agent changed last, at most
 five: the name, then its folder in 12 px mono `muted`. The whole list is
 centered and scrolls when it does not fit.
@@ -804,8 +852,9 @@ ellipsis at 180 wide, and a 14 px close mark. The current tab is
 `selected` with `text`; the others are `muted`, with `hover` and `text`
 under the pointer. A terminal is named by the title its shell sets, else
 "Terminal"; a page by its title, else its host, else "New tab"; a file by
-its name. The
-current thing's actions sit at the header's right, before the panel's
+its name; a chat by its title, cut in the middle, because subagents often differ
+only at the end. The working mark takes the place of a chat's icon while it works.
+The current thing's actions sit at the header's right, before the panel's
 button.
 
 **Terminal** (`terminal_view.rs`). The shell's screen, drawn by the app
@@ -858,7 +907,28 @@ the start is left out, with "Open as a file" at the right, and the output in
 `muted` mono, at most 240 high. It follows the end unless the reader has
 scrolled up. A run is open from the start while it runs, and stays as it is
 when it ends; one that had ended before the tab was opened is closed. Work with
-nothing to open has no chevron. The tab never opens by itself.
+nothing to open has no chevron. The tab never opens by itself. Opened from a chat
+in the panel, it shows that chat's work and is named after it: "Background of
+Parser with Opus 5.6".
+
+**Subagents in the panel** (`family::subagents_list`). Every chat this one
+started, and under each, 20 further in, the ones it started, in the order they
+were started. The first line sums them up in `muted` Medium: "1 needs your answer,
+2 done". A row has two lines: the harness's logo, the title, and at the right how
+it stands, as in the box, with the time its last turn has taken; then in 12 px
+`muted` what it runs on and how its last reply begins, without headings and marks,
+cut at the end. The row has `hover` under the pointer, and a click opens the chat
+in a tab of its own. One that works or asks has a small "Stop" beside the row.
+
+**A chat in the panel** (`ThreadView::render_header_beside`). A subagent beside the
+chat that started it. It is the whole chat, with its requests and its composer, and
+the same one that opens on the page: a draft and the place in the transcript go
+along. In place of the page's header it has a 40 px toolbar like the browser's:
+back to the list ("All subagents"), the harness's logo, the title in Medium, how it
+stands with the time, and "Open in main view" (`Icon::ArrowUpRight`). The link to
+the parent is left out, because the parent is in view. Whatever names a subagent of
+the chat on the page opens it here, except its row in the sidebar, which opens it on
+the page like any row. The panel never opens on a subagent by itself.
 
 **Path in a reply.** Inline code that names a file that exists is drawn like
 any inline code, in `accent`, and is underlined under the pointer. A click
@@ -1011,10 +1081,14 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 - A step's status is one lower-case word or two: "running", "done",
   "failed", "denied", "cancelled", "needs approval", "needs your answer". A
   waiting message's is "steering", and background work's is "running in
-  background", then "failed" or "stopped". A chat's status, in
+  background", then "failed" or "stopped". A subagent's is "working", "needs
+  your answer", "done", "failed", "stopped" or "cut off". A chat's status, in
   the sidebar or at the end of the transcript, is a short phrase in
   sentence case: "Diving…", "Needs your answer", "New reply", "Woke up",
-  "Running in background".
+  "Running in background", "2 subagents working".
+- What the user starts and reads is a "chat", also when an agent started it.
+  "Subagent" says how two chats are related, so it is only used where the other
+  one is in view. "Thread" is a word of the code.
 - An error says what happened, then what to do if there is something to
   do: "The harness stopped before finishing the turn." No apology, no
   "oops", no exclamation mark, no error code alone.

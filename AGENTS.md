@@ -18,9 +18,9 @@
   Nothing else.
 - `crates/browser`: the browser behind a chat's panel, on macOS's WKWebView.
   No GPUI; it hands the app the web view and reports what the page does.
-- `crates/mcp`: the agent's tools for the panel: the browser and files. A small
-  MCP server over stdio, the list of tools, and the Unix socket that carries
-  each call to the app. No GPUI and no WebKit.
+- `crates/mcp`: the agent's tools: the browser, files, and the user's other
+  chats. A small MCP server over stdio, the list of tools, and the Unix socket
+  that carries each call to the app. No GPUI and no WebKit.
 - `crates/speech`: dictation. The microphone, the speech model's download, and
   Parakeet, which turns speech into text on this machine. No GPUI.
 - `crates/quran`: the Quran from quran.com: signing in, keeping a copy of the
@@ -512,7 +512,8 @@ turns and validates what it emits.
   GPUI's texture, so `fitted_image.rs` leaves out its outermost pixels then.
 - The markdown library measures an element of ours in a line without telling it
   how much room there is. An image in a reply therefore takes its greatest width
-  from `ui::set_reply_width`, which the workspace sets each time it draws.
+  from `ui::set_reply_width`, which a `ThreadView` sets before each row it draws,
+  because two chats of different widths can be on screen.
 - Menus are this app's own (`ui/menu.rs`), not the library's. `ui::popup`
   must be a child of a `.relative()` element wrapping the control it opens
   from, added only while open. It catches every press outside the menu, so
@@ -536,6 +537,13 @@ turns and validates what it emits.
   window while held, so a drag that leaves the track still ends cleanly.
   Its tests press, drag and release with real mouse events in the
   off-screen window, finding the track with `ui::last_painted_slider`.
+- Everything that opens another chat dispatches `ui::OpenChat`, as a link to a
+  chat in a reply does. The workspace answers it, and says so if the chat is gone.
+- The `@` menu is `chat_menu.rs`, and `core`'s `mention_at` says when there is
+  one. While it is open the text field gives Up, Down, Return, Tab and Escape to
+  it as `MenuKey`s and does nothing else with them. `KnownChats` holds the titles
+  it offers. The workspace refreshes it each time it draws, so a chip and a
+  sender's name show the title a chat has now, not the one it had when it was sent.
 - Icons are SVG files in `crates/app/assets/icons/`, listed in
   `ui/assets.rs`. An icon missing from that list does not draw. One-color
   icons go through `ui::icon` and take their color from `.text_color`. A
@@ -718,6 +726,8 @@ turns and validates what it emits.
 
 ## Background work in the panel
 
+- A panel has one tab for its own chat's work and one for each chat in it whose
+  work was opened.
 - `background_view.rs` draws the chat's `BackgroundWork`. It asks the harness
   for nothing: a command's output is the file the harness writes, of which
   `files::tail` reads the end once a second while the run is open in the tab.
@@ -784,6 +794,73 @@ turns and validates what it emits.
 - `Cargo.toml` optimizes the font crates in a dev build. Without it a new
   page takes about 0.2 seconds to draw, and scrolling stutters.
 
+## Chats that work together
+
+An agent can start other chats and read, write to and stop them, with the
+`chat_*` tools of the `polar` MCP server. The rules come from how T3 Code does
+it. `core`'s `delegation` module decides who may run on what, who owes whom a
+report and what a report says; `chats` finds, lists and writes out chats.
+`workspace/chat_tools.rs` carries a call out and `workspace/families.rs` draws
+the sidebar's rows. `core/tests/chats.rs` and `snapshot/chats.rs` test them.
+
+- A subagent is an ordinary chat with a `parent`. There is no second kind of
+  chat and no second way to run one, so whatever works in a chat works in it.
+- `delegation::choose` settles what it runs on. What is left out comes from the
+  chat that asks, but its level only along with its model, and its switches never,
+  because one may cost money. A harness or model that is not there, or a name that
+  fits several, is an error that lists what there is. Never fall back to another
+  model: the user would compare the wrong ones.
+- Nobody gets around a permission mode through another chat. The modes are
+  ordered (`PermissionMode::reach`). Starting a chat in a wider mode than one's
+  own, or writing to or stopping one that has it, is refused. A harness without modes
+  counts as Ask.
+- A subagent that changes files gets a worktree of its own, and the tool makes the
+  agent say whether it does. One made from inside a worktree stands beside the
+  original repository, not inside the worktree.
+- `MOST_WORKING_SUBAGENTS` limits how many of a family work at once, however deep
+  they are nested. A chat started as `independent` has no parent and counts
+  against all working chats instead.
+- There is no tool that waits. `reports_to` in a chat's `meta.json` names the
+  chats it owes a report. `delegation::due_reports` answers once every chat that
+  owes the same one has settled, and then all reports go out together as one
+  message with `Origin::Reports`, which starts that chat's next turn or is queued
+  in the one that runs. A chat is settled when it is not `is_busy`: no turn, no
+  open request, no message on its way.
+- `chat_send` makes the receiver owe a report too, unless the agent wants none.
+  A message to a chat whose queue is paused waits there and owes nothing, or
+  the sender would wait for something only the user can set off.
+- Stopping a chat, or rewinding it, stops its subagents, and they owe it nothing
+  any more. A subagent that the user stops still reports that it was stopped.
+  Deleting a chat leaves its subagents as chats of their own. Completing or
+  snoozing one does nothing to the others.
+- After a restart nothing is sent by itself. What is still owed goes out when the
+  chat that is owed runs again, or when another of its subagents finishes, and
+  says which were cut off.
+- A chat is named by its id, its link (`polar-code://chat/<id>`) or its title.
+  `find_chat` takes a title only if one chat has it.
+- A mentioned chat is an `Attachment::Chat`. The agent gets its title, its link
+  and the name of the tool that reads it, never its contents, so a mention costs
+  nothing until it is followed. A harness without `app_tools` gets the
+  path of the chat's `log.jsonl` to read instead.
+- What an agent wrote is marked with `Origin::Chat` in the transcript. Never
+  drop it: the user must be able to tell their own messages from an agent's.
+- What another chat says is untrusted like a page. The server's instructions
+  tell the agent to treat it as information.
+- `ui::OpenChat` opens a chat under the one on the page in the panel, and any other
+  on the page. The sidebar's rows call `select` and always open on the page.
+- A chat has one `ThreadView`, used on the page and in the panel, so its draft, its
+  scroll and its folds are the same in both. It must never be drawn twice in one
+  frame. A panel only shows chats under its own, which is what keeps that so.
+- Two chats can be on screen, so ask `is_on_screen` and not `active`: both are
+  marked seen. What a `ThreadView` needs to know about its place (`set_beside`, its
+  width, its family) is set by the workspace each time it draws. `workspace/beside.rs`
+  holds this.
+- `delegation::Outline` is what the list says of a subagent. For one that is not
+  open, as after a restart, its log is read once, off the main thread, and only when
+  the list shows it or it still owes a report.
+- In the sidebar a family counts as one. The parent's section follows what its
+  subagents do (`Families`): running while one works, ready when one asks.
+
 ## The agent's tools for the panel
 
 - The app offers each chat an MCP server named `polar`
@@ -830,6 +907,9 @@ turns and validates what it emits.
   sent anywhere and never logged. Keep it so.
 - The microphone runs only while the composer it belongs to is on screen.
   Leaving the chat finishes the recording into that chat's draft.
+- With a chat in the panel there are two composers. The shortcut goes to the one
+  with the keyboard, and `Dictation::hand_to` finishes a recording in the other, so
+  that only one listens.
 - The model is pinned by revision, size and hash in `model.rs`, and is kept
   in the data folder's `models`. To move to another, change all of them and
   run the live test.
@@ -887,6 +967,11 @@ turns and validates what it emits.
 - An attached image is copied into the chat's `images` folder before the
   message is sent, and removed again if it is not sent. An attached file or
   folder is only a path: the agent works on the original.
+- `parent` in `meta.json` is the chat that started this one, and `reports_to` the
+  chats that wait for its report. Both are left out when empty. Either may name a
+  chat that has been deleted.
+- A user message in the log has an `origin` if the user did not write it: another
+  chat, or the reports of several.
 - `queue` in `meta.json` holds the messages that wait to be sent, with their
   images already in the chat's `images` folder. Whether one was being steered
   is not saved: after a restart it is an ordinary waiting message.

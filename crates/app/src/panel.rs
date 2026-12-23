@@ -4,15 +4,17 @@ use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, MouseButton, PathPromptOptions,
     Role, SharedString, Subscription, Window, actions, div, prelude::*, px,
 };
-use polar_core::{FileLink, files, paths};
+use polar_core::{Activity, FileLink, ThreadId, files, paths};
 use polar_terminal::{Command, Options, Terminal};
 
 use crate::background_view::BackgroundView;
 use crate::browser_view::{BrowserView, BrowserViewEvent};
+use crate::family::{self, Family};
 use crate::file_view::FileView;
 use crate::terminal_view::{self, TerminalView, TerminalViewEvent};
 use crate::theme;
 use crate::thread::Thread;
+use crate::thread_view::ThreadView;
 use crate::ui::{
     self, Icon, OpenFile, control, icon_button, icon_control, pane, problem_banner,
     quiet_icon_button, title_bar,
@@ -25,7 +27,7 @@ actions!(
         OpenBrowser,
         ChooseFile,
         OpenBackground,
-        ShowBackground,
+        OpenSubagents,
         AddToChat
     ]
 );
@@ -39,6 +41,7 @@ const CHANGED_FILES_SHOWN: usize = 5;
 
 pub enum PanelEvent {
     AddToChat(String),
+    StopRequested(ThreadId),
 }
 
 #[derive(Clone)]
@@ -47,6 +50,8 @@ enum Surface {
     Browser(Entity<BrowserView>),
     File(Entity<FileView>),
     Background(Entity<BackgroundView>),
+    Chat(Entity<ThreadView>),
+    Subagents(FocusHandle),
 }
 
 impl Surface {
@@ -56,6 +61,8 @@ impl Surface {
             Surface::Browser(_) => Icon::Globe,
             Surface::File(_) => Icon::File,
             Surface::Background(_) => Icon::Layers,
+            Surface::Chat(_) => Icon::Chat,
+            Surface::Subagents(_) => Icon::Subagents,
         }
     }
 
@@ -67,7 +74,9 @@ impl Surface {
                 .unwrap_or_else(|| "Terminal".into()),
             Surface::Browser(browser) => browser.read(cx).label(),
             Surface::File(file) => file.read(cx).label(),
-            Surface::Background(_) => "Background".into(),
+            Surface::Background(work) => work.read(cx).label(cx),
+            Surface::Chat(chat) => chat.read(cx).title(cx),
+            Surface::Subagents(_) => family::SUBAGENTS.into(),
         }
     }
 
@@ -82,6 +91,8 @@ impl Surface {
             }
             Surface::File(file) => file.update(cx, |file, cx| file.focus(window, cx)),
             Surface::Background(work) => work.update(cx, |work, cx| work.focus(window, cx)),
+            Surface::Chat(chat) => chat.update(cx, |chat, cx| chat.focus_input(window, cx)),
+            Surface::Subagents(focus) => window.focus(focus, cx),
         }
     }
 
@@ -94,13 +105,19 @@ impl Surface {
             Surface::Browser(browser) => browser.read(cx).has_keyboard(window, cx),
             Surface::File(file) => file.read(cx).has_keyboard(window, cx),
             Surface::Background(work) => work.read(cx).has_keyboard(window, cx),
+            Surface::Chat(chat) => chat.read(cx).has_keyboard(window, cx),
+            Surface::Subagents(focus) => focus.contains_focused(window, cx),
         }
     }
 
     fn agent_working(&self, cx: &App) -> bool {
         match self {
-            Surface::Terminal(_) | Surface::File(_) | Surface::Background(_) => false,
+            Surface::Terminal(_)
+            | Surface::File(_)
+            | Surface::Background(_)
+            | Surface::Subagents(_) => false,
             Surface::Browser(browser) => browser.read(cx).agent_working(),
+            Surface::Chat(chat) => chat.read(cx).activity(cx) == Activity::Working,
         }
     }
 
@@ -110,16 +127,17 @@ impl Surface {
             (Surface::Browser(a), Surface::Browser(b)) => a == b,
             (Surface::File(a), Surface::File(b)) => a == b,
             (Surface::Background(a), Surface::Background(b)) => a == b,
+            (Surface::Chat(a), Surface::Chat(b)) => a == b,
+            (Surface::Subagents(_), Surface::Subagents(_)) => true,
             _ => false,
         }
     }
 
-    fn element(&self) -> AnyElement {
+    fn belongs_to(&self, chat: &ThreadId, cx: &App) -> bool {
         match self {
-            Surface::Terminal(terminal) => terminal.clone().into_any_element(),
-            Surface::Browser(browser) => browser.clone().into_any_element(),
-            Surface::File(file) => file.clone().into_any_element(),
-            Surface::Background(work) => work.clone().into_any_element(),
+            Surface::Background(work) => work.read(cx).chat(cx) == *chat,
+            Surface::Chat(view) => view.read(cx).chat(cx) == *chat,
+            _ => false,
         }
     }
 }
@@ -150,6 +168,7 @@ pub struct Panel {
     tabs: Vec<Tab>,
     active: Option<usize>,
     focus_handle: FocusHandle,
+    family: Family,
     problem: Option<SharedString>,
 }
 
@@ -165,6 +184,7 @@ impl Panel {
             tabs: Vec::new(),
             active: None,
             focus_handle: cx.focus_handle(),
+            family: Family::default(),
             problem: None,
         }
     }
@@ -210,6 +230,12 @@ impl Panel {
             Surface::Background(work) => Some(work.clone()),
             _ => None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tab_labels(&self, cx: &App) -> Vec<String> {
+        let label = |tab: &Tab| tab.surface.label(cx).to_string();
+        self.tabs.iter().map(label).collect()
     }
 
     #[cfg(test)]
@@ -346,19 +372,84 @@ impl Panel {
         self.tabs.len() - 1
     }
 
-    pub fn open_background(&mut self, cx: &mut Context<Self>) {
-        let found = self
-            .tabs
-            .iter()
-            .position(|tab| matches!(tab.surface, Surface::Background(_)));
+    pub fn open_background(&mut self, of: Option<Entity<Thread>>, cx: &mut Context<Self>) {
+        let chat = of.as_ref().unwrap_or(&self.thread).clone();
+        let chat = chat.read(cx).runtime().meta().id.clone();
+        let found = self.tabs.iter().position(|tab| {
+            matches!(tab.surface, Surface::Background(_)) && tab.surface.belongs_to(&chat, cx)
+        });
         let index = found.unwrap_or_else(|| {
-            let thread = self.thread.clone();
-            let view = cx.new(|cx| BackgroundView::new(thread, cx));
+            let own = self.thread.clone();
+            let view = cx.new(|cx| match of {
+                Some(other) if other != own => BackgroundView::of_another_chat(other, cx),
+                _ => BackgroundView::new(own, cx),
+            });
             self.push(Surface::Background(view), Vec::new());
             self.tabs.len() - 1
         });
         self.active = Some(index);
         cx.notify();
+    }
+
+    pub fn open_chat(&mut self, chat: Entity<ThreadView>, cx: &mut Context<Self>) {
+        self.show_surface(Surface::Chat(chat), cx);
+    }
+
+    pub fn open_subagents(&mut self, cx: &mut Context<Self>) {
+        self.show_surface(Surface::Subagents(cx.focus_handle()), cx);
+    }
+
+    fn show_surface(&mut self, surface: Surface, cx: &mut Context<Self>) {
+        let found = self.tabs.iter().position(|tab| tab.surface.is(&surface));
+        let index = found.unwrap_or_else(|| {
+            self.push(surface, Vec::new());
+            self.tabs.len() - 1
+        });
+        self.active = Some(index);
+        cx.notify();
+    }
+
+    pub fn chat_shown(&self) -> Option<&Entity<ThreadView>> {
+        match self.active_surface()? {
+            Surface::Chat(chat) => Some(chat),
+            _ => None,
+        }
+    }
+
+    pub fn shows_subagents(&self) -> bool {
+        matches!(self.active_surface(), Some(Surface::Subagents(_)))
+    }
+
+    pub fn close_chat(&mut self, chat: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        while let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.surface.belongs_to(chat, cx))
+        {
+            self.close(index, window, cx);
+        }
+    }
+
+    pub fn set_family(&mut self, family: Family) {
+        self.family = family;
+    }
+
+    fn element(&self, surface: &Surface, cx: &Context<Self>) -> AnyElement {
+        match surface {
+            Surface::Terminal(terminal) => terminal.clone().into_any_element(),
+            Surface::Browser(browser) => browser.clone().into_any_element(),
+            Surface::File(file) => file.clone().into_any_element(),
+            Surface::Background(work) => work.clone().into_any_element(),
+            Surface::Chat(chat) => chat.clone().into_any_element(),
+            Surface::Subagents(focus) => {
+                let panel = cx.entity().downgrade();
+                family::subagents_list(&self.family, focus, move |chat, _, cx| {
+                    let stopped = PanelEvent::StopRequested(chat.clone());
+                    panel.update(cx, |_, cx| cx.emit(stopped)).ok();
+                })
+                .into_any_element()
+            }
+        }
     }
 
     fn background_summary(&self, cx: &App) -> Option<SharedString> {
@@ -487,7 +578,9 @@ impl Panel {
                 }
                 return;
             }
-            Some(Surface::Background(_)) | None => return,
+            Some(Surface::Background(_) | Surface::Chat(_) | Surface::Subagents(_)) | None => {
+                return;
+            }
         };
         if let Some(text) = terminal.update(cx, |terminal, cx| terminal.take_selection(cx)) {
             cx.emit(PanelEvent::AddToChat(files::fenced(&text)));
@@ -535,7 +628,10 @@ impl Panel {
                     .text_color(theme::muted())
                     .into_any_element(),
             })
-            .child(div().flex_1().min_w_0().truncate().child(label))
+            .child(match surface {
+                Surface::Chat(_) => ui::title_text(label).flex_1(),
+                _ => div().flex_1().min_w_0().truncate().child(label),
+            })
             .child(
                 icon_control("close-tab", Role::Button, close)
                     .flex_none()
@@ -563,7 +659,7 @@ impl Panel {
             Some(Surface::Terminal(terminal)) => terminal.read(cx).has_selection(),
             Some(Surface::Browser(browser)) => browser.read(cx).has_page(),
             Some(Surface::File(file)) => file.read(cx).can_add_to_chat(),
-            Some(Surface::Background(_)) | None => false,
+            Some(Surface::Background(_) | Surface::Chat(_) | Surface::Subagents(_)) | None => false,
         };
         let mut tabs = Vec::with_capacity(self.tabs.len());
         for index in 0..self.tabs.len() {
@@ -695,7 +791,23 @@ impl Panel {
                     key: "W",
                 },
                 |this, window, cx| {
-                    this.open_background(cx);
+                    this.open_background(None, cx);
+                    this.focus(window, cx);
+                },
+                cx,
+            )
+        });
+        let subagents = self.family.summary().map(|summary| {
+            self.render_offer(
+                Offer {
+                    id: "open-subagents",
+                    glyph: Icon::Subagents,
+                    name: family::SUBAGENTS,
+                    detail: detail(summary, false).into_any_element(),
+                    key: "S",
+                },
+                |this, window, cx| {
+                    this.open_subagents(cx);
                     this.focus(window, cx);
                 },
                 cx,
@@ -714,7 +826,13 @@ impl Panel {
             .on_action(cx.listener(|this, _: &ChooseFile, window, cx| this.choose_file(window, cx)))
             .on_action(cx.listener(|this, _: &OpenBackground, window, cx| {
                 if this.background_summary(cx).is_some() {
-                    this.open_background(cx);
+                    this.open_background(None, cx);
+                    this.focus(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenSubagents, window, cx| {
+                if this.family.summary().is_some() {
+                    this.open_subagents(cx);
                     this.focus(window, cx);
                 }
             }))
@@ -739,6 +857,7 @@ impl Panel {
                     .child(browser)
                     .child(file)
                     .children(background)
+                    .children(subagents)
                     .children(changed),
             )
     }
@@ -809,7 +928,7 @@ impl Render for Panel {
                 .flex_1()
                 .min_h_0()
                 .on_action(cx.listener(|this, _: &AddToChat, _, cx| this.add_to_chat(cx)))
-                .child(surface.element())
+                .child(self.element(surface, cx))
                 .into_any_element(),
             None => self.render_surfaces(cx).into_any_element(),
         };

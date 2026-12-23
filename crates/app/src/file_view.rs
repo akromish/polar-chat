@@ -15,7 +15,6 @@ use crate::ui::{self, Document, Icon, SourceView, pane, quiet_icon_button, segme
 
 pub const CONTEXT: &str = "FileView";
 pub const LOOK_AGAIN: Duration = Duration::from_secs(1);
-const TOOLBAR_HEIGHT: f32 = 40.;
 const PICTURE_PADDING: f32 = 24.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -207,16 +206,9 @@ impl FileView {
         let is_there = self.can_add_to_chat();
         let this = cx.entity();
         let path = self.path.clone();
-        div()
-            .flex_none()
-            .h(px(TOOLBAR_HEIGHT))
-            .flex()
-            .items_center()
+        ui::toolbar()
             .gap_2()
             .pl_3()
-            .pr_2()
-            .border_b_1()
-            .border_color(theme::border())
             .child(
                 ui::title_text(self.shown_path())
                     .flex_1()

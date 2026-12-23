@@ -141,6 +141,44 @@ fn a_worktree_is_made_beside_the_repository_on_a_branch_named_after_the_chat() {
 }
 
 #[test]
+fn a_worktree_made_from_another_stands_beside_the_repository() {
+    let desk = Desk::new();
+    let first = desk.create("First");
+    commit(&first.working_dir, &[("src/new.rs", "new")]);
+    write(
+        &first.working_dir,
+        &[(INCLUDE_FILE, ".env\n"), (".env", "SECRET=1")],
+    );
+    git(&first.working_dir, &["add", INCLUDE_FILE]);
+    git(&first.working_dir, &["commit", "-q", "-m", "Include"]);
+
+    let inside = first.working_dir.join("src");
+    let second = create(&inside, "Second", &Cancel::default()).unwrap();
+    assert_eq!(
+        second.worktree.path,
+        desk.root.join(".polar-code/worktrees/app/second")
+    );
+    assert_eq!(second.worktree.source, desk.app());
+    assert_eq!(second.working_dir, second.worktree.path.join("src"));
+    assert!(second.working_dir.join("new.rs").is_file(), "its commits");
+    assert!(second.worktree.path.join(".env").is_file(), "its files");
+    assert_eq!(
+        second.worktree.base,
+        git(&first.working_dir, &["rev-parse", "HEAD"])
+    );
+
+    fs::remove_file(second.worktree.path.join(".env")).unwrap();
+    assert!(matches!(
+        second.worktree.remove().unwrap(),
+        Fate::Goes {
+            unmerged_commits: 0
+        }
+    ));
+    assert!(first.worktree.path.is_dir());
+    assert_eq!(desk.registered(), 1);
+}
+
+#[test]
 fn it_starts_from_whatever_is_checked_out() {
     let desk = Desk::new();
     git(&desk.app(), &["checkout", "-q", "-b", "feature"]);

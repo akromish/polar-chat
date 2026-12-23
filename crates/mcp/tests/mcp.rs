@@ -66,12 +66,31 @@ fn a_client_lists_and_calls_the_browser_tools() {
         json!({"content": [{"type": "text", "text": "ran browser_snapshot"}], "isError": false})
     );
     assert_eq!(replies[3]["error"]["code"], -32601);
+    let only_reads: Vec<&str> = replies[1]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|tool| tool["annotations"]["readOnlyHint"] == true)
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(only_reads, ["chat_options", "chat_list", "chat_read"]);
 }
 
 #[test]
 fn every_listed_tool_can_be_parsed_and_bad_arguments_are_refused() {
     let good = json!({"url": "localhost:3000", "ref": "e1", "text": "hi", "key": "Enter", "pixels": 200, "path": "a.md"});
+    let good_for_chats = json!({"chat": "Fix it", "task": "Fix it", "worktree": false, "message": "Hi", "title": "New"});
     for tool in app_tools() {
+        let mut good = match tool.name.starts_with("chat_") {
+            true => good_for_chats.clone(),
+            false => good.clone(),
+        };
+        if tool.name == "chat_read" {
+            good["message"] = json!(1);
+        }
+        good.as_object_mut()
+            .unwrap()
+            .retain(|name, _| tool.input_schema["properties"].get(name).is_some());
         assert!(
             AppTool::parse(tool.name, &good).is_ok(),
             "{} is listed but not parsed",

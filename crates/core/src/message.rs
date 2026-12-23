@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 
+use crate::chats::{ChatRef, Origin};
 use crate::event::Attachment;
 use crate::paths::file_name;
 
@@ -18,12 +19,14 @@ pub struct Message {
     pub text: String,
     pub uploads: Vec<Upload>,
     pub history: Option<String>,
+    pub origin: Option<Origin>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Upload {
     Image(ImageUpload),
     File { path: PathBuf },
+    Chat(ChatRef),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,14 +54,21 @@ impl Message {
     pub fn images(&self) -> impl Iterator<Item = &ImageUpload> {
         self.uploads.iter().filter_map(|upload| match upload {
             Upload::Image(image) => Some(image),
-            Upload::File { .. } => None,
+            Upload::File { .. } | Upload::Chat(_) => None,
         })
     }
 
     pub fn files(&self) -> impl Iterator<Item = &Path> {
         self.uploads.iter().filter_map(|upload| match upload {
-            Upload::Image(_) => None,
+            Upload::Image(_) | Upload::Chat(_) => None,
             Upload::File { path } => Some(path.as_path()),
+        })
+    }
+
+    pub fn chats(&self) -> impl Iterator<Item = &ChatRef> {
+        self.uploads.iter().filter_map(|upload| match upload {
+            Upload::Chat(chat) => Some(chat),
+            Upload::Image(_) | Upload::File { .. } => None,
         })
     }
 
@@ -121,6 +131,7 @@ impl Upload {
     ) -> Result<Self> {
         match attachment {
             Attachment::File { path } => Ok(Self::File { path: path.clone() }),
+            Attachment::Chat(chat) => Ok(Self::Chat(chat.clone())),
             Attachment::Image { name, file, .. } => {
                 let path = image_path(file).context("its name is not a file name")?;
                 Self::from_image(name, fs::read(path)?).context("it is not an image any more")
@@ -132,6 +143,7 @@ impl Upload {
         match self {
             Self::Image(image) => image.name.clone(),
             Self::File { path } => file_name(path),
+            Self::Chat(chat) => chat.title.clone(),
         }
     }
 
@@ -139,6 +151,7 @@ impl Upload {
         match self {
             Self::Image(image) => image.original.as_deref(),
             Self::File { path } => Some(path),
+            Self::Chat(_) => None,
         }
     }
 }
@@ -148,6 +161,7 @@ impl Attachment {
         match self {
             Self::Image { name, .. } => name.clone(),
             Self::File { path } => file_name(path),
+            Self::Chat(chat) => chat.title.clone(),
         }
     }
 }

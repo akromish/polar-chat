@@ -7,13 +7,16 @@ use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, Image, ImageFormat, KeyDownEvent,
     PathPromptOptions, Pixels, Role, SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
-use polar_core::{Message, Upload, paths};
+use polar_core::{ChatRef, Message, ThreadId, Upload, linked_chat, mention_at, paths};
 use polar_speech::{Event, Recording};
 
+use crate::chat_menu::{ChatMenu, KnownChats, Picking};
 use crate::dictation::Dictation;
+use crate::family::CHAT;
 use crate::theme;
 use crate::ui::{
-    Icon, Submit, TextInput, TextInputEvent, attachment_chip, chip_image, icon, icon_control,
+    Icon, MenuKey, Placement, Submit, TextInput, TextInputEvent, attachment_chip, chip_icon,
+    chip_image, icon, icon_control, popup,
 };
 
 const MODEL_READY: &str = "The speech model is ready. Press the microphone to dictate.";
@@ -51,6 +54,10 @@ struct Dictating {
 
 pub struct MessageInput {
     dictation: Entity<Dictation>,
+    known: Entity<KnownChats>,
+    own_chat: Option<ThreadId>,
+    menu: Option<ChatMenu>,
+    menu_closed_at: Option<usize>,
     dictating: Option<Dictating>,
     note: Option<SharedString>,
     input: Entity<TextInput>,
@@ -66,6 +73,7 @@ impl MessageInput {
         placeholder: impl Into<SharedString>,
         min_rows: usize,
         dictation: Entity<Dictation>,
+        known: Entity<KnownChats>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -75,13 +83,19 @@ impl MessageInput {
             window,
             |this, _, event: &TextInputEvent, window, cx| match event {
                 TextInputEvent::Submitted(text, how) => this.submitted(text, *how, cx),
-                TextInputEvent::Changed => {}
+                TextInputEvent::Changed => this.look_for_mention(cx),
+                TextInputEvent::Menu(key) => this.pressed_in_menu(*key, window, cx),
+                TextInputEvent::PastedChat(text) => this.pasted_chat(text, window, cx),
                 TextInputEvent::PastedFiles(paths) => this.attach_paths(paths, window, cx),
                 TextInputEvent::PastedImage(image) => this.attach_pasted(image, cx),
             },
         );
         Self {
             dictation,
+            known,
+            own_chat: None,
+            menu: None,
+            menu_closed_at: None,
             dictating: None,
             note: None,
             input,
@@ -89,6 +103,106 @@ impl MessageInput {
             problem: None,
             _input_events,
         }
+    }
+
+    pub fn in_chat(mut self, chat: ThreadId) -> Self {
+        self.own_chat = Some(chat);
+        self
+    }
+
+    fn look_for_mention(&mut self, cx: &mut Context<Self>) {
+        let input = self.input.read(cx);
+        let (text, cursor) = (input.text(cx), input.cursor(cx));
+        let typed_at = mention_at(&text, cursor);
+        let starts_at = typed_at.as_ref().map(|range| range.start);
+        if self.menu_closed_at != starts_at {
+            self.menu_closed_at = None;
+        }
+        let menu = typed_at
+            .filter(|_| self.menu_closed_at.is_none())
+            .and_then(|range| {
+                let typed = text[range.start + 1..range.end].to_owned();
+                ChatMenu::of(range, &typed, self.known.read(cx), self.own_chat.as_ref())
+            });
+        self.show_menu(menu, cx);
+    }
+
+    fn show_menu(&mut self, menu: Option<ChatMenu>, cx: &mut Context<Self>) {
+        let open = menu.is_some();
+        self.menu = menu;
+        self.input.update(cx, |input, cx| {
+            input.set_menu_open(open);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn close_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu_closed_at = self.menu.as_ref().map(ChatMenu::starts_at);
+        self.show_menu(None, cx);
+    }
+
+    fn pressed_in_menu(&mut self, key: MenuKey, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = &mut self.menu else {
+            return;
+        };
+        match menu.press(key) {
+            Picking::On => cx.notify(),
+            Picking::Chose(chat) => self.mention(chat, window, cx),
+            Picking::Closed => self.close_menu(cx),
+        }
+    }
+
+    fn picked_in_menu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = self.menu.as_ref();
+        if let Some(chat) = menu.and_then(|menu| menu.chat(index)).cloned() {
+            self.mention(chat, window, cx);
+        }
+        self.focus(window, cx);
+    }
+
+    fn mention(&mut self, chat: ChatRef, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.input.read(cx);
+        let typed_at = mention_at(&input.text(cx), input.cursor(cx));
+        self.show_menu(None, cx);
+        if let Some(typed_at) = typed_at {
+            let title = format!("{} ", quoted(&chat));
+            self.input
+                .update(cx, |input, cx| input.replace(typed_at, &title, window, cx));
+            self.stage_chat(chat, cx);
+        }
+    }
+
+    fn pasted_chat(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let known = self.known.read(cx);
+        let chat = linked_chat(text).and_then(|id| known.get(&id).cloned());
+        let written = match &chat {
+            Some(chat) => quoted(chat),
+            None => text.to_owned(),
+        };
+        self.input
+            .update(cx, |input, cx| input.write(&written, window, cx));
+        if let Some(chat) = chat {
+            self.stage_chat(chat, cx);
+        }
+    }
+
+    fn stage_chat(&mut self, chat: ChatRef, cx: &mut Context<Self>) {
+        self.problem = None;
+        let title = chat.title.clone();
+        self.stage(Ok(Upload::Chat(chat)), &title, cx);
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn chats_offered(&self) -> Option<Vec<String>> {
+        let menu = self.menu.as_ref()?;
+        Some(
+            (0..)
+                .map_while(|index| menu.chat(index))
+                .map(|chat| chat.title.clone())
+                .collect(),
+        )
     }
 
     fn submitted(&mut self, text: &str, how: Submit, cx: &mut Context<Self>) {
@@ -115,6 +229,10 @@ impl MessageInput {
 
     pub fn offers_dictation(&self, cx: &App) -> bool {
         self.dictation.read(cx).is_offered()
+    }
+
+    pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.input.read(cx).is_focused(window, cx)
     }
 
     pub fn is_dictating(&self) -> bool {
@@ -152,9 +270,17 @@ impl MessageInput {
     }
 
     fn start_dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(recording) = self.dictation.read(cx).start() else {
+        let this = cx.entity();
+        let started = self.dictation.update(cx, |dictation, _| {
+            let recording = dictation.start()?;
+            Some((recording, dictation.hand_to(&this)))
+        });
+        let Some((recording, earlier)) = started else {
             return;
         };
+        if let Some(earlier) = earlier {
+            earlier.update(cx, |earlier, cx| earlier.leave_dictation(cx));
+        }
         self.problem = None;
         self.note = None;
         let events = recording.events();
@@ -364,6 +490,8 @@ impl MessageInput {
 
     pub fn clear_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.clear(window, cx));
+        self.menu_closed_at = None;
+        self.show_menu(None, cx);
     }
 
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -400,14 +528,23 @@ impl MessageInput {
     }
 
     fn render_staged(&self, index: usize, staged: &Staged, cx: &Context<Self>) -> AnyElement {
-        let folder = staged
-            .upload
-            .path()
-            .and_then(Path::parent)
-            .map(paths::abbreviate_home);
+        let (lead, detail) = match &staged.upload {
+            Upload::Chat(_) => (
+                chip_icon(Icon::Chat).into_any_element(),
+                Some(CHAT.to_owned()),
+            ),
+            upload => {
+                let folder = upload.path().and_then(Path::parent);
+                let lead = match staged.preview.clone() {
+                    Some(preview) => chip_image(preview).into_any_element(),
+                    None => chip_icon(Icon::File).into_any_element(),
+                };
+                (lead, folder.map(paths::abbreviate_home))
+            }
+        };
         let name = staged.upload.name();
         let remove = format!("Remove {name}");
-        attachment_chip(staged.preview.clone().map(chip_image), name, folder)
+        attachment_chip(lead, name, detail)
             .child(
                 icon_control(("remove-attachment", index), Role::Button, remove)
                     .group("remove-attachment")
@@ -430,7 +567,21 @@ impl MessageInput {
 }
 
 impl Render for MessageInput {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let menu = self.menu.as_ref().map(|menu| {
+            let input = cx.entity().downgrade();
+            let list = menu.render(move |index, window, cx| {
+                input
+                    .update(cx, |this, cx| this.picked_in_menu(*index, window, cx))
+                    .ok();
+            });
+            popup(
+                Placement::AboveLeft,
+                list,
+                window,
+                cx.listener(|this, _, _, cx| this.close_menu(cx)),
+            )
+        });
         let staged: Vec<AnyElement> = self
             .staged
             .iter()
@@ -438,10 +589,12 @@ impl Render for MessageInput {
             .map(|(index, staged)| self.render_staged(index, staged, cx))
             .collect();
         div()
+            .relative()
             .w_full()
             .flex()
             .flex_col()
             .gap_2()
+            .children(menu)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && this.dictating.is_some() {
                     this.cancel_dictation(cx);
@@ -467,6 +620,10 @@ impl Render for MessageInput {
                     .child(problem)
             }))
     }
+}
+
+fn quoted(chat: &ChatRef) -> String {
+    format!("\"{}\"", chat.title.replace('"', "'"))
 }
 
 fn live_text(heard: &str) -> String {

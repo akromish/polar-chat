@@ -1,4 +1,6 @@
 pub mod background;
+pub mod chats;
+pub mod delegation;
 pub mod draft;
 pub mod event;
 pub mod files;
@@ -26,6 +28,7 @@ pub mod worktree;
 pub use background::{
     BackgroundEnd, BackgroundOutcome, BackgroundRun, BackgroundTask, BackgroundWork,
 };
+pub use chats::{Activity, CHAT_LINK, ChatRef, Origin, linked_chat, mention_at};
 pub use draft::Draft;
 pub use event::{
     Attachment, Choice, Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode,

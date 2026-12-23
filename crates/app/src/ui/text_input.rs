@@ -1,10 +1,14 @@
+use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui::{
     App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, Focusable, Image, Pixels,
     SharedString, Subscription, Window, div, prelude::*, px,
 };
-use gpui_component::input::{Enter, InputEvent, Textarea, TextareaState};
+use gpui_component::input::{
+    Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState,
+};
+use polar_core::linked_chat;
 
 use crate::theme;
 
@@ -20,16 +24,27 @@ pub enum Submit {
     Alternate,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuKey {
+    Up,
+    Down,
+    Pick,
+    Close,
+}
+
 pub enum TextInputEvent {
+    Menu(MenuKey),
     Submitted(String, Submit),
     Changed,
     PastedFiles(Vec<PathBuf>),
     PastedImage(Image),
+    PastedChat(String),
 }
 
 pub struct TextInput {
     state: Entity<TextareaState>,
     name: SharedString,
+    menu_open: bool,
     _changes: Subscription,
 }
 
@@ -57,6 +72,7 @@ impl TextInput {
         Self {
             state,
             name,
+            menu_open: false,
             _changes,
         }
     }
@@ -98,6 +114,34 @@ impl TextInput {
             state.set_selected_range(cursor..cursor, cx);
             state.insert(spoken, window, cx);
         });
+    }
+
+    pub fn cursor(&self, cx: &App) -> usize {
+        self.state.read(cx).selected_range().end
+    }
+
+    pub fn replace(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = text.to_owned();
+        self.state.update(cx, |state, cx| {
+            state.set_selected_range(range, cx);
+            state.replace(text, window, cx);
+        });
+    }
+
+    pub fn write(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_owned();
+        self.state
+            .update(cx, |state, cx| state.replace(text, window, cx));
+    }
+
+    pub fn set_menu_open(&mut self, open: bool) {
+        self.menu_open = open;
     }
 
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -154,8 +198,29 @@ impl Render for TextInput {
                 };
                 this.submit(how, cx);
             }))
+            .when(self.menu_open, |around| {
+                around
+                    .capture_action(cx.listener(|_, _: &MoveUp, _, cx| in_menu(MenuKey::Up, cx)))
+                    .capture_action(
+                        cx.listener(|_, _: &MoveDown, _, cx| in_menu(MenuKey::Down, cx)),
+                    )
+                    .capture_action(
+                        cx.listener(|_, _: &IndentInline, _, cx| in_menu(MenuKey::Pick, cx)),
+                    )
+                    .capture_action(cx.listener(|_, _: &Escape, _, cx| in_menu(MenuKey::Close, cx)))
+                    .capture_action(cx.listener(|_, enter: &Enter, _, cx| {
+                        if !enter.secondary && !enter.shift {
+                            in_menu(MenuKey::Pick, cx);
+                        }
+                    }))
+            })
             .child(field)
     }
+}
+
+fn in_menu(key: MenuKey, cx: &mut Context<TextInput>) {
+    cx.stop_propagation();
+    cx.emit(TextInputEvent::Menu(key));
 }
 
 fn spaced(before: &str, spoken: &str, after: &str) -> String {
@@ -182,8 +247,8 @@ fn attachable(item: &ClipboardItem) -> Option<TextInputEvent> {
     if !files.is_empty() {
         return Some(TextInputEvent::PastedFiles(files));
     }
-    if item.text().is_some() {
-        return None;
+    if let Some(text) = item.text() {
+        return linked_chat(&text).map(|_| TextInputEvent::PastedChat(text));
     }
     item.entries.iter().find_map(|entry| match entry {
         ClipboardEntry::Image(image) => Some(TextInputEvent::PastedImage(image.clone())),

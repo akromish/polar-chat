@@ -1214,7 +1214,7 @@ fn rewinding_brings_the_attachments_back() {
         .find_map(|item| match &item.kind {
             ItemKind::UserMessage { attachments, .. } => match &attachments[0] {
                 Attachment::Image { file, .. } => runtime.image_path(file),
-                Attachment::File { .. } => None,
+                Attachment::File { .. } | Attachment::Chat(_) => None,
             },
             _ => None,
         })

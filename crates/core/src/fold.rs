@@ -411,6 +411,7 @@ mod tests {
             attachments: Vec::new(),
             sent_from: None,
             steered: false,
+            origin: None,
         }
     }
 
@@ -420,6 +421,7 @@ mod tests {
             attachments: Vec::new(),
             sent_from: None,
             steered: true,
+            origin: None,
         }
     }
 
@@ -884,7 +886,7 @@ mod tests {
             Layout::of(transcript.items(), transcript.is_turn_active(), kind_of).now(transcript)
         };
         assert_eq!(now(&transcript), None);
-        transcript.push_user_message("hi", Vec::new(), None);
+        transcript.push_user_message("hi", Vec::new(), None, None);
         assert_eq!(now(&transcript), Some(Now::Between));
 
         let mut after = |event: HarnessEvent| {

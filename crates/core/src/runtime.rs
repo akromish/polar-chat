@@ -9,6 +9,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::background::BackgroundWork;
+use crate::chats::Activity;
+use crate::delegation::{Ended, Mentioned, Outline, note};
 use crate::event::{
     Attachment, HarnessEvent, Image, Item, ItemKind, PermissionMode, Response, SessionRef,
     ToolKind, TurnOutcome,
@@ -25,7 +27,7 @@ use crate::model::RunSettings;
 use crate::paths;
 use crate::snooze::Snooze;
 use crate::store::ThreadStore;
-use crate::thread::{DEFAULT_TITLE, ThreadMeta, Unseen, now_millis, title_from};
+use crate::thread::{DEFAULT_TITLE, ThreadId, ThreadMeta, Unseen, now_millis, title_from};
 use crate::transcript::{Change, Transcript};
 use crate::worktree::{Created, Order, Worktree};
 
@@ -47,6 +49,7 @@ pub struct ThreadRuntime {
     harnesses: HarnessRegistry,
     next: Option<Next>,
     carries_history: bool,
+    last_outcome: Option<TurnOutcome>,
 }
 
 struct Next {
@@ -87,6 +90,7 @@ struct RewindTarget {
 enum SentBy {
     User,
     Queue,
+    Chat,
 }
 
 #[derive(Debug, Default)]
@@ -141,6 +145,7 @@ impl ThreadRuntime {
             harnesses: HarnessRegistry::default(),
             next: None,
             carries_history: false,
+            last_outcome: None,
         })
     }
 
@@ -169,6 +174,14 @@ impl ThreadRuntime {
 
     pub fn is_working(&self) -> bool {
         self.transcript.is_turn_active() && self.transcript.requests().is_empty()
+    }
+
+    pub fn activity(&self) -> Activity {
+        match (self.transcript.requests(), self.transcript.is_turn_active()) {
+            ([], false) => Activity::Idle,
+            ([], true) => Activity::Working,
+            _ => Activity::Asking,
+        }
     }
 
     pub fn now_for(&self) -> Duration {
@@ -512,13 +525,9 @@ impl ThreadRuntime {
             Some(_) => None,
             None => self.meta.session.clone(),
         };
-        let events = match (self.meta.wants_worktree, history) {
-            (true, _) => None,
-            (false, None) => self.deliver(&message)?,
-            (false, history) => self.deliver(&Message {
-                history,
-                ..message.clone()
-            })?,
+        let events = match self.meta.wants_worktree {
+            true => None,
+            false => self.deliver(&self.with_notes(&message, history))?,
         };
         self.carries_history = self.meta.handoff.is_some() && !is_command(&message.text);
         let returnable = self.meta.wants_worktree.then(|| message.clone());
@@ -529,9 +538,9 @@ impl ThreadRuntime {
         let len_before = self.transcript.items().len();
         let title = title_from(&message.headline());
         let switched = self.announce();
-        let item = self
-            .transcript
-            .push_user_message(message.text, attachments, sent_from);
+        let item =
+            self.transcript
+                .push_user_message(message.text, attachments, sent_from, message.origin);
         self.turn_started = Some(Instant::now());
         self.now_started = self.turn_started;
         if self.meta.title == DEFAULT_TITLE {
@@ -539,7 +548,7 @@ impl ThreadRuntime {
         }
         let worktree = returnable.map(|message| {
             let cancel = Cancel::default();
-            let title = title_from(&message.headline());
+            let title = self.meta.title.clone();
             self.awaiting_worktree = Some(AwaitingWorktree {
                 message,
                 item_id: item.id.clone(),
@@ -605,7 +614,7 @@ impl ThreadRuntime {
             Err(error) => return self.take_back(awaiting, Some(format!("{error:#}"))),
         };
         self.meta.work_in(created.worktree, created.working_dir);
-        match self.deliver(&awaiting.message) {
+        match self.deliver(&self.with_notes(&awaiting.message, None)) {
             Ok(events) => {
                 self.turn_started = Some(Instant::now());
                 self.now_started = self.turn_started;
@@ -626,6 +635,12 @@ impl ThreadRuntime {
         self.turn_started = None;
         self.stopping = false;
         self.queue_paused = true;
+        self.last_outcome = Some(match &problem {
+            Some(message) => TurnOutcome::Failed {
+                message: message.clone(),
+            },
+            None => TurnOutcome::Interrupted,
+        });
         self.meta.unseen = problem.as_ref().map(|_| Unseen::Failure);
         if problem.is_some() {
             self.meta.set_snoozed(None);
@@ -677,18 +692,100 @@ impl ThreadRuntime {
             bail!("No turn is running.");
         }
         let attachments = self.keep_uploads(&message.uploads)?;
-        let mut queued = Queued::new(message.clone(), attachments);
-        queued.steering = how == FollowUp::Steer
-            && self.can_steer()
-            && self
-                .session
-                .as_mut()
-                .is_some_and(|session| session.steer(&queued.id, &message).is_ok());
-        self.meta.queue.push(queued);
+        self.line_up(message, attachments, how);
         self.queue_paused = false;
         self.meta.set_snoozed(None);
         self.meta.touch();
         Ok(self.queue_changed())
+    }
+
+    fn line_up(&mut self, message: Message, attachments: Vec<Attachment>, how: FollowUp) {
+        let steers = how == FollowUp::Steer && self.can_steer();
+        let noted = steers.then(|| self.with_notes(&message, None));
+        let mut queued = Queued::new(message, attachments);
+        queued.steering = noted.is_some_and(|message| {
+            self.session
+                .as_mut()
+                .is_some_and(|session| session.steer(&queued.id, &message).is_ok())
+        });
+        self.meta.queue.push(queued);
+    }
+
+    pub fn receive(&mut self, message: Message) -> Result<Sent> {
+        if self.deleted {
+            bail!("This chat has been deleted.");
+        }
+        let attachments = self.keep_uploads(&message.uploads)?;
+        if !self.transcript.is_turn_active() && !self.is_queue_paused() {
+            return self
+                .start_turn(message, attachments.clone(), None, SentBy::Chat)
+                .inspect_err(|_| self.discard(&attachments));
+        }
+        self.line_up(message, attachments, FollowUp::Steer);
+        Ok(Sent {
+            update: self.queue_changed(),
+            events: None,
+            worktree: None,
+        })
+    }
+
+    fn with_notes(&self, message: &Message, history: Option<String>) -> Message {
+        let mentioned: Vec<Mentioned> = message
+            .chats()
+            .map(|chat| Mentioned {
+                chat: chat.clone(),
+                meta: self.store.load_meta(&chat.id),
+                log: self.store.log_path(&chat.id),
+            })
+            .collect();
+        let has_tools = self.tools.is_some() && self.capabilities().app_tools;
+        let note = note(&self.meta, message.origin.as_ref(), &mentioned, has_tools);
+        let notes: Vec<String> = history.into_iter().chain(note).collect();
+        Message {
+            history: (!notes.is_empty()).then(|| notes.join("\n\n")),
+            ..message.clone()
+        }
+    }
+
+    pub fn set_reports_to(&mut self, receiver: &ThreadId) -> Update {
+        let changed = self.meta.set_reports_to(receiver);
+        self.meta_update(changed)
+    }
+
+    pub fn forget_report_to(&mut self, receiver: &ThreadId) -> Update {
+        let changed = self.meta.forget_report_to(receiver);
+        self.meta_update(changed)
+    }
+
+    pub fn reported_to(&mut self, receiver: &ThreadId) -> Update {
+        let changed = self.meta.reported_to(receiver);
+        self.meta_update(changed)
+    }
+
+    pub fn rename(&mut self, title: &str) -> Update {
+        let changed = self.meta.rename(title);
+        self.meta_update(changed)
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.transcript.is_turn_active() || (!self.queue_paused && !self.meta.queue.is_empty())
+    }
+
+    pub fn ended(&self) -> Ended {
+        match &self.last_outcome {
+            Some(outcome) => Ended::with(outcome),
+            None => Ended::of(self.transcript.last_turn()),
+        }
+    }
+
+    pub fn outline(&self) -> Outline {
+        let outline = Outline::of(self.transcript.last_turn());
+        let running_for = self.turn_started.map(|started| started.elapsed());
+        Outline {
+            ended: self.ended(),
+            worked_for: running_for.or(outline.worked_for),
+            ..outline
+        }
     }
 
     pub fn send_queued(&mut self, id: &str) -> Result<Sent> {
@@ -704,7 +801,7 @@ impl ThreadRuntime {
             self.meta.queue.insert(0, entry);
             self.queue_paused = false;
         } else {
-            let message = self.queued_message(index)?;
+            let message = self.with_notes(&self.queued_message(index)?, None);
             match self.session.as_mut() {
                 Some(session) => session.steer(id, &message)?,
                 None => bail!("This chat has no running session."),
@@ -769,6 +866,7 @@ impl ThreadRuntime {
             text: entry.text.clone(),
             uploads,
             history: None,
+            origin: entry.origin.clone(),
         })
     }
 
@@ -799,6 +897,7 @@ impl ThreadRuntime {
             attachments,
             sent_from,
             steered,
+            origin: None,
         } = &items[index].kind
         else {
             return None;
@@ -860,6 +959,7 @@ impl ThreadRuntime {
         self.meta.rewound = target.session.is_some();
         self.meta.session = target.session;
         self.meta.unseen = None;
+        self.last_outcome = Some(TurnOutcome::Interrupted);
         Ok(Rewound {
             update: Update {
                 change: Change {
@@ -874,6 +974,7 @@ impl ThreadRuntime {
                 text: target.text,
                 uploads,
                 history: None,
+                origin: None,
             },
         })
     }
@@ -916,6 +1017,7 @@ impl ThreadRuntime {
                 "{} is no longer there. Remove it from the message, or attach it again.",
                 path.display()
             ),
+            Upload::Chat(chat) => Ok(Attachment::Chat(chat.clone())),
         }
     }
 
@@ -924,7 +1026,7 @@ impl ThreadRuntime {
             .iter()
             .filter_map(|attachment| match attachment {
                 Attachment::Image { file, .. } => Some(file.as_str()),
-                Attachment::File { .. } => None,
+                Attachment::File { .. } | Attachment::Chat(_) => None,
             });
         self.store.discard_images(&self.meta.id, images);
     }
@@ -1052,6 +1154,7 @@ impl ThreadRuntime {
                     self.meta.set_snoozed(None);
                 }
                 self.meta.unseen = Unseen::after(outcome);
+                self.last_outcome = Some(outcome.clone());
                 self.meta.touch();
                 self.stopping = false;
                 self.queue_paused |= matches!(outcome, TurnOutcome::Failed { .. });
@@ -1096,9 +1199,9 @@ impl ThreadRuntime {
             self.now_started = Some(Instant::now());
         }
         if let Some(entry) = taken {
-            let item = self
-                .transcript
-                .push_steered_message(entry.text, entry.attachments);
+            let item =
+                self.transcript
+                    .push_steered_message(entry.text, entry.attachments, entry.origin);
             change.finished.push(item);
         }
         if turn_ended || was_working != self.is_working() {

@@ -1,6 +1,6 @@
 # Privacy policy for Polar Code
 
-Effective and last updated: 2026-12-22
+Effective and last updated: 2026-12-23
 
 Polar Code is a free, open-source Mac app by
 [akromish](https://github.com/akromish). It has no account and no server of its
@@ -42,7 +42,10 @@ receives under its own policy.
   gets your messages, attachments and what its tools read, including pages it
   opens in the app's browser. It passes these to the model provider you use it
   with. If you move a chat to another agent, that one gets what was said and done
-  in it so far. Unless you turn titles off, the first message of a chat is also sent to
+  in it so far. An agent can also find and read your other chats, write to them
+  and start other agents, for example when you refer to a chat or ask for
+  several agents. What one of your chats holds can this way reach another agent
+  and its model provider. Unless you turn titles off, the first message of a chat is also sent to
   your default agent to name it.
   See the policies of [Anthropic](https://www.anthropic.com/legal/privacy) and
   [OpenAI](https://openai.com/policies/privacy-policy/), or of the provider you

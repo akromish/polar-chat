@@ -513,7 +513,7 @@ mod tests {
         let mut handle = start(&harness);
 
         let mut transcript = Transcript::default();
-        transcript.push_user_message("hello", Vec::new(), None);
+        transcript.push_user_message("hello", Vec::new(), None, None);
         handle.session.send(&"hello".into()).unwrap();
         let outcome = play_turn(&mut handle, &mut transcript, Decision::Accept);
 

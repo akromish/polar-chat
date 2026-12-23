@@ -2,13 +2,14 @@ use gpui::{AppContext, Context, EventEmitter, SharedString, Task};
 use polar_core::runtime::{Sent, SessionEvents};
 use polar_core::{
     Created, FollowUp, HarnessId, Message, Order, PermissionMode, Response, RunSettings, Snooze,
-    ThreadRuntime, Update, Worktree,
+    ThreadId, ThreadRuntime, Update, Worktree,
 };
 
 pub enum ThreadEvent {
     TranscriptChanged { updated: Vec<usize> },
     MetaChanged,
     Returned(Message),
+    Stopped,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +119,12 @@ impl Thread {
         self.sent(sent, cx)
     }
 
+    pub fn receive(&mut self, message: Message, cx: &mut Context<Self>) -> bool {
+        self.problem = None;
+        let sent = self.runtime.receive(message);
+        self.sent(sent, cx)
+    }
+
     fn sent(&mut self, sent: anyhow::Result<Sent>, cx: &mut Context<Self>) -> bool {
         match sent {
             Ok(sent) => {
@@ -182,6 +189,7 @@ impl Thread {
         match self.runtime.rewind_to(item_id) {
             Ok(rewound) => {
                 self.publish(rewound.update, cx);
+                cx.emit(ThreadEvent::Stopped);
                 Some(rewound.message)
             }
             Err(error) => {
@@ -204,8 +212,9 @@ impl Thread {
     }
 
     pub fn interrupt(&mut self, cx: &mut Context<Self>) {
-        if let Err(error) = self.runtime.interrupt() {
-            self.report(error, cx);
+        match self.runtime.interrupt() {
+            Ok(()) => cx.emit(ThreadEvent::Stopped),
+            Err(error) => self.report(error, cx),
         }
         cx.notify();
     }
@@ -240,23 +249,37 @@ impl Thread {
 
     pub fn set_completed(&mut self, completed: bool, cx: &mut Context<Self>) {
         let update = self.runtime.set_completed(completed);
-        if update.meta_changed {
-            self.publish(update, cx);
-        }
+        self.publish_if_changed(update, cx);
     }
 
     pub fn set_snoozed(&mut self, snoozed: Option<Snooze>, cx: &mut Context<Self>) {
         let update = self.runtime.set_snoozed(snoozed);
-        if update.meta_changed {
-            self.publish(update, cx);
-        }
+        self.publish_if_changed(update, cx);
     }
 
     pub fn mark_seen(&mut self, cx: &mut Context<Self>) {
         let update = self.runtime.mark_seen();
-        if update.meta_changed {
-            self.publish(update, cx);
-        }
+        self.publish_if_changed(update, cx);
+    }
+
+    pub fn set_reports_to(&mut self, receiver: &ThreadId, cx: &mut Context<Self>) {
+        let update = self.runtime.set_reports_to(receiver);
+        self.publish_if_changed(update, cx);
+    }
+
+    pub fn forget_report_to(&mut self, receiver: &ThreadId, cx: &mut Context<Self>) {
+        let update = self.runtime.forget_report_to(receiver);
+        self.publish_if_changed(update, cx);
+    }
+
+    pub fn reported_to(&mut self, receiver: &ThreadId, cx: &mut Context<Self>) {
+        let update = self.runtime.reported_to(receiver);
+        self.publish_if_changed(update, cx);
+    }
+
+    pub fn rename(&mut self, title: &str, cx: &mut Context<Self>) {
+        let update = self.runtime.rename(title);
+        self.publish_if_changed(update, cx);
     }
 
     pub fn delete(&mut self) -> anyhow::Result<()> {
@@ -307,6 +330,12 @@ impl Thread {
             })
             .ok();
         }));
+    }
+
+    fn publish_if_changed(&mut self, update: Update, cx: &mut Context<Self>) {
+        if update.meta_changed {
+            self.publish(update, cx);
+        }
     }
 
     fn publish(&mut self, update: Update, cx: &mut Context<Self>) {

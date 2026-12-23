@@ -14,11 +14,12 @@ use gpui::{
     MouseUpEvent, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 use polar_core::{
-    Attachment, BackgroundOutcome, BackgroundTask, Capabilities, Choice, Decision, Effort, Fate,
-    FollowUp, Harness, HarnessEvent, HarnessId, HarnessRegistry, Item, ItemKind, Message, Model,
-    PermissionChoice, PermissionMode, Request, RequestKind, Response, RunSettings, Section,
-    Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
-    TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UsageLimit, now_millis, snooze_choices,
+    Attachment, BackgroundOutcome, BackgroundTask, Capabilities, ChatRef, Choice, Decision, Effort,
+    Fate, FollowUp, Harness, HarnessEvent, HarnessId, HarnessRegistry, Item, ItemKind, Message,
+    Model, Origin, PermissionChoice, PermissionMode, Request, RequestKind, Response, RunSettings,
+    Section, Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta,
+    ThreadStore, TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UsageLimit, now_millis,
+    snooze_choices,
 };
 use polar_harness_replay::ReplayHarness;
 use polar_quran::{
@@ -26,6 +27,7 @@ use polar_quran::{
 };
 
 mod accessibility;
+mod chats;
 
 use crate::home_view::{HomeMenu, HomeView};
 use crate::message_input::MessageInput;
@@ -517,6 +519,7 @@ fn typing_on_the_home_screen_and_pressing_enter_starts_a_chat() {
                 attachments: Vec::new(),
                 sent_from: None,
                 steered: false,
+                origin: None,
             }
         );
         assert!(transcript.is_turn_active());
@@ -773,9 +776,16 @@ fn a_chat_that_cannot_start_stays_on_the_home_screen() {
     assert!(app.store.list().unwrap().is_empty());
 }
 
+fn another_chat(title: &str) -> ChatRef {
+    ChatRef {
+        id: ThreadId::generate(),
+        title: title.into(),
+    }
+}
+
 #[test]
 fn gallery_of_every_transcript_state() {
-    const SIZE: (f32, f32) = (1100., 2550.);
+    const SIZE: (f32, f32) = (1100., 2750.);
     let harness = ReplayHarness::from_jsonl(GALLERY_SCRIPT, Duration::ZERO).unwrap();
     let mut app = open_workspace(harness, SIZE, |store| {
         let id = ThreadId::generate();
@@ -792,6 +802,7 @@ fn gallery_of_every_transcript_state() {
                 attachments: Vec::new(),
                 sent_from: None,
                 steered: false,
+                origin: None,
             },
             ItemKind::Reasoning {
                 text: "I should look before answering.".into(),
@@ -833,9 +844,29 @@ fn gallery_of_every_transcript_state() {
                     Attachment::File {
                         path: "/srv/expedition/route.csv".into(),
                     },
+                    Attachment::Chat(another_chat("The first route")),
                 ],
                 sent_from: None,
                 steered: false,
+                origin: None,
+            },
+            ItemKind::UserMessage {
+                text: "A message that the agent of another chat sent".into(),
+                attachments: Vec::new(),
+                sent_from: None,
+                steered: false,
+                origin: Some(Origin::Chat {
+                    chat: another_chat("Plan the expedition"),
+                }),
+            },
+            ItemKind::UserMessage {
+                text: "### [Coast](polar-code://chat/0)\n\n> The coast is mapped.".into(),
+                attachments: Vec::new(),
+                sent_from: None,
+                steered: false,
+                origin: Some(Origin::Reports {
+                    chats: vec![another_chat("Coast"), another_chat("Glacier")],
+                }),
             },
             ItemKind::Error {
                 message: "The harness stopped before finishing the turn.".into(),
@@ -955,6 +986,7 @@ fn a_tool_image_of_any_shape_stays_whole_and_clear_of_the_next_row() {
                 attachments: Vec::new(),
                 sent_from: None,
                 steered: false,
+                origin: None,
             },
             read("tall.png", &solid_png(1100, 2550, TALL)),
             read("wide.png", &solid_png(1200, 300, WIDE)),
@@ -1035,6 +1067,7 @@ fn every_image_in_a_chat_lights_up_and_opens_over_the_window() {
                 }],
                 sent_from: None,
                 steered: false,
+                origin: None,
             },
             ItemKind::ToolCall {
                 name: "Read".into(),
@@ -3407,6 +3440,8 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     const SIZE: (f32, f32) = (1100., 720.);
     const ROW_TOP: f32 = 157.;
     const ROW_PITCH: f32 = 54.;
+    const COPY_LINK_IN_MENU: f32 = 78.;
+    const DELETE_IN_MENU: f32 = 106.;
     let mut ids = Vec::new();
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |store| {
         for (title, updated_at) in [("First", 1), ("Second", 2), ("Third", 3)] {
@@ -3503,13 +3538,27 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     press(&mut app, MouseButton::Right, at(100., 0));
     app.cx.update(|cx| {
         let offers = window.read(cx).row_menu_offers().unwrap();
-        assert_eq!(offers, ["Complete", "Snooze\u{2026}", "Delete"]);
+        assert_eq!(
+            offers,
+            ["Complete", "Snooze\u{2026}", "Copy link", "Delete"]
+        );
     });
     app.save_snapshot("sidebar-row-menu.png", SIZE);
     press(
         &mut app,
         MouseButton::Left,
-        at(150., 0) + gpui::point(px(0.), px(78.)),
+        at(150., 0) + gpui::point(px(0.), px(COPY_LINK_IN_MENU)),
+    );
+    let copied = app.cx.update(|cx| cx.read_from_clipboard()).unwrap();
+    assert_eq!(
+        polar_core::linked_chat(&copied.text().unwrap()),
+        Some(ids[1].clone())
+    );
+    press(&mut app, MouseButton::Right, at(100., 0));
+    press(
+        &mut app,
+        MouseButton::Left,
+        at(150., 0) + gpui::point(px(0.), px(DELETE_IN_MENU)),
     );
     app.cx
         .update(|cx| assert!(window.read(cx).asking_to_delete()));
@@ -3523,7 +3572,7 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     press(
         &mut app,
         MouseButton::Left,
-        at(150., 1) + gpui::point(px(0.), px(78.)),
+        at(150., 1) + gpui::point(px(0.), px(DELETE_IN_MENU)),
     );
     app.press("enter");
     assert!(app.active().is_none(), "deleting the open chat goes home");
@@ -3550,7 +3599,7 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     press(
         &mut app,
         MouseButton::Left,
-        completed_row + gpui::point(px(30.), px(20.)),
+        completed_row + gpui::point(px(30.), px(-8.)),
     );
     assert_eq!(
         titles(&mut app),
@@ -3735,6 +3784,7 @@ fn search_store(store: &ThreadStore) {
                 attachments: Vec::new(),
                 sent_from: None,
                 steered: false,
+                origin: None,
             },
             _ => ItemKind::AssistantMessage { text },
         },
@@ -4942,6 +4992,7 @@ fn a_reply_is_copied_and_dated_from_the_row_under_it() {
             attachments: Vec::new(),
             sent_from: None,
             steered: false,
+            origin: None,
         };
         let reply = ItemKind::AssistantMessage { text: REPLY.into() };
         for (id_of_item, kind) in [
