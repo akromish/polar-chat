@@ -169,6 +169,12 @@ pub const LABEL_SIZE: f32 = 13.;
 
 pub const SMALL_SIZE: f32 = 12.;
 
+pub const ICON_SIZE: f32 = 20.;
+
+pub const COMPACT_ICON_SIZE: f32 = 16.;
+
+pub const SMALL_ICON_SIZE: f32 = 14.;
+
 pub const GREETING_FONT: &str = "Polar Newsreader";
 
 pub const GREETING_SIZE: f32 = 32.;

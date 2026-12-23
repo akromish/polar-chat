@@ -5,7 +5,7 @@ use gpui::{
 use polar_core::{Model, Query};
 
 use crate::theme;
-use crate::ui::{self, Control, Icon, LineInput, LineInputEvent, control, icon};
+use crate::ui::{self, Control, Icon, LineInput, LineInputEvent, check_slot, control, icon};
 
 const MENU_WIDTH: f32 = 320.;
 
@@ -208,7 +208,5 @@ pub fn row(
         .child(div().truncate().child(name))
         .children(detail.map(|detail| detail.flex_none().text_size(px(theme::SMALL_SIZE))))
         .child(div().flex_1())
-        .child(div().flex_none().size_4().when(selected, |mark| {
-            mark.child(icon(Icon::Check).text_color(theme::accent()))
-        }))
+        .child(check_slot(selected))
 }

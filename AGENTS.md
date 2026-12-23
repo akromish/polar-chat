@@ -36,7 +36,14 @@ harness's name.
 
 Building needs Zig 0.17 and CMake (`brew install zig cmake`) and the submodule
 (`git submodule update --init --depth 1`). The first build of
-libghostty-vt takes about two minutes; after that it is cached.
+libghostty-vt takes about two minutes. `ghostty-sys`'s `build.rs` then keeps
+the library in `~/Library/Caches/polar-ghostty-sys`, named after everything it
+was built from: Ghostty's commit, Zig's version and the options. Every worktree
+and profile takes it from there. A `vendor/ghostty` with changes that are not
+committed neither uses nor fills that folder. Deleting it is always safe.
+`.worktreeinclude` gives a new worktree the build output of the other crates,
+but not of ours, which cargo builds again anyway. Do not share one `target`
+between worktrees: our crates would overwrite each other's output.
 
 ## Code comments
 
@@ -51,9 +58,18 @@ itself uses, such as the module docstring `record.py` prints as its usage.
 
 ```sh
 cargo fmt --all
-cargo clippy --workspace --all-targets   # no warnings
-cargo test --workspace
+scripts/one-at-a-time.sh cargo clippy --workspace --all-targets   # no warnings
+scripts/one-at-a-time.sh cargo test --workspace
 ```
+
+Several chats work in worktrees of this repository at once, and one test run
+can keep every core busy. Start every `cargo build`, `check`, `clippy` and
+`test` through `scripts/one-at-a-time.sh`, also the ones named elsewhere in this
+file. It waits until no other worktree is running one, then runs the command.
+Run one after the other, not side by side. The wait can take minutes, so give
+the command a long time limit or run it in the background; do not go around the
+script because it waits. Do not start the app or a server through it: that
+would hold everyone else up until it quits.
 
 ## The harness contract
 
@@ -224,8 +240,10 @@ turns and validates what it emits.
     changes stay behind, which the home screen says.
   - Ignored files are copied only when the repository's `.worktreeinclude`
     names them, and git itself reads that file. Submodules are filled in only
-    if the original has them. A problem with either is shown in the chat and
-    does not stop it.
+    if the original has them, from the original's own copy, so nothing is
+    downloaded. Their `origin` is then set back to the original's, and git asks
+    that remote only for a commit the original lacks. A problem with either is
+    shown in the chat and does not stop it.
   - `Worktree::fate` says what deleting the chat does to the worktree.
     `Worktree::remove` asks again right before it removes anything. It stays if
     it holds a file that is not committed, an ignored file that differs from

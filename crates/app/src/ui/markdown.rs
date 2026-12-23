@@ -17,14 +17,13 @@ use gpui_component::text::{
 };
 use polar_core::{FileLink, paths};
 
-use super::{Icon, control, icon_button, open_image};
+use super::{Icon, compact_icon_button, control, open_image};
 use crate::theme;
 
 pub const COPIED_FOR: Duration = Duration::from_secs(2);
 
 const CODE_SIZE: f32 = 12.;
 const CODE_LINE_HEIGHT: f32 = 16.;
-const COPY_BUTTON_SIZE: f32 = 24.;
 const COPY_BUTTON_ROOM: f32 = 40.;
 const MENTION: &str = "file-mention";
 const LOCAL_IMAGE: &str = "local-image";
@@ -327,22 +326,20 @@ impl RenderOnce for CopyButton {
             Some(_) => (Icon::Check, "Copied"),
             None => (Icon::Copy, "Copy code"),
         };
-        icon_button("copy", glyph, name)
-            .size(px(COPY_BUTTON_SIZE))
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(self.text.to_string()));
-                copied.update(cx, |copied, cx| {
-                    *copied = Some(cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(COPIED_FOR).await;
-                        this.update(cx, |copied, cx| {
-                            *copied = None;
-                            cx.notify();
-                        })
-                        .ok();
-                    }));
-                    cx.notify();
-                });
-            })
+        compact_icon_button("copy", glyph, name).on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(self.text.to_string()));
+            copied.update(cx, |copied, cx| {
+                *copied = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(COPIED_FOR).await;
+                    this.update(cx, |copied, cx| {
+                        *copied = None;
+                        cx.notify();
+                    })
+                    .ok();
+                }));
+                cx.notify();
+            });
+        })
     }
 }
 

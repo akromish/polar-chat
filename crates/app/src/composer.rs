@@ -147,7 +147,11 @@ pub fn picker(
         .children(lead.map(IntoElement::into_any_element))
         .child(div().min_w_0().truncate().child(label))
         .children(detail.map(|detail| div().text_color(theme::muted()).child(detail)))
-        .child(icon(Icon::ChevronDown).size_3().text_color(theme::muted()))
+        .child(
+            icon(Icon::ChevronDown)
+                .size(px(theme::SMALL_ICON_SIZE))
+                .text_color(theme::muted()),
+        )
 }
 
 pub fn effort_label(effort: Effort) -> &'static str {
