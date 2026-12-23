@@ -109,7 +109,7 @@ corner radius, centered on a 1024 canvas.
 
 - **The tip** is flat and has two tones, a lit side and a shaded one.
 - **The lines** are amber, as if lit from inside, and darken with depth.
-- **The sky and the water** are two flat warm charcoals. Where they meet is
+- **The sky and the water** are two flat neutral charcoals. Where they meet is
   the waterline.
 
 To rebuild the raster files after changing `app-icon.svg`, render it at
