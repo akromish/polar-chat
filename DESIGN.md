@@ -601,6 +601,13 @@ with a border and radius 10, in 12 px mono on 16 px lines, with 12 of padding.
 At its top right is a 24 px copy button, always shown, which turns into a
 check for two seconds. A single line stands level with the button, and no
 line runs under it. The language is not named.
+Under a finished turn's answer, at its left edge, is a row like the one under a
+user message: copy, which takes the reply as it was written, in markdown, and
+when the turn ended in 12 px `muted`: "Just now", "5 minutes ago", "3 hours
+ago", "Yesterday", then days, weeks, months and years. Its tooltip is the date
+and time ("Dec 21, 2026, 7:10 PM"). A time under 12 hours old is told in hours,
+also across midnight. A reply in a turn that still runs has no row, and one
+whose turn was cut off has no time.
 
 **Diving.** While a harness works, the transcript ends with the
 working mark at 16 and "Diving…" in 14 px `muted`, at the left of the column,
@@ -904,7 +911,8 @@ is in use.
 
 **Tooltip** (`Control::hint`, `Control::hint_with_shortcut`). For every button
 that is only an icon, and for a control whose label does not say all of it: the
-repo picker, "New worktree" and the model picker. After half a second under the
+repo picker, "New worktree" and the model picker. The time under a reply has one
+too (`ui::hinted_label`). After half a second under the
 pointer, one line of 12 px `background` text on a `text` fill, with radius
 8 and `shadow_lg`, so it stands out from every surface in both palettes. Its
 shortcut follows in `theme::muted_on_text`, the other palette's `muted`. It

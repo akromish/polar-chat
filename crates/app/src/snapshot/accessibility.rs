@@ -29,11 +29,12 @@ struct Node {
 
 impl Node {
     fn is_control(&self) -> bool {
-        const NOT_CONTROLS: [&str; 11] = [
+        const NOT_CONTROLS: [&str; 12] = [
             "Window",
             "Dialog",
             "AlertDialog",
             "Group",
+            "Label",
             "Menu",
             "RadioGroup",
             "TabList",

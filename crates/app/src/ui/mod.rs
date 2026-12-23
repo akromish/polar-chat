@@ -45,7 +45,7 @@ pub use slider::last_painted_slider;
 pub use slider::{SliderEvent, nearest_stop, slider, stop_position};
 pub use source_view::SourceView;
 pub use text_input::{Submit, TextInput, TextInputEvent};
-pub use tooltip::shortcut_on_hover;
+pub use tooltip::{hinted_label, shortcut_on_hover};
 
 use crate::theme;
 

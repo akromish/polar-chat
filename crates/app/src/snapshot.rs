@@ -4794,6 +4794,86 @@ fn a_sent_message_is_copied_and_edited_from_the_menu_under_it() {
 }
 
 #[test]
+fn a_reply_is_copied_and_dated_from_the_row_under_it() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    const COPY: (f32, f32) = (324., 176.);
+    const TIME: (f32, f32) = (367., 176.);
+    const REPLY: &str = "`main` is now the **only** branch.";
+    let day_ago = now_millis() - 24 * 60 * MINUTE;
+    let time_id = format!(
+        "{:08x}-{:04x}-7000-8000-000000000000",
+        day_ago >> 16,
+        day_ago & 0xffff
+    );
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |store| {
+        let id = ThreadId::generate();
+        let harness = HarnessId::new(ReplayHarness::ID);
+        let meta = ThreadMeta::new(id.clone(), "Branches", harness, "/tmp/branches".into());
+        store.save_meta(&meta).unwrap();
+        let said = ItemKind::UserMessage {
+            text: "clean up the branches".into(),
+            attachments: Vec::new(),
+            sent_from: None,
+            steered: false,
+        };
+        let reply = ItemKind::AssistantMessage { text: REPLY.into() };
+        for (id_of_item, kind) in [
+            ("said", said),
+            ("reply", reply),
+            (&time_id, ItemKind::TurnTime { millis: 900 }),
+        ] {
+            let item = Item {
+                id: id_of_item.into(),
+                kind,
+            };
+            store.append_item(&id, &item).unwrap();
+        }
+    });
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            let id = workspace.threads()[0].id.clone();
+            workspace.select(id, window, cx);
+        })
+        .unwrap();
+    let point_at = |app: &mut Harnessed, x: f32, y: f32| {
+        app.mouse(MouseMoveEvent {
+            position: point(px(x), px(y)),
+            ..Default::default()
+        });
+        app.cx.advance_clock(Duration::from_millis(600));
+        app.cx.run_until_parked();
+        app.cx.capture_screenshot(app.window.into()).unwrap();
+    };
+
+    let fill = crate::theme::text();
+    let hint_under = |app: &mut Harnessed| app.shows(fill, 325..480, 194..214);
+
+    app.save_snapshot("reply-at-rest.png", SIZE);
+    let ink = crate::theme::muted();
+    assert!(!app.shows(ink, 316..400, 166..186), "the row is hidden");
+    point_at(&mut app, 500., 151.);
+    app.save_snapshot("reply-hover.png", SIZE);
+    assert!(app.shows(ink, 316..334, 166..186), "copy is shown");
+    assert!(app.shows(ink, 338..400, 166..186), "the time is shown");
+    assert!(!hint_under(&mut app));
+
+    point_at(&mut app, TIME.0, TIME.1);
+    app.save_snapshot("reply-time-hint.png", SIZE);
+    assert!(hint_under(&mut app), "the time says exactly when");
+
+    point_at(&mut app, 500., 151.);
+    point_at(&mut app, COPY.0, COPY.1);
+    app.save_snapshot("reply-copy-hint.png", SIZE);
+    assert!(hint_under(&mut app), "copy says what it does");
+    app.click(COPY.0, COPY.1);
+    let copied = app
+        .cx
+        .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some(REPLY));
+    app.save_snapshot("reply-copied.png", SIZE);
+}
+
+#[test]
 fn each_block_of_code_in_a_reply_has_its_own_copy_button() {
     const SIZE: (f32, f32) = (1100., 720.);
     const COPY_X: f32 = 1017.;

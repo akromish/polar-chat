@@ -563,6 +563,10 @@ turns and validates what it emits.
   After changing what is hidden, remeasure the entries that changed.
 - A thread writes its own switches of harness and times its own turns: the runtime appends a `TurnTime` item when
   a turn ends. A harness never emits one.
+- When a turn ended is the time in its `TurnTime`'s id, a UUID v7
+  (`Item::made_at`), so chats from before the app showed it have it too. Keep
+  `new_item_id` on v7. `Layout::answer_at` says which reply is a turn's answer
+  and when it ended, and `Moment` puts that into words.
 - A harness sorts its own tool names into kinds with `Harness::tool_kind`;
   the fold's summary ("ran 2 commands") counts by kind. `core` knows no
   tool names.

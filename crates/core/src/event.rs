@@ -12,6 +12,16 @@ pub struct Item {
     pub kind: ItemKind,
 }
 
+impl Item {
+    pub fn made_at(&self) -> Option<u64> {
+        let (seconds, nanos) = uuid::Uuid::parse_str(&self.id)
+            .ok()?
+            .get_timestamp()?
+            .to_unix();
+        Some(seconds * 1000 + u64::from(nanos / 1_000_000))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ItemKind {

@@ -1,6 +1,6 @@
 use gpui::{
-    Action, AnyView, App, AppContext as _, Context, Div, Modifiers, SharedString, Window, div,
-    prelude::*, px,
+    Action, AnyView, App, AppContext as _, Context, Div, ElementId, Modifiers, Role, SharedString,
+    Stateful, Window, div, prelude::*, px,
 };
 
 use crate::theme;
@@ -48,6 +48,20 @@ pub fn tooltip(
             .and_then(|action| shortcut(action, window));
         cx.new(|_| Tooltip { label, shortcut }).into()
     }
+}
+
+pub fn hinted_label(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let (label, hint) = (label.into(), hint.into());
+    div()
+        .id(id)
+        .role(Role::Label)
+        .aria_label(format!("{label}, {hint}"))
+        .child(label)
+        .tooltip(tooltip(hint, None))
 }
 
 pub fn shortcut_on_hover(group: &'static str, action: &dyn Action, window: &Window) -> Option<Div> {
