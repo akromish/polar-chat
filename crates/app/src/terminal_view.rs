@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use async_channel::Receiver;
 use gpui::{
@@ -21,6 +22,7 @@ pub const CONTEXT: &str = "Terminal";
 const FONT_SIZE: f32 = 12.;
 const LINE_HEIGHT: f32 = 16.;
 const PADDING: f32 = 12.;
+const READY_WITHIN: Duration = Duration::from_millis(1500);
 const CURSOR_THICKNESS: f32 = 2.;
 const DECORATION_THICKNESS: f32 = 1.;
 
@@ -101,6 +103,7 @@ pub struct TerminalView {
     title: Option<SharedString>,
     selecting: bool,
     scrolled: f32,
+    waiting: Option<String>,
     _events: Task<()>,
 }
 
@@ -126,19 +129,51 @@ impl TerminalView {
             title: None,
             selecting: false,
             scrolled: 0.,
+            waiting: None,
             _events,
         }
     }
 
     fn handle(&mut self, event: TerminalEvent, cx: &mut Context<Self>) {
         match event {
-            TerminalEvent::Changed => {}
+            TerminalEvent::Changed => {
+                if self.terminal.awaits_a_command() {
+                    self.run_what_waits();
+                }
+            }
             TerminalEvent::Title(title) => {
                 self.title = (!title.trim().is_empty()).then(|| title.into());
             }
             TerminalEvent::Exited => cx.emit(TerminalViewEvent::Exited),
         }
         cx.notify();
+    }
+
+    pub fn run(&mut self, command: String, cx: &mut Context<Self>) {
+        self.waiting = Some(command);
+        if self.terminal.awaits_a_command() {
+            self.run_what_waits();
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(READY_WITHIN).await;
+            this.update(cx, |this, _| this.run_what_waits()).ok();
+        })
+        .detach();
+    }
+
+    fn run_what_waits(&mut self) {
+        if let Some(command) = self.waiting.take() {
+            self.terminal.run(&command);
+        }
+    }
+
+    pub fn is_free(&self) -> bool {
+        self.waiting.is_none() && !self.terminal.is_running_something()
+    }
+
+    pub fn text(&self) -> String {
+        self.terminal.text()
     }
 
     pub fn title(&self) -> Option<SharedString> {

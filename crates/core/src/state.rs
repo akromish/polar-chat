@@ -156,6 +156,10 @@ impl ChatState {
         }
     }
 
+    pub fn full_access_still_asks(&self) -> Option<&str> {
+        self.harness.as_ref()?.full_access_still_asks()
+    }
+
     pub fn tool_kind(&self, tool_name: &str) -> ToolKind {
         self.harness
             .iter()

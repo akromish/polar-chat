@@ -104,10 +104,19 @@ pub struct ThreadMeta {
     pub queue: Vec<Queued>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<Beside>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reports_to: Vec<ThreadId>,
     #[serde(skip)]
     pub machine: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Beside {
+    pub chat: ThreadId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_read: bool,
 }
 
 fn first_meta_version() -> u32 {
@@ -147,8 +156,29 @@ impl ThreadMeta {
             unseen: None,
             queue: Vec::new(),
             parent: None,
+            beside: None,
             reports_to: Vec::new(),
             machine: None,
+        }
+    }
+
+    pub fn side_chat(&self) -> Self {
+        Self {
+            repo: self.repo.clone(),
+            model: self.model.clone(),
+            effort: self.effort,
+            permission_mode: self.permission_mode,
+            machine: self.machine.clone(),
+            beside: Some(Beside {
+                chat: self.id.clone(),
+                was_read: false,
+            }),
+            ..Self::new(
+                ThreadId::generate(),
+                DEFAULT_TITLE,
+                self.harness.clone(),
+                self.working_dir.clone(),
+            )
         }
     }
 

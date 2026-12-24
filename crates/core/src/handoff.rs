@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::chats::sender;
+use crate::chats::{ChatRef, sender};
 use crate::event::{Attachment, Item, ItemKind, SessionRef, ToolStatus, TurnOutcome};
 use crate::harness::HarnessId;
 
@@ -43,9 +43,14 @@ pub struct Parked {
 pub struct History<'a> {
     pub items: &'a [Item],
     pub seen: Option<&'a str>,
-    pub from: &'a str,
+    pub told: Told<'a>,
     pub image_path: &'a dyn Fn(&str) -> Option<PathBuf>,
     pub log: PathBuf,
+}
+
+pub enum Told<'a> {
+    MovedFrom(&'a str),
+    Beside(&'a ChatRef),
 }
 
 struct Entry {
@@ -96,14 +101,15 @@ impl History<'_> {
         }
 
         entries.sort_by_key(|entry| entry.index);
-        let intro = match start {
-            0 => format!(
-                "The user moved this chat to you from {}. This is the conversation so far.",
-                self.from
+        let intro = match (&self.told, start) {
+            (Told::MovedFrom(harness), 0) => format!(
+                "The user moved this chat to you from {harness}. This is the conversation so far."
             ),
-            _ => format!(
-                "The user moved this chat back to you from {}. This is what happened since your last turn.",
-                self.from
+            (Told::MovedFrom(harness), _) => format!(
+                "The user moved this chat back to you from {harness}. This is what happened since your last turn."
+            ),
+            (Told::Beside(chat), _) => format!(
+                "The user opened this chat beside another one, {chat}, to ask or do something apart from it. This is what was said there so far. That chat goes on by itself and may be at work in the same folder."
             ),
         };
         let note = left_out.then(|| {
@@ -291,7 +297,7 @@ mod tests {
         History {
             items,
             seen,
-            from: "Claude Code",
+            told: Told::MovedFrom("Claude Code"),
             image_path: &|file| Some(PathBuf::from("/images").join(file)),
             log: "/chats/1/log.jsonl".into(),
         }

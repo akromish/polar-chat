@@ -603,6 +603,7 @@ impl Workspace {
                 };
                 link.answer_panel(call, self.show_file_for_agent(&chat, link_to, window, cx));
             }
+            AppTool::ReadTerminal => link.answer_panel(call, self.read_terminal(&chat, cx)),
             AppTool::Chat(_) | AppTool::UpdatePlan(_) => {
                 refused("This tool is answered on the chat's own machine.".into())
             }

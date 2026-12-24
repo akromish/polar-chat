@@ -8,7 +8,7 @@ use polar_core::{Choices, FileLink, Image as Picture, Load, Machine, ModelPick};
 use polar_remote::{Connector, Host, HostOptions, Link, Wire};
 use serde_json::json;
 
-use super::chats::{Crew, open_chat};
+use super::chats::{Crew, chat_beside, open_chat};
 use super::*;
 use crate::settings_view::SettingsEvent;
 
@@ -468,6 +468,66 @@ fn a_file_there_is_shown_here_and_the_browser_stays_shut() {
         let file = panel.and_then(|(panel, _)| panel.read(cx).file());
         file.is_some_and(|file| file.read(cx).problem().is_some())
     });
+}
+
+#[test]
+fn a_side_chat_and_the_folder_of_a_chat_there_are_shown_here() {
+    let crew = Crew::default();
+    let pc = Pc::new(&crew);
+    let radio = pc.dir.path().join("git/radio");
+    std::fs::write(radio.join("dial.rs"), "fn dial() {}\n").unwrap();
+    git(&radio, &["init", "-q", "-b", "main"]);
+    git(&radio, &["add", "."]);
+    git(&radio, &["commit", "-q", "-m", "First"]);
+    std::fs::write(radio.join("dial.rs"), "fn dial() { turn() }\n").unwrap();
+
+    let mut app = open_beside(&pc);
+    with_app_keys(&mut app);
+    go_there(&mut app);
+    let home = app.home();
+    app.cx
+        .update(|cx| home.update(cx, |home, cx| home.pick_repo(Some("radio"), cx)));
+    let (thread, _) = start_there(&mut app, "Tune the radio");
+    sent_first(&mut app, &crew);
+    crew.reply(0, "It is tuned to 98.2.");
+    wait_for_reply(&mut app, &thread, "It is tuned to 98.2.");
+
+    app.press("cmd-shift-g");
+    let (panel, _) = panel_of(&mut app);
+    let changes = app.cx.update(|cx| panel.read(cx).changes()).unwrap();
+    app.wait_until("the changes there are shown", |cx| {
+        let told = changes.read(cx).told();
+        told.contains(&"fn dial() { turn() }".to_owned())
+    });
+    app.press("cmd-shift-f");
+    let files = app.cx.update(|cx| panel.read(cx).files()).unwrap();
+    app.wait_until("the files there are listed", |cx| {
+        files.read(cx).told() == ["dial.rs"]
+    });
+
+    app.press("cmd-;");
+    let side = chat_beside(&mut app).unwrap();
+    app.save_snapshot("machines-side-chat-empty.png", SIZE);
+    assert_eq!(pc.store().list().unwrap().len(), 1, "nothing is kept yet");
+    app.press("w h y enter");
+    app.wait_until("it has started there", |_| {
+        let members = crew.0.lock().unwrap();
+        members.len() == 2 && !members[1].sent.is_empty()
+    });
+    let sent = crew.sent_to(1).remove(0);
+    assert_eq!(sent.text, "why");
+    let history = sent.history.unwrap_or_default();
+    assert!(history.contains("It is tuned to 98.2."), "{history}");
+    assert_eq!(crew.0.lock().unwrap()[1].options.working_dir, radio);
+    crew.reply(1, "Because of the noise.");
+    let window = app.window;
+    let side = app.cx.update(|cx| {
+        let chat = side.read(cx).chat(cx);
+        window.read(cx).thread(&chat).unwrap()
+    });
+    wait_for_reply(&mut app, &side, "Because of the noise.");
+    app.wait_until("both are listed", |cx| window.read(cx).threads().len() == 2);
+    app.save_snapshot("machines-side-chat.png", SIZE);
 }
 
 #[test]

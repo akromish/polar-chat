@@ -801,6 +801,32 @@ fn a_mode_change_the_harness_reports_updates_the_thread() {
 }
 
 #[test]
+fn a_mode_the_harness_refuses_is_told_to_the_user() {
+    let fixture = fixture();
+    let mut runtime = open(&fixture, replay(Duration::from_millis(20)));
+    runtime
+        .set_permission_mode(PermissionMode::FullAccess)
+        .unwrap();
+    let events = runtime.send("go").unwrap().events.unwrap();
+    let mut reports = |mode| {
+        let changed = HarnessEvent::PermissionModeChanged { mode };
+        runtime.handle_event(events.generation, changed).problem
+    };
+
+    let problem = reports(PermissionMode::Ask).unwrap();
+    assert!(
+        problem.contains("did not allow Full access, so this chat is on Ask for approval"),
+        "{problem}"
+    );
+    assert_eq!(reports(PermissionMode::Ask), None);
+    assert_eq!(
+        reports(PermissionMode::FullAccess),
+        None,
+        "more than was asked for is no refusal"
+    );
+}
+
+#[test]
 fn a_generated_title_replaces_the_first_line_and_is_saved() {
     let fixture = fixture();
     let mut runtime = open(&fixture, replay(Duration::ZERO));

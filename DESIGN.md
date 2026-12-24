@@ -341,7 +341,7 @@ Fixed measures:
 | Home column | 570 |
 | The user's bubble | 80% of the column at most |
 | Menu | 200 to 300 wide |
-| Menu with a search | 320 by 320, always |
+| Menu with a search | 320 or 380 wide, and as high as the longest list of models |
 | Menu of chats to mention | 360 wide |
 | A subagent's row in the sidebar | 28 high |
 | Modal panel | 80% of the window, 860 by 640 at most |
@@ -455,7 +455,12 @@ request is not colored by whether it allows or denies.
 The prominent form is filled with `accent` and its icon is drawn in
 `background`; a screen has one, and it sends. The plain form uses `button`.
 While a harness works, Stop is alone. With something written, Send stands at
-its left, and Stop keeps its place, so it never moves under the pointer.
+its left, and Stop keeps its place, so it never moves under the pointer. Send does
+with the message what the setting says. At its left stands a button with a word, as
+high as the round ones and with round ends, that does the other for this one
+message: "Queue" where messages are steered, "Steer" where they are queued. It is
+there only while a turn runs that can take a message, and its tooltip names
+Cmd+Return.
 
 **Quiet button** (`ui::quiet_icon_button`). An icon and a label in `muted`
 with no fill. Under the pointer it gains the `hover` fill and `text`. For
@@ -474,9 +479,10 @@ The pickers under the composer sit outside its frame, right-aligned.
 
 **Menu with a search** (`search_menu.rs`). What the model and the repo picker
 open: a panel built like a menu, whose size stays the same while it is searched
-or another harness is looked at, so nothing moves. The repo picker's is 320 by
-320. The model picker's is 380 wide and as high as the longest list of models
-any harness has, up to six rows, past which the list scrolls. A 36 px search field,
+or another harness is looked at, so nothing moves. The model picker's is 380 wide
+and as high as the longest list of models any harness has, up to six rows, past
+which the list scrolls. The repo picker's is 320 wide and as high as the model
+picker's, so the two next to each other open alike, and at least three rows high. A 36 px search field,
 "Search models" or "Search repos", stands over a hairline, and the list under
 it takes the room that is left and scrolls. It opens at the current choice with
 the keyboard in the field, which has no accent border because nothing else in
@@ -487,7 +493,10 @@ composer has the keyboard again. The model picker has the reasoning slider and
 the model's switches on one line of 36 px under another hairline; the switches go
 on a line of their own when they do not fit. With more than one harness their logos stand in a
 rail at its left, on the home screen and in a chat alike. Looking at another
-harness changes nothing until one of its models is picked.
+harness changes nothing until one of its models is picked. The model that names
+chats is picked in the same menu in Settings: every harness that can name one is in
+the rail, whatever the chats run on, with no reasoning levels, and "Off" stands
+at its foot, under a hairline, with what it means in `muted`.
 
 With other machines in Settings, the machine picker comes before all the others:
 "Any machine", then "This Mac", then the machines by name, in `text`. "Any machine"
@@ -544,9 +553,18 @@ is attached. With no match there is no menu.
 padding. A row has radius 8 and takes the `button` fill under the pointer.
 The current choice carries an accent check at the right edge. A row may
 have a one-line description in 12 px `muted`, and a menu may have a heading
-in the same style. A risky row has `danger` text. A menu opened by a right
+in the same style. A row may start with a 16 px icon, and end with its shortcut in
+12 px `muted`. A row of another kind than those above it has a hairline over it. A
+risky row has `danger` text. A menu opened by a right
 click has its top-left corner at the pointer. Past 320 high its rows scroll
 under the heading.
+
+**Permission mode.** Each mode has an icon, in its menu and on the picker: a question
+mark for "Ask for approval", a pencil for "Accept edits", a shield for "Approve for
+me", a list of steps for "Plan only" and an open lock for "Full access", which is
+`danger` like its word. The others are `muted`. Where a harness still asks in full
+access, the row's description says when. The home screen says it too, in 12 px
+`muted` under the pickers, once full access is chosen there.
 
 **Confirmation.** Asked before a choice that cannot be undone. A modal: the
 scrim, then a 380 wide panel in `background` with a border, radius 14, a
@@ -594,6 +612,14 @@ text under it. While files are dragged over the page, anywhere on it, the
 frame's border is `accent` and "Drop to attach" in `accent` stands beside
 the paperclip, in place of the text while the composer is one line. Nothing else on the page changes.
 
+**Mark of a pasted image.** An image that is pasted into a text that has already
+begun leaves "Image 1" where the cursor was: one piece in the text, in a hairline
+border, that the cursor steps over and Delete takes out whole. The number is the
+image's place among those attached, and follows when one is taken away. Taking out
+the image takes out its mark; taking out the mark leaves the image. With nothing
+written there is no mark, because the image is then not about a place. In the sent
+message it reads "[Image 1]".
+
 **Dictation.** The microphone (`Icon::Microphone`, `ui::icon_switch`) is a 28
 px switch, not a second round button: `muted` with no fill when off, `accent`
 on the `button` fill when on. It keeps its icon and its place, because the
@@ -639,7 +665,8 @@ chat's title as a link to it. The turn it starts is drawn like any other.
 **Attachment** (`ui::attachment_chip`). A `background` box with a border and
 radius 10: a 38 px square of the image, cropped to fill it, or `Icon::File`
 in `muted`; then the name, and under it the folder it is in, in 12 px
-`muted`, both cut in the middle. A pasted image has no folder. In the
+`muted`, both cut in the middle. A pasted image has no folder; if the
+text has marks of images, each image says there which one it is: "Image 1". In the
 composer a 14 px close mark takes it out again. Another chat is attached the
 same way, with `Icon::Chat`, its title as it is now, and "Chat" under it. In the
 transcript a click on it opens that chat.
@@ -661,8 +688,9 @@ another chat sent has the same bubble, and over it, right-aligned in 13 px
 the column, drawn by `ui::markdown`. A block of code in it is a `surface` box
 with a border and radius 10, in 12 px mono on 16 px lines, with 12 of padding.
 At its top right is a 24 px copy button, always shown, which turns into a
-check for two seconds. A single line stands level with the button, and no
-line runs under it. The language is not named.
+check for two seconds. A block of shell commands has a second one at its left, "Run
+in terminal" (`Icon::Play`). A single line stands level with the buttons, and no
+line runs under them. The language is not named.
 Under a finished turn's answer, at its left edge, is a row like the one under a
 user message: copy, which takes the reply as it was written, in markdown, and
 when the turn ended in 12 px `muted`: "Just now", "5 minutes ago", "3 hours
@@ -903,10 +931,14 @@ on the page color behind a hairline. Each chat has its own. The button that
 shows and hides it (`Icon::Panel`, also Cmd+J) sits at the window's top
 right and never moves, so the panel's header and, while it is closed, the
 chat's header leave room for it. Its left edge drags like the sidebar's,
-and a double click puts the width back to 480. Empty, or after the `+`
-at the end of its tabs, it lists what it can open under "Open beside this
+and a double click puts the width back to 480. Empty, it lists what it can open
+under "Open beside this
 chat": a row with the thing's icon, its name, a 12 px detail in `muted`
-(in mono for the folder a terminal starts in) and its key at the right.
+(in mono for the folder a terminal starts in) and its key at the right. The `+` at
+the end of its tabs opens a menu, "New tab", with the same things in the same order
+and the shortcuts that open them from anywhere: "Changes", "Browser", "Files",
+"Terminal", "Background work", "Subagents" and, under a hairline, "Side chat". What
+is in front stays there until something is picked.
 Background work is offered only for a harness that reports it, with how much
 runs and how much has finished. Subagents are offered only in a chat that has
 some, with how they stand: "1 working, 1 done".
@@ -914,8 +946,16 @@ Under "Changed in this chat" come the files the agent changed last, at most
 five: the name, then its folder in 12 px mono `muted`. The whole list is
 centered and scrolls when it does not fit.
 
+**Panel in place of the chat.** `Icon::Expand` at the header's right, "Fill the
+window", gives the panel the whole page beside the sidebar. The chat is not closed:
+it goes on, and its row in the sidebar stays `selected`. In the button's place then
+stands one with a word, `Icon::Shrink` and "Show session", which brings the chat back
+with the panel at its side, as wide as before. So does choosing the chat in the
+sidebar. Hiding the panel shows the chat alone. "Add to chat" brings the chat back
+too, because that is where the text went. It is not kept from one chat to the next.
+
 **Tabs.** The panel's 48 px header is a row of tabs, one for each thing
-open, then the `+` that shows the list again. A tab is 28 high with radius
+open, then the `+` that opens another. A tab is 28 high with radius
 8: the thing's 16 px icon in `muted`, its name in 13 px cut short with an
 ellipsis at 180 wide, and a 14 px close mark. The current tab is
 `selected` with `text`; the others are `muted`, with `hover` and `text`
@@ -932,7 +972,26 @@ Colors come from `theme::ansi` and the page's `text` and `background`. The
 cursor is a `text` block while the terminal has the keyboard and an
 outline when it does not. A selection is `selection` behind the text; with
 one, the header offers "Add to chat" (Cmd+L), which puts the text in the
-composer as a fenced block and sends nothing.
+composer as a fenced block and sends nothing. A command from a reply runs in a tab
+of its own, which the chat's next commands use again once it is free. A terminal the
+user opened is never typed into.
+
+**Changes** (`changes_view.rs`). How the chat's folder differs from its last commit,
+or, in a worktree of its own, from where that began. A 40 px toolbar says how many
+files and lines, in 13 px `muted`, with added lines in `success` and removed ones in
+`danger`. In a worktree it has a segmented control, "All in this worktree" and "Not
+committed". Under it is one list: a 36 px row for each file with a chevron, its path
+cut in the middle, "new", "deleted" or "renamed" in 12 px `muted`, its lines, and a 24 px
+button that opens the file; then its diff, drawn like a step's, with line numbers in
+`muted`. A file starts open unless more than 400 lines changed. What cannot be shown
+says so in one `muted` line, and so does the whole view: "Nothing has changed since
+the last commit." It follows the files while it is in view and keeps its place.
+
+**Files** (`files_view.rs`). The chat's folder as a tree, folders first. A row is 28
+high and 16 further in for each folder it is in: a chevron and `Icon::Folder`, or
+`Icon::File`, and the name. A click opens a folder in place and a file in a tab of
+its own. The 40 px toolbar has the folder's path in 12 px mono `muted` and "Open
+another", which picks a file from anywhere.
 
 **Browser** (`browser_view.rs`). A web page, drawn by macOS's own web view
 under the app's content, so menus can still open over it. A 40 px toolbar
@@ -998,6 +1057,15 @@ stands with the time, and "Open in main view" (`Icon::ArrowUpRight`). The link t
 the parent is left out, because the parent is in view. Whatever names a subagent of
 the chat on the page opens it here, except its row in the sidebar, which opens it on
 the page like any row. The panel never opens on a subagent by itself.
+
+**Side chat.** A chat beside the one on the page, for a question that should not end
+up in it: "What does this flag do?". It starts on the same harness, model and
+permission mode, in the same folder, and is told what was said so far. The chat it
+stands beside hears nothing of it. Empty, it says so in one centered `muted`
+sentence, and is not kept: it gets its row in the sidebar, among the chats and not
+under one, with its first message. Until it has a title its tab and header say "Side
+chat". Its header is the one of any chat in the panel, without the way back to a
+list.
 
 **Path in a reply.** Inline code that names a file that exists is drawn like
 any inline code, in `accent`, and is underlined under the pointer. A click
@@ -1199,10 +1267,10 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
 - Use the ellipsis character, not three full stops. No emoji.
 - Paths, commands and code are shown exactly as they are, in mono.
 - What the panel offers is named for what it is: "Terminal", "Browser",
-  "File", "Background work" ("Background" on its tab).
+  "File", "Files", "Changes", "Side chat", "Background work" ("Background" on its tab).
   The panel itself is named only by its button, "Show panel" or "Hide panel",
   and by the menu bar, "Toggle Panel"; the empty panel says "Open beside this
-  chat". The address field says "Search or enter an address".
+  chat". "Show session" is the one place a chat is called a session. The address field says "Search or enter an address".
 
 ## Where the app does not match yet
 

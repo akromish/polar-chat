@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
-use polar_core::files::{self, Contents, Stamp, Tail, Unreadable};
+use polar_core::changes::{self, Look};
+use polar_core::files::{self, Contents, Entry, Stamp, Tail, Unreadable};
 use polar_core::{ThreadId, store};
 use polar_remote::{Ask, Link, Ssh};
 use polar_terminal::Command;
@@ -50,6 +51,32 @@ impl Disk {
                 (stamp, place.link.ask(Ask::Read(path)).get().await?)
             }
         })
+    }
+
+    pub async fn list(&self, folder: PathBuf) -> Result<Result<Vec<Entry>, Unreadable>> {
+        match self {
+            Self::Here => Ok(files::list(&folder)),
+            Self::There(place) => place.link.ask(Ask::List(folder)).get().await,
+        }
+    }
+
+    pub async fn changes(
+        &self,
+        folder: PathBuf,
+        since: Option<String>,
+        seen: Option<u64>,
+    ) -> Result<Look> {
+        match self {
+            Self::Here => changes::look(&folder, since.as_deref(), seen),
+            Self::There(place) => {
+                let ask = Ask::Changes {
+                    folder,
+                    since,
+                    seen,
+                };
+                place.link.ask(ask).get().await
+            }
+        }
     }
 
     pub async fn stamp(&self, path: PathBuf) -> Result<Option<Stamp>> {

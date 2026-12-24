@@ -1,4 +1,5 @@
 pub mod background;
+pub mod changes;
 pub mod chats;
 pub mod delegation;
 pub mod draft;
@@ -10,6 +11,7 @@ pub mod former_name;
 mod git;
 pub mod handoff;
 pub mod harness;
+pub mod image_marks;
 pub mod load;
 pub mod message;
 pub mod mirror;
@@ -17,6 +19,7 @@ pub mod model;
 pub mod moment;
 pub mod paths;
 pub mod plan;
+pub mod runnable;
 pub mod runtime;
 pub mod search;
 pub mod settings;
@@ -49,12 +52,14 @@ pub use harness::{
     APP_TOOL_SERVER, Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle,
     SessionOptions, ToolServer,
 };
+pub use image_marks::{image_mark, image_marks, renumbered};
 pub use load::Load;
 pub use message::{ImageUpload, Message, Upload};
 pub use mirror::{Applied, ItemPatch, Patch, Publisher, Snapshot, Standing};
 pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Toggle};
 pub use moment::Moment;
 pub use plan::{MOST_PLAN_STEPS, PLAN_FLAG, PLAN_TOOL, PlanStatus, PlanStep, plan_from_call};
+pub use runnable::runnable;
 pub use runtime::{Prepared, Rewound, Sent, ThreadRuntime, Update};
 pub use search::{Excerpt, Matches, MessageSearch, Query};
 pub use settings::{
@@ -65,7 +70,7 @@ pub use snooze::{Snooze, SnoozeChoice, snooze_choices};
 pub use state::{ChatState, Preparing};
 pub use store::ThreadStore;
 pub use thread::{
-    DEFAULT_TITLE, Section, Sections, ThreadId, ThreadMeta, Unseen, age_label, now_millis,
+    Beside, DEFAULT_TITLE, Section, Sections, ThreadId, ThreadMeta, Unseen, age_label, now_millis,
 };
 pub use transcript::{Change, Transcript};
 pub use unsent::{Drafts, Reopened, Unsent};

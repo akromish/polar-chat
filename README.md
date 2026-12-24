@@ -160,6 +160,8 @@ They go with your next message, which needs no text of its own.
 
 - **Images** (PNG, JPEG, GIF, WebP) are shown to the model and copied into
   the chat's folder, so the chat still shows them if the original goes.
+  An image you paste into a text you have begun leaves "Image 1" at that place, so
+  the model knows which image you mean where.
 - **Files and folders** are given to the agent by path, not copied, so it
   reads and edits the original. Attaching a file lets the agent read it
   without asking, wherever it is.
@@ -200,7 +202,8 @@ setting, "Messages while working":
 - **Queue** keeps it until the turn ends, then sends it. Several go one at a
   time, in order.
 
-Return does what the setting says and Cmd+Return does the other. Messages
+Return does what the setting says and Cmd+Return does the other, for that one
+message. So does the button beside Send, "Queue" or "Steer". Messages
 that have not been read yet are listed above the composer, where a queued one
 can be steered, edited or removed. Stopping the agent, an error or a restart
 pauses the queue; sending any message starts it again.
@@ -409,16 +412,33 @@ Click any image in a chat to see it as large as the window allows.
 
 ## Beside the chat
 
-Cmd+J opens a panel at the right of a chat. It holds a terminal, a web browser,
-files, [background work](#background-work) and [subagents](#several-agents-at-once),
-each in a tab. "Add to chat" in the panel puts what you are looking at into your
-next message.
+Cmd+J opens a panel at the right of a chat. It holds [changes](#changes), a web
+browser, files, a terminal, [side chats](#side-chat),
+[background work](#background-work) and [subagents](#several-agents-at-once),
+each in a tab. The `+` beside the tabs opens another. "Add to chat" in the panel puts
+what you are looking at into your next message.
+
+"Fill the window" at the panel's top right shows it in place of the chat, and "Show
+session" brings the chat back.
+
+### Changes
+
+"Changes" (Cmd+Shift+G) shows how the chat's folder differs from its last commit,
+file by file, also what is new and not added yet. In a chat with a worktree it shows
+everything since the worktree was made, or only what is not committed. It follows
+the files while you look, and needs a git repository.
 
 ### Terminal
 
 "Terminal" (T) in the empty panel starts your shell in the folder the chat works in.
 The agent does not see it. To show it something, select the text and choose "Add to
 chat" (Cmd+L).
+
+When a reply has a shell command in a block of code, the play button beside the copy
+button runs it in a terminal of its own, in the chat's folder. The agent can read
+that terminal, so you can say "look at the output" instead of copying it, and it
+reads only the terminals its commands were run in. The command runs as you, outside
+the agent's permission mode, so read it before you press.
 
 ### Browser
 
@@ -433,10 +453,12 @@ sign-ins there, so in "Ask for approval" the chat may ask you before a tool is u
 
 ### Files
 
+"Files" (Cmd+Shift+F) lists the chat's folder. Click a file to open it, or choose
+"Open another" for one from anywhere on your Mac.
+
 When the agent writes a report or a plan, it can open it in the panel itself. You
 can also click a file's path in a reply, a link to a file, or the path above an
-edit, or pick one in the empty panel: "File" (F) opens any file, and the ones
-changed in this chat are listed below it.
+edit, or pick one of those changed in this chat, which the empty panel lists.
 
 Markdown is shown formatted, with its source one click away. Code and other
 text have line numbers, and images are shown as they are. The view follows the
@@ -446,6 +468,13 @@ whatever you selected in it, into your next message.
 
 An agent opens a file with a tool, so in "Ask for approval" the chat may ask you
 first.
+
+### Side chat
+
+"Side chat" (Cmd+;) opens a second chat beside the one you are in, for a question
+that should not end up in it. It knows what was said there so far, runs on the same
+model in the same folder, and nothing in it goes back. It is kept as a chat of its
+own once you have sent something, and you can open it on the page.
 
 ## Background work
 
@@ -467,6 +496,11 @@ the modes the chat's harness supports:
 | Accept edits | Change files; commands still ask |
 | Approve for me | What the harness judges safe; the rest still asks |
 | Full access | Everything |
+
+Full access does not switch off everything. Claude Code still asks where your own
+Claude settings say so, while it plans, and before it deletes a home or top-level
+folder. Those settings can also forbid the mode. The menu says what is still asked,
+and a chat says so if the harness refuses the mode.
 
 The mode is passed to the harness, which is what enforces it; Polar Code does
 not second-guess it. A change applies to the running session at once, except in
@@ -569,9 +603,10 @@ that file as you wrote it.
 - **Messages while working** (`follow_up`): `"steer"` (the default) or
   `"queue"`; see "Sending while the agent works".
 - **Title model** (`title_model`): the model that names each new chat from
-  its first message, run on the default harness. Unset means the harness's
+  its first message, from any harness that can name one, whatever the chat runs on:
+  `{"harness": "codex", "model": "…"}`. Unset means the default harness's
   own choice (Haiku at medium for Claude Code); `"off"` keeps the first
-  line of the first message. Naming sends that message to the default
+  line of the first message. Naming sends that message to the chosen
   harness's provider and uses a little quota.
 - **Worktrees of completed chats** (`completed_worktrees`): `"put_away"` (the
   default) or `"keep"`; see "A worktree for one chat".
@@ -625,7 +660,12 @@ Anthropic.
 | Cmd+Shift+D | Start or finish dictating |
 | Cmd+Shift+R | Open or close the Quran |
 | Cmd+Return | Steer instead of queue, or the other way round |
-| T, B, F, W, S | In the empty panel: terminal, browser, file, background work, subagents |
+| Cmd+Shift+G | Changes |
+| Cmd+Shift+B | Browser |
+| Cmd+Shift+F | Files |
+| Cmd+Shift+T | Terminal |
+| Cmd+; | Side chat |
+| C, B, F, T, W, S, A | In the empty panel: changes, browser, files, terminal, background work, subagents, side chat |
 | Cmd+L | In a terminal or a file: add to chat. In the browser: go to the address |
 | Cmd+Shift+L | In the browser: add to chat |
 | Cmd+R, Cmd+[, Cmd+] | In the browser: reload, back, forward |

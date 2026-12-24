@@ -66,32 +66,42 @@ impl PermissionChoice {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "Option<String>", into = "Option<String>")]
+#[serde(from = "SavedTitleChoice", into = "SavedTitleChoice")]
 pub enum TitleChoice {
     #[default]
     HarnessDefault,
     Off,
     Model(String),
+    ModelOf(HarnessId, String),
 }
 
 const TITLES_OFF: &str = "off";
 
-impl From<Option<String>> for TitleChoice {
-    fn from(value: Option<String>) -> Self {
-        match value.as_deref() {
-            None => TitleChoice::HarnessDefault,
-            Some(TITLES_OFF) => TitleChoice::Off,
-            Some(model) => TitleChoice::Model(model.to_owned()),
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum SavedTitleChoice {
+    ModelOf { harness: HarnessId, model: String },
+    Word(Option<String>),
+}
+
+impl From<SavedTitleChoice> for TitleChoice {
+    fn from(saved: SavedTitleChoice) -> Self {
+        match saved {
+            SavedTitleChoice::ModelOf { harness, model } => TitleChoice::ModelOf(harness, model),
+            SavedTitleChoice::Word(None) => TitleChoice::HarnessDefault,
+            SavedTitleChoice::Word(Some(word)) if word == TITLES_OFF => TitleChoice::Off,
+            SavedTitleChoice::Word(Some(model)) => TitleChoice::Model(model),
         }
     }
 }
 
-impl From<TitleChoice> for Option<String> {
+impl From<TitleChoice> for SavedTitleChoice {
     fn from(choice: TitleChoice) -> Self {
         match choice {
-            TitleChoice::HarnessDefault => None,
-            TitleChoice::Off => Some(TITLES_OFF.to_owned()),
-            TitleChoice::Model(model) => Some(model),
+            TitleChoice::HarnessDefault => SavedTitleChoice::Word(None),
+            TitleChoice::Off => SavedTitleChoice::Word(Some(TITLES_OFF.to_owned())),
+            TitleChoice::Model(model) => SavedTitleChoice::Word(Some(model)),
+            TitleChoice::ModelOf(harness, model) => SavedTitleChoice::ModelOf { harness, model },
         }
     }
 }
@@ -252,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn the_title_model_is_a_model_id_or_off_and_absent_means_the_harnesss_own() {
+    fn the_title_model_is_a_model_or_off_and_absent_means_the_harnesss_own() {
         let read = |json: &str| serde_json::from_str::<Settings>(json).unwrap().title_model;
         assert_eq!(read("{}"), TitleChoice::HarnessDefault);
         assert_eq!(
@@ -267,6 +277,14 @@ mod tests {
         assert_eq!(
             serde_json::to_value(TitleChoice::Off).unwrap(),
             serde_json::json!("off")
+        );
+
+        let of_another = r#"{"title_model": {"harness": "codex", "model": "mini"}}"#;
+        let choice = TitleChoice::ModelOf(HarnessId::new("codex"), "mini".into());
+        assert_eq!(read(of_another), choice);
+        assert_eq!(
+            serde_json::to_value(choice).unwrap(),
+            serde_json::json!({ "harness": "codex", "model": "mini" })
         );
     }
 

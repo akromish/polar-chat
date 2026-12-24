@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::updates::{Dated, offer_new};
 use super::*;
+use crate::panel::Kind;
 
 const SIZE: (f32, f32) = (1280., 1400.);
 const MOST_TAB_STOPS: usize = 200;
@@ -277,8 +278,9 @@ impl Reader {
         let tree = self.tree();
         let dialog = tree.nodes.iter().find(|(_, node)| node.is_dialog());
         let dialog = dialog.map(|(id, _)| id.clone());
+        let is_menu = |node: &Node| node.role == "Menu" || node.name == "Model";
         let in_reach = |id: &str| match &dialog {
-            Some(dialog) => tree.is_inside(id, |at| at == dialog || tree.nodes[at].role == "Menu"),
+            Some(dialog) => tree.is_inside(id, |at| at == dialog || is_menu(&tree.nodes[at])),
             None => true,
         };
         let mut skipped = Vec::new();
@@ -368,10 +370,14 @@ fn settings_usage_and_a_full_image() {
     let mut app = open(vec![Arc::new(harness)], |_| {});
     app.act(|workspace, window, cx| workspace.open_settings(window, cx));
     app.check("settings", &[]);
-    for name in ["Default harness", "Default permissions", "Title model"] {
+    for (name, menu) in [
+        ("Default harness", vec!["Default harness"]),
+        ("Default permissions", vec!["Default permissions"]),
+        ("Title model", vec!["Models", "Naming"]),
+    ] {
         app.tab_to(name);
         app.press("space");
-        assert_eq!(app.names("Menu"), [name]);
+        assert_eq!(app.names("Menu"), menu);
         app.check(&format!("settings, {name} menu"), &[]);
         app.click(5., 700.);
         assert!(app.names("Menu").is_empty(), "a press beside it closes it");
@@ -708,6 +714,63 @@ fn the_panel_and_what_it_shows() {
     });
     assert_eq!(app.names("Terminal"), ["Terminal"]);
     assert_eq!(app.focused(), "Terminal");
+}
+
+#[test]
+fn the_parts_of_the_panel_that_show_the_chats_folder() {
+    let mut app = open(vec![Arc::new(Tester::default())], |_| {});
+    let (thread, _) = app.start_chat("Fix the log");
+    app.wait_until("the turn is over", |cx| {
+        !thread.read(cx).state().transcript().is_turn_active()
+    });
+    let folder = thread.read_with(&app.cx, |thread, _| {
+        thread.state().meta().working_dir.clone()
+    });
+    super::git(&folder, &["init", "-q", "-b", "main"]);
+    super::git(&folder, &["commit", "-q", "--allow-empty", "-m", "First"]);
+    std::fs::create_dir_all(folder.join("docs")).unwrap();
+    std::fs::write(folder.join("docs/plan.md"), REPORT).unwrap();
+    std::fs::write(folder.join("main.rs"), "fn main() {}\n").unwrap();
+    let show = |app: &mut Reader, kind: Kind| {
+        app.act(|workspace, window, cx| workspace.show_in_panel(kind, window, cx));
+        app.workspace
+            .read_with(&app.cx, |workspace, _| workspace.active_panel().unwrap().0)
+    };
+
+    let panel = show(&mut app, Kind::Changes);
+    app.wait_until("git has answered", |cx| {
+        !panel.read(cx).changes().unwrap().read(cx).told().is_empty()
+    });
+    app.check("panel, changes", &[]);
+    app.tab_to("main.rs");
+    app.press("enter");
+    app.check("panel, changes with one closed", &[]);
+
+    show(&mut app, Kind::Files);
+    app.wait_until("the folder is read", |cx| {
+        !panel.read(cx).files().unwrap().read(cx).told().is_empty()
+    });
+    app.check("panel, files", &[]);
+    app.tab_to("docs");
+    app.press("enter");
+    app.check("panel, files with a folder open", &[]);
+
+    app.tab_to("New tab");
+    app.press("enter");
+    assert_eq!(app.names("Menu"), ["New tab"]);
+    app.check("panel, the menu of new tabs", &[]);
+    app.tab_to("New tab");
+    app.press("enter");
+    app.check("panel, the menu is closed", &[]);
+
+    show(&mut app, Kind::SideChat);
+    app.check("panel, a side chat", &[]);
+    app.tab_to("Fill the window");
+    app.press("enter");
+    app.check("panel, in place of the chat", &[]);
+    app.tab_to("Show session");
+    app.press("enter");
+    app.check("panel, beside the chat again", &[]);
 }
 
 #[test]

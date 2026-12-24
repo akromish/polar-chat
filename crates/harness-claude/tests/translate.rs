@@ -1053,6 +1053,29 @@ fn a_mode_the_cli_moves_to_by_itself_is_reported_once() {
 }
 
 #[test]
+fn full_access_that_the_cli_refuses_is_reported_at_the_start_and_when_switched_to() {
+    let mut translator = Translator::new("/work", PermissionMode::FullAccess);
+    translator.begin_turn();
+    let mut told = Vec::new();
+    for raw in fixture("full-access-refused").lines() {
+        let entry: Value = serde_json::from_str(raw).unwrap();
+        match (entry["dir"].as_str().unwrap(), &entry["line"]["request_id"]) {
+            ("in", id) if id == "polar-mode-1" => {
+                let asked = translator.set_permission_mode(PermissionMode::FullAccess);
+                assert_eq!(asked.unwrap(), entry["line"]);
+            }
+            ("out", _) => {
+                let output = translator.handle_line(&entry["line"].to_string());
+                told.push(mode_changes(&output.events));
+            }
+            _ => {}
+        }
+    }
+    told.retain(|modes| !modes.is_empty());
+    assert_eq!(told, [[PermissionMode::Ask], [PermissionMode::Ask]]);
+}
+
+#[test]
 fn changing_mode_sends_the_clis_name_for_it() {
     let mut translator = Translator::new("/work", PermissionMode::Ask);
     let request = translator

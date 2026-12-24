@@ -36,6 +36,11 @@ pub const PERMISSION_MODES: [PermissionMode; 4] = [
     PermissionMode::FullAccess,
 ];
 
+pub const FULL_ACCESS_STILL_ASKS: &str = "Claude Code still asks where its own settings say so, \
+while it plans, and before it deletes a home or top-level folder.";
+
+const MODE_CHANGE_ID: &str = "polar-mode-";
+
 pub fn title_model() -> ModelChoice {
     ModelChoice {
         model: "haiku".into(),
@@ -347,18 +352,10 @@ fn message_content(message: &Message) -> Value {
 }
 
 fn text_with_paths(message: &Message) -> String {
-    let originals = message.images().enumerate().filter_map(|(index, image)| {
-        let path = image.original.as_ref()?;
-        Some(format!(
-            "Attached image {} is {}",
-            index + 1,
-            path.display()
-        ))
-    });
     let mentions = message
         .files()
         .map(|path| format!("@\"{}\"", path.display()));
-    let paths: Vec<String> = originals.chain(mentions).collect();
+    let paths: Vec<String> = message.image_notes().into_iter().chain(mentions).collect();
     match (message.text.trim().is_empty(), paths.is_empty()) {
         (_, true) => message.text.clone(),
         (true, false) => paths.join("\n"),
@@ -384,6 +381,7 @@ pub struct Translator {
     session_id: Option<String>,
     cursor: Option<String>,
     mode: PermissionMode,
+    mode_in_effect: PermissionMode,
     mode_changes_sent: u32,
     model_switches_sent: u32,
     turn_active: bool,
@@ -461,6 +459,7 @@ impl Translator {
             cursor: None,
             working_dir: working_dir.into(),
             mode,
+            mode_in_effect: mode,
             mode_changes_sent: 0,
             model_switches_sent: 0,
             turn_active: false,
@@ -577,7 +576,14 @@ impl Translator {
     }
 
     fn handle_control_response(&mut self, message: &Value, output: &mut Output) {
-        if message["response"]["request_id"] != STEER_CHECK_ID {
+        let answer = &message["response"];
+        let mode_change = answer["request_id"]
+            .as_str()
+            .and_then(|id| id.strip_prefix(MODE_CHANGE_ID)?.parse().ok());
+        if mode_change == Some(self.mode_changes_sent) {
+            return self.mode_change_answered(answer["subtype"] == "success", output);
+        }
+        if answer["request_id"] != STEER_CHECK_ID {
             return;
         }
         let Some(outcome) = self.held.clone() else {
@@ -637,6 +643,19 @@ impl Translator {
         lines
     }
 
+    fn mode_change_answered(&mut self, was_taken: bool, output: &mut Output) {
+        match was_taken {
+            true => self.mode_in_effect = self.mode,
+            false => {
+                let mode = self.mode_in_effect;
+                self.mode = mode;
+                output
+                    .events
+                    .push(HarnessEvent::PermissionModeChanged { mode });
+            }
+        }
+    }
+
     pub fn set_permission_mode(&mut self, mode: PermissionMode) -> Result<Value> {
         if !PERMISSION_MODES.contains(&mode) {
             bail!("Claude Code is not offered that permission mode here.");
@@ -645,7 +664,7 @@ impl Translator {
         self.mode_changes_sent += 1;
         Ok(json!({
             "type": "control_request",
-            "request_id": format!("polar-mode-{}", self.mode_changes_sent),
+            "request_id": format!("{MODE_CHANGE_ID}{}", self.mode_changes_sent),
             "request": { "subtype": "set_permission_mode", "mode": cli_mode(mode) },
         }))
     }
@@ -793,13 +812,14 @@ impl Translator {
         {
             self.session_id = Some(session_id.to_owned());
             output.events.extend(self.session_updated());
-            if let Some(mode) = message["permissionMode"].as_str().and_then(mode_from_cli)
-                && mode != self.mode
-            {
-                self.mode = mode;
-                output
-                    .events
-                    .push(HarnessEvent::PermissionModeChanged { mode });
+            if let Some(mode) = message["permissionMode"].as_str().and_then(mode_from_cli) {
+                self.mode_in_effect = mode;
+                if mode != self.mode {
+                    self.mode = mode;
+                    output
+                        .events
+                        .push(HarnessEvent::PermissionModeChanged { mode });
+                }
             }
         }
     }

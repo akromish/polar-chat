@@ -47,6 +47,10 @@ impl Harness for Crew {
         }
     }
 
+    fn full_access_still_asks(&self) -> Option<&str> {
+        Some("Claude Code still asks where its own settings say so.")
+    }
+
     fn models(&self) -> anyhow::Result<Vec<Model>> {
         Lookalike.models()
     }
@@ -154,7 +158,7 @@ impl Crew {
     }
 }
 
-fn open_crew(window_size: (f32, f32)) -> (Harnessed, Toolbox, Crew) {
+pub(super) fn open_crew(window_size: (f32, f32)) -> (Harnessed, Toolbox, Crew) {
     let crew = Crew::default();
     let sockets = tempfile::tempdir().unwrap();
     let socket = sockets.path().join("tools.sock");
@@ -182,7 +186,11 @@ fn open_crew(window_size: (f32, f32)) -> (Harnessed, Toolbox, Crew) {
     (app, toolbox, crew)
 }
 
-fn toolbox_of(app: &mut Harnessed, sockets: tempfile::TempDir, chat: ThreadId) -> Toolbox {
+pub(super) fn toolbox_of(
+    app: &mut Harnessed,
+    sockets: tempfile::TempDir,
+    chat: ThreadId,
+) -> Toolbox {
     let server = app.window.update(&mut app.cx, |workspace, _, _| {
         workspace.tool_server_for(&chat).unwrap()
     });
@@ -666,18 +674,18 @@ fn open_link(app: &mut Harnessed, id: &ThreadId) {
     app.cx.run_until_parked();
 }
 
-fn chat_beside(app: &mut Harnessed) -> Option<Entity<ThreadView>> {
+pub(super) fn chat_beside(app: &mut Harnessed) -> Option<Entity<ThreadView>> {
     let (panel, open) = panel_of(app);
     let shown = app.cx.update(|cx| panel.read(cx).chat_shown().cloned());
     shown.filter(|_| open)
 }
 
-fn tabs(app: &mut Harnessed) -> Vec<String> {
+pub(super) fn tabs(app: &mut Harnessed) -> Vec<String> {
     let (panel, _) = panel_of(app);
     app.cx.update(|cx| panel.read(cx).tab_labels(cx))
 }
 
-fn typed_in(app: &mut Harnessed, view: &Entity<ThreadView>) -> String {
+pub(super) fn typed_in(app: &mut Harnessed, view: &Entity<ThreadView>) -> String {
     app.cx.update(|cx| view.read(cx).input_text(cx))
 }
 

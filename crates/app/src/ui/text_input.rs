@@ -6,7 +6,8 @@ use gpui::{
     SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{
-    Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState,
+    Enter, Escape, IndentInline, InlineToken, InputContent, InputEvent, MoveDown, MoveUp, Textarea,
+    TextareaState,
 };
 use polar_core::linked_chat;
 
@@ -138,6 +139,56 @@ impl TextInput {
         let text = text.to_owned();
         self.state
             .update(cx, |state, cx| state.replace(text, window, cx));
+    }
+
+    pub fn insert_mark(&mut self, mark: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            let text = state.value().to_string();
+            let selected = state.selected_range();
+            let (before, after) = (&text[..selected.start], &text[selected.end..]);
+            let mark = match after.is_empty() {
+                true => format!("{} ", spaced(before, mark, after)),
+                false => spaced(before, mark, after),
+            };
+            state.replace(mark, window, cx);
+        });
+    }
+
+    pub fn rewrite(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let cursor = self.cursor(cx).min(text.len());
+        let cursor = (0..=cursor)
+            .rev()
+            .find(|at| text.is_char_boundary(*at))
+            .unwrap_or_default();
+        self.set_text(text, window, cx);
+        self.state
+            .update(cx, |state, cx| state.set_selected_range(cursor..cursor, cx));
+    }
+
+    pub fn show_as_one(&mut self, places: &[Range<usize>], cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            let text = state.value();
+            let mut content = InputContent::new(text.clone());
+            for place in places {
+                let piece = text[place.clone()].to_owned();
+                let label = piece.trim_matches(['[', ']']).to_owned();
+                let token = InlineToken::new(label.clone(), piece).with_label(label);
+                let Ok(with_token) = content.clone().with_token(place.clone(), token) else {
+                    return;
+                };
+                content = with_token;
+            }
+            state.set_tokens(content, cx).ok();
+        });
+    }
+
+    #[cfg(test)]
+    pub fn shown_as_one(&self, cx: &App) -> Vec<String> {
+        let state = self.state.read(cx);
+        let tokens = state.tokens().iter();
+        tokens
+            .map(|span| span.token().label().to_string())
+            .collect()
     }
 
     pub fn set_menu_open(&mut self, open: bool) {

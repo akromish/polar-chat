@@ -1,14 +1,14 @@
 use gpui::{
-    AnyElement, App, ClickEvent, Div, DragMoveEvent, ElementId, Entity, ExternalPaths, InputEvent,
-    MouseDownEvent, Rgba, Role, SharedString, Window, div, prelude::*, px,
+    App, ClickEvent, Div, DragMoveEvent, ElementId, Entity, ExternalPaths, InputEvent,
+    MouseDownEvent, Rgba, Role, SharedString, Svg, Window, div, prelude::*, px,
 };
-use polar_core::{Effort, PermissionMode};
+use polar_core::{Effort, FollowUp, PermissionMode};
 
 use crate::message_input::MessageInput;
 use crate::theme;
 use crate::ui::{
-    Choice, Control, ICON_BUTTON_SIZE, Icon, Placement, control, icon, icon_button, icon_switch,
-    menu, popup,
+    Choice, Control, ICON_BUTTON_SIZE, Icon, Placement, button, control, icon, icon_button,
+    icon_switch, menu, popup,
 };
 
 const COMPOSER_WIDTH: f32 = 768.;
@@ -26,6 +26,8 @@ const FRAME_BORDER: f32 = 1.;
 const FRAME_GAP: f32 = 4.;
 
 const ROUND_BUTTON_SIZE: f32 = 2. * theme::TEXT_SIZE;
+
+const OTHER_WAY_WIDTH: f32 = 60.;
 
 fn centered(gutter: f32) -> Div {
     div()
@@ -54,10 +56,53 @@ fn room_in_frame(composer_width: f32) -> f32 {
     composer_width - 2. * (FRAME_BORDER + FRAME_PADDING)
 }
 
-fn one_line_room(composer_width: f32, switches: usize, controls: usize) -> f32 {
+fn one_line_room(composer_width: f32, switches: usize, actions: &[Action]) -> f32 {
     let switches = switches as f32 * (ICON_BUTTON_SIZE + FRAME_GAP);
-    let controls = controls as f32 * (ROUND_BUTTON_SIZE + FRAME_GAP);
-    room_in_frame(composer_width) - switches - controls
+    let actions: f32 = actions.iter().map(|action| action.width + FRAME_GAP).sum();
+    room_in_frame(composer_width) - switches - actions
+}
+
+pub struct Action {
+    control: Control,
+    width: f32,
+}
+
+impl Action {
+    pub fn round(control: Control) -> Self {
+        Self {
+            control,
+            width: ROUND_BUTTON_SIZE,
+        }
+    }
+
+    pub fn other_way(follow_up: FollowUp) -> Self {
+        let (label, means) = match follow_up {
+            FollowUp::Steer => ("Steer", "Add to this turn"),
+            FollowUp::Queue => ("Queue", "Send after this turn"),
+        };
+        let control = button("other-way", label)
+            .hint(format!("{means}  \u{2318}\u{21a9}"))
+            .flex_none()
+            .w(px(OTHER_WAY_WIDTH))
+            .h(px(ROUND_BUTTON_SIZE))
+            .px_0()
+            .py_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full();
+        Self {
+            control,
+            width: OTHER_WAY_WIDTH,
+        }
+    }
+
+    pub fn on_click(self, listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        Self {
+            control: self.control.on_click(listener),
+            ..self
+        }
+    }
 }
 
 pub const HOME_WIDTH: f32 = 570.;
@@ -86,17 +131,13 @@ pub fn drop_zone(area: Div, input: &Entity<MessageInput>) -> Div {
         })
 }
 
-pub fn frame<C: IntoElement>(
+pub fn frame(
     input: &Entity<MessageInput>,
-    controls: impl IntoIterator<Item = C>,
+    actions: Vec<Action>,
     folds_within: Option<f32>,
     window: &Window,
     cx: &App,
 ) -> Div {
-    let controls: Vec<AnyElement> = controls
-        .into_iter()
-        .map(IntoElement::into_any_element)
-        .collect();
     let writing = input.read(cx);
     let dictate = writing.offers_dictation(cx).then(|| {
         let dictating = writing.is_dictating();
@@ -127,9 +168,10 @@ pub fn frame<C: IntoElement>(
     });
     let one_line = folds_within.filter(|&width| {
         let switches = 1 + usize::from(dictate.is_some());
-        let room = one_line_room(width, switches, controls.len());
+        let room = one_line_room(width, switches, &actions);
         writing.fits_one_line(px(room), window, cx)
     });
+    let controls = actions.into_iter().map(|action| action.control);
     let hint = div()
         .group("drop-hint")
         .invisible()
@@ -242,16 +284,6 @@ pub fn effort_name(effort: Effort) -> &'static str {
     }
 }
 
-pub fn permission_label(mode: PermissionMode) -> &'static str {
-    match mode {
-        PermissionMode::Ask => "Ask for approval",
-        PermissionMode::AcceptEdits => "Accept edits",
-        PermissionMode::Auto => "Approve for me",
-        PermissionMode::Plan => "Plan only",
-        PermissionMode::FullAccess => "Full access",
-    }
-}
-
 pub fn permission_description(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Ask => "Asks before changing files or running commands.",
@@ -262,20 +294,53 @@ pub fn permission_description(mode: PermissionMode) -> &'static str {
     }
 }
 
+pub fn permission_icon(mode: PermissionMode) -> Svg {
+    let (glyph, color) = match mode {
+        PermissionMode::Ask => (Icon::Question, theme::muted()),
+        PermissionMode::AcceptEdits => (Icon::Pencil, theme::muted()),
+        PermissionMode::Auto => (Icon::Shield, theme::muted()),
+        PermissionMode::Plan => (Icon::Steps, theme::muted()),
+        PermissionMode::FullAccess => (Icon::Unlock, theme::danger()),
+    };
+    icon(glyph)
+        .size(px(theme::COMPACT_ICON_SIZE))
+        .text_color(color)
+}
+
+pub fn permission_choice(mode: PermissionMode, still_asks: Option<&str>) -> Choice {
+    let is_full = mode == PermissionMode::FullAccess;
+    let still_asks = still_asks.filter(|_| is_full);
+    let means = std::iter::once(permission_description(mode)).chain(still_asks);
+    Choice::new(mode.label())
+        .description(means.collect::<Vec<_>>().join(" "))
+        .lead(Some(permission_icon(mode)))
+        .danger(is_full)
+}
+
+pub struct Permissions<'a> {
+    pub current: PermissionMode,
+    pub choices: Vec<PermissionMode>,
+    pub still_asks: Option<&'a str>,
+}
+
 pub fn permission_picker(
-    current: PermissionMode,
-    choices: Vec<PermissionMode>,
+    permissions: Permissions,
     open: bool,
     window: &Window,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_pick: impl Fn(&PermissionMode, &mut Window, &mut App) + 'static,
     on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
+    let Permissions {
+        current,
+        choices,
+        still_asks,
+    } = permissions;
     let trigger = picker(
         "permission-mode",
         PERMISSION_MODE,
-        None::<Div>,
-        permission_label(current),
+        Some(permission_icon(current)),
+        current.label(),
         None,
         theme::muted(),
     )
@@ -284,12 +349,7 @@ pub fn permission_picker(
     div().relative().child(trigger).when(open, |wrapper| {
         let rows = choices
             .iter()
-            .map(|mode| {
-                Choice::new(permission_label(*mode))
-                    .description(permission_description(*mode))
-                    .selected(*mode == current)
-                    .danger(*mode == PermissionMode::FullAccess)
-            })
+            .map(|mode| permission_choice(*mode, still_asks).selected(*mode == current))
             .collect();
         let list = menu(
             PERMISSION_MODE,

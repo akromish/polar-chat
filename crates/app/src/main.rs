@@ -1,5 +1,6 @@
 mod background_view;
 mod browser_view;
+mod changes_view;
 mod chat_menu;
 mod composer;
 mod dictation;
@@ -7,6 +8,7 @@ mod distant;
 mod dock_icon;
 mod family;
 mod file_view;
+mod files_view;
 mod glass;
 mod greeting;
 mod home_view;
@@ -25,6 +27,7 @@ mod terminal_view;
 mod theme;
 mod thread;
 mod thread_view;
+mod title_source;
 mod ui;
 mod updates_view;
 mod usage_view;
@@ -34,8 +37,9 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use gpui::{
-    AnyWindowHandle, App, Bounds, KeyBinding, Menu, MenuItem, NoAction, SharedString,
-    TitlebarOptions, WeakEntity, WindowBounds, WindowOptions, actions, prelude::*, px, size,
+    Action, AnyWindowHandle, App, Bounds, Context, KeyBinding, Menu, MenuItem, NoAction,
+    SharedString, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, actions,
+    prelude::*, px, size,
 };
 use gpui_platform::application;
 use polar_core::{Drafts, Harness, Load, Settings, ThreadStore, former_name, paths};
@@ -45,6 +49,7 @@ use polar_releases::Releases;
 use polar_remote::installed_harnesses;
 use polar_speech::Parakeet;
 
+use crate::panel::Kind;
 use crate::workspace::{
     WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, Workspace, WorkspaceOptions, over_ssh,
 };
@@ -219,6 +224,12 @@ fn start(cx: &mut App) -> Result<()> {
             MenuItem::action("Toggle Sidebar", ToggleSidebar),
             MenuItem::action("Toggle Panel", TogglePanel),
             MenuItem::action("Toggle Quran", ToggleQuran),
+            MenuItem::separator(),
+            MenuItem::action("Changes", panel::ShowChanges),
+            MenuItem::action("Browser", panel::ShowBrowser),
+            MenuItem::action("Files", panel::ShowFiles),
+            MenuItem::action("Terminal", panel::ShowTerminal),
+            MenuItem::action("Side Chat", panel::ShowSideChat),
         ]),
     ]);
 
@@ -247,9 +258,16 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", NoAction, Some(terminal_view::CONTEXT)),
         KeyBinding::new("shift-tab", NoAction, Some(terminal_view::CONTEXT)),
         KeyBinding::new("cmd-l", panel::AddToChat, Some(terminal_view::CONTEXT)),
+        KeyBinding::new("cmd-shift-g", panel::ShowChanges, None),
+        KeyBinding::new("cmd-shift-b", panel::ShowBrowser, None),
+        KeyBinding::new("cmd-shift-f", panel::ShowFiles, None),
+        KeyBinding::new("cmd-shift-t", panel::ShowTerminal, None),
+        KeyBinding::new("cmd-;", panel::ShowSideChat, None),
+        KeyBinding::new("c", panel::OpenChanges, Some(panel::PICKER_CONTEXT)),
         KeyBinding::new("t", panel::OpenTerminal, Some(panel::PICKER_CONTEXT)),
         KeyBinding::new("b", panel::OpenBrowser, Some(panel::PICKER_CONTEXT)),
-        KeyBinding::new("f", panel::ChooseFile, Some(panel::PICKER_CONTEXT)),
+        KeyBinding::new("f", panel::OpenFiles, Some(panel::PICKER_CONTEXT)),
+        KeyBinding::new("a", panel::OpenSideChat, Some(panel::PICKER_CONTEXT)),
         KeyBinding::new("w", panel::OpenBackground, Some(panel::PICKER_CONTEXT)),
         KeyBinding::new("s", panel::OpenSubagents, Some(panel::PICKER_CONTEXT)),
         KeyBinding::new("cmd-l", panel::AddToChat, Some(file_view::CONTEXT)),
@@ -269,149 +287,89 @@ fn bind_keys(cx: &mut App) {
     ]);
 }
 
+type Handle<A> = fn(&mut Workspace, &A, &mut Window, &mut Context<Workspace>);
+
 fn handle_workspace_actions(
     workspace: WeakEntity<Workspace>,
     window_handle: AnyWindowHandle,
     cx: &mut App,
 ) {
-    cx.on_action({
-        let workspace = workspace.clone();
-        move |_: &ToggleSidebar, cx| {
-            workspace
-                .update(cx, |workspace, cx| workspace.toggle_sidebar(cx))
-                .ok();
-        }
+    let handler = Handler {
+        workspace,
+        window_handle,
+    };
+    handler.on(cx, |workspace, _: &ToggleSidebar, _, cx| {
+        workspace.toggle_sidebar(cx);
     });
-    cx.on_action({
-        let workspace = workspace.clone();
-        move |_: &NewChat, cx| {
-            let workspace = workspace.clone();
+    handler.on(cx, |workspace, _: &NewChat, window, cx| {
+        workspace.new_chat(window, cx);
+    });
+    handler.on(cx, |workspace, _: &SearchChats, window, cx| {
+        workspace.focus_search(window, cx);
+    });
+    handler.on(cx, |workspace, _: &ToggleDictation, window, cx| {
+        workspace.toggle_dictation(window, cx);
+    });
+    handler.on(cx, |workspace, _: &ToggleQuran, window, cx| {
+        workspace.toggle_quran(window, cx);
+    });
+    handler.on(cx, |workspace, _: &TogglePanel, window, cx| {
+        workspace.toggle_panel(window, cx);
+    });
+    handler.on(cx, |workspace, _: &panel::ShowChanges, window, cx| {
+        workspace.show_in_panel(Kind::Changes, window, cx);
+    });
+    handler.on(cx, |workspace, _: &panel::ShowBrowser, window, cx| {
+        workspace.show_in_panel(Kind::Browser, window, cx);
+    });
+    handler.on(cx, |workspace, _: &panel::ShowFiles, window, cx| {
+        workspace.show_in_panel(Kind::Files, window, cx);
+    });
+    handler.on(cx, |workspace, _: &panel::ShowTerminal, window, cx| {
+        workspace.show_in_panel(Kind::Terminal, window, cx);
+    });
+    handler.on(cx, |workspace, _: &panel::ShowSideChat, window, cx| {
+        workspace.show_in_panel(Kind::SideChat, window, cx);
+    });
+    handler.on(cx, |workspace, ui::OpenFile(link), window, cx| {
+        workspace.open_file(link.clone(), window, cx);
+    });
+    handler.on(cx, |workspace, link: &ui::FollowLink, window, cx| {
+        workspace.follow_link(link.clone(), window, cx);
+    });
+    handler.on(cx, |workspace, ui::OpenChat(chat), window, cx| {
+        workspace.open_chat(chat.clone(), window, cx);
+    });
+    handler.on(cx, |workspace, run: &ui::RunCommand, window, cx| {
+        workspace.run_command(run.clone(), window, cx);
+    });
+    handler.on(cx, |workspace, image: &ui::ShowImage, window, cx| {
+        workspace.show_image(image.clone(), window, cx);
+    });
+}
+
+struct Handler {
+    workspace: WeakEntity<Workspace>,
+    window_handle: AnyWindowHandle,
+}
+
+impl Handler {
+    fn on<A: Action>(&self, cx: &mut App, handle: Handle<A>) {
+        let (workspace, window_handle) = (self.workspace.clone(), self.window_handle);
+        cx.on_action(move |action: &A, cx| {
+            let (workspace, action) = (workspace.clone(), action.boxed_clone());
             cx.defer(move |cx| {
+                let Some(action) = action.as_any().downcast_ref::<A>() else {
+                    return;
+                };
                 window_handle
                     .update(cx, |_, window, cx| {
                         workspace
-                            .update(cx, |workspace, cx| workspace.new_chat(window, cx))
+                            .update(cx, |workspace, cx| handle(workspace, action, window, cx))
                             .ok();
                     })
                     .ok();
             });
-        }
-    });
-    cx.on_action({
-        let workspace = workspace.clone();
-        move |_: &SearchChats, cx| {
-            let workspace = workspace.clone();
-            cx.defer(move |cx| {
-                window_handle
-                    .update(cx, |_, window, cx| {
-                        workspace
-                            .update(cx, |workspace, cx| workspace.focus_search(window, cx))
-                            .ok();
-                    })
-                    .ok();
-            });
-        }
-    });
-    cx.on_action({
-        let workspace = workspace.clone();
-        move |_: &ToggleDictation, cx| {
-            let workspace = workspace.clone();
-            cx.defer(move |cx| {
-                window_handle
-                    .update(cx, |_, window, cx| {
-                        workspace
-                            .update(cx, |workspace, cx| workspace.toggle_dictation(window, cx))
-                            .ok();
-                    })
-                    .ok();
-            });
-        }
-    });
-    cx.on_action({
-        let workspace = workspace.clone();
-        move |_: &ToggleQuran, cx| {
-            let workspace = workspace.clone();
-            cx.defer(move |cx| {
-                window_handle
-                    .update(cx, |_, window, cx| {
-                        workspace
-                            .update(cx, |workspace, cx| workspace.toggle_quran(window, cx))
-                            .ok();
-                    })
-                    .ok();
-            });
-        }
-    });
-    cx.on_action({
-        let workspace = workspace.clone();
-        move |ui::OpenFile(link): &ui::OpenFile, cx| {
-            let (workspace, link) = (workspace.clone(), link.clone());
-            cx.defer(move |cx| {
-                window_handle
-                    .update(cx, |_, window, cx| {
-                        workspace
-                            .update(cx, |workspace, cx| workspace.open_file(link, window, cx))
-                            .ok();
-                    })
-                    .ok();
-            });
-        }
-    });
-    cx.on_action({
-        let workspace = workspace.clone();
-        move |link: &ui::FollowLink, cx| {
-            let (workspace, link) = (workspace.clone(), link.clone());
-            cx.defer(move |cx| {
-                window_handle
-                    .update(cx, |_, window, cx| {
-                        workspace
-                            .update(cx, |workspace, cx| workspace.follow_link(link, window, cx))
-                            .ok();
-                    })
-                    .ok();
-            });
-        }
-    });
-    cx.on_action({
-        let workspace = workspace.clone();
-        move |ui::OpenChat(chat): &ui::OpenChat, cx| {
-            let (workspace, chat) = (workspace.clone(), chat.clone());
-            cx.defer(move |cx| {
-                window_handle
-                    .update(cx, |_, window, cx| {
-                        workspace
-                            .update(cx, |workspace, cx| workspace.open_chat(chat, window, cx))
-                            .ok();
-                    })
-                    .ok();
-            });
-        }
-    });
-    cx.on_action({
-        let workspace = workspace.clone();
-        move |image: &ui::ShowImage, cx| {
-            let (workspace, image) = (workspace.clone(), image.clone());
-            cx.defer(move |cx| {
-                window_handle
-                    .update(cx, |_, window, cx| {
-                        workspace
-                            .update(cx, |workspace, cx| workspace.show_image(image, window, cx))
-                            .ok();
-                    })
-                    .ok();
-            });
-        }
-    });
-    cx.on_action(move |_: &TogglePanel, cx| {
-        let workspace = workspace.clone();
-        cx.defer(move |cx| {
-            window_handle
-                .update(cx, |_, window, cx| {
-                    workspace
-                        .update(cx, |workspace, cx| workspace.toggle_panel(window, cx))
-                        .ok();
-                })
-                .ok();
         });
-    });
+    }
 }

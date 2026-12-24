@@ -451,6 +451,10 @@ impl Vt {
         buffer[..written].to_vec()
     }
 
+    pub(crate) fn takes_whole_pastes(&self) -> bool {
+        self.mode(BRACKETED_PASTE)
+    }
+
     pub(crate) fn encode_paste(&self, text: &str) -> Vec<u8> {
         let bracketed = self.mode(BRACKETED_PASTE);
         let mut data = text.as_bytes().to_vec();

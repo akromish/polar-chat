@@ -391,6 +391,23 @@ pub fn elders<'a>(id: &ThreadId, threads: &'a [ThreadMeta]) -> Vec<&'a ThreadId>
     elders
 }
 
+pub fn is_under(chat: &ThreadId, above: &ThreadId, threads: &[ThreadMeta]) -> bool {
+    let over = |id: &ThreadId| {
+        let meta = threads.iter().find(|meta| meta.id == *id)?;
+        let beside = meta.beside.as_ref().map(|beside| &beside.chat);
+        meta.parent.as_ref().or(beside)
+    };
+    let mut passed = HashSet::from([chat]);
+    let mut next = over(chat);
+    while let Some(id) = next.filter(|id| passed.insert(id)) {
+        if id == above {
+            return true;
+        }
+        next = over(id);
+    }
+    false
+}
+
 pub fn eldest<'a>(id: &'a ThreadId, threads: &'a [ThreadMeta]) -> &'a ThreadId {
     elders(id, threads).pop().unwrap_or(id)
 }
@@ -928,6 +945,20 @@ mod tests {
             names(&due_reports(&threads[0].id, &threads, |_| false)),
             ["b"]
         );
+    }
+
+    #[test]
+    fn a_side_chat_is_under_the_chat_it_was_opened_beside() {
+        let main = chat("main");
+        let side = main.side_chat();
+        let helper = started_by(&side, "helper");
+        let threads = [main, side, helper];
+        let [main, side, helper] = threads.each_ref().map(|meta| &meta.id);
+        assert!(is_under(side, main, &threads));
+        assert!(is_under(helper, main, &threads));
+        assert!(!is_under(main, side, &threads));
+        assert!(!is_under(main, main, &threads));
+        assert!(elders(side, &threads).is_empty(), "it is no subagent");
     }
 
     #[test]

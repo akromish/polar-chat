@@ -18,11 +18,16 @@ const MAX_MESSAGE_CHARS: usize = 2000;
 
 pub fn harness_for(
     registry: &HarnessRegistry,
+    choice: &TitleChoice,
     default_harness: Option<&HarnessId>,
     chat_harness: &HarnessId,
 ) -> Option<Arc<dyn Harness>> {
-    default_harness
-        .and_then(|id| registry.get(id))
+    let chosen = match choice {
+        TitleChoice::ModelOf(harness, _) => registry.get(harness),
+        TitleChoice::HarnessDefault | TitleChoice::Off | TitleChoice::Model(_) => None,
+    };
+    chosen
+        .or_else(|| registry.get(default_harness?))
         .or_else(|| registry.get(chat_harness))
 }
 
@@ -31,20 +36,24 @@ pub fn model_for(
     harness: &dyn Harness,
     models: &[Model],
 ) -> Option<ModelChoice> {
-    match choice {
-        TitleChoice::Off => None,
-        TitleChoice::HarnessDefault => harness.title_model(),
-        TitleChoice::Model(id) if models.is_empty() => Some(ModelChoice {
+    let id = match choice {
+        TitleChoice::Off => return None,
+        TitleChoice::HarnessDefault => return harness.title_model(),
+        TitleChoice::ModelOf(other, _) if *other != harness.id() => return harness.title_model(),
+        TitleChoice::Model(id) | TitleChoice::ModelOf(_, id) => id,
+    };
+    if models.is_empty() {
+        return Some(ModelChoice {
             model: id.clone(),
             effort: None,
+        });
+    }
+    match models.iter().find(|model| model.id == *id) {
+        Some(model) => Some(ModelChoice {
+            model: model.id.clone(),
+            effort: model.default_effort,
         }),
-        TitleChoice::Model(id) => match models.iter().find(|model| model.id == *id) {
-            Some(model) => Some(ModelChoice {
-                model: model.id.clone(),
-                effort: model.default_effort,
-            }),
-            None => harness.title_model(),
-        },
+        None => harness.title_model(),
     }
 }
 
@@ -234,13 +243,32 @@ mod tests {
         let mut registry = HarnessRegistry::default();
         registry.register(Arc::new(Namer::new("default", Ok(""))));
         registry.register(Arc::new(Namer::new("chat", Ok(""))));
-        let pick = |default: Option<&str>| {
+        let chosen = |choice: &TitleChoice, default: Option<&str>| {
             let default = default.map(HarnessId::new);
-            harness_for(&registry, default.as_ref(), &HarnessId::new("chat")).map(|h| h.id())
+            let chat = HarnessId::new("chat");
+            harness_for(&registry, choice, default.as_ref(), &chat).map(|h| h.id())
         };
+        let pick = |default: Option<&str>| chosen(&TitleChoice::HarnessDefault, default);
         assert_eq!(pick(Some("default")), Some(HarnessId::new("default")));
         assert_eq!(pick(None), Some(HarnessId::new("chat")));
         assert_eq!(pick(Some("uninstalled")), Some(HarnessId::new("chat")));
+
+        let of = |harness: &str| TitleChoice::ModelOf(HarnessId::new(harness), "big".into());
+        assert_eq!(
+            chosen(&of("chat"), Some("default")),
+            Some(HarnessId::new("chat")),
+            "a model chosen from another harness is run by that harness"
+        );
+        let elsewhere = of("uninstalled");
+        assert_eq!(
+            chosen(&elsewhere, Some("default")),
+            Some(HarnessId::new("default"))
+        );
+        assert_eq!(
+            model_for(&elsewhere, &Namer::new("default", Ok("")), &[]),
+            Some(choice("small", Some(Effort::Medium))),
+            "one harness is never asked for the model of another"
+        );
     }
 
     #[test]

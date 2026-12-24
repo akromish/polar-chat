@@ -19,8 +19,8 @@ use polar_core::{
     HarnessRegistry, Item, ItemKind, Load, Message, Model, Origin, PermissionChoice,
     PermissionMode, PlanStatus, PlanStep, Request, RequestKind, Response, RunSettings, Section,
     Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
-    TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UpdateChecks, UsageLimit, now_millis,
-    snooze_choices,
+    TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UpdateChecks, Upload, UsageLimit,
+    now_millis, snooze_choices,
 };
 use polar_harness_replay::ReplayHarness;
 use polar_quran::{
@@ -31,6 +31,7 @@ mod accessibility;
 mod chats;
 mod drafts;
 mod machines;
+mod panel;
 mod updates;
 
 use crate::home_view::{HomeMenu, HomeView};
@@ -739,6 +740,70 @@ fn a_chat_takes_pasted_and_dropped_files_and_keeps_them_until_they_are_sent() {
             .map(Vec::len)
             .collect::<Vec<_>>(),
         [0, 3]
+    );
+}
+
+#[test]
+fn an_image_pasted_into_a_sentence_leaves_a_mark_in_its_place() {
+    const SIZE: (f32, f32) = (900., 600.);
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
+    let (thread, view) = app.start_chat("hi");
+    wait_for_a_request(&mut app, &thread);
+    let input = app.cx.update(|cx| view.read(cx).input());
+    let paste = |app: &mut Harnessed, color: [u8; 4]| {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(8, 8, image::Rgba(color))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let picture = Image::from_bytes(ImageFormat::Png, png.into_inner());
+        let entries = vec![ClipboardEntry::Image(picture)];
+        app.cx
+            .update(|cx| cx.write_to_clipboard(ClipboardItem { entries }));
+        app.press("cmd-v");
+    };
+    let text = |app: &mut Harnessed| app.cx.update(|cx| view.read(cx).input_text(cx));
+    let marked = |app: &mut Harnessed| app.cx.update(|cx| input.read(cx).marked(cx));
+
+    app.press("m a k e");
+    paste(&mut app, [200, 80, 60, 255]);
+    app.press("l i k e");
+    paste(&mut app, [60, 80, 200, 255]);
+    assert_eq!(text(&mut app), "make [Image 1] like [Image 2] ");
+    assert_eq!(marked(&mut app), ["Image 1", "Image 2"]);
+    app.save_snapshot("pasted-images.png", SIZE);
+
+    app.press("cmd-z");
+    assert_eq!(text(&mut app), "make [Image 1] like");
+    app.press("cmd-shift-z");
+    assert_eq!(marked(&mut app), ["Image 1", "Image 2"]);
+
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            input.update(cx, |input, cx| input.remove(0, window, cx));
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+    assert_eq!(text(&mut app), "make like [Image 1] ");
+    assert_eq!(marked(&mut app), ["Image 1"]);
+
+    app.press("enter");
+    app.press("w i t h");
+    paste(&mut app, [60, 200, 80, 255]);
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            let queued = Message {
+                text: "and [Image 1]".into(),
+                uploads: vec![Upload::from_image("Pasted image", PICTURE.to_vec()).unwrap()],
+                ..Message::default()
+            };
+            input.update(cx, |input, cx| input.put_back(queued, window, cx));
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+    assert_eq!(
+        text(&mut app),
+        "with [Image 1] \n\nand [Image 2]",
+        "a message that comes back keeps its own images"
     );
 }
 
@@ -1619,8 +1684,8 @@ fn a_chat_starts_in_the_picked_repo_and_so_does_the_next_one() {
         });
     });
     const PICKER: (f32, f32) = (690., 433.);
-    const FIRST_REPO: (f32, f32) = (506., 165.);
-    const LAST_REPO: (f32, f32) = (506., 390.);
+    const FIRST_REPO: (f32, f32) = (506., 290.);
+    const LAST_REPO: (f32, f32) = (506., 380.);
     app.click(PICKER.0, PICKER.1);
     app.save_snapshot("home-repos.png", SIZE);
     let scroll = |app: &mut Harnessed, by: f32| {
@@ -2482,6 +2547,38 @@ fn a_failed_reading_of_usage_says_why() {
 }
 
 #[test]
+fn the_home_screen_says_what_full_access_still_asks() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    let mut app = open_workspace(chats::Crew::default(), SIZE, |_| {});
+    let home = app.home();
+    let open = |app: &mut Harnessed, menu: Option<HomeMenu>| {
+        app.cx
+            .update(|cx| home.update(cx, |home, cx| home.open(menu, cx)));
+        app.cx.run_until_parked();
+    };
+    app.wait_until("the models are listed", |cx| {
+        home.read(cx).model_id().is_some()
+    });
+    open(&mut app, Some(HomeMenu::Permission));
+    app.save_snapshot("home-permissions.png", SIZE);
+    open(&mut app, None);
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| {
+            home.reset_permission_mode(PermissionMode::FullAccess, cx)
+        })
+    });
+    app.save_snapshot("home-full-access.png", SIZE);
+    app.cx.update(|cx| {
+        let said = home.read(cx).still_asks();
+        assert!(said.is_some_and(|said| said.contains("still asks")));
+        home.update(cx, |home, cx| {
+            home.reset_permission_mode(PermissionMode::Ask, cx)
+        });
+        assert_eq!(home.read(cx).still_asks(), None);
+    });
+}
+
+#[test]
 fn the_default_permission_mode_is_chosen_in_settings_and_applies_to_each_new_chat() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace_with(two_harnesses(), SIZE, |store| {
@@ -2609,9 +2706,16 @@ fn naming_can_be_turned_off_in_settings() {
 }
 
 #[test]
-fn the_title_model_is_chosen_from_the_default_harnesss_models() {
+fn the_title_model_is_chosen_from_any_harness() {
     const SIZE: (f32, f32) = (1100., 720.);
-    let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});
+    let mut app = open_workspace_with(
+        vec![
+            Arc::new(Lookalike),
+            Arc::new(ReplayHarness::demo(Duration::ZERO).with_title("Replay demo")),
+        ],
+        SIZE,
+        |_| {},
+    );
     let settings = app
         .window
         .update(&mut app.cx, |workspace, _, _| workspace.settings())
@@ -2656,9 +2760,40 @@ fn the_title_model_is_chosen_from_the_default_harnesss_models() {
         serde_json::json!({ "title_model": null })
     );
 
-    app.cx
-        .update(|cx| settings.update(cx, |settings, cx| settings.open_title_menu(cx)));
+    let open_menu = |app: &mut Harnessed| {
+        app.window
+            .update(&mut app.cx, |_, window, cx| {
+                settings.update(cx, |settings, cx| settings.open_title_menu(window, cx));
+            })
+            .unwrap();
+        app.cx.run_until_parked();
+    };
+    open_menu(&mut app);
     app.save_snapshot("settings-title.png", SIZE);
+    app.press("s o n enter");
+    assert_eq!(
+        saved(&settings_file),
+        serde_json::json!({ "title_model": { "harness": "claude", "model": "sonnet" } }),
+        "the harness is saved too, so that it stays when the default harness changes"
+    );
+
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            settings.update(cx, |settings, cx| {
+                settings.open_title_menu(window, cx);
+                settings.browse_title_models(HarnessId::new("replay"), window, cx);
+            });
+        })
+        .unwrap();
+    app.save_snapshot("settings-title-other-harness.png", SIZE);
+    app.press("enter");
+    app.cx.update(|cx| {
+        assert_eq!(settings.read(cx).title_label(), "replay");
+    });
+    assert_eq!(
+        saved(&settings_file),
+        serde_json::json!({ "title_model": { "harness": "replay", "model": "replay" } })
+    );
 }
 
 struct ReplayWithModels(ReplayHarness);
@@ -4967,7 +5102,7 @@ fn files_a_chat_names_or_changed_open_in_the_panel() {
         })
         .unwrap();
     app.save_snapshot("panel-changed-files.png", SIZE);
-    app.click(930., 521.);
+    app.click(930., 576.);
     assert_eq!(shown(&mut app), "report.md");
     app.cx
         .update(|cx| assert_eq!(panel.read(cx).tab_count(), 2, "its tab is used again"));
@@ -6161,6 +6296,7 @@ fn said(app: &mut Harnessed, thread: &Entity<Thread>) -> Vec<String> {
 #[test]
 fn return_steers_the_running_turn_and_command_return_queues() {
     const SIZE: (f32, f32) = (1100., 720.);
+    const OTHER_WAY: (f32, f32) = (962., 660.);
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |_| {});
     let (thread, view) = app.start_chat("first");
     wait_for_a_request(&mut app, &thread);
@@ -6186,6 +6322,13 @@ fn return_steers_the_running_turn_and_command_return_queues() {
 
     app.press("d r a f t");
     app.save_snapshot("queue.png", SIZE);
+    app.click(OTHER_WAY.0, OTHER_WAY.1);
+    let last = |waiting: Vec<(String, bool)>| waiting.last().cloned();
+    assert_eq!(
+        last(queued(&mut app, &thread)),
+        Some(("draft".into(), true)),
+        "the button does what the setting does not"
+    );
 
     for _ in 0..3 {
         allow(&mut app, &thread);
@@ -6196,7 +6339,7 @@ fn return_steers_the_running_turn_and_command_return_queues() {
     });
     assert_eq!(
         said(&mut app, &thread),
-        ["first", "also", "now", "later", "last"]
+        ["first", "also", "now", "draft", "later", "last"]
     );
 }
 

@@ -26,6 +26,8 @@ const EFFORT_LABEL_WIDTH: f32 = 40.;
 
 const DEFAULT: &str = "Default";
 
+const NO_MODELS: &str = "None of your harnesses can do this";
+
 pub enum ModelMenuEvent {
     Browse(HarnessId),
     Model(HarnessId, Option<String>),
@@ -59,6 +61,7 @@ pub struct Offer<'a> {
     pub models: &'a BTreeMap<HarnessId, Vec<Model>>,
     pub current: HarnessId,
     pub current_name: String,
+    pub is_off: bool,
     pub pick: ModelPick,
 }
 
@@ -75,7 +78,7 @@ impl Offer<'_> {
         self.harnesses.iter().any(|item| item.id == self.current)
     }
 
-    fn menu_height(&self) -> f32 {
+    pub fn menu_height(&self) -> f32 {
         let models = || self.harnesses.iter().map(|item| self.models_of(&item.id));
         let longest = models().map(<[Model]>::len).max().unwrap_or(0);
         let beside_the_rail = self.harnesses.len().saturating_sub(1);
@@ -145,7 +148,7 @@ impl ModelPicker {
         let selected = offer
             .pick
             .model(models)
-            .filter(|_| browsed == offer.current);
+            .filter(|_| browsed == offer.current && !offer.is_off);
         self.search.rest_on(models, |model| {
             Some(&model.id) == selected.map(|model| &model.id)
         });
@@ -216,15 +219,24 @@ impl ModelPicker {
             .when(!open, |trigger| trigger.hint("Model"))
             .on_click(on_open);
         div().relative().child(trigger).when(open, |wrapper| {
-            let menu = Menu {
-                offer,
-                browsing: self.browsed(offer),
-                effort_drag: self.effort_drag,
-                search: &self.search,
-            }
-            .render(on_event);
+            let menu = self.menu(offer, None, on_event);
             wrapper.child(popup(Placement::AboveRight, menu, window, on_dismiss))
         })
+    }
+
+    pub fn menu(
+        &self,
+        offer: &Offer,
+        foot: Option<Stateful<Div>>,
+        on_event: impl Fn(&ModelMenuEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        Menu {
+            offer,
+            browsing: self.browsed(offer),
+            effort_drag: self.effort_drag,
+            search: &self.search,
+        }
+        .render(foot, on_event)
     }
 }
 
@@ -263,11 +275,12 @@ fn trigger(offer: &Offer) -> Control {
 impl Menu<'_> {
     fn render(
         self,
+        foot: Option<Stateful<Div>>,
         on_event: impl Fn(&ModelMenuEvent, &mut Window, &mut App) + 'static,
     ) -> Stateful<Div> {
         let on_event: OnEvent = Rc::new(on_event);
         let offer = self.offer;
-        let on_current = self.browsing == offer.current;
+        let on_current = self.browsing == offer.current && !offer.is_off;
         let browsing_models = offer.models_of(&self.browsing);
 
         let rail = (offer.harnesses.len() > 1).then(|| {
@@ -313,6 +326,12 @@ impl Menu<'_> {
         });
 
         let models = match browsing_models.is_empty() {
+            true if offer.harnesses.is_empty() => div()
+                .px_2p5()
+                .py_1()
+                .text_color(theme::muted())
+                .child(NO_MODELS)
+                .into_any_element(),
             true => {
                 let harness = self.browsing.clone();
                 let on_event = on_event.clone();
@@ -328,7 +347,17 @@ impl Menu<'_> {
         };
         let search = (!browsing_models.is_empty()).then(|| self.search.field());
 
-        let size = size(px(MENU_WIDTH), px(offer.menu_height()));
+        let foot = foot.map(|foot| {
+            div()
+                .flex_none()
+                .h(px(OPTIONS_HEIGHT))
+                .p(px(4.))
+                .border_t_1()
+                .border_color(theme::border())
+                .child(foot)
+        });
+        let foot_height = foot.as_ref().map_or(0., |_| OPTIONS_HEIGHT);
+        let size = size(px(MENU_WIDTH), px(offer.menu_height() + foot_height));
         search_menu::frame("model-menu", "Model", size)
             .child(
                 div().flex_1().min_h_0().flex().children(rail).child(
@@ -342,6 +371,7 @@ impl Menu<'_> {
                 ),
             )
             .children(self.run_options(&on_event))
+            .children(foot)
     }
 
     fn model_list(&self, on_current: bool, on_event: &OnEvent) -> AnyElement {

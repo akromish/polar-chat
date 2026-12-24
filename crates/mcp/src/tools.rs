@@ -5,6 +5,7 @@ use crate::chat_tools::{ChatTool, chat_tools};
 use crate::protocol::ToolSpec;
 
 const OPEN_FILE: &str = "file_open";
+const READ_TERMINAL: &str = "terminal_read";
 const WAIT_DEFAULT_MS: u64 = 5_000;
 const WAIT_LONGEST_MS: u64 = 30_000;
 
@@ -12,6 +13,7 @@ const WAIT_LONGEST_MS: u64 = 30_000;
 pub enum AppTool {
     Browser(BrowserTool),
     OpenFile { path: String, line: Option<u32> },
+    ReadTerminal,
     Chat(ChatTool),
     UpdatePlan(Vec<PlanStep>),
 }
@@ -68,6 +70,12 @@ pub fn app_tools() -> Vec<ToolSpec> {
         }),
         read_only: false,
     }];
+    tools.push(ToolSpec {
+        name: READ_TERMINAL,
+        description: "Read the end of the terminal in which the user ran commands from your replies. A shell command in a code block marked sh has a Run button, and the user may press it instead of asking you to run it. Use this when they say they ran something, or when you need to know how it went. It says whether something still runs there. Terminals the user opened for themselves cannot be read.",
+        input_schema: empty(),
+        read_only: true,
+    });
     tools.push(plan_tool());
     tools.extend(browser_tools());
     tools.extend(chat_tools());
@@ -213,6 +221,9 @@ impl AppTool {
         }
         if name == PLAN_TOOL {
             return plan_from_call(arguments).map(AppTool::UpdatePlan);
+        }
+        if name == READ_TERMINAL {
+            return Ok(AppTool::ReadTerminal);
         }
         if name != OPEN_FILE {
             return BrowserTool::parse(name, arguments).map(AppTool::Browser);

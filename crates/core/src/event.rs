@@ -180,6 +180,16 @@ impl PermissionMode {
         }
     }
 
+    pub fn label(self) -> &'static str {
+        match self {
+            PermissionMode::Ask => "Ask for approval",
+            PermissionMode::AcceptEdits => "Accept edits",
+            PermissionMode::Auto => "Approve for me",
+            PermissionMode::Plan => "Plan only",
+            PermissionMode::FullAccess => "Full access",
+        }
+    }
+
     pub fn reach(self) -> u8 {
         match self {
             PermissionMode::Plan => 0,

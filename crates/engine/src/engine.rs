@@ -327,7 +327,7 @@ impl Engine {
         }
         match AppTool::parse(&request.tool, &request.arguments) {
             Ok(AppTool::Chat(tool)) => office::answer_chat_tool(self, call, id, tool),
-            Ok(AppTool::Browser(_) | AppTool::OpenFile { .. }) => {
+            Ok(AppTool::Browser(_) | AppTool::OpenFile { .. } | AppTool::ReadTerminal) => {
                 self.notices.push(Notice::Panel { chat: id, call });
             }
             Ok(AppTool::UpdatePlan(_)) => call.answer(ToolOutput::text(PLAN_SHOWN)),
