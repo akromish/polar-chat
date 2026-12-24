@@ -5,7 +5,7 @@ use gpui::{
 use std::sync::Arc;
 
 use polar_core::{
-    CompletedWorktrees, FollowUp, Harness, HarnessId, HarnessRegistry, Machine, Model,
+    CompletedWorktrees, FollowUp, Harness, HarnessId, HarnessRegistry, Machine, Model, ModelScores,
     PermissionChoice, PermissionMode, ThemeChoice, TitleChoice, UpdateChecks, title,
 };
 
@@ -25,6 +25,7 @@ pub enum SettingsEvent {
     TitleModelChosen(TitleChoice),
     CompletedWorktreesChosen(CompletedWorktrees),
     UpdateChecksChosen(UpdateChecks),
+    ModelScoresChosen(ModelScores),
     DictationWordsChosen(Vec<String>),
     MachineAdded { ssh: String, folder: String },
     MachineRemoved(String),
@@ -47,6 +48,7 @@ pub struct SavedChoices {
     pub title_choice: TitleChoice,
     pub completed_worktrees: CompletedWorktrees,
     pub update_checks: UpdateChecks,
+    pub model_scores: ModelScores,
     pub dictation_words: Vec<String>,
 }
 
@@ -65,6 +67,7 @@ pub struct SettingsView {
     title_menu_open: bool,
     completed_worktrees: CompletedWorktrees,
     update_checks: UpdateChecks,
+    model_scores: ModelScores,
     words: Entity<TextInput>,
     chosen_words: Vec<String>,
     machines: Vec<MachineRow>,
@@ -93,6 +96,7 @@ impl SettingsView {
             title_choice,
             completed_worktrees,
             update_checks,
+            model_scores,
             dictation_words,
         } = saved;
         let permission_modes = PermissionMode::ALL
@@ -150,6 +154,7 @@ impl SettingsView {
             title_menu_open: false,
             completed_worktrees,
             update_checks,
+            model_scores,
             words,
             chosen_words: dictation_words,
             machines: Vec::new(),
@@ -418,6 +423,14 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub(crate) fn choose_model_scores(&mut self, choice: ModelScores, cx: &mut Context<Self>) {
+        if self.model_scores != choice {
+            self.model_scores = choice;
+            cx.emit(SettingsEvent::ModelScoresChosen(choice));
+        }
+        cx.notify();
+    }
+
     pub(crate) fn choose_update_checks(&mut self, choice: UpdateChecks, cx: &mut Context<Self>) {
         if self.update_checks != choice {
             self.update_checks = choice;
@@ -599,6 +612,18 @@ impl SettingsView {
             move |choice, _, cx| {
                 this.update(cx, |this, cx| this.choose_completed_worktrees(choice, cx))
             },
+        )
+    }
+
+    fn render_model_scores(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let options = [(ModelScores::On, "On"), (ModelScores::Off, "Off")];
+        let this = cx.entity();
+        segments(
+            "model-scores",
+            "Coding scores",
+            &options,
+            self.model_scores,
+            move |choice, _, cx| this.update(cx, |this, cx| this.choose_model_scores(choice, cx)),
         )
     }
 
@@ -838,6 +863,11 @@ impl Render for SettingsView {
                 "Look for harness updates",
                 "Asks once an hour, where your harnesses are released, whether there is a newer version.",
                 self.render_update_checks(cx),
+            ))
+            .child(row(
+                "Coding scores",
+                "Shows in the model menu how well each model does as a coding agent. Asks OpenRouter once a day for scores by Artificial Analysis.",
+                self.render_model_scores(cx),
             ))
             .child(self.render_machines(window, cx))
             .child(

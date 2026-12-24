@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
@@ -7,8 +8,8 @@ use gpui::{
     px, relative, size,
 };
 use polar_core::{
-    Choices, Draft, Drafts, HarnessId, Lacks, Load, Message, Model, PermissionMode, Query, Source,
-    ThreadId, ThreadMeta, Unsent, paths,
+    Choices, CodingScores, Draft, Drafts, HarnessId, Lacks, Load, Message, Model, PermissionMode,
+    Query, Source, ThreadId, ThreadMeta, Unsent, paths,
 };
 
 use polar_remote::{Ask, Link, ReadLoad};
@@ -17,6 +18,7 @@ use crate::chat_menu::KnownChats;
 use crate::composer::{self, HOME_WIDTH};
 use crate::dictation::Dictation;
 use crate::greeting;
+use crate::known_scores::KnownScores;
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::search_menu::{self, ListSearch, Searchable, Searched};
@@ -243,6 +245,7 @@ pub struct HomeView {
     problem: Option<SharedString>,
     open_menu: Option<HomeMenu>,
     model_picker: ModelPicker,
+    scores: Entity<KnownScores>,
     repo_search: ListSearch,
     greeting: &'static str,
     greeting_turn: usize,
@@ -250,7 +253,7 @@ pub struct HomeView {
     waiting: Option<Message>,
     starting: Option<SharedString>,
     listing: Vec<Task<()>>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl EventEmitter<HomeEvent> for HomeView {}
@@ -261,6 +264,7 @@ impl HomeView {
         drafts: Drafts,
         dictation: Entity<Dictation>,
         known: Entity<KnownChats>,
+        scores: Entity<KnownScores>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -287,6 +291,7 @@ impl HomeView {
             this.keep(cx);
             async {}
         });
+        let scored = cx.observe(&scores, |_, _, cx| cx.notify());
         let model_picker = ModelPicker::new(window, cx);
         let searched = cx.subscribe_in(
             model_picker.input(),
@@ -327,12 +332,13 @@ impl HomeView {
             problem: None,
             open_menu: None,
             model_picker,
+            scores,
             repo_search,
             greeting: "",
             greeting_turn: greeting::first_turn(),
             looking: None,
             waiting: None,
-            _subscriptions: [submitted, searched, repo_searched, quitting],
+            _subscriptions: [submitted, searched, repo_searched, quitting, scored],
         };
         home.refresh(cx);
         home
@@ -1114,7 +1120,7 @@ impl HomeView {
                             Some(_) => (name.clone(), None),
                         };
                         let is_current = *choice == current;
-                        search_menu::row(("repo", index), name, spoken, detail, is_current)
+                        search_menu::row(("repo", index), name, spoken, detail, None, is_current)
                             .on_click(move |_, window, cx| {
                                 this.update(cx, |this, cx| {
                                     this.select_repo(picked.0.clone(), cx);
@@ -1133,7 +1139,7 @@ impl HomeView {
 
     fn render_model_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         Some(self.model_picker.render(
-            &offer(&self.site.draft)?,
+            &offer(&self.site.draft, self.scores.read(cx).scores())?,
             self.open_menu == Some(HomeMenu::Harness),
             window,
             cx.listener(|this, _, window, cx| this.open_models(window, cx)),
@@ -1146,7 +1152,7 @@ impl HomeView {
 
     pub(crate) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_menu(HomeMenu::Harness, cx);
-        if let Some(offer) = offer(&self.site.draft) {
+        if let Some(offer) = offer(&self.site.draft, self.scores.read(cx).scores()) {
             self.model_picker.open(&offer, window, cx);
         }
     }
@@ -1162,7 +1168,7 @@ impl HomeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(offer) = offer(&self.site.draft) else {
+        let Some(offer) = offer(&self.site.draft, self.scores.read(cx).scores()) else {
             return;
         };
         match self.model_picker.typed(event, &offer) {
@@ -1178,7 +1184,7 @@ impl HomeView {
     }
 
     fn handle_menu(&mut self, event: &ModelMenuEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let change = offer(&self.site.draft)
+        let change = offer(&self.site.draft, self.scores.read(cx).scores())
             .and_then(|offer| self.model_picker.handle(event, &offer, window, cx));
         if let Some(change) = change {
             self.change_pick(change);
@@ -1371,7 +1377,7 @@ impl HomeView {
     }
 }
 
-fn offer(draft: &Draft) -> Option<Offer<'_>> {
+fn offer(draft: &Draft, scores: Rc<CodingScores>) -> Option<Offer<'_>> {
     let harness = draft.harness()?;
     Some(Offer {
         harnesses: draft.harnesses().map(RailItem::of).collect(),
@@ -1379,6 +1385,7 @@ fn offer(draft: &Draft) -> Option<Offer<'_>> {
         current: harness.id(),
         current_name: harness.name().to_owned(),
         pick: draft.pick().clone(),
+        scores,
     })
 }
 

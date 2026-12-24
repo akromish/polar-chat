@@ -492,7 +492,12 @@ and Down move the `button` fill, Return picks and closes, Escape closes, and the
 composer has the keyboard again. The model picker has the reasoning slider and
 the model's switches on one line of 36 px under another hairline; the switches go
 on a line of their own when they do not fit. With more than one harness their logos stand in a
-rail at its left, on the home screen and in a chat alike. Looking at another
+rail at its left, on the home screen and in a chat alike. A model's coding score, a
+number from 0 to 100, stands in 12 px `muted` at the right of its row, before the
+check; a model without a known score has nothing there. The row's tooltip says what
+the number means. While any model in the menu has a score, "Coding scores by Artificial
+Analysis" stands in a 24 px line of 12 px `muted` under the list, at the right, and
+opens their site. Looking at another
 harness changes nothing until one of its models is picked.
 
 With other machines in Settings, the machine picker comes before all the others:

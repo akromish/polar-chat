@@ -4751,6 +4751,7 @@ dependencies = [
  "polar-quran",
  "polar-releases",
  "polar-remote",
+ "polar-scores",
  "polar-speech",
  "polar-terminal",
  "serde_json",
@@ -4930,6 +4931,15 @@ dependencies = [
  "serde_json",
  "tempfile",
  "uuid",
+]
+
+[[package]]
+name = "polar-scores"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "polar-core",
+ "ureq",
 ]
 
 [[package]]

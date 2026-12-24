@@ -33,6 +33,8 @@
   playing a word's recording. No GPUI.
 - `crates/releases`: asks each harness's release feed for its newest version. The
   only part of updating that uses the network itself. No GPUI.
+- `crates/scores`: asks OpenRouter's public model list for how well each model does
+  as a coding agent. No GPUI.
 - `crates/app`: the GPUI window, and the only crate that depends on GPUI.
 
 Put logic in `core`, where it is tested without a window. In `app`,
@@ -339,6 +341,24 @@ turns and validates what it emits.
   frame of that menu and of the repo menu are `search_menu.rs`. The model menu's
   height comes from all the harnesses it offers (`Offer::menu_height`), never from
   the one that is looked at, or it would jump.
+- The model menu shows a coding score beside a model. `core`'s `scores` module reads
+  the list and says which score is a model's, `crates/scores` asks for the list,
+  and the app's `KnownScores` decides when: at the start and then once a day, or an
+  hour after a failure. Nothing is saved.
+  - The score is Artificial Analysis's Coding Agent Index, 0 to 100, which OpenRouter's
+    `/api/v1/models` carries and which needs no key. It is the model's best over the
+    agents and reasoning levels they tried, so it does not follow the slider, and the
+    hint says so.
+  - A model is matched by its whole id or whole name, never by a part of it. Claude Code
+    calls a model `opus` and names it "Opus 5.6", so the name counts too. A model without
+    a match shows no score: never show a guess or the score of a version near it.
+  - Artificial Analysis has to be named wherever a score is shown, which is what the line
+    under the list is for. Do not put scores into this repository or a build: their
+    terms restrict redistribution. The tests use made-up lists.
+  - Time to first token and speed are left out. OpenRouter gives them only to a caller
+    with a key, and they would be those of its own routes and not of the user's plan.
+  - With `model_scores` off nothing is asked and nothing is shown.
+  - `cargo test -p polar-scores -- --ignored live` asks the real list. It uses no quota.
 - A harness that can say how much of its plan is used declares `usage` and
   answers `Harness::usage` with its limits (`UsageLimit`). The usage screen
   asks each time it opens, off the main thread. Pace is worked out in

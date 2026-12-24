@@ -16,7 +16,7 @@ use gpui::{
 use polar_core::{
     Attachment, BackgroundOutcome, BackgroundTask, Cancel, Capabilities, ChatRef, Choice,
     CompletedWorktrees, Decision, Drafts, Effort, Fate, FollowUp, Harness, HarnessEvent, HarnessId,
-    HarnessRegistry, Item, ItemKind, Load, Message, Model, Origin, PermissionChoice,
+    HarnessRegistry, Item, ItemKind, Load, Message, Model, ModelScores, Origin, PermissionChoice,
     PermissionMode, PlanStatus, PlanStep, Request, RequestKind, Response, RunSettings, Section,
     Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
     TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UpdateChecks, UsageLimit, now_millis,
@@ -32,6 +32,7 @@ mod chats;
 mod drafts;
 mod machines;
 mod moving;
+mod scores;
 mod updates;
 
 use crate::home_view::{HomeMenu, HomeView};
@@ -215,6 +216,7 @@ fn stand_in_options(
         title_model: TitleChoice::HarnessDefault,
         completed_worktrees: CompletedWorktrees::default(),
         update_checks: UpdateChecks::default(),
+        model_scores: ModelScores::default(),
         sidebar_width: None,
         sidebar_hidden: false,
         panel_width: None,
@@ -232,6 +234,7 @@ fn stand_in_options(
         machines_dir: data.join("machines"),
         connect: crate::workspace::over_ssh(),
         find_offer: Arc::new(|_| Ok(None)),
+        find_scores: Arc::new(|| anyhow::bail!("not in this test")),
         settings_file: data.join("settings.json"),
         startup_problem: None,
     }
@@ -2322,6 +2325,7 @@ fn settings_apply_at_once_and_are_saved() {
             settings.choose_follow_up(FollowUp::Queue, cx);
             settings.choose_completed_worktrees(CompletedWorktrees::Keep, cx);
             settings.choose_update_checks(UpdateChecks::Off, cx);
+            settings.choose_model_scores(ModelScores::Off, cx);
         });
     });
     app.cx.run_until_parked();
@@ -2345,6 +2349,7 @@ fn settings_apply_at_once_and_are_saved() {
             "follow_up": "queue",
             "completed_worktrees": "keep",
             "update_checks": "off",
+            "model_scores": "off",
         })
     );
 

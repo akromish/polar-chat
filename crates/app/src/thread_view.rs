@@ -9,10 +9,10 @@ use gpui::{
     px, relative,
 };
 use polar_core::{
-    Activity, Answer, Attachment, ChatState, Choice, Decision, FileChange, FileLink, FollowUp,
-    Group, HarnessId, Headline, Image, Item, ItemKind, Layout, Message, ModelPick, Moment, Now,
-    Origin, PermissionMode, Place, PlanStep, Preparing, Queued, Request, RequestKind, Response,
-    ThreadId, ThreadMeta, ToolStatus, Turn, duration_label, paths,
+    Activity, Answer, Attachment, ChatState, Choice, CodingScores, Decision, FileChange, FileLink,
+    FollowUp, Group, HarnessId, Headline, Image, Item, ItemKind, Layout, Message, ModelPick,
+    Moment, Now, Origin, PermissionMode, Place, PlanStep, Preparing, Queued, Request, RequestKind,
+    Response, ThreadId, ThreadMeta, ToolStatus, Turn, duration_label, paths,
 };
 use polar_engine::{ModelLists, Taken};
 
@@ -20,6 +20,7 @@ use crate::chat_menu::KnownChats;
 use crate::composer;
 use crate::dictation::Dictation;
 use crate::family::{self, Family};
+use crate::known_scores::KnownScores;
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::panel;
@@ -48,6 +49,7 @@ pub struct ThreadView {
     known: Entity<KnownChats>,
     follow_up: FollowUp,
     model_picker: ModelPicker,
+    scores: Entity<KnownScores>,
     models: Rc<ModelLists>,
     layout: Layout,
     open_turns: HashSet<usize>,
@@ -59,7 +61,7 @@ pub struct ThreadView {
     clock: Option<Task<()>>,
     copied: Option<(String, Task<()>)>,
     wanted: Option<String>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -85,6 +87,7 @@ impl ThreadView {
         thread: Entity<Thread>,
         dictation: Entity<Dictation>,
         known: Entity<KnownChats>,
+        scores: Entity<KnownScores>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -117,6 +120,7 @@ impl ThreadView {
             },
         );
 
+        let scored = cx.observe(&scores, |_, _, cx| cx.notify());
         let model_picker = ModelPicker::new(window, cx);
         let searched = cx.subscribe_in(
             model_picker.input(),
@@ -138,6 +142,7 @@ impl ThreadView {
             known,
             follow_up: FollowUp::default(),
             model_picker,
+            scores,
             models: Rc::default(),
             layout: Layout::default(),
             open_turns: HashSet::new(),
@@ -149,7 +154,7 @@ impl ThreadView {
             clock: None,
             copied: None,
             wanted: None,
-            _subscriptions: [transcript_changes, redraw, submitted, searched],
+            _subscriptions: [transcript_changes, redraw, submitted, searched, scored],
         };
         view.refresh_layout(cx);
         view
@@ -242,7 +247,8 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let offer = offer(&self.models, self.thread.read(cx).state());
+        let scores = self.scores.read(cx).scores();
+        let offer = offer(&self.models, scores, self.thread.read(cx).state());
         if let Some(change) = self.model_picker.handle(event, &offer, window, cx) {
             self.change_pick(change, cx);
         }
@@ -252,7 +258,8 @@ impl ThreadView {
     pub(crate) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_menu_open = true;
         self.mode_menu_open = false;
-        let offer = offer(&self.models, self.thread.read(cx).state());
+        let scores = self.scores.read(cx).scores();
+        let offer = offer(&self.models, scores, self.thread.read(cx).state());
         self.model_picker.open(&offer, window, cx);
         cx.notify();
     }
@@ -270,7 +277,8 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let offer = offer(&self.models, self.thread.read(cx).state());
+        let scores = self.scores.read(cx).scores();
+        let offer = offer(&self.models, scores, self.thread.read(cx).state());
         match self.model_picker.typed(event, &offer) {
             Some(Searched::Chose(change)) => {
                 self.change_pick(change, cx);
@@ -283,7 +291,8 @@ impl ThreadView {
     }
 
     fn render_model_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let offer = offer(&self.models, self.thread.read(cx).state());
+        let scores = self.scores.read(cx).scores();
+        let offer = offer(&self.models, scores, self.thread.read(cx).state());
         offer.has_choices().then(|| {
             self.model_picker.render(
                 &offer,
@@ -1609,7 +1618,7 @@ fn row_on_its_way(text: &str) -> Div {
         .child(div().flex_none().text_color(theme::muted()).child(SENDING))
 }
 
-fn offer<'a>(models: &'a ModelLists, runtime: &ChatState) -> Offer<'a> {
+fn offer<'a>(models: &'a ModelLists, scores: Rc<CodingScores>, runtime: &ChatState) -> Offer<'a> {
     let (current, settings) = runtime.chosen();
     Offer {
         harnesses: runtime.harness_choices().map(RailItem::of).collect(),
@@ -1617,6 +1626,7 @@ fn offer<'a>(models: &'a ModelLists, runtime: &ChatState) -> Offer<'a> {
         current_name: runtime.name_of(&current),
         current,
         pick: settings.into(),
+        scores,
     }
 }
 

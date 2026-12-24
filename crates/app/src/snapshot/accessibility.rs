@@ -7,6 +7,7 @@ use gpui::{
 use polar_core::{FileLink, How};
 use serde_json::Value;
 
+use super::scores::score_models;
 use super::updates::{Dated, offer_new};
 use super::*;
 use crate::file_view::FileMenu;
@@ -618,6 +619,24 @@ fn moving_through_a_long_chat() {
     app.tab_to("Jump to the end");
     app.press("enter");
     app.check("a long chat, back at its end", &["Your next message"]);
+}
+
+#[test]
+fn the_model_menu_with_scores() {
+    let mut app = open_after(two_harnesses(), |_| {}, score_models);
+    let home = app.home();
+    home.update(&mut app.cx, |home, cx| {
+        home.open(Some(HomeMenu::Harness), cx)
+    });
+    app.check(
+        "home, models with scores",
+        &[
+            "Fable 5.2, coding score 58",
+            "Haiku 5.5, coding score 30",
+            "Opus 5.5, Default, coding score 58",
+            "Sonnet 5.5",
+        ],
+    );
 }
 
 #[test]

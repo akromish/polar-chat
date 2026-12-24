@@ -24,10 +24,10 @@ use gpui::{
 use polar_core::delegation::Outline;
 use polar_core::{
     Activity, ChatRef, CompletedWorktrees, Draft, Drafts, Excerpt, Fate, FileLink, FollowUp,
-    HarnessId, HarnessRegistry, Machine, Matches, Message, MessageSearch, Model, PermissionChoice,
-    Query, Section, Sections, Settings, Snooze, SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta,
-    ThreadRuntime, ThreadStore, TitleChoice, Unseen, UpdateChecks, Worktree, age_label, delegation,
-    files, now_millis, paths, snooze_choices, title, worktree,
+    HarnessId, HarnessRegistry, Machine, Matches, Message, MessageSearch, Model, ModelScores,
+    PermissionChoice, Query, Section, Sections, Settings, Snooze, SnoozeChoice, ThemeChoice,
+    ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, Unseen, UpdateChecks, Worktree,
+    age_label, delegation, files, now_millis, paths, snooze_choices, title, worktree,
 };
 use polar_engine::office::{self, Change};
 use polar_engine::{AppTools, ModelLists, Office};
@@ -45,6 +45,7 @@ use crate::chat_menu::KnownChats;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
 use crate::home_view::{HomeEvent, HomeView, ThisMac, Turn};
+use crate::known_scores::{FindScores, KnownScores};
 use crate::message_input::MessageInput;
 use crate::panel::{Opened, Panel, PanelEvent};
 use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
@@ -238,6 +239,7 @@ pub struct WorkspaceOptions {
     pub title_model: TitleChoice,
     pub completed_worktrees: CompletedWorktrees,
     pub update_checks: UpdateChecks,
+    pub model_scores: ModelScores,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
@@ -255,6 +257,7 @@ pub struct WorkspaceOptions {
     pub machines_dir: PathBuf,
     pub connect: Connect,
     pub find_offer: FindOffer,
+    pub find_scores: FindScores,
     pub settings_file: PathBuf,
     pub startup_problem: Option<SharedString>,
 }
@@ -277,6 +280,7 @@ pub struct Workspace {
     home: Entity<HomeView>,
     dictation: Entity<Dictation>,
     known_chats: Entity<KnownChats>,
+    known_scores: Entity<KnownScores>,
     settings: Entity<SettingsView>,
     usage: Entity<UsageView>,
     updates: Entity<UpdatesView>,
@@ -522,6 +526,7 @@ impl Workspace {
             title_model,
             completed_worktrees,
             update_checks,
+            model_scores,
             sidebar_width,
             sidebar_hidden,
             panel_width,
@@ -539,6 +544,7 @@ impl Workspace {
             machines_dir,
             connect,
             find_offer,
+            find_scores,
             settings_file,
             startup_problem,
         } = options;
@@ -559,14 +565,16 @@ impl Workspace {
             cx.new(|_| Dictation::new(dictation, dictation_words.clone(), &working_dir));
         let base = working_dir.clone();
         let known_chats = cx.new(|_| KnownChats::default());
+        let known_scores = cx.new(|cx| KnownScores::new(find_scores, model_scores, cx));
         let home = cx.new(|cx| {
             let (dictation, known_chats) = (dictation.clone(), known_chats.clone());
+            let scores = known_scores.clone();
             let here = ThisMac {
                 draft,
                 base: working_dir,
                 read_load,
             };
-            HomeView::new(here, drafts, dictation, known_chats, window, cx)
+            HomeView::new(here, drafts, dictation, known_chats, scores, window, cx)
         });
         for harness in harnesses.iter() {
             Self::load_models(harness, cx);
@@ -600,6 +608,7 @@ impl Workspace {
                     title_choice: title_model.clone(),
                     completed_worktrees,
                     update_checks,
+                    model_scores,
                     dictation_words,
                 },
                 &harnesses,
@@ -678,6 +687,7 @@ impl Workspace {
             home,
             dictation,
             known_chats,
+            known_scores,
             settings,
             usage,
             updates,
@@ -764,6 +774,11 @@ impl Workspace {
         workspace.focus_home(window, cx);
         workspace.refresh_title_source(cx);
         workspace
+    }
+
+    #[cfg(test)]
+    pub(crate) fn known_scores(&self) -> Entity<KnownScores> {
+        self.known_scores.clone()
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -1377,6 +1392,11 @@ impl Workspace {
                     .update(cx, |updates, cx| updates.choose_checks(*choice, cx));
                 Settings::write_one(&self.settings_file, "update_checks", choice)
             }
+            SettingsEvent::ModelScoresChosen(choice) => {
+                self.known_scores
+                    .update(cx, |scores, cx| scores.choose(*choice, cx));
+                Settings::write_one(&self.settings_file, "model_scores", choice)
+            }
             SettingsEvent::DictationWordsChosen(words) => {
                 self.dictation
                     .update(cx, |dictation, _| dictation.set_words(words.clone()));
@@ -1581,7 +1601,9 @@ impl Workspace {
         let follow_up = self.follow_up;
         let view = cx.new(|cx| {
             let (dictation, known_chats) = (self.dictation.clone(), self.known_chats.clone());
-            let mut view = ThreadView::new(thread.clone(), dictation, known_chats, window, cx);
+            let scores = self.known_scores.clone();
+            let mut view =
+                ThreadView::new(thread.clone(), dictation, known_chats, scores, window, cx);
             view.set_models(models, cx);
             view.set_follow_up(follow_up);
             view.set_sidebar_hidden(sidebar_hidden, cx);

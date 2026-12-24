@@ -1,0 +1,11 @@
+[package]
+name = "polar-scores"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+polar-core.workspace = true
+anyhow.workspace = true
+ureq = "3"

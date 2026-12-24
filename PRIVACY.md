@@ -1,6 +1,6 @@
 # Privacy policy for Polar Code
 
-Effective and last updated: 2026-12-23
+Effective and last updated: 2026-12-24
 
 Polar Code is a free, open-source Mac app by
 [akromish](https://github.com/akromish). It has no account and no server of its
@@ -81,6 +81,12 @@ receives under its own policy.
   which version you have. You can turn this off in Settings. When you press "Update",
   the agent's own updater downloads the new version from its maker, on the machine
   that is being updated.
+- **OpenRouter**, when the app starts and about once a day while it runs, for its public
+  list of models, which has the coding scores shown in the model menu. The request is
+  the same for everyone: it does not say which models or agents you use. The list is
+  not saved on your Mac. You can turn this off in Settings.
+  See [its privacy policy](https://openrouter.ai/privacy). The scores are made by
+  Artificial Analysis, which is only contacted if you click its name.
 - **Hugging Face**, once, to download the dictation model when you first use
   dictation. See [its privacy policy](https://huggingface.co/privacy).
 - **Websites you or your agent open** in the app's browser. Words typed in its

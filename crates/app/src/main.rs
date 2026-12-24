@@ -10,6 +10,7 @@ mod file_view;
 mod glass;
 mod greeting;
 mod home_view;
+mod known_scores;
 mod message_input;
 mod model_menu;
 mod panel;
@@ -170,6 +171,7 @@ fn start(cx: &mut App) -> Result<()> {
                         title_model: settings.title_model,
                         completed_worktrees: settings.completed_worktrees,
                         update_checks: settings.update_checks,
+                        model_scores: settings.model_scores,
                         sidebar_width: settings.sidebar_width,
                         sidebar_hidden: settings.sidebar_hidden,
                         panel_width: settings.panel_width,
@@ -187,6 +189,7 @@ fn start(cx: &mut App) -> Result<()> {
                         machines_dir,
                         connect: over_ssh(),
                         find_offer,
+                        find_scores: Arc::new(polar_scores::ask),
                         settings_file,
                         startup_problem,
                     },

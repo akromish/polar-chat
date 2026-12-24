@@ -13,6 +13,7 @@ polar-mcp.workspace = true
 polar-quran.workspace = true
 polar-releases.workspace = true
 polar-remote.workspace = true
+polar-scores.workspace = true
 polar-speech.workspace = true
 polar-terminal.workspace = true
 anyhow.workspace = true

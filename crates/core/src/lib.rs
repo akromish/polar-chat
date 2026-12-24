@@ -18,6 +18,7 @@ pub mod moment;
 pub mod paths;
 pub mod plan;
 pub mod runtime;
+pub mod scores;
 pub mod search;
 pub mod settings;
 pub mod snooze;
@@ -56,10 +57,11 @@ pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Togg
 pub use moment::Moment;
 pub use plan::{MOST_PLAN_STEPS, PLAN_FLAG, PLAN_TOOL, PlanStatus, PlanStep, plan_from_call};
 pub use runtime::{Prepared, Rewound, Sent, ThreadRuntime, Update};
+pub use scores::{CodingScores, SCORES_BY, SCORES_BY_URL};
 pub use search::{Excerpt, Matches, MessageSearch, Query};
 pub use settings::{
-    AgentCommand, CompletedWorktrees, Machine, PermissionChoice, Settings, ThemeChoice,
-    TitleChoice, UpdateChecks,
+    AgentCommand, CompletedWorktrees, Machine, ModelScores, PermissionChoice, Settings,
+    ThemeChoice, TitleChoice, UpdateChecks,
 };
 pub use snooze::{Snooze, SnoozeChoice, snooze_choices};
 pub use state::{ChatState, Preparing};

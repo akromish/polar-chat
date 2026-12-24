@@ -63,6 +63,7 @@ crates/
   speech/           dictation: the microphone and the speech model
   quran/            the Quran from quran.com: its text, fonts and recordings
   releases/         looks up the newest version of each harness
+  scores/           looks up how well each model does at coding
   app/              the GPUI window: sidebar, home screen, transcript, requests,
                     composer
 fixtures/           recorded sessions used by tests and the replay harness
@@ -577,6 +578,10 @@ that file as you wrote it.
   default) or `"keep"`; see "A worktree for one chat".
 - **Look for harness updates** (`update_checks`): `"on"` (the default) or `"off"`;
   see "Updating Claude Code, Codex and OpenCode".
+- **Coding scores** (`model_scores`): `"on"` (the default) or `"off"`. Shows in the
+  model menu how well each model does as a coding agent, from 0 to 100. The scores are
+  by [Artificial Analysis](https://artificialanalysis.ai), through OpenRouter's public
+  model list, which is asked once a day. Each is the model's best at any reasoning level.
 - **Machines** (`machines`): other computers to run chats on; see "Chats on
   another machine".
 - **Dictation words** (`dictation_words`): names to expect when you dictate,
