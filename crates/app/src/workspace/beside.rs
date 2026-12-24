@@ -2,13 +2,16 @@ use std::time::Duration;
 
 use gpui::{App, Context, Entity, Window, prelude::*};
 use polar_core::delegation::{self, Outline};
-use polar_core::{Activity, ThreadId, Transcript, Unseen};
+use polar_core::{Activity, ItemKind, ThreadId, Transcript, Unseen};
+use polar_engine::office;
 
-use super::{CHAT_IS_GONE, Workspace};
+use super::{CHAT_IS_GONE, OpenThread, Workspace};
 use crate::message_input::MessageInput;
 use crate::thread::Thread;
 use crate::thread_view::ThreadView;
 
+const WORKTREE_IS_BEING_MADE: &str =
+    "This chat's worktree is still being made. Open a side chat once it is there.";
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 pub(super) fn see_news(thread: &Entity<Thread>, cx: &mut Context<Workspace>) {
@@ -33,7 +36,71 @@ impl Workspace {
     fn is_under_active(&self, chat: &ThreadId) -> bool {
         self.active
             .as_ref()
-            .is_some_and(|active| delegation::elders(chat, &self.threads).contains(&active))
+            .is_some_and(|active| delegation::is_under(chat, active, &self.threads))
+    }
+
+    pub(super) fn open_side_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.active_open() else {
+            return;
+        };
+        let main = open.thread.read(cx).state().meta().clone();
+        if main.wants_worktree {
+            self.problem = Some(WORKTREE_IS_BEING_MADE.into());
+            cx.notify();
+            return;
+        }
+        let is_blank =
+            |id: &&ThreadId| self.threads.get(id).is_none() && self.is_beside(id, &main.id, cx);
+        let side = match self.open.keys().find(is_blank).cloned() {
+            Some(blank) => blank,
+            None => {
+                let meta = main.side_chat();
+                let id = meta.id.clone();
+                match self.open_thread(meta, window, cx) {
+                    Ok(open) => self.open.insert(id.clone(), open),
+                    Err(error) => {
+                        self.problem = Some(format!("{error:#}").into());
+                        cx.notify();
+                        return;
+                    }
+                };
+                id
+            }
+        };
+        self.show_beside(&side, window, cx);
+    }
+
+    fn is_beside(&self, id: &ThreadId, main: &ThreadId, cx: &App) -> bool {
+        let beside = self
+            .open
+            .get(id)
+            .and_then(|open| open.thread.read(cx).state().meta().beside.as_ref());
+        beside.is_some_and(|beside| beside.chat == *main)
+    }
+
+    pub(super) fn list_once_started(
+        &mut self,
+        id: &ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.open.get(id).filter(|_| self.threads.get(id).is_none()) else {
+            return;
+        };
+        let state = open.thread.read(cx).state();
+        let said = state
+            .transcript()
+            .items()
+            .iter()
+            .find_map(|item| match &item.kind {
+                ItemKind::UserMessage { text, .. } => Some(text.clone()),
+                _ => None,
+            });
+        let meta = state.meta().clone();
+        if let Some(said) = said.filter(|_| meta.machine.is_none()) {
+            self.threads.add(meta);
+            office::name_chat(&mut self.desk(window, cx), id, &said);
+        }
     }
 
     fn open_beside(&mut self, chat: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
@@ -41,10 +108,14 @@ impl Workspace {
             self.problem = Some(format!("{error:#}").into());
             return;
         }
+        self.problem.take_if(|problem| problem == CHAT_IS_GONE);
+        self.show_beside(chat, window, cx);
+    }
+
+    fn show_beside(&mut self, chat: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.open.get(chat).map(|open| open.view.clone()) else {
             return;
         };
-        self.problem.take_if(|problem| problem == CHAT_IS_GONE);
         self.open_in_panel(window, cx, |panel, _, cx| panel.open_chat(view, cx));
     }
 
@@ -74,11 +145,43 @@ impl Workspace {
     }
 
     pub(super) fn is_on_screen(&self, chat: &ThreadId, cx: &App) -> bool {
-        self.active.as_ref() == Some(chat) || self.beside(cx).as_ref() == Some(chat)
+        self.on_page() == Some(chat) || self.beside(cx).as_ref() == Some(chat)
+    }
+
+    pub(super) fn panel_fills_window(&self) -> bool {
+        let fills = |open: &OpenThread| open.panel_open && open.panel_full;
+        !self.quran_open && self.active_open().is_some_and(fills)
+    }
+
+    fn on_page(&self) -> Option<&ThreadId> {
+        self.active.as_ref().filter(|_| !self.panel_fills_window())
+    }
+
+    pub(super) fn fill_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.active_open_mut() else {
+            return;
+        };
+        open.panel_full = true;
+        let (input, panel) = (open.view.read(cx).input(), open.panel.clone());
+        input.update(cx, |input, cx| input.leave_dictation(cx));
+        panel.update(cx, |panel, cx| panel.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn show_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.active_open_mut() else {
+            return;
+        };
+        open.panel_full = false;
+        open.view
+            .clone()
+            .update(cx, |view, cx| view.focus_input(window, cx));
+        self.mark_shown_chats_seen(cx);
+        cx.notify();
     }
 
     pub(super) fn mark_shown_chats_seen(&self, cx: &mut Context<Self>) {
-        let shown = self.active.iter().cloned().chain(self.beside(cx));
+        let shown = self.on_page().cloned().into_iter().chain(self.beside(cx));
         for chat in shown.collect::<Vec<_>>() {
             if let Some(open) = self.open.get(&chat) {
                 see_news(&open.thread, cx);

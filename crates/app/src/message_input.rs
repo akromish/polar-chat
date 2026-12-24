@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -7,7 +8,10 @@ use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, Image, ImageFormat, KeyDownEvent,
     PathPromptOptions, Pixels, Role, SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
-use polar_core::{ChatRef, Message, ThreadId, Upload, linked_chat, mention_at, paths};
+use polar_core::{
+    ChatRef, Message, ThreadId, Upload, image_mark, image_marks, linked_chat, mention_at, paths,
+    renumbered,
+};
 use polar_speech::{Event, Recording};
 
 use crate::chat_menu::{ChatMenu, KnownChats, Picking};
@@ -87,13 +91,14 @@ impl MessageInput {
             |this, _, event: &TextInputEvent, window, cx| match event {
                 TextInputEvent::Submitted(text, how) => this.submitted(text, *how, cx),
                 TextInputEvent::Changed => {
+                    this.show_marks(cx);
                     this.look_for_mention(cx);
                     cx.emit(MessageInputEvent::Changed);
                 }
                 TextInputEvent::Menu(key) => this.pressed_in_menu(*key, window, cx),
                 TextInputEvent::PastedChat(text) => this.pasted_chat(text, window, cx),
-                TextInputEvent::PastedFiles(paths) => this.attach_paths(paths, window, cx),
-                TextInputEvent::PastedImage(image) => this.attach_pasted(image, cx),
+                TextInputEvent::PastedFiles(paths) => this.paste_paths(paths, window, cx),
+                TextInputEvent::PastedImage(image) => this.attach_pasted(image, window, cx),
             },
         );
         Self {
@@ -426,10 +431,55 @@ impl MessageInput {
         cx.notify();
     }
 
-    fn attach_pasted(&mut self, image: &Image, cx: &mut Context<Self>) {
+    fn paste_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         self.problem = None;
-        self.stage(pasted_upload(image), "the pasted image", cx);
+        for path in paths {
+            self.paste(Upload::from_path(path), &paths::file_name(path), window, cx);
+        }
+        self.focus(window, cx);
         cx.notify();
+    }
+
+    fn attach_pasted(&mut self, image: &Image, window: &mut Window, cx: &mut Context<Self>) {
+        self.problem = None;
+        self.paste(pasted_upload(image), "the pasted image", window, cx);
+        cx.notify();
+    }
+
+    fn paste(
+        &mut self,
+        upload: Result<Upload>,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pasted = upload.as_ref().ok().cloned();
+        self.stage(upload, name, cx);
+        let number = pasted.and_then(|upload| self.image_number(&upload));
+        if let Some(number) = number
+            && !self.input.read(cx).is_blank(cx)
+        {
+            let mark = image_mark(number);
+            self.input
+                .update(cx, |input, cx| input.insert_mark(&mark, window, cx));
+        }
+    }
+
+    fn images(&self) -> impl Iterator<Item = &Upload> {
+        self.uploads()
+            .filter(|upload| matches!(upload, Upload::Image(_)))
+    }
+
+    fn image_number(&self, upload: &Upload) -> Option<usize> {
+        let index = self.images().position(|image| image == upload)?;
+        Some(index + 1)
+    }
+
+    fn show_marks(&self, cx: &mut Context<Self>) {
+        let marks = image_marks(&self.text(cx), self.images().count());
+        let places: Vec<_> = marks.into_iter().map(|(place, _)| place).collect();
+        self.input
+            .update(cx, |input, cx| input.show_as_one(&places, cx));
     }
 
     fn stage(&mut self, upload: Result<Upload>, name: &str, cx: &mut Context<Self>) {
@@ -449,9 +499,24 @@ impl MessageInput {
         }
     }
 
-    fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(crate) fn remove(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if index < self.staged.len() {
+            let images = self.images().count();
+            let number = self.image_number(&self.staged[index].upload);
             release(self.staged.remove(index), cx);
+            if let Some(removed) = number {
+                let text = self.text(cx);
+                let kept = renumbered(&text, images, |number| match number.cmp(&removed) {
+                    Ordering::Less => Some(number),
+                    Ordering::Equal => None,
+                    Ordering::Greater => Some(number - 1),
+                });
+                if kept != text {
+                    self.input
+                        .update(cx, |input, cx| input.rewrite(&kept, window, cx));
+                }
+                self.show_marks(cx);
+            }
             cx.emit(MessageInputEvent::Changed);
         }
         self.problem = None;
@@ -493,6 +558,11 @@ impl MessageInput {
     }
 
     #[cfg(test)]
+    pub fn marked(&self, cx: &App) -> Vec<String> {
+        self.input.read(cx).shown_as_one(cx)
+    }
+
+    #[cfg(test)]
     pub fn attached(&self) -> Vec<String> {
         self.uploads().map(Upload::name).collect()
     }
@@ -521,13 +591,22 @@ impl MessageInput {
 
     pub fn put_back(&mut self, message: Message, window: &mut Window, cx: &mut Context<Self>) {
         self.problem = None;
-        if !message.text.is_empty() {
-            self.append_paragraph(&message.text, window, cx);
-        }
-        for upload in message.uploads {
+        for upload in message.uploads.iter().cloned() {
             let name = upload.name();
             self.stage(Ok(upload), &name, cx);
         }
+        if !message.text.is_empty() {
+            let images: Vec<&Upload> = message
+                .uploads
+                .iter()
+                .filter(|upload| matches!(upload, Upload::Image(_)))
+                .collect();
+            let text = renumbered(&message.text, images.len(), |number| {
+                self.image_number(images[number - 1])
+            });
+            self.append_paragraph(&text, window, cx);
+        }
+        self.show_marks(cx);
         cx.notify();
     }
 
@@ -551,7 +630,7 @@ impl MessageInput {
         self.submit_as(Submit::Usual, cx);
     }
 
-    fn submit_as(&mut self, how: Submit, cx: &mut Context<Self>) {
+    pub fn submit_as(&mut self, how: Submit, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.submit(how, cx));
     }
 
@@ -570,7 +649,13 @@ impl MessageInput {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    fn render_staged(&self, index: usize, staged: &Staged, cx: &Context<Self>) -> AnyElement {
+    fn render_staged(
+        &self,
+        index: usize,
+        staged: &Staged,
+        typed: &str,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let (lead, detail) = match &staged.upload {
             Upload::Chat(_) => (
                 chip_icon(Icon::Chat).into_any_element(),
@@ -582,7 +667,15 @@ impl MessageInput {
                     Some(preview) => chip_image(preview).into_any_element(),
                     None => chip_icon(Icon::File).into_any_element(),
                 };
-                (lead, folder.map(paths::abbreviate_home))
+                let marks = image_marks(typed, self.images().count());
+                let number = self
+                    .image_number(upload)
+                    .filter(|number| marks.iter().any(|(_, marked)| marked == number));
+                let detail = match number {
+                    Some(number) => Some(format!("Image {number}")),
+                    None => folder.map(paths::abbreviate_home),
+                };
+                (lead, detail)
             }
         };
         let name = staged.upload.name();
@@ -603,7 +696,9 @@ impl MessageInput {
                                 style.text_color(theme::text())
                             }),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| this.remove(index, cx))),
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.remove(index, window, cx)),
+                    ),
             )
             .into_any_element()
     }
@@ -625,11 +720,12 @@ impl Render for MessageInput {
                 cx.listener(|this, _, _, cx| this.close_menu(cx)),
             )
         });
+        let typed = self.text(cx);
         let staged: Vec<AnyElement> = self
             .staged
             .iter()
             .enumerate()
-            .map(|(index, staged)| self.render_staged(index, staged, cx))
+            .map(|(index, staged)| self.render_staged(index, staged, &typed, cx))
             .collect();
         div()
             .relative()

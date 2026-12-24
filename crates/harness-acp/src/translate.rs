@@ -378,7 +378,10 @@ impl Acp {
             blocks.push(json!({ "type": "text", "text": history }));
         }
         if !message.text.trim().is_empty() {
-            blocks.push(json!({ "type": "text", "text": message.text }));
+            let marks = message.image_marks_explained();
+            let text = std::iter::once(&*message.text).chain(marks);
+            let text = text.collect::<Vec<_>>().join("\n\n");
+            blocks.push(json!({ "type": "text", "text": text }));
         }
         Ok(blocks)
     }

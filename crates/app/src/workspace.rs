@@ -30,7 +30,7 @@ use polar_core::{
     ModelScores, PermissionChoice, Query, Section, Sections, Settings, Snooze, SnoozeChoice,
     ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, Unseen,
     UpdateChecks, Visit, Visits, Worktree, age_label, delegation, files, now_millis, paths,
-    snooze_choices, title, worktree,
+    snooze_choices, worktree,
 };
 use polar_engine::office::{self, Change};
 use polar_engine::{AppTools, ModelLists, Office};
@@ -52,14 +52,14 @@ use crate::glass::{self, Glass};
 use crate::home_view::{HomeEvent, HomeView, ThisMac, Turn};
 use crate::known_scores::{FindScores, KnownScores};
 use crate::message_input::MessageInput;
-use crate::panel::{Opened, Panel, PanelEvent};
+use crate::panel::{Kind, Opened, Panel, PanelEvent};
 use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
 use crate::settings_view::{SavedChoices, SettingsEvent, SettingsView};
 use crate::theme;
 use crate::thread::{Thread, ThreadEvent};
 use crate::thread_view::{self, ThreadView, ThreadViewEvent};
 use crate::ui::{
-    self, Choice, Control, Icon, LineInput, LineInputEvent, Placement, button, control,
+    self, Choice, Control, Icon, LineInput, LineInputEvent, Placement, RunCommand, button, control,
     danger_button, disclosure_in, icon, icon_button, icon_button_in, icon_control, menu, popup,
     problem_banner, quiet_icon_button_in, shortcut_on_hover, small_icon_button, title_bar,
 };
@@ -138,6 +138,7 @@ const ATTACHED_FILES_STAY: &str = "Attached files stay where they are.";
 const CHAT_IS_GONE: &str = "That chat has been deleted.";
 
 const NOT_OPEN: &str = "This chat is not open in Polar Code.";
+const NOTHING_WAS_RUN: &str = "The user has not run a command from this chat's replies, or has closed the terminal it ran in.";
 
 const NEW_CHAT: &str = "new-chat";
 const SEARCH_CHATS: &str = "search-chats";
@@ -527,6 +528,7 @@ struct OpenThread {
     view: Entity<ThreadView>,
     panel: Entity<Panel>,
     panel_open: bool,
+    panel_full: bool,
     _events: [Subscription; 3],
 }
 
@@ -1100,6 +1102,7 @@ impl Workspace {
             return;
         };
         open.panel_open = !open.panel_open;
+        open.panel_full = false;
         let panel_open = open.panel_open;
         let (view, panel) = (open.view.clone(), open.panel.clone());
         view.update(cx, |view, cx| view.set_panel_open(panel_open, cx));
@@ -1139,6 +1142,10 @@ impl Workspace {
             }
             Ok(AppTool::OpenFile { path, line }) => {
                 self.open_file_for_agent(call, id, path, line, window, cx);
+                return;
+            }
+            Ok(AppTool::ReadTerminal) => {
+                call.answer(self.read_terminal(&id, cx));
                 return;
             }
             Ok(AppTool::UpdatePlan(_)) => {
@@ -1230,6 +1237,36 @@ impl Workspace {
         .detach();
     }
 
+    pub(super) fn read_terminal(&self, chat: &ThreadId, cx: &App) -> ToolOutput {
+        let read = |open: &OpenThread| open.panel.read(cx).read_for(chat, cx);
+        match self.open.values().find_map(read) {
+            Some(text) => ToolOutput::text(text),
+            None => ToolOutput::error(NOTHING_WAS_RUN),
+        }
+    }
+
+    pub fn run_command(&mut self, run: RunCommand, window: &mut Window, cx: &mut Context<Self>) {
+        let RunCommand { command, chat } = run;
+        let Some(thread) = self.open.get(&chat).map(|open| open.thread.clone()) else {
+            return;
+        };
+        self.open_in_panel(window, cx, |panel, window, cx| {
+            panel.run_command(command, thread, window, cx);
+        });
+    }
+
+    pub fn show_in_panel(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_some() || self.asking.is_some() || self.active.is_none() {
+            return;
+        }
+        match kind {
+            Kind::SideChat => self.open_side_chat(window, cx),
+            _ => self.open_in_panel(window, cx, |panel, window, cx| {
+                panel.show(kind, window, cx);
+            }),
+        }
+    }
+
     pub fn open_file(&mut self, link: FileLink, window: &mut Window, cx: &mut Context<Self>) {
         self.open_in_panel(window, cx, |panel, window, cx| {
             panel.open_file(link, window, cx);
@@ -1277,6 +1314,11 @@ impl Workspace {
     }
 
     #[cfg(test)]
+    pub(crate) fn panel_is_in_place_of_the_chat(&self) -> bool {
+        self.panel_fills_window()
+    }
+
+    #[cfg(test)]
     pub(crate) fn open_quran(&self) -> Option<Entity<QuranView>> {
         let (quran, _) = self.quran.as_ref()?;
         self.quran_open.then(|| quran.clone())
@@ -1315,20 +1357,9 @@ impl Workspace {
 
     fn refresh_title_source(&self, cx: &mut Context<Self>) {
         let chat_harness = self.home.read(cx).harness_id();
-        let harness = chat_harness.and_then(|chat_harness| {
-            title::harness_for(
-                &self.harnesses,
-                self.default_harness.as_ref(),
-                &chat_harness,
-            )
-        });
-        let models = harness
-            .as_ref()
-            .and_then(|harness| self.models.get(&harness.id()))
-            .cloned()
-            .unwrap_or_default();
+        let models = self.models.clone();
         self.settings.update(cx, |settings, cx| {
-            settings.set_title_source(harness, models, cx)
+            settings.set_title_source(chat_harness, models, cx)
         });
     }
 
@@ -1641,9 +1672,15 @@ impl Workspace {
             Some(name) => {
                 let known = self.machine(&name).context("Its machine was removed.")?;
                 let is_online = !self.is_offline(&meta);
-                known.place.link.watch(id.clone());
-                let place = known.place.clone();
-                Thread::there(meta, place, known.harnesses.clone()).online(is_online)
+                let (place, harnesses) = (known.place.clone(), known.harnesses.clone());
+                let thread = match meta.beside.is_some() && self.threads.get(&id).is_none() {
+                    true => Thread::not_started_there(meta, place, harnesses),
+                    false => {
+                        place.link.watch(id.clone());
+                        Thread::there(meta, place, harnesses)
+                    }
+                };
+                thread.online(is_online)
             }
         };
         let thread = cx.new(|_| thread);
@@ -1709,6 +1746,7 @@ impl Workspace {
                     }
                     let (id, is_here) = (meta.id.clone(), meta.machine.is_none());
                     this.threads.update(meta);
+                    this.list_once_started(&id, window, cx);
                     if is_here {
                         office::look_for_reports(&mut this.desk(window, cx), &id);
                     }
@@ -1741,12 +1779,18 @@ impl Workspace {
             let view = view.downgrade();
             move |this, _, event: &PanelEvent, window, cx| match event {
                 PanelEvent::AddToChat(block) => {
+                    if this.panel_fills_window() {
+                        this.show_session(window, cx);
+                    }
                     view.update(cx, |view, cx| view.add_to_composer(block, window, cx))
                         .ok();
                 }
                 PanelEvent::StopRequested(subagent) => {
                     this.stop_chat(subagent, window, cx);
                 }
+                PanelEvent::SideChatRequested => this.open_side_chat(window, cx),
+                PanelEvent::FillWindow => this.fill_window(window, cx),
+                PanelEvent::ShowSession => this.show_session(window, cx),
             }
         });
         Ok(OpenThread {
@@ -1754,6 +1798,7 @@ impl Workspace {
             view,
             panel,
             panel_open: false,
+            panel_full: false,
             _events: [thread_events, view_events, panel_events],
         })
     }
@@ -1794,7 +1839,8 @@ impl Workspace {
             cx.notify();
             return false;
         }
-        if let Some(open) = self.open.get(&id) {
+        if let Some(open) = self.open.get_mut(&id) {
+            open.panel_full = false;
             open.thread.update(cx, |thread, cx| thread.mark_seen(cx));
             open.view
                 .update(cx, |view, cx| view.focus_input(window, cx));
@@ -2045,6 +2091,9 @@ impl Workspace {
 
     fn focus_current(&self, window: &mut Window, cx: &mut Context<Self>) {
         match self.active_open() {
+            Some(open) if self.panel_fills_window() => {
+                open.panel.update(cx, |panel, cx| panel.focus(window, cx));
+            }
             Some(open) => open
                 .view
                 .update(cx, |view, cx| view.focus_input(window, cx)),
@@ -2387,6 +2436,10 @@ impl Workspace {
     #[cfg(test)]
     pub(crate) fn asking_to_edit(&self) -> bool {
         matches!(self.asking, Some(Question::Edit { .. }))
+    }
+
+    fn active_open_mut(&mut self) -> Option<&mut OpenThread> {
+        self.open.get_mut(self.active.as_ref()?)
     }
 
     fn active_open(&self) -> Option<&OpenThread> {
@@ -3449,6 +3502,9 @@ impl Workspace {
     }
 
     fn render_panel(&self, content: AnyElement, window: &Window, cx: &mut Context<Self>) -> Div {
+        if self.panel_fills_window() {
+            return div().flex_1().min_w_0().h_full().child(content);
+        }
         let resizing = self.resizing == Some(Edge::Panel);
         let resize_handle = div()
             .id("panel-resize")
@@ -3591,7 +3647,9 @@ impl Render for Workspace {
         let panel = self
             .beside_chat()
             .map(|content| self.render_panel(content, window, cx));
+        let fills_window = self.panel_fills_window();
         let beside_page = match panel {
+            Some(_) if fills_window => self.width_beside_sidebar(window),
             Some(_) => self.shown_panel_width(window),
             None => 0.,
         };
@@ -3610,7 +3668,11 @@ impl Render for Workspace {
             Some((view, panel)) => {
                 let family = self.active.as_ref().map(|id| self.family_of(id, cx));
                 let family = family.unwrap_or_default();
-                panel.update(cx, |panel, _| panel.set_family(family.clone()));
+                let starts_at_edge = self.sidebar_hidden;
+                panel.update(cx, |panel, _| {
+                    panel.set_family(family.clone());
+                    panel.set_place(fills_window, starts_at_edge);
+                });
                 view.update(cx, |view, _| {
                     view.set_beside(false);
                     view.set_page_width(page_width);
@@ -3647,7 +3709,7 @@ impl Render for Workspace {
                     .when(!self.sidebar_hidden, |row| {
                         row.child(self.render_sidebar(window, cx))
                     })
-                    .child(main)
+                    .when(!fills_window, |row| row.child(main))
                     .children(panel),
             )
             .children(self.render_notice(cx))

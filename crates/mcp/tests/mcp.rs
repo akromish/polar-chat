@@ -75,7 +75,13 @@ fn a_client_lists_and_calls_the_browser_tools() {
         .collect();
     assert_eq!(
         only_reads,
-        ["plan_update", "chat_options", "chat_list", "chat_read"]
+        [
+            "terminal_read",
+            "plan_update",
+            "chat_options",
+            "chat_list",
+            "chat_read"
+        ]
     );
     let always_loaded: Vec<&Value> = replies[1]["result"]["tools"]
         .as_array()
@@ -127,6 +133,10 @@ fn every_listed_tool_can_be_parsed_and_bad_arguments_are_refused() {
             path: "docs/report.md".into(),
             line: Some(12)
         })
+    );
+    assert_eq!(
+        AppTool::parse("terminal_read", &json!({})),
+        Ok(AppTool::ReadTerminal)
     );
     for bad in [
         json!({}),

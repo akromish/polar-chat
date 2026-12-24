@@ -499,16 +499,8 @@ impl FileView {
                         .object_fit(ObjectFit::ScaleDown),
                 )
                 .into_any_element(),
-            (Shown::Problem(problem), _) => div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p_6()
-                .text_center()
+            (Shown::Problem(problem), _) => ui::centered_words(problem.clone())
                 .text_size(px(theme::LABEL_SIZE))
-                .text_color(theme::muted())
-                .child(problem.clone())
                 .into_any_element(),
         }
     }

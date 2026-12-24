@@ -7,7 +7,7 @@ use polar_core::{
     Attachment, ChatState, FollowUp, HarnessRegistry, Image, Item, ItemKind, Message, ThreadId,
     ThreadMeta, now_millis,
 };
-use polar_engine::{Action, News, Taken, Watched};
+use polar_engine::{Acted, Action, News, Taken, Watched};
 use polar_remote::wire::{ActReply, Bytes};
 use polar_remote::{Ask, RemoteChat, deliver};
 
@@ -27,6 +27,7 @@ pub struct There {
     is_online: bool,
     is_marking_seen: bool,
     is_taking_back: bool,
+    not_started: Option<HarnessRegistry>,
 }
 
 enum Mirror {
@@ -60,6 +61,27 @@ impl There {
         format!("{} is {NOT_CONNECTED} right now.", self.place.name).into()
     }
 
+    fn choose(&mut self, action: Action) -> bool {
+        let Some(harnesses) = &self.not_started else {
+            return false;
+        };
+        let mut meta = self.state().meta().clone();
+        match action {
+            Action::Switch { harness, settings } => {
+                meta.harness = harness;
+                meta.model = settings.model;
+                meta.effort = settings.effort;
+                meta.toggles = settings.toggles;
+            }
+            Action::SetPermissionMode(mode) => meta.permission_mode = mode,
+            _ => return false,
+        }
+        let images = self.place.images_of(&meta.id).unwrap_or_default();
+        let state = ChatState::unread(meta, harnesses.clone(), images);
+        self.mirror = Mirror::Unread(Box::new(state));
+        true
+    }
+
     fn act(&self, action: Action) -> Ask {
         Ask::Act {
             chat: self.chat(),
@@ -84,9 +106,18 @@ impl Thread {
                 is_online: false,
                 is_marking_seen: false,
                 is_taking_back: false,
+                not_started: None,
             })),
             _pump: None,
         }
+    }
+
+    pub fn not_started_there(meta: ThreadMeta, place: Distant, harnesses: HarnessRegistry) -> Self {
+        let mut thread = Self::there(meta, place, harnesses.clone());
+        if let Some(there) = thread.as_there_mut() {
+            there.not_started = Some(harnesses);
+        }
+        thread
     }
 
     pub fn online(mut self, is_online: bool) -> Self {
@@ -105,8 +136,10 @@ impl Thread {
     }
 
     pub fn is_unread(&self) -> bool {
-        self.as_there()
-            .is_some_and(|there| matches!(there.mirror, Mirror::Unread(_)))
+        self.as_there().is_some_and(|there| match there.mirror {
+            Mirror::Unread(_) => there.not_started.is_none(),
+            Mirror::Followed(_) => false,
+        })
     }
 
     pub fn on_their_way(&self) -> impl Iterator<Item = &Message> {
@@ -288,6 +321,13 @@ impl Thread {
         let Some(there) = self.as_there_mut() else {
             return;
         };
+        if there.not_started.is_some() {
+            if there.choose(action) {
+                cx.emit(ThreadEvent::MetaChanged);
+                cx.notify();
+            }
+            return;
+        }
         let is_quiet = action == Action::MarkSeen;
         if !there.is_online {
             if !is_quiet {
@@ -368,8 +408,23 @@ impl Thread {
         };
         let (link, chat) = (there.place.link.clone(), there.chat());
         let already_there = there.already_there.clone();
+        let to_start = there
+            .not_started
+            .is_some()
+            .then(|| Box::new(there.state().meta().clone()));
         let sent = cx.background_spawn(async move {
             let message = deliver(&link, &chat, message, &already_there).await?;
+            if let Some(meta) = to_start {
+                link.ask::<()>(Ask::Start { meta, message }).get().await?;
+                link.watch(chat);
+                return Ok(ActReply {
+                    acted: Acted {
+                        taken: Taken::Message,
+                        returned: None,
+                    },
+                    problem: None,
+                });
+            }
             let action = Action::Submit { message, how };
             link.ask::<ActReply>(Ask::Act { chat, action }).get().await
         });
@@ -385,6 +440,9 @@ impl Thread {
         };
         there.sending = None;
         let message = there.outbox.pop_front().map(|(message, _)| message);
+        if sent.is_ok() {
+            there.not_started = None;
+        }
         let problem = match sent {
             Ok(reply) if reply.acted.taken != Taken::Nothing => None,
             Ok(reply) => Some(reply.problem.unwrap_or_else(|| "It was not taken.".into())),

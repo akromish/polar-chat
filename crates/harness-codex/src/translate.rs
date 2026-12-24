@@ -153,18 +153,10 @@ fn message_input(message: &Message) -> Vec<Value> {
             json!({ "type": "image", "url": format!("data:{};base64,{data}", image.media_type) })
         })
         .collect();
-    let originals = message.images().enumerate().filter_map(|(index, image)| {
-        let path = image.original.as_ref()?;
-        Some(format!(
-            "Attached image {} is {}",
-            index + 1,
-            path.display()
-        ))
-    });
     let files = message
         .files()
         .map(|path| format!("Attached: {}", path.display()));
-    let paths: Vec<String> = originals.chain(files).collect();
+    let paths: Vec<String> = message.image_notes().into_iter().chain(files).collect();
     let text = [message.text.trim_end(), &paths.join("\n")]
         .into_iter()
         .filter(|part| !part.is_empty())

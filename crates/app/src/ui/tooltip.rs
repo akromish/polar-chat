@@ -103,7 +103,7 @@ pub fn shortcut_on_hover(group: &'static str, action: &dyn Action, window: &Wind
     })
 }
 
-fn shortcut(action: &dyn Action, window: &Window) -> Option<SharedString> {
+pub fn shortcut(action: &dyn Action, window: &Window) -> Option<SharedString> {
     let binding = window.highest_precedence_binding_for_action(action)?;
     let keys: Vec<String> = binding
         .keystrokes()

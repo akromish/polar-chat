@@ -13,6 +13,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::message::{self, MAX_IMAGE_BYTES, image_media_type};
 use crate::paths::expand_home;
 
+const MOST_ENTRIES: usize = 2_000;
+const NOT_LISTED: [&str; 2] = [".git", ".DS_Store"];
 pub const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
 
 const MAX_MENTION_LENGTH: usize = 200;
@@ -303,6 +305,29 @@ fn is_markdown(path: &Path) -> bool {
         })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Entry {
+    pub is_file: bool,
+    pub name: String,
+}
+
+pub fn list(folder: &Path) -> Result<Vec<Entry>, Unreadable> {
+    let mut entries: Vec<Entry> = fs::read_dir(folder)?
+        .flatten()
+        .map(|entry| Entry {
+            is_file: !entry.path().is_dir(),
+            name: entry.file_name().to_string_lossy().into_owned(),
+        })
+        .filter(|entry| !NOT_LISTED.contains(&entry.name.as_str()))
+        .collect();
+    entries.sort_by_cached_key(|entry| {
+        let name = entry.name.to_lowercase();
+        (entry.is_file, name, entry.name.clone())
+    });
+    entries.truncate(MOST_ENTRIES);
+    Ok(entries)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stamp {
     changed: Option<SystemTime>,
@@ -345,6 +370,18 @@ pub fn tail(path: &Path, most_bytes: u64, most_lines: usize) -> Result<Tail, Unr
         text: lines[hidden..].join("\n"),
         cut: skipped > 0 || hidden > 0,
     })
+}
+
+pub fn end_of(text: &str, most_chars: usize, most_lines: usize) -> Tail {
+    let text = text.trim_end();
+    let lines: Vec<&str> = text.lines().collect();
+    let last = lines[lines.len().saturating_sub(most_lines)..].join("\n");
+    let skipped = last.chars().count().saturating_sub(most_chars);
+    let kept: String = last.chars().skip(skipped).collect();
+    Tail {
+        cut: kept.len() < text.len(),
+        text: kept,
+    }
 }
 
 fn as_printed(text: &str) -> String {
@@ -422,6 +459,49 @@ pub fn fenced(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_text_is_cut_to_its_end() {
+        let end = |text: &str, chars: usize, lines: usize| {
+            let Tail { text, cut } = end_of(text, chars, lines);
+            (text, cut)
+        };
+        assert_eq!(end("one\ntwo\n\n", 100, 10), ("one\ntwo".into(), false));
+        assert_eq!(end("one\ntwo\nthree", 100, 2), ("two\nthree".into(), true));
+        assert_eq!(end("one\nzwölf", 3, 10), ("ölf".into(), true));
+        assert_eq!(end("", 3, 10), (String::new(), false));
+    }
+
+    #[test]
+    fn a_folder_is_listed_with_its_folders_first() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        for name in [".git", "src", "Assets"] {
+            fs::create_dir(root.join(name)).unwrap();
+        }
+        for name in ["zebra.txt", "Apple.txt", ".env", ".DS_Store"] {
+            fs::write(root.join(name), "").unwrap();
+        }
+        std::os::unix::fs::symlink(root.join("src"), root.join("linked")).unwrap();
+        std::os::unix::fs::symlink("nowhere", root.join("broken")).unwrap();
+        let listed: Vec<(bool, String)> = list(root)
+            .unwrap()
+            .into_iter()
+            .map(|entry| (entry.is_file, entry.name))
+            .collect();
+        let expected = [
+            (false, "Assets"),
+            (false, "linked"),
+            (false, "src"),
+            (true, ".env"),
+            (true, "Apple.txt"),
+            (true, "broken"),
+            (true, "zebra.txt"),
+        ];
+        let expected = expected.map(|(is_file, name)| (is_file, name.to_owned()));
+        assert_eq!(listed, expected);
+        assert_eq!(list(&root.join("gone")), Err(Unreadable::Missing));
+    }
 
     #[test]
     fn the_end_of_an_output_reads_as_a_terminal_would_show_it() {

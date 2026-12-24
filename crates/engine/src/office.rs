@@ -485,7 +485,8 @@ pub fn name_chat(office: &mut dyn Office, id: &ThreadId, first_message: &str) {
         return;
     };
     let (preferred, choice) = office.title_choice();
-    let Some(harness) = title::harness_for(office.harnesses(), preferred, &meta.harness) else {
+    let harness = title::harness_for(office.harnesses(), choice, preferred, &meta.harness);
+    let Some(harness) = harness else {
         return;
     };
     let models = office.models().get(&harness.id());

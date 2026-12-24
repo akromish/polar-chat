@@ -694,3 +694,43 @@ fn a_session_is_only_at_rest_if_nothing_is_lost_by_ending_it() {
     chat.runtime.end_session();
     assert!(chat.runtime.is_at_rest());
 }
+
+fn beside(main: &Chat) -> Chat {
+    let meta = main.runtime.meta().side_chat();
+    let mut side = Chat::new();
+    side.runtime = open(meta, &main.store, &side.harnesses);
+    side.store = main.store.clone();
+    side
+}
+
+#[test]
+fn a_side_chat_is_told_what_was_said_in_the_other_one_until_it_has_read_it() {
+    let mut main = Chat::new();
+    main.talk("Fix the build", "It was a typo.");
+    let mut side = beside(&main);
+    assert_eq!(side.store.list().unwrap().len(), 1, "it is not saved yet");
+
+    side.send("Which one?");
+    assert!(side.history(CLAUDE).unwrap().contains("It was a typo."));
+    side.end(failed());
+    side.talk("Which typo?", "In main.rs.");
+    let told = side.history(CLAUDE).unwrap();
+    assert!(
+        told.contains("beside another one, \"Fix the build\""),
+        "{told}"
+    );
+    side.talk("Thanks", "Sure.");
+    assert_eq!(side.history(CLAUDE), None);
+    assert_eq!(side.store.list().unwrap().len(), 2);
+    assert_eq!(main.rows(), ["Fix the build", "It was a typo."]);
+
+    side.pick(CODEX);
+    side.talk("Fix it", "Done.");
+    let told = side.history(CODEX).unwrap();
+    let (first, then) = told.split_once("The user moved this chat").unwrap();
+    assert!(first.contains("It was a typo.") && then.contains("In main.rs."));
+
+    side.runtime.rewind_to(&side.message("Which one?")).unwrap();
+    side.talk("Where?", "There.");
+    assert!(side.history(CODEX).unwrap().contains("It was a typo."));
+}

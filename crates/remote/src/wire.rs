@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::harnesses::HarnessInfo;
 
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 
 pub const BUILD: &str = env!("POLAR_HOST_BUILD");
 
@@ -88,6 +88,14 @@ pub enum Ask {
         file: String,
     },
     Read(PathBuf),
+    List(PathBuf),
+    Changes {
+        folder: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<u64>,
+    },
     Stamp(PathBuf),
     Tail {
         path: PathBuf,

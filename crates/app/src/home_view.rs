@@ -47,7 +47,9 @@ pub(crate) const NO_ROOM_FOUND: &str =
 const NEW_WORKTREE: &str = "New worktree";
 const ADD_MACHINE: &str = "Add a machine\u{2026}";
 
-const REPO_MENU_SIDE: f32 = 320.;
+const REPO_MENU_WIDTH: f32 = 320.;
+
+const FEWEST_REPO_ROWS: usize = 3;
 
 const LONGEST_PARENT: usize = 24;
 
@@ -522,6 +524,14 @@ impl HomeView {
             })
             .ok();
         }));
+    }
+
+    pub fn still_asks(&self) -> Option<String> {
+        let draft = &self.site.draft;
+        let is_full = draft.offers_permission_modes()
+            && draft.permission_mode() == PermissionMode::FullAccess;
+        let harness = draft.harness().filter(|_| is_full)?;
+        harness.full_access_still_asks().map(str::to_owned)
     }
 
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1375,7 +1385,10 @@ impl HomeView {
                                 });
                             })
                     });
-            let size = size(px(REPO_MENU_SIDE), px(REPO_MENU_SIDE));
+            let height = offer(&self.site.draft, self.scores.read(cx).scores())
+                .map_or(0., |offer| offer.menu_height())
+                .max(search_menu::height_for(FEWEST_REPO_ROWS));
+            let size = size(px(REPO_MENU_WIDTH), px(height));
             let list = search_menu::frame("repo-menu", "Repo", size)
                 .child(self.repo_search.field())
                 .child(search_menu::list("repo-list", "Repos", rows));
@@ -1662,6 +1675,7 @@ fn offer(draft: &Draft, scores: Rc<CodingScores>) -> Option<Offer<'_>> {
         models: draft.all_models(),
         current: harness.id(),
         current_name: harness.name().to_owned(),
+        is_off: false,
         pick: draft.pick().clone(),
         scores,
     })
@@ -1702,10 +1716,17 @@ impl Render for HomeView {
                 this.input.update(cx, |input, cx| input.submit(cx));
             },
         ));
+        let harness = self.site.draft.harness();
+        let still_asks = harness
+            .as_ref()
+            .and_then(|harness| harness.full_access_still_asks());
         let permission_mode = self.site.draft.offers_permission_modes().then(|| {
             composer::permission_picker(
-                self.site.draft.permission_mode(),
-                self.site.draft.permission_choices(),
+                composer::Permissions {
+                    current: self.site.draft.permission_mode(),
+                    choices: self.site.draft.permission_choices(),
+                    still_asks,
+                },
                 self.open_menu == Some(HomeMenu::Permission),
                 window,
                 cx.listener(|this, _, _, cx| this.toggle_menu(HomeMenu::Permission, cx)),
@@ -1753,6 +1774,14 @@ impl Render for HomeView {
             .children(new_worktree)
             .children(model)
             .children(permission_mode);
+        let still_asks = self.still_asks().map(|still_asks| {
+            div()
+                .px_2()
+                .text_size(px(theme::SMALL_SIZE))
+                .text_color(theme::muted())
+                .text_right()
+                .child(still_asks)
+        });
         let problem = self.problem.clone().map(|problem| {
             div()
                 .px_2()
@@ -1804,8 +1833,15 @@ impl Render for HomeView {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(composer::frame(&self.input, [action], None, window, cx))
+                            .child(composer::frame(
+                                &self.input,
+                                vec![composer::Action::round(action)],
+                                None,
+                                window,
+                                cx,
+                            ))
                             .child(choices)
+                            .children(still_asks)
                             .children(starting)
                             .children(problem),
                     ),

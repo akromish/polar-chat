@@ -12,9 +12,10 @@ pub struct Choice {
     label: SharedString,
     description: Option<SharedString>,
     lead: Option<AnyElement>,
-    badge: Option<SharedString>,
     selected: bool,
     danger: bool,
+    keys: Option<SharedString>,
+    stands_apart: bool,
     depth: usize,
 }
 
@@ -24,16 +25,12 @@ impl Choice {
             label: label.into(),
             description: None,
             lead: None,
-            badge: None,
             selected: false,
             danger: false,
+            keys: None,
+            stands_apart: false,
             depth: 0,
         }
-    }
-
-    pub fn badge(mut self, badge: Option<impl Into<SharedString>>) -> Self {
-        self.badge = badge.map(Into::into);
-        self
     }
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
@@ -48,6 +45,16 @@ impl Choice {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    pub fn keys(mut self, keys: Option<SharedString>) -> Self {
+        self.keys = keys;
+        self
+    }
+
+    pub fn stands_apart(mut self) -> Self {
+        self.stands_apart = true;
         self
     }
 
@@ -67,15 +74,11 @@ fn choice_row(id: impl Into<ElementId>, choice: Choice, exclusive: bool) -> Cont
         true => theme::danger(),
         false => theme::text(),
     };
-    let name = match &choice.badge {
-        Some(badge) => format!("{}, {badge}", choice.label).into(),
-        None => choice.label.clone(),
-    };
     let role = match exclusive {
         true => Role::MenuItemRadio,
         false => Role::MenuItem,
     };
-    control(id, role, name)
+    control(id, role, choice.label.clone())
         .when(exclusive, |row| {
             row.aria_toggled(Toggled::from(choice.selected))
         })
@@ -104,14 +107,7 @@ fn choice_row(id: impl Into<ElementId>, choice: Choice, exclusive: bool) -> Cont
                         .gap_2()
                         .text_color(label_color)
                         .children(choice.lead)
-                        .child(choice.label)
-                        .children(choice.badge.map(|badge| {
-                            div()
-                                .flex_none()
-                                .text_size(px(theme::SMALL_SIZE))
-                                .text_color(theme::aurora())
-                                .child(badge)
-                        })),
+                        .child(choice.label),
                 )
                 .children(choice.description.map(|description| {
                     div()
@@ -120,7 +116,14 @@ fn choice_row(id: impl Into<ElementId>, choice: Choice, exclusive: bool) -> Cont
                         .child(description)
                 })),
         )
-        .child(check_slot(choice.selected))
+        .children(choice.keys.map(|keys| {
+            div()
+                .flex_none()
+                .text_size(px(theme::SMALL_SIZE))
+                .text_color(theme::muted())
+                .child(keys)
+        }))
+        .when(exclusive, |row| row.child(check_slot(choice.selected)))
 }
 
 const DEPTH_INDENT: f32 = 12.;
@@ -137,8 +140,15 @@ pub fn menu(
     let exclusive = choices.iter().any(|choice| choice.selected);
     let rows = choices.into_iter().enumerate().map(|(index, choice)| {
         let on_pick = on_pick.clone();
-        choice_row(("choice", index), choice, exclusive)
-            .on_click(move |_, window, cx| on_pick(&index, window, cx))
+        let stands_apart = choice.stands_apart;
+        let row = choice_row(("choice", index), choice, exclusive)
+            .flex_none()
+            .on_click(move |_, window, cx| on_pick(&index, window, cx));
+        let line = || div().flex_none().my_1().mx_2().h_px().bg(theme::border());
+        [
+            stands_apart.then(|| line().into_any_element()),
+            Some(row.into_any_element()),
+        ]
     });
 
     div()
@@ -173,7 +183,7 @@ pub fn menu(
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .children(rows.map(Styled::flex_none)),
+                .children(rows.flatten().flatten()),
         )
 }
 
@@ -181,6 +191,7 @@ pub fn menu(
 pub enum Placement {
     AboveLeft,
     AboveRight,
+    BelowLeft,
     BelowRight,
     Pointer(Point<Pixels>),
 }
@@ -208,6 +219,11 @@ pub fn popup(
             div().top_0().right_0(),
             Anchor::BottomRight,
             div().pb(px(GAP)).child(content),
+        ),
+        Placement::BelowLeft => (
+            div().bottom_0().left_0(),
+            Anchor::TopLeft,
+            div().pt(px(GAP)).child(content),
         ),
         Placement::BelowRight => (
             div().bottom_0().right_0(),

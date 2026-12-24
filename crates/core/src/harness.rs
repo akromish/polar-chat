@@ -87,6 +87,10 @@ pub trait Harness: Send + Sync {
         None
     }
 
+    fn full_access_still_asks(&self) -> Option<&str> {
+        None
+    }
+
     fn complete(&self, _prompt: &Prompt) -> Result<String> {
         bail!("{} cannot answer a one-off prompt.", self.name())
     }

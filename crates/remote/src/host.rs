@@ -13,7 +13,7 @@ use anyhow::{Context as _, Result};
 use polar_core::delegation::Outline;
 use polar_core::{
     Fate, FileLink, HarnessId, HarnessRegistry, Load, MessageSearch, Query, Source, ThreadId,
-    ThreadStore, Transcript, Version, carry, files, paths, worktree,
+    ThreadStore, Transcript, Version, carry, changes, files, paths, worktree,
 };
 use polar_engine::{AppTools, Engine, EngineOptions, Input, Notice, Office};
 use polar_mcp::{AppTool, Call, ToolOutput};
@@ -677,6 +677,16 @@ impl Desk {
                 self.in_background(client, id, move || answer(Source::of(&folder).ok()))
             }
             Ask::Read(path) => self.in_background(client, id, move || answer(files::read(&path))),
+            Ask::List(folder) => {
+                self.in_background(client, id, move || answer(files::list(&folder)))
+            }
+            Ask::Changes {
+                folder,
+                since,
+                seen,
+            } => self.in_background(client, id, move || {
+                answered(changes::look(&folder, since.as_deref(), seen))
+            }),
             Ask::Stamp(path) => self.in_background(client, id, move || answer(files::stamp(&path))),
             Ask::Tail {
                 path,

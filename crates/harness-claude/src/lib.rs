@@ -61,6 +61,10 @@ impl Harness for ClaudeHarness {
         translate::tool_kind(tool_name)
     }
 
+    fn full_access_still_asks(&self) -> Option<&str> {
+        Some(translate::FULL_ACCESS_STILL_ASKS)
+    }
+
     fn title_model(&self) -> Option<ModelChoice> {
         Some(translate::title_model())
     }

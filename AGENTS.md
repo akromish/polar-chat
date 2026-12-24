@@ -165,6 +165,12 @@ turns and validates what it emits.
   dropped without a word, which is why images go inline; the CLI shrinks
   those itself. It does not read a mention whose name holds `#` or `"`, or
   a very long file; the path is still in the text for the model to open.
+- An image pasted into a text that has begun leaves `[Image N]` where it was
+  pasted. N is its place among the message's images. `core`'s `image_marks` finds the
+  marks, and renumbers or removes them when an image is taken away; words that look
+  like one but name no attached image are only words. Every adapter names each image
+  by the same number, and `MARKS_EXPLAINED` tells the model what the marks mean, only
+  in a message that has one.
 - The text also names the original of an attached image, so the agent can
   work on the real file. An original in the temporary folder is left out:
   a dragged screenshot thumbnail is gone moments later.
@@ -212,11 +218,20 @@ turns and validates what it emits.
   the model it points at. `record.py --models` records the exchange and the
   fake CLI replays recorded answers in order. Ultracode and fast mode are
   switched on with `--settings`.
+- `Harness::full_access_still_asks` is one sentence about what a harness asks for
+  even in full access, or nothing if it asks for nothing. The permission menu and the
+  home screen show it; the app knows no such cases itself. Claude Code can also
+  refuse the mode, when its settings forbid it: it answers `set_permission_mode` with
+  an error or starts in another mode. The adapter then reports the mode the session is
+  really in, and the runtime says that the harness did not take the one that was asked
+  for. `record.py --refuse-full-access` records it.
 - Chats are named by a model. `core`'s `title` module decides everything:
-  which harness (the default harness, or the chat's own when the default
-  is "Last used"), which model (`settings.title_model`, else the harness's
-  `Harness::title_model`), the prompt, and how a reply is cut down to a
-  title. A harness only runs the prompt, through `Harness::complete`.
+  which harness (the one `settings.title_model` names, else the default harness,
+  or the chat's own when the default is "Last used"), which model
+  (`settings.title_model`, else the harness's `Harness::title_model`), the prompt,
+  and how a reply is cut down to a title. Settings offers every harness that has a
+  `title_model`. A `title_model` that is only a model's name, as older versions
+  wrote it, still means that model on the default harness. A harness only runs the prompt, through `Harness::complete`.
   The first line of the first message is the title until the reply comes;
   a title is only replaced if it is still that first line, and naming does
   not move the chat in the sidebar. A failed naming is silent.
@@ -287,7 +302,8 @@ turns and validates what it emits.
     that folder is gone, or the old chat would come back into the new one's
     files.
   - `own_folder` says that `working_dir` was made for this chat, and only that
-    chat gives it up. A subagent works in its parent's and has no `own_folder`.
+    chat gives it up. A subagent works in its parent's and a side chat in the folder
+    of the chat it stands beside; neither has an `own_folder`.
   - Deleting the chat removes the folder only if it holds nothing
     (`ThreadStore::delete`). Finder's `.DS_Store` counts as nothing. Never
     remove one that holds something: it is the user's work.
@@ -439,7 +455,9 @@ turns and validates what it emits.
   steered into the turn (`Session::steer`) or queued for after it. Both wait
   in the chat's queue (`ThreadMeta::queue`, `Queued`). A steered one leaves it
   at `SteerTaken` and joins the transcript there, marked `steered`. One the
-  turn never took goes out as a turn of its own, like a queued one. The
+  turn never took goes out as a turn of its own, like a queued one. The setting
+  says which of the two is meant, and Command-Return or the button beside Send does
+  the other for one message. The
   runtime decides all of this; `thread.rs` calls `send_next` after each event.
 - The queue sends one message per turn. Stop, a failed turn and a restart
   pause it, so nothing goes out that the user may have thought better of;
@@ -856,8 +874,18 @@ buttons. `snapshot/visits.rs` tests them in the window.
   Tab and Shift-Tab to move the focus, so `bind_keys` gives both back to the
   terminal with `NoAction`.
 - What happens in a terminal reaches a chat only when the user chooses
-  "Add to chat". Never send terminal text to a harness on your own: it can
+  "Add to chat", or in a terminal that the user started with "Run in terminal" on a
+  command from that chat's reply. The agent can read that one with `terminal_read`,
+  and only when it asks. Never send terminal text to a harness on your own: it can
   hold secrets, and it costs tokens.
+- `core`'s `runnable` decides which code blocks get the button: shell languages, and
+  console sessions of which only the lines behind a prompt are run. It refuses text
+  with control, invisible or direction-changing characters, because what is run must be
+  what is read. Nothing but the user's press runs a command. An agent has no tool that does.
+- `Panel::run_command` never types into a terminal the user opened. `Tab::runs_for`
+  marks the ones it opened and for which chat, `read_for` reads only those, and a
+  free one is used again. The command waits until the shell takes pasted text
+  (`awaits_a_command`), or `READY_WITHIN` for a shell that never says so.
 - A test may start `/bin/sh -c` with a fixed script (`snapshot::test_shell`
   does), never the user's login shell, whose startup files change what it
   prints.
@@ -922,6 +950,49 @@ buttons. `snapshot/visits.rs` tests them in the window.
 - `EditorState` reveals a selected line at the nearest edge and ignores
   `cursor_surrounding_lines` while doing so. `ui::SourceView` therefore selects
   the line in one frame and moves it up in the next.
+
+- `FilesView` is the "Files" tab: the chat's folder through `Disk::list`, one folder
+  at a time as it is opened. It lists ignored files too, and leaves out `.git`.
+
+## What the panel shows
+
+- `Kind` in `panel.rs` names everything the panel can open, in the order both the
+  empty panel and the menu of the `+` show it. A new part goes there. Its shortcut from
+  anywhere is an action in `main.rs`, which `BrowserView::new` also has to reserve.
+- `Changes` and `Files` look again every two seconds, but only while they are drawn
+  (`is_drawn`), and less often where looking takes long. Neither has a file watcher.
+- `core`'s `changes` module asks git what is different and holds the limits. New files
+  are in it though git does not track them, ignored ones are not. It never writes to
+  the repository, its index included. `Changes::mark` is what the last look saw, so an
+  answer about another machine is `Same` instead of the whole diff again.
+- A chat in a worktree is compared with the commit the worktree began at
+  (`Worktree::base`), so what the agent committed there still shows. "Not committed"
+  leaves that out. A chat in the repository itself has no such start and is compared
+  with the last commit.
+- `OpenThread::panel_full` says that the panel stands in place of the chat. The chat's
+  view is then not drawn, so `is_on_screen` is false for it, a reply marks it
+  unseen, and its dictation is ended. It is not saved, and ends when another chat is
+  selected.
+
+## Side chats
+
+- A side chat is an ordinary chat whose `meta.json` has `beside`: the chat it stands
+  beside, and whether it has read what was said there. It is not a subagent. It
+  has no `parent`, owes no report, counts in no family and has its own row.
+- It is told what was said with the same excerpt as a switch of harness
+  (`handoff.rs`, `Told::Beside`), with its first message. It is told once: `was_read` is
+  set when a turn shows that the history was read, and what is said in the other chat
+  after that does not reach it. Rewinding it to its start tells it again. The excerpt
+  says that it is background.
+- It works in the same folder, also if that is a worktree. It has no `worktree` of its
+  own, like a subagent that shares its parent's.
+- Until its first message it is only open, not saved and not listed.
+  `Workspace::list_once_started` adds it then, and names it. On another machine it is
+  a `Thread` with `not_started`, and its first message is an `Ask::Start`.
+  Such a thread may only report a change when something changed: the workspace answers
+  every change by marking what is on screen as seen, so a false one never ends.
+- `delegation::is_under` counts it as under its chat, so a panel can show it, and a
+  chat is still never drawn twice.
 
 ## Background work in the panel
 
@@ -1264,6 +1335,10 @@ question and the copying. `carry/tests.rs` tests it on real git.
   the answer is back. `BrowserView::run_tool` does the work; the actions run
   as scripts in the isolated world (`polar_browser::Action`), and element
   references from a snapshot (`e12`) live there until the page changes.
+- `terminal_read` gives the end of the terminal that the chat's last "Run in terminal"
+  ran in, and says whether something still runs there. What it shows is untrusted like
+  a page. If there is none the answer is an error that says so. For a chat on another
+  machine the app answers it here, since the terminal is here.
 - `file_open` shows a file in a tab, at a line if one is given. A file that
   cannot be read is an error and opens nothing. It never takes the keyboard, and
   while the user is typing in the panel it opens the tab behind and says so
@@ -1354,6 +1429,8 @@ question and the copying. `carry/tests.rs` tests it on real git.
 - `parent` in `meta.json` is the chat that started this one, and `reports_to` the
   chats that wait for its report. Both are left out when empty. Either may name a
   chat that has been deleted.
+- `beside` in `meta.json` makes a chat a side chat: the `chat` it stands beside, which
+  may have been deleted, and `was_read`, whether what was said there was handed over.
 - A user message in the log has an `origin` if the user did not write it: another
   chat, or the reports of several.
 - `machines` in `settings.json` lists the other machines, each with a `name`, its

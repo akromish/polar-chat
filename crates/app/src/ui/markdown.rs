@@ -16,16 +16,16 @@ use gpui_component::text::{
     MarkdownParseContext, MarkdownPlugin, TextView, TextViewState, TextViewStyle,
     markdown_ast::Node,
 };
-use polar_core::{CHAT_LINK, FileLink, ThreadId, linked_chat, paths};
+use polar_core::{CHAT_LINK, FileLink, ThreadId, linked_chat, paths, runnable};
 
-use super::{Icon, compact_icon_button, control, open_image};
+use super::{Control, Icon, compact_icon_button, control, open_image};
 use crate::theme;
 
 pub const COPIED_FOR: Duration = Duration::from_secs(2);
 
 const CODE_SIZE: f32 = 12.;
 const CODE_LINE_HEIGHT: f32 = 16.;
-const COPY_BUTTON_ROOM: f32 = 40.;
+const BUTTONS_ROOM: f32 = 68.;
 const MENTION: &str = "file-mention";
 const LOCAL_IMAGE: &str = "local-image";
 const MENTION_SCALE: f32 = 0.875;
@@ -47,6 +47,13 @@ pub struct OpenChat(pub ThreadId);
 pub struct FollowLink {
     pub url: String,
     pub folders: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Action)]
+#[action(namespace = chats, no_json)]
+pub struct RunCommand {
+    pub command: String,
+    pub chat: ThreadId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -112,6 +119,33 @@ pub fn markdown(
     folders: &Folders,
 ) -> AnyElement {
     dressed(TextView::markdown(id, text), Place::Reply, folders).into_any_element()
+}
+
+pub fn reply(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    folders: &Folders,
+    chat: ThreadId,
+) -> AnyElement {
+    dressed(TextView::markdown(id, text), Place::Reply, folders)
+        .code_block_actions(move |block, _, _| {
+            let language = block.lang().unwrap_or_default();
+            let run = runnable(&language, &block.code()).map(|command| RunCommand {
+                command,
+                chat: chat.clone(),
+            });
+            div()
+                .flex()
+                .children(run.map(run_button))
+                .child(CopyButton { text: block.code() })
+        })
+        .into_any_element()
+}
+
+fn run_button(run: RunCommand) -> Control {
+    compact_icon_button("run", Icon::Play, "Run in the terminal").on_click(move |_, window, cx| {
+        window.dispatch_action(Box::new(run.clone()), cx);
+    })
 }
 
 fn dressed(view: TextView, place: Place, folders: &Folders) -> TextView {
@@ -430,7 +464,7 @@ fn code_block_style() -> StyleRefinement {
     StyleRefinement::default()
         .py_3()
         .pl_3()
-        .pr(px(COPY_BUTTON_ROOM))
+        .pr(px(BUTTONS_ROOM))
         .rounded(px(theme::CARD_RADIUS))
         .text_size(px(CODE_SIZE))
         .line_height(px(CODE_LINE_HEIGHT))

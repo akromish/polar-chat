@@ -70,6 +70,11 @@ impl BrowserView {
                     native.reserve_action::<crate::SearchChats>();
                     native.reserve_action::<crate::ToggleDictation>();
                     native.reserve_action::<crate::ToggleQuran>();
+                    native.reserve_action::<crate::panel::ShowChanges>();
+                    native.reserve_action::<crate::panel::ShowBrowser>();
+                    native.reserve_action::<crate::panel::ShowFiles>();
+                    native.reserve_action::<crate::panel::ShowTerminal>();
+                    native.reserve_action::<crate::panel::ShowSideChat>();
                     native.reserve_action::<FocusAddress>();
                     native.reserve_action::<crate::panel::AddToChat>();
                     native.set_background(theme::background(), cx);

@@ -1,33 +1,42 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, MouseButton, PathPromptOptions,
-    Role, SharedString, Subscription, Window, actions, div, prelude::*, px,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, MouseButton, MouseDownEvent,
+    PathPromptOptions, Role, SharedString, Subscription, Window, actions, div, prelude::*, px,
 };
-use polar_core::{Activity, FileLink, ThreadId, files, paths};
+use polar_core::{Activity, FileLink, ThreadId, Worktree, files, paths};
 use polar_terminal::{Command, Options, Terminal};
 
 use crate::background_view::BackgroundView;
 use crate::browser_view::{BrowserView, BrowserViewEvent};
+use crate::changes_view::ChangesView;
 use crate::family::{self, Family};
 use crate::file_view::FileView;
+use crate::files_view::{FilesView, FilesViewEvent};
 use crate::terminal_view::{self, TerminalView, TerminalViewEvent};
 use crate::theme;
 use crate::thread::Thread;
 use crate::thread_view::ThreadView;
 use crate::ui::{
-    self, Icon, OpenFile, control, icon_button, icon_control, pane, problem_banner,
-    quiet_icon_button, title_bar,
+    self, Choice, Icon, OpenFile, Placement, control, icon_button, icon_control, pane,
+    problem_banner, quiet_icon_button, title_bar,
 };
 
 actions!(
     panel,
     [
+        OpenChanges,
         OpenTerminal,
         OpenBrowser,
-        ChooseFile,
+        OpenFiles,
         OpenBackground,
         OpenSubagents,
+        OpenSideChat,
+        ShowChanges,
+        ShowBrowser,
+        ShowFiles,
+        ShowTerminal,
+        ShowSideChat,
         AddToChat
     ]
 );
@@ -36,19 +45,109 @@ pub const PICKER_CONTEXT: &str = "SurfacePicker";
 
 const OPEN_BESIDE: &str = "Open beside this chat";
 pub const TOGGLE_ROOM: f32 = 48.;
-const WORKTREE_IS_AWAY: &str =
+pub const WORKTREE_IS_AWAY: &str =
     "This chat's worktree was put away. Send a message to bring it back.";
 
+const TABS_INSET: f32 = 8.;
 const TAB_MAX_WIDTH: f32 = 180.;
 const CHANGED_FILES_SHOWN: usize = 5;
+const MOST_LINES_READ: usize = 400;
+const MOST_CHARS_READ: usize = 24_000;
 
 pub enum PanelEvent {
     AddToChat(String),
     StopRequested(ThreadId),
+    SideChatRequested,
+    FillWindow,
+    ShowSession,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Changes,
+    Browser,
+    Files,
+    Terminal,
+    Background,
+    Subagents,
+    SideChat,
+}
+
+impl Kind {
+    const ALL: [Kind; 7] = [
+        Kind::Changes,
+        Kind::Browser,
+        Kind::Files,
+        Kind::Terminal,
+        Kind::Background,
+        Kind::Subagents,
+        Kind::SideChat,
+    ];
+
+    fn icon(self) -> Icon {
+        match self {
+            Kind::Changes => Icon::Changes,
+            Kind::Browser => Icon::Globe,
+            Kind::Files => Icon::Folder,
+            Kind::Terminal => Icon::Terminal,
+            Kind::Background => Icon::Layers,
+            Kind::Subagents => Icon::Subagents,
+            Kind::SideChat => Icon::SideChat,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Changes => "Changes",
+            Kind::Browser => "Browser",
+            Kind::Files => "Files",
+            Kind::Terminal => "Terminal",
+            Kind::Background => "Background work",
+            Kind::Subagents => family::SUBAGENTS,
+            Kind::SideChat => "Side chat",
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Kind::Changes => "open-changes",
+            Kind::Browser => "open-browser",
+            Kind::Files => "open-files",
+            Kind::Terminal => "open-terminal",
+            Kind::Background => "open-background",
+            Kind::Subagents => "open-subagents",
+            Kind::SideChat => "open-side-chat",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Kind::Changes => "C",
+            Kind::Browser => "B",
+            Kind::Files => "F",
+            Kind::Terminal => "T",
+            Kind::Background => "W",
+            Kind::Subagents => "S",
+            Kind::SideChat => "A",
+        }
+    }
+
+    fn keys_anywhere(self, window: &Window) -> Option<SharedString> {
+        match self {
+            Kind::Changes => ui::shortcut(&ShowChanges, window),
+            Kind::Browser => ui::shortcut(&ShowBrowser, window),
+            Kind::Files => ui::shortcut(&ShowFiles, window),
+            Kind::Terminal => ui::shortcut(&ShowTerminal, window),
+            Kind::SideChat => ui::shortcut(&ShowSideChat, window),
+            Kind::Background | Kind::Subagents => None,
+        }
+    }
 }
 
 #[derive(Clone)]
 enum Surface {
+    Changes(Entity<ChangesView>),
+    Files(Entity<FilesView>),
     Terminal(Entity<TerminalView>),
     Browser(Entity<BrowserView>),
     File(Entity<FileView>),
@@ -58,12 +157,15 @@ enum Surface {
 }
 
 impl Surface {
-    fn icon(&self) -> Icon {
+    fn icon(&self, cx: &App) -> Icon {
         match self {
+            Surface::Changes(_) => Icon::Changes,
+            Surface::Files(_) => Icon::Folder,
             Surface::Terminal(_) => Icon::Terminal,
             Surface::Browser(_) => Icon::Globe,
             Surface::File(_) => Icon::File,
             Surface::Background(_) => Icon::Layers,
+            Surface::Chat(chat) if chat.read(cx).is_side_chat(cx) => Icon::SideChat,
             Surface::Chat(_) => Icon::Chat,
             Surface::Subagents(_) => Icon::Subagents,
         }
@@ -71,6 +173,8 @@ impl Surface {
 
     fn label(&self, cx: &App) -> SharedString {
         match self {
+            Surface::Changes(_) => Kind::Changes.name().into(),
+            Surface::Files(_) => Kind::Files.name().into(),
             Surface::Terminal(terminal) => terminal
                 .read(cx)
                 .title()
@@ -85,6 +189,10 @@ impl Surface {
 
     fn focus(&self, window: &mut Window, cx: &mut App) {
         match self {
+            Surface::Changes(changes) => {
+                changes.update(cx, |changes, cx| changes.focus(window, cx));
+            }
+            Surface::Files(files) => files.update(cx, |files, cx| files.focus(window, cx)),
             Surface::Terminal(terminal) => {
                 let handle = terminal.read(cx).focus_handle();
                 window.focus(&handle, cx);
@@ -101,6 +209,8 @@ impl Surface {
 
     fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
         match self {
+            Surface::Changes(changes) => changes.read(cx).has_keyboard(window, cx),
+            Surface::Files(files) => files.read(cx).has_keyboard(window, cx),
             Surface::Terminal(terminal) => terminal
                 .read(cx)
                 .focus_handle()
@@ -115,7 +225,9 @@ impl Surface {
 
     fn agent_working(&self, cx: &App) -> bool {
         match self {
-            Surface::Terminal(_)
+            Surface::Changes(_)
+            | Surface::Files(_)
+            | Surface::Terminal(_)
             | Surface::File(_)
             | Surface::Background(_)
             | Surface::Subagents(_) => false,
@@ -131,7 +243,9 @@ impl Surface {
             (Surface::File(a), Surface::File(b)) => a == b,
             (Surface::Background(a), Surface::Background(b)) => a == b,
             (Surface::Chat(a), Surface::Chat(b)) => a == b,
-            (Surface::Subagents(_), Surface::Subagents(_)) => true,
+            (Surface::Changes(_), Surface::Changes(_))
+            | (Surface::Files(_), Surface::Files(_))
+            | (Surface::Subagents(_), Surface::Subagents(_)) => true,
             _ => false,
         }
     }
@@ -145,14 +259,6 @@ impl Surface {
     }
 }
 
-struct Offer {
-    id: &'static str,
-    glyph: Icon,
-    name: &'static str,
-    detail: AnyElement,
-    key: &'static str,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opened {
     InFront,
@@ -161,6 +267,7 @@ pub enum Opened {
 
 struct Tab {
     surface: Surface,
+    runs_for: Option<ThreadId>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -173,6 +280,9 @@ pub struct Panel {
     focus_handle: FocusHandle,
     family: Family,
     problem: Option<SharedString>,
+    is_adding: bool,
+    fills_window: bool,
+    starts_at_edge: bool,
 }
 
 impl EventEmitter<PanelEvent> for Panel {}
@@ -189,6 +299,9 @@ impl Panel {
             focus_handle: cx.focus_handle(),
             family: Family::default(),
             problem: None,
+            is_adding: false,
+            fills_window: false,
+            starts_at_edge: false,
         }
     }
 
@@ -228,6 +341,27 @@ impl Panel {
     }
 
     #[cfg(test)]
+    pub(crate) fn changes(&self) -> Option<Entity<ChangesView>> {
+        match self.active_surface()? {
+            Surface::Changes(changes) => Some(changes.clone()),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn files(&self) -> Option<Entity<FilesView>> {
+        match self.active_surface()? {
+            Surface::Files(files) => Some(files.clone()),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_adding(&self) -> bool {
+        self.is_adding
+    }
+
+    #[cfg(test)]
     pub(crate) fn background(&self) -> Option<Entity<BackgroundView>> {
         match self.active_surface()? {
             Surface::Background(work) => Some(work.clone()),
@@ -261,6 +395,7 @@ impl Panel {
         self.problem = None;
         self.tabs.push(Tab {
             surface,
+            runs_for: None,
             _subscriptions: subscriptions,
         });
     }
@@ -278,19 +413,31 @@ impl Panel {
     }
 
     pub fn open_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let place = self.thread.read(cx).place();
-        let worktree = self.thread.read(cx).state().meta().worktree.as_ref();
-        if place.is_none() && worktree.is_some_and(|worktree| !worktree.is_there()) {
+        if self.add_terminal(self.thread.clone(), window, cx).is_some() {
+            self.activate(self.tabs.len() - 1, window, cx);
+        }
+    }
+
+    fn add_terminal(
+        &mut self,
+        of: Entity<Thread>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<TerminalView>> {
+        let place = of.read(cx).place();
+        let meta = of.read(cx).state().meta();
+        let is_away = |worktree: &Worktree| !worktree.is_there();
+        if place.is_none() && meta.worktree.as_ref().is_some_and(is_away) {
             self.problem = Some(WORKTREE_IS_AWAY.into());
             cx.notify();
-            return;
+            return None;
         }
         let (working_dir, command) = match place {
             Some(place) => {
-                let folder = self.working_dir.to_string_lossy();
+                let folder = meta.working_dir.to_string_lossy();
                 (std::env::temp_dir(), Some(place.shell(&folder)))
             }
-            None => (self.working_dir.clone(), self.command.clone()),
+            None => (meta.working_dir.clone(), self.command.clone()),
         };
         let started = Terminal::spawn(Options {
             working_dir,
@@ -298,27 +445,74 @@ impl Panel {
             size: terminal_view::initial_size(),
             palette: terminal_view::palette(),
         });
-        match started {
-            Ok((terminal, events)) => {
-                let view = cx.new(|cx| TerminalView::new(terminal, events, cx));
-                let surface = Surface::Terminal(view.clone());
-                let subscriptions = vec![
-                    cx.subscribe_in(&view, window, {
-                        let surface = surface.clone();
-                        move |this, _, event, window, cx| {
-                            let TerminalViewEvent::Exited = event;
-                            this.close_surface(&surface, window, cx);
-                        }
-                    }),
-                    cx.observe(&view, |_, _, cx| cx.notify()),
-                ];
-                self.add(surface, subscriptions, window, cx);
-            }
+        let (terminal, events) = match started {
+            Ok(started) => started,
             Err(error) => {
                 self.problem = Some(format!("Could not start the shell: {error:#}").into());
                 cx.notify();
+                return None;
             }
+        };
+        let view = cx.new(|cx| TerminalView::new(terminal, events, cx));
+        let surface = Surface::Terminal(view.clone());
+        let subscriptions = vec![
+            cx.subscribe_in(&view, window, {
+                let surface = surface.clone();
+                move |this, _, event, window, cx| {
+                    let TerminalViewEvent::Exited = event;
+                    this.close_surface(&surface, window, cx);
+                }
+            }),
+            cx.observe(&view, |_, _, cx| cx.notify()),
+        ];
+        self.push(surface, subscriptions);
+        Some(view)
+    }
+
+    pub fn run_command(
+        &mut self,
+        command: String,
+        of: Entity<Thread>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let chat = of.read(cx).state().meta().id.clone();
+        let is_here = of.read(cx).place().is_none();
+        let free = self.tabs.iter().rposition(|tab| match &tab.surface {
+            Surface::Terminal(terminal) => {
+                is_here && tab.runs_for.as_ref() == Some(&chat) && terminal.read(cx).is_free()
+            }
+            _ => false,
+        });
+        if free.is_none() && self.add_terminal(of, window, cx).is_none() {
+            return;
         }
+        let index = free.unwrap_or(self.tabs.len() - 1);
+        self.tabs[index].runs_for = Some(chat);
+        if let Surface::Terminal(terminal) = &self.tabs[index].surface {
+            terminal.update(cx, |terminal, cx| terminal.run(command, cx));
+        }
+        self.activate(index, window, cx);
+    }
+
+    pub fn read_for(&self, chat: &ThreadId, cx: &App) -> Option<String> {
+        let terminal = self.tabs.iter().rev().find_map(|tab| match &tab.surface {
+            Surface::Terminal(terminal) if tab.runs_for.as_ref() == Some(chat) => {
+                Some(terminal.read(cx))
+            }
+            _ => None,
+        })?;
+        let end = files::end_of(&terminal.text(), MOST_CHARS_READ, MOST_LINES_READ);
+        let now = match (terminal.is_free(), self.is_here(cx)) {
+            (_, false) => "What the terminal shows",
+            (true, _) => "Nothing runs in the terminal right now. It shows",
+            (false, _) => "Something still runs in the terminal. So far it shows",
+        };
+        let part = match end.cut {
+            true => ", at its end",
+            false => "",
+        };
+        Some(format!("{now}{part}:\n{}", files::fenced(&end.text)))
     }
 
     pub fn open_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -422,6 +616,88 @@ impl Panel {
         self.show_surface(Surface::Subagents(cx.focus_handle()), cx);
     }
 
+    fn open_changes(&mut self, cx: &mut Context<Self>) {
+        let thread = self.thread.clone();
+        let found = self.find(|surface| matches!(surface, Surface::Changes(_)));
+        let index = found.unwrap_or_else(|| {
+            let view = cx.new(|cx| ChangesView::new(thread, cx));
+            self.push(Surface::Changes(view), Vec::new());
+            self.tabs.len() - 1
+        });
+        self.active = Some(index);
+        cx.notify();
+    }
+
+    fn open_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let thread = self.thread.clone();
+        let found = self.find(|surface| matches!(surface, Surface::Files(_)));
+        let index = found.unwrap_or_else(|| {
+            let view = cx.new(|cx| FilesView::new(thread, cx));
+            let choosing = cx.subscribe_in(&view, window, |this, _, event, window, cx| {
+                let FilesViewEvent::ChooseAnother = event;
+                this.choose_file(window, cx);
+            });
+            self.push(Surface::Files(view), vec![choosing]);
+            self.tabs.len() - 1
+        });
+        self.active = Some(index);
+        cx.notify();
+    }
+
+    fn find(&self, is_it: impl Fn(&Surface) -> bool) -> Option<usize> {
+        self.active
+            .into_iter()
+            .chain(0..self.tabs.len())
+            .find(|index| is_it(&self.tabs[*index].surface))
+    }
+
+    fn offered(&self, cx: &App) -> Vec<Kind> {
+        let is_offered = |kind: &Kind| match kind {
+            Kind::Background => self.background_summary(cx).is_some(),
+            Kind::Subagents => self.family.summary().is_some(),
+            _ => true,
+        };
+        Kind::ALL.into_iter().filter(is_offered).collect()
+    }
+
+    pub fn open_new(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_adding = false;
+        cx.notify();
+        if !self.offered(cx).contains(&kind) {
+            return;
+        }
+        match kind {
+            Kind::Changes => self.open_changes(cx),
+            Kind::Files => self.open_files(window, cx),
+            Kind::Browser => return self.open_browser(window, cx),
+            Kind::Terminal => return self.open_terminal(window, cx),
+            Kind::Background => self.open_background(None, cx),
+            Kind::Subagents => self.open_subagents(cx),
+            Kind::SideChat => return cx.emit(PanelEvent::SideChatRequested),
+        }
+        self.focus(window, cx);
+    }
+
+    pub fn show(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
+        let found = self.find(|surface| match kind {
+            Kind::Browser => matches!(surface, Surface::Browser(_)),
+            Kind::Terminal => matches!(surface, Surface::Terminal(_)),
+            _ => false,
+        });
+        match found {
+            Some(index) => {
+                self.is_adding = false;
+                self.activate(index, window, cx);
+            }
+            None => self.open_new(kind, window, cx),
+        }
+    }
+
+    pub fn set_place(&mut self, fills_window: bool, starts_at_edge: bool) {
+        self.fills_window = fills_window;
+        self.starts_at_edge = starts_at_edge;
+    }
+
     fn show_surface(&mut self, surface: Surface, cx: &mut Context<Self>) {
         let found = self.tabs.iter().position(|tab| tab.surface.is(&surface));
         let index = found.unwrap_or_else(|| {
@@ -459,6 +735,8 @@ impl Panel {
 
     fn element(&self, surface: &Surface, cx: &Context<Self>) -> AnyElement {
         match surface {
+            Surface::Changes(changes) => changes.clone().into_any_element(),
+            Surface::Files(files) => files.clone().into_any_element(),
             Surface::Terminal(terminal) => terminal.clone().into_any_element(),
             Surface::Browser(browser) => browser.clone().into_any_element(),
             Surface::File(file) => file.clone().into_any_element(),
@@ -564,6 +842,7 @@ impl Panel {
         }
     }
 
+    #[cfg(test)]
     pub fn show_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active = None;
         window.focus(&self.focus_handle, cx);
@@ -609,9 +888,14 @@ impl Panel {
                 }
                 return;
             }
-            Some(Surface::Background(_) | Surface::Chat(_) | Surface::Subagents(_)) | None => {
-                return;
-            }
+            Some(
+                Surface::Changes(_)
+                | Surface::Files(_)
+                | Surface::Background(_)
+                | Surface::Chat(_)
+                | Surface::Subagents(_),
+            )
+            | None => return,
         };
         if let Some(text) = terminal.update(cx, |terminal, cx| terminal.take_selection(cx)) {
             cx.emit(PanelEvent::AddToChat(files::fenced(&text)));
@@ -654,7 +938,7 @@ impl Panel {
                 true => {
                     ui::working(px(theme::COMPACT_ICON_SIZE), theme::muted()).into_any_element()
                 }
-                false => ui::icon(surface.icon())
+                false => ui::icon(surface.icon(cx))
                     .size(px(theme::COMPACT_ICON_SIZE))
                     .text_color(theme::muted())
                     .into_any_element(),
@@ -685,19 +969,76 @@ impl Panel {
             .into_any_element()
     }
 
-    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_add(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let button = icon_button("new-tab", Icon::Plus, "New tab")
+            .when(self.is_adding, |button| button.bg(theme::selected()))
+            .aria_expanded(self.is_adding)
+            .on_mouse_down(MouseButton::Left, ui::keep_double_click)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.is_adding = !this.is_adding;
+                cx.notify();
+            }));
+        let menu = self.is_adding.then(|| {
+            let offered = self.offered(cx);
+            let choices = offered.iter().map(|kind| {
+                let lead = ui::icon(kind.icon())
+                    .size(px(theme::COMPACT_ICON_SIZE))
+                    .text_color(theme::muted());
+                let choice = Choice::new(kind.name())
+                    .lead(Some(lead))
+                    .keys(kind.keys_anywhere(window));
+                match kind {
+                    Kind::SideChat => choice.stands_apart(),
+                    _ => choice,
+                }
+            });
+            let panel = cx.entity();
+            let picked = offered.clone();
+            let menu = ui::menu(
+                "New tab",
+                None,
+                choices.collect(),
+                move |index, window, cx| {
+                    let kind = picked[*index];
+                    panel.update(cx, |panel, cx| panel.open_new(kind, window, cx));
+                },
+            );
+            let dismiss = cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                this.is_adding = false;
+                cx.notify();
+            });
+            ui::popup(Placement::BelowLeft, menu, window, dismiss)
+        });
+        div().relative().flex_none().child(button).children(menu)
+    }
+
+    fn render_size(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.fills_window {
+            true => quiet_icon_button("show-session", Icon::Shrink, "Show session")
+                .flex_none()
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(PanelEvent::ShowSession))),
+            false => icon_button("fill-window", Icon::Expand, "Fill the window")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(PanelEvent::FillWindow))),
+        }
+        .on_mouse_down(MouseButton::Left, ui::keep_double_click)
+    }
+
+    fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let can_add_to_chat = match self.active_surface() {
             Some(Surface::Terminal(terminal)) => terminal.read(cx).has_selection(),
             Some(Surface::Browser(browser)) => browser.read(cx).has_page(),
             Some(Surface::File(file)) => file.read(cx).can_add_to_chat(),
-            Some(Surface::Background(_) | Surface::Chat(_) | Surface::Subagents(_)) | None => false,
+            _ => false,
         };
         let mut tabs = Vec::with_capacity(self.tabs.len());
         for index in 0..self.tabs.len() {
             tabs.push(self.render_tab(index, cx));
         }
         title_bar()
-            .pl_2()
+            .pl(match self.fills_window && self.starts_at_edge {
+                true => ui::after_sidebar_toggle(window),
+                false => px(TABS_INSET),
+            })
             .pr(px(TOGGLE_ROOM))
             .gap_1()
             .border_b_1()
@@ -714,13 +1055,7 @@ impl Panel {
                             .gap_1()
                             .children(tabs),
                     )
-                    .child(
-                        icon_button("new-tab", Icon::Plus, "New tab")
-                            .on_mouse_down(MouseButton::Left, ui::keep_double_click)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.show_picker(window, cx)),
-                            ),
-                    )
+                    .child(self.render_add(window, cx))
             })
             .child(div().flex_1())
             .when(can_add_to_chat, |header| {
@@ -730,23 +1065,19 @@ impl Panel {
                         .on_click(cx.listener(|this, _, _, cx| this.add_to_chat(cx))),
                 )
             })
+            .child(self.render_size(cx))
     }
 
-    fn render_offer(
-        &self,
-        offer: Offer,
-        open: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Offer {
-            id,
-            glyph,
-            name,
-            detail,
-            key,
-        } = offer;
-        control(id, Role::Button, name)
-            .aria_keyshortcuts(key)
+    fn render_offer(&self, kind: Kind, cx: &mut Context<Self>) -> AnyElement {
+        let is_place = kind == Kind::Terminal;
+        let detail = div()
+            .text_size(px(theme::SMALL_SIZE))
+            .text_color(theme::muted())
+            .truncate()
+            .when(is_place, |detail| detail.font_family(theme::MONO_FONT))
+            .child(self.detail(kind, cx));
+        control(kind.id(), Role::Button, kind.name())
+            .aria_keyshortcuts(kind.key())
             .flex()
             .items_center()
             .gap_2()
@@ -754,129 +1085,71 @@ impl Panel {
             .py_2()
             .rounded(px(theme::CONTROL_RADIUS))
             .hover(|row| row.bg(theme::hover()))
-            .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
-            .child(ui::icon(glyph).text_color(theme::muted()))
+            .on_click(cx.listener(move |this, _, window, cx| this.open_new(kind, window, cx)))
+            .child(ui::icon(kind.icon()).text_color(theme::muted()))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(name)
+                    .child(kind.name())
                     .child(detail),
             )
-            .child(ui::key_hint(key))
+            .child(ui::key_hint(kind.key()))
             .into_any_element()
     }
 
+    fn detail(&self, kind: Kind, cx: &App) -> SharedString {
+        let place = self.thread.read(cx).place();
+        match kind {
+            Kind::Changes => "What is different in this chat's folder".into(),
+            Kind::Files => "Documents, code and images".into(),
+            Kind::Browser if place.is_some() => "Web pages, opened from this Mac".into(),
+            Kind::Browser => "Web pages and local servers".into(),
+            Kind::Terminal => {
+                let working_dir = self.working_dir.display();
+                match place {
+                    Some(machine) => format!("{}: {working_dir}", machine.name).into(),
+                    None => working_dir.to_string().into(),
+                }
+            }
+            Kind::Background => self.background_summary(cx).unwrap_or_default(),
+            Kind::Subagents => self.family.summary().unwrap_or_default(),
+            Kind::SideChat => "Ask something apart from this chat".into(),
+        }
+    }
+
     fn render_surfaces(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let place = self.thread.read(cx).place().map(|place| place.name.clone());
-        let working_dir = self.working_dir.display();
-        let working_dir = SharedString::from(match &place {
-            Some(machine) => format!("{machine}: {working_dir}"),
-            None => working_dir.to_string(),
-        });
-        let web = match place {
-            Some(_) => "Web pages, opened from this Mac",
-            None => "Web pages and local servers",
-        };
-        let detail = |text: SharedString, mono: bool| {
-            div()
-                .text_size(px(theme::SMALL_SIZE))
-                .text_color(theme::muted())
-                .truncate()
-                .when(mono, |detail| detail.font_family(theme::MONO_FONT))
-                .child(text)
-        };
-        let terminal = self.render_offer(
-            Offer {
-                id: "open-terminal",
-                glyph: Icon::Terminal,
-                name: "Terminal",
-                detail: detail(working_dir, true).into_any_element(),
-                key: "T",
-            },
-            |this, window, cx| this.open_terminal(window, cx),
-            cx,
-        );
-        let browser = self.render_offer(
-            Offer {
-                id: "open-browser",
-                glyph: Icon::Globe,
-                name: "Browser",
-                detail: detail(web.into(), false).into_any_element(),
-                key: "B",
-            },
-            |this, window, cx| this.open_browser(window, cx),
-            cx,
-        );
-        let file = self.is_here(cx).then(|| {
-            self.render_offer(
-                Offer {
-                    id: "open-file",
-                    glyph: Icon::File,
-                    name: "File",
-                    detail: detail("Documents, code and images".into(), false).into_any_element(),
-                    key: "F",
-                },
-                |this, window, cx| this.choose_file(window, cx),
-                cx,
-            )
-        });
-        let background = self.background_summary(cx).map(|summary| {
-            self.render_offer(
-                Offer {
-                    id: "open-background",
-                    glyph: Icon::Layers,
-                    name: "Background work",
-                    detail: detail(summary, false).into_any_element(),
-                    key: "W",
-                },
-                |this, window, cx| {
-                    this.open_background(None, cx);
-                    this.focus(window, cx);
-                },
-                cx,
-            )
-        });
-        let subagents = self.family.summary().map(|summary| {
-            self.render_offer(
-                Offer {
-                    id: "open-subagents",
-                    glyph: Icon::Subagents,
-                    name: family::SUBAGENTS,
-                    detail: detail(summary, false).into_any_element(),
-                    key: "S",
-                },
-                |this, window, cx| {
-                    this.open_subagents(cx);
-                    this.focus(window, cx);
-                },
-                cx,
-            )
-        });
+        let offers: Vec<AnyElement> = self
+            .offered(cx)
+            .into_iter()
+            .map(|kind| self.render_offer(kind, cx))
+            .collect();
         let changed = self.render_changed_files(cx);
 
         pane("surfaces", Role::Region, OPEN_BESIDE, &self.focus_handle)
             .key_context(PICKER_CONTEXT)
-            .on_action(
-                cx.listener(|this, _: &OpenTerminal, window, cx| this.open_terminal(window, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &OpenBrowser, window, cx| this.open_browser(window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &ChooseFile, window, cx| this.choose_file(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenChanges, window, cx| {
+                this.open_new(Kind::Changes, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenBrowser, window, cx| {
+                this.open_new(Kind::Browser, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenFiles, window, cx| {
+                this.open_new(Kind::Files, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenTerminal, window, cx| {
+                this.open_new(Kind::Terminal, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &OpenBackground, window, cx| {
-                if this.background_summary(cx).is_some() {
-                    this.open_background(None, cx);
-                    this.focus(window, cx);
-                }
+                this.open_new(Kind::Background, window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenSubagents, window, cx| {
-                if this.family.summary().is_some() {
-                    this.open_subagents(cx);
-                    this.focus(window, cx);
-                }
+                this.open_new(Kind::Subagents, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSideChat, window, cx| {
+                this.open_new(Kind::SideChat, window, cx);
             }))
             .flex_1()
             .min_h_0()
@@ -895,11 +1168,7 @@ impl Panel {
                     .flex_col()
                     .gap_2()
                     .child(picker_heading(OPEN_BESIDE))
-                    .child(terminal)
-                    .child(browser)
-                    .children(file)
-                    .children(background)
-                    .children(subagents)
+                    .children(offers)
                     .children(changed),
             )
     }
@@ -964,7 +1233,7 @@ fn picker_heading(text: &'static str) -> gpui::Div {
 }
 
 impl Render for Panel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match self.active_surface() {
             Some(surface) => div()
                 .flex_1()
@@ -980,7 +1249,7 @@ impl Render for Panel {
             .size_full()
             .bg(theme::background())
             .text_size(px(theme::TEXT_SIZE))
-            .child(self.render_header(cx))
+            .child(self.render_header(window, cx))
             .child(body)
             .children(self.problem.clone().map(problem_banner))
     }

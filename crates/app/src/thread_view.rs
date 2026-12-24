@@ -9,10 +9,10 @@ use gpui::{
     px, relative,
 };
 use polar_core::{
-    Activity, Answer, Attachment, ChatState, Choice, CodingScores, Decision, FileChange, FileLink,
-    FollowUp, Group, HarnessId, Headline, Image, Item, ItemKind, Layout, Message, ModelPick,
-    Moment, Now, Origin, PermissionMode, Place, PlanStep, Preparing, Queued, Request, RequestKind,
-    Response, ThreadId, ThreadMeta, ToolStatus, Turn, duration_label, paths,
+    Activity, Answer, Attachment, ChatState, Choice, CodingScores, DEFAULT_TITLE, Decision,
+    FileChange, FileLink, FollowUp, Group, HarnessId, Headline, Image, Item, ItemKind, Layout,
+    Message, ModelPick, Moment, Now, Origin, PermissionMode, Place, PlanStep, Preparing, Queued,
+    Request, RequestKind, Response, ThreadId, ThreadMeta, ToolStatus, Turn, duration_label, paths,
 };
 use polar_engine::{ModelLists, Taken};
 
@@ -23,7 +23,7 @@ use crate::family::{self, Family};
 use crate::known_scores::KnownScores;
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
-use crate::panel;
+use crate::panel::{self, Kind};
 use crate::plan_card::plan_card;
 use crate::search_menu::Searched;
 use crate::theme;
@@ -179,8 +179,15 @@ impl ThreadView {
     }
 
     pub fn title(&self, cx: &App) -> SharedString {
-        let runtime = self.thread.read(cx).state();
-        SharedString::from(runtime.meta().title.clone())
+        let meta = self.thread.read(cx).state().meta();
+        match meta.beside.is_some() && meta.title == DEFAULT_TITLE {
+            true => Kind::SideChat.name().into(),
+            false => SharedString::from(meta.title.clone()),
+        }
+    }
+
+    pub fn is_side_chat(&self, cx: &App) -> bool {
+        self.thread.read(cx).state().meta().beside.is_some()
     }
 
     pub fn activity(&self, cx: &App) -> Activity {
@@ -1009,7 +1016,12 @@ impl ThreadView {
                             .pb_2()
                             .text_size(px(theme::PROSE_SIZE))
                             .line_height(px(theme::PROSE_LINE_HEIGHT))
-                            .child(markdown(("message", index), text.clone(), folders)),
+                            .child(ui::reply(
+                                ("message", index),
+                                text.clone(),
+                                folders,
+                                self.chat(cx),
+                            )),
                     )
                     .children(
                         answer.map(|answer| self.render_reply_actions(&item.id, text, answer, cx)),
@@ -1533,8 +1545,11 @@ impl ThreadView {
     ) -> impl IntoElement {
         let mode_control = permission_mode.map(|mode| {
             composer::permission_picker(
-                mode,
-                self.thread.read(cx).permission_choices(),
+                composer::Permissions {
+                    current: mode,
+                    choices: self.thread.read(cx).permission_choices(),
+                    still_asks: self.thread.read(cx).state().full_access_still_asks(),
+                },
                 self.mode_menu_open,
                 window,
                 cx.listener(|this, _, _, cx| {
@@ -1569,7 +1584,20 @@ impl ThreadView {
                 },
             ))
         });
-        let actions = send.into_iter().chain(stop);
+        let offers_other_way = turn_active
+            && !awaiting_typed_answer
+            && self.input.read(cx).has_draft(cx)
+            && self.thread.read(cx).state().can_steer();
+        let other_way = offers_other_way.then(|| {
+            composer::Action::other_way(self.follow_up.opposite()).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.input
+                        .update(cx, |input, cx| input.submit_as(Submit::Alternate, cx));
+                },
+            ))
+        });
+        let round = send.into_iter().chain(stop).map(composer::Action::round);
+        let actions = other_way.into_iter().chain(round).collect();
         let handing_over = handing_over(self.thread.read(cx).state()).map(|notice| {
             div()
                 .flex_1()
@@ -1629,6 +1657,7 @@ fn offer<'a>(models: &'a ModelLists, scores: Rc<CodingScores>, runtime: &ChatSta
         models,
         current_name: runtime.name_of(&current),
         current,
+        is_off: false,
         pick: settings.into(),
         scores,
     }
@@ -1734,27 +1763,35 @@ impl ThreadView {
 
     fn render_header_beside(&self, standing: Standing, cx: &Context<Self>) -> Div {
         let runtime = self.thread.read(cx).state();
+        let is_side_chat = runtime.meta().beside.is_some();
+        let is_empty = runtime.transcript().items().is_empty();
         ui::toolbar()
             .gap_2()
-            .child(
-                icon_button("all-subagents", Icon::ArrowLeft, "All subagents")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::ShowSubagents))),
-            )
+            .when(is_side_chat, |toolbar| toolbar.pl_3())
+            .when(!is_side_chat, |toolbar| {
+                toolbar.child(
+                    icon_button("all-subagents", Icon::ArrowLeft, "All subagents").on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::ShowSubagents)),
+                    ),
+                )
+            })
             .children(harness_logo(runtime.meta().harness.as_str()))
             .child(
                 ui::title_text(self.title(cx))
                     .flex_1()
                     .font_weight(FontWeight::MEDIUM),
             )
-            .children(family::progress(
-                runtime.activity(),
-                Some(&runtime.outline()),
-            ))
+            .when(!is_empty, |toolbar| {
+                let outline = runtime.outline();
+                toolbar.children(family::progress(runtime.activity(), Some(&outline)))
+            })
             .children(self.render_message_arrows(standing, cx))
-            .child(
-                icon_button("open-on-page", Icon::ArrowUpRight, "Open in main view")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::OpenOnPage))),
-            )
+            .when(!is_empty, |toolbar| {
+                toolbar.child(
+                    icon_button("open-on-page", Icon::ArrowUpRight, "Open in main view")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::OpenOnPage))),
+                )
+            })
     }
 }
 
@@ -1778,17 +1815,16 @@ impl Render for ThreadView {
         };
 
         let transcript = if is_empty {
+            let words = match (thread.is_unread(), thread.is_offline()) {
+                (false, _) if runtime.meta().beside.is_some() => SIDE_CHAT_IS_EMPTY,
+                (true, true) => "This chat can be read once its machine is connected.",
+                (true, false) => "Loading\u{2026}",
+                (false, _) => "No messages yet.",
+            };
             div()
                 .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(theme::muted())
-                .child(match (thread.is_unread(), thread.is_offline()) {
-                    (true, true) => "This chat can be read once its machine is connected.",
-                    (true, false) => "Loading\u{2026}",
-                    (false, _) => "No messages yet.",
-                })
+                .min_h_0()
+                .child(ui::centered_words(words))
                 .into_any_element()
         } else {
             let rows = list(
@@ -2005,6 +2041,8 @@ fn actions_under(id: &str, message: &'static str) -> Stateful<Div> {
         .in_focus(|actions| actions.opacity(1.))
         .group_hover(message, |actions| actions.opacity(1.))
 }
+
+const SIDE_CHAT_IS_EMPTY: &str = "This chat knows what was said in the main one and works in the same folder. What you say here stays out of the main one.";
 
 fn prose_height(text: &str, width: f32) -> f32 {
     let letters = (width / LETTER_WIDTH).max(1.);

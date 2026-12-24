@@ -89,6 +89,7 @@ impl Shared {
 struct Process {
     input: mpsc::Sender<Vec<u8>>,
     master: Box<dyn MasterPty + Send>,
+    shell: Option<u32>,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
@@ -149,6 +150,7 @@ impl Terminal {
             .context("starting the shell")?;
         drop(pty.slave);
 
+        let shell = child.process_id();
         let killer = child.clone_killer();
         let mut reader = pty.master.try_clone_reader()?;
         let mut writer = pty.master.take_writer()?;
@@ -198,6 +200,7 @@ impl Terminal {
         terminal.process = Some(Process {
             input,
             master: pty.master,
+            shell,
             killer,
         });
         Ok((terminal, events))
@@ -248,6 +251,24 @@ impl Terminal {
             vt.encode_paste(text)
         };
         self.send(bytes);
+    }
+
+    pub fn run(&self, command: &str) {
+        self.paste(command);
+        self.send(b"\r".to_vec());
+    }
+
+    pub fn awaits_a_command(&self) -> bool {
+        self.shared.vt().takes_whole_pastes() && !self.is_running_something()
+    }
+
+    pub fn is_running_something(&self) -> bool {
+        let Some(process) = &self.process else {
+            return false;
+        };
+        let in_front = process.master.process_group_leader();
+        let in_front = in_front.and_then(|leader| u32::try_from(leader).ok());
+        in_front.is_some() && in_front != process.shell
     }
 
     pub fn resize(&self, size: Size) {

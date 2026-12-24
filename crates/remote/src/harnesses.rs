@@ -201,6 +201,10 @@ impl Harness for RemoteHarness {
         self.adapter.tool_kind(tool_name)
     }
 
+    fn full_access_still_asks(&self) -> Option<&str> {
+        self.adapter.full_access_still_asks()
+    }
+
     fn start(&self, _options: SessionOptions) -> Result<SessionHandle> {
         bail!(
             "{} runs on {}, not on this machine.",

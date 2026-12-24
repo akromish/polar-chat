@@ -9,7 +9,7 @@ MCP servers, hooks, plugins and account details of whoever made it.
     record.py OUT.jsonl [--resume ID] [--deny] [--interrupt-after N]
               [--model NAME] [--effort LEVEL] [--seed DIR] [--attach NAME]... [--mcp-config JSON]
               [--local-api [--local-tool COMMAND [--background [--stop-background]]] [--local-call NAME JSON]...]
-              [--steer TEXT [--stop-steer]] [--history TEXT]
+              [--steer TEXT [--stop-steer]] [--history TEXT] [--refuse-full-access]
               PROMPT [PROMPT...]
 
 Questions Claude asks are answered with their first choice, or the first two
@@ -45,6 +45,10 @@ the user stops a turn whose last message was not read yet.
 
 `--history TEXT` sends TEXT with the first prompt, in a block of its own before
 it, the way the adapter hands over a chat from another harness.
+
+`--refuse-full-access` goes with `--local-api`: the session starts in full
+access, and asks for it again after the first turn, with settings that turn
+that mode off.
 
     record.py --sanitize RAW.jsonl OUT.jsonl
     record.py --models OUT.jsonl
@@ -169,7 +173,7 @@ def answered(tool_input):
     return dict(tool_input, answers=answers)
 
 def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mcp_config=None, attach=(), effort=None, extra_env=None,
-           steer=None, stop_steer=False, background=False, stop_background=False, history=None):
+           steer=None, stop_steer=False, background=False, stop_background=False, history=None, refuse_full_access=False):
     cmd = ["claude", "--print", "--output-format", "stream-json", "--input-format", "stream-json",
            "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio",
            "--thinking-display", "summarized", "--model", model]
@@ -179,6 +183,11 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
         cmd += ["--strict-mcp-config", "--mcp-config", mcp_config, "--allowedTools", PLAN_TOOL]
     if resume:
         cmd += ["--resume", resume]
+    if refuse_full_access:
+        cmd += ["--allow-dangerously-skip-permissions", "--permission-mode", "bypassPermissions"]
+        os.makedirs(extra_env["CLAUDE_CONFIG_DIR"], exist_ok=True)
+        with open(os.path.join(extra_env["CLAUDE_CONFIG_DIR"], "settings.json"), "w") as settings:
+            json.dump({"permissions": {"disableBypassPermissionsMode": "disable"}}, settings)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "MCP_"))}
     env.update(extra_env or {})
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -253,7 +262,11 @@ def record(raw_path, work_dir, prompts, resume, deny, interrupt_after, model, mc
             if stop_background:
                 send({"type": "control_request", "request_id": "stop-1",
                       "request": {"subtype": "stop_task", "task_id": task}})
-        elif kind == "result" or (kind == "control_response" and msg["response"].get("request_id") == "stop-1"):
+        elif kind == "result" and refuse_full_access:
+            send({"type": "control_request", "request_id": "polar-mode-1",
+                  "request": {"subtype": "set_permission_mode", "mode": "bypassPermissions"}})
+        elif kind == "result" or (kind == "control_response"
+                                  and msg["response"].get("request_id") in ("stop-1", "polar-mode-1")):
             finished = True
         if finished and steer_state in ("completed", "cancelled"):
             finished = False
@@ -519,7 +532,7 @@ def main():
     out_path = args.pop(0)
     resume, deny, interrupt_after, model, seed, mcp_config = None, False, None, "haiku", None, None
     attach, effort, local, steer, stop_steer = [], None, False, None, False
-    stop_background, history = False, None
+    stop_background, history, refuse_full_access = False, None, False
     while args and args[0].startswith("--"):
         flag = args.pop(0)
         if flag == "--resume":
@@ -550,6 +563,8 @@ def main():
             steer, LocalApi.slow = args.pop(0), True
         elif flag == "--history":
             history = args.pop(0)
+        elif flag == "--refuse-full-access":
+            refuse_full_access = True
         elif flag == "--stop-steer":
             stop_steer = True
         elif flag == "--mcp-config":
@@ -567,7 +582,7 @@ def main():
         raw_path = os.path.join(scratch, "raw.jsonl")
         extra_env = local_api(os.path.join(scratch, "config")) if local else None
         record(raw_path, work_dir, args, resume, deny, interrupt_after, model, mcp_config, attach, effort, extra_env,
-               steer, stop_steer, LocalApi.background, stop_background, history)
+               steer, stop_steer, LocalApi.background, stop_background, history, refuse_full_access)
         sanitize(raw_path, out_path, work_dir)
 
 if __name__ == "__main__":

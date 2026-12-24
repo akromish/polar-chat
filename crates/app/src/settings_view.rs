@@ -2,19 +2,23 @@ use gpui::{
     Context, Entity, EventEmitter, FocusHandle, Role, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
-use std::sync::Arc;
+use std::rc::Rc;
 
 use polar_core::{
-    CompletedWorktrees, FollowUp, Harness, HarnessId, HarnessRegistry, Machine, Model, ModelScores,
-    PermissionChoice, PermissionMode, ThemeChoice, TitleChoice, UpdateChecks, title,
+    CompletedWorktrees, FollowUp, HarnessId, HarnessRegistry, Machine, ModelScores,
+    PermissionChoice, PermissionMode, ThemeChoice, TitleChoice, UpdateChecks,
 };
+use polar_engine::ModelLists;
 
 use crate::composer;
 use crate::dictation::parse_words;
+use crate::model_menu::{Change, ModelMenuEvent, ModelPicker};
+use crate::search_menu::{self, Searched};
 use crate::theme;
+use crate::title_source::{TITLES_OFF, TitleSource};
 use crate::ui::{
-    self, Choice, Placement, TextInput, TextInputEvent, button, field_border, harness_logo, menu,
-    modal, popup, segments, switch,
+    self, Choice, Icon, LineInputEvent, Placement, TextInput, TextInputEvent, button, field_border,
+    harness_logo, menu, modal, popup, segments, switch,
 };
 
 pub enum SettingsEvent {
@@ -63,9 +67,8 @@ pub struct SettingsView {
     permission_modes: Vec<PermissionMode>,
     permission_menu_open: bool,
     follow_up: FollowUp,
-    title_choice: TitleChoice,
-    title_harness: Option<Arc<dyn Harness>>,
-    title_models: Vec<Model>,
+    titles: TitleSource,
+    title_picker: ModelPicker,
     title_menu_open: bool,
     completed_worktrees: CompletedWorktrees,
     update_checks: UpdateChecks,
@@ -74,6 +77,7 @@ pub struct SettingsView {
     chosen_words: Vec<String>,
     machines: Vec<MachineRow>,
     focus: FocusHandle,
+    _title_search: Subscription,
     _words_typed: Subscription,
 }
 
@@ -97,6 +101,15 @@ impl SettingsView {
             model_scores,
             dictation_words,
         } = saved;
+        let titles = TitleSource::new(title_choice, default_harness.clone(), harnesses.clone());
+        let title_picker = ModelPicker::new(window, cx);
+        let _title_search = cx.subscribe_in(
+            title_picker.input(),
+            window,
+            |this, _, event: &LineInputEvent, window, cx| {
+                this.search_title_models(event, window, cx)
+            },
+        );
         let permission_modes = PermissionMode::ALL
             .into_iter()
             .filter(|mode| {
@@ -134,9 +147,8 @@ impl SettingsView {
             permission_modes,
             permission_menu_open: false,
             follow_up,
-            title_choice,
-            title_harness: None,
-            title_models: Vec::new(),
+            titles,
+            title_picker,
             title_menu_open: false,
             completed_worktrees,
             update_checks,
@@ -145,18 +157,18 @@ impl SettingsView {
             chosen_words: dictation_words,
             machines: Vec::new(),
             focus: cx.focus_handle(),
+            _title_search,
             _words_typed,
         }
     }
 
     pub fn set_title_source(
         &mut self,
-        harness: Option<Arc<dyn Harness>>,
-        models: Vec<Model>,
+        chat_harness: Option<HarnessId>,
+        models: Rc<ModelLists>,
         cx: &mut Context<Self>,
     ) {
-        self.title_harness = harness;
-        self.title_models = models;
+        self.titles.learn(chat_harness, models);
         cx.notify();
     }
 
@@ -310,6 +322,7 @@ impl SettingsView {
         self.harness_menu_open = false;
         if self.default_harness != harness {
             self.default_harness = harness.clone();
+            self.titles.default_harness = harness.clone();
             cx.emit(SettingsEvent::DefaultHarnessChosen(harness));
         }
         cx.notify();
@@ -338,8 +351,8 @@ impl SettingsView {
 
     pub(crate) fn choose_title_model(&mut self, choice: TitleChoice, cx: &mut Context<Self>) {
         self.title_menu_open = false;
-        if self.title_choice != choice {
-            self.title_choice = choice.clone();
+        if self.titles.choice != choice {
+            self.titles.choice = choice.clone();
             cx.emit(SettingsEvent::TitleModelChosen(choice));
         }
         cx.notify();
@@ -379,123 +392,117 @@ impl SettingsView {
     }
 
     #[cfg(test)]
-    pub(crate) fn open_title_menu(&mut self, cx: &mut Context<Self>) {
-        self.title_menu_open = true;
-        cx.notify();
-    }
-
-    #[cfg(test)]
     pub(crate) fn title_label(&self) -> String {
-        let (label, detail) = self.title_trigger_text();
+        let (_, label, detail) = self.titles.shown();
         match detail {
             Some(detail) => format!("{label} {detail}"),
             None => label.to_string(),
         }
     }
 
-    fn title_model(&self) -> Option<polar_core::ModelChoice> {
-        let harness = self.title_harness.as_ref()?;
-        title::model_for(&self.title_choice, harness.as_ref(), &self.title_models)
+    pub(crate) fn open_title_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menus();
+        self.title_menu_open = true;
+        self.title_picker.open(&self.titles.offer(), window, cx);
+        cx.notify();
     }
 
-    fn model_name(&self, id: &str) -> SharedString {
-        match self.title_models.iter().find(|model| model.id == id) {
-            Some(model) => model.name.clone().into(),
-            None => id.to_owned().into(),
-        }
+    #[cfg(test)]
+    pub(crate) fn browse_title_models(
+        &mut self,
+        harness: HarnessId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.handle_title_menu(&ModelMenuEvent::Browse(harness), window, cx);
     }
 
-    fn title_trigger_text(&self) -> (SharedString, Option<SharedString>) {
-        match self.title_model() {
-            Some(choice) => (
-                self.model_name(&choice.model),
-                choice
-                    .effort
-                    .map(|effort| composer::effort_label(effort).into()),
-            ),
-            None => (TITLES_OFF.into(), None),
+    fn close_title_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.title_menu_open = false;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn change_title_model(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+        let Change::Model(harness, Some(model)) = change else {
+            return;
+        };
+        self.choose_title_model(self.titles.choice_of(harness, model), cx);
+        self.close_title_menu(window, cx);
+    }
+
+    fn handle_title_menu(
+        &mut self,
+        event: &ModelMenuEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offer = self.titles.offer();
+        if let Some(change) = self.title_picker.handle(event, &offer, window, cx) {
+            self.change_title_model(change, window, cx);
         }
+        cx.notify();
+    }
+
+    fn search_title_models(
+        &mut self,
+        event: &LineInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.title_picker.typed(event, &self.titles.offer()) {
+            Some(Searched::Chose(change)) => self.change_title_model(change, window, cx),
+            Some(Searched::Cancelled) => self.close_title_menu(window, cx),
+            None => {}
+        }
+        cx.notify();
     }
 
     fn render_title_model(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (label, detail) = self.title_trigger_text();
+        let (harness, label, detail) = self.titles.shown();
+        let logo = harness.and_then(|harness| harness_logo(harness.as_str()));
         let trigger = composer::picker(
             "title-model",
             "Title model",
-            None::<gpui::Div>,
+            logo,
             label,
             detail,
             theme::text(),
         )
         .border_1()
         .border_color(theme::border())
-        .on_click(cx.listener(|this, _, _, cx| {
-            let open = !this.title_menu_open;
-            this.close_menus();
-            this.title_menu_open = open;
-            cx.notify();
-        }));
+        .on_click(cx.listener(|this, _, window, cx| this.open_title_menu(window, cx)));
 
-        div()
-            .relative()
-            .flex_none()
-            .child(trigger)
-            .when(self.title_menu_open, |wrapper| {
-                let chosen = self.title_model().map(|choice| choice.model);
-                let harness_default = self
-                    .title_harness
-                    .as_ref()
-                    .and_then(|harness| harness.title_model())
-                    .map(|choice| choice.model);
-                let mut ids: Vec<String> = self
-                    .title_models
-                    .iter()
-                    .map(|model| model.id.clone())
-                    .collect();
-                if let Some(default) = &harness_default
-                    && !ids.contains(default)
-                {
-                    ids.insert(0, default.clone());
-                }
-                let mut rows: Vec<Choice> = ids
-                    .iter()
-                    .map(|id| {
-                        let model = self.title_models.iter().find(|model| model.id == *id);
-                        let mut row = Choice::new(self.model_name(id))
-                            .badge((harness_default.as_ref() == Some(id)).then_some("Default"))
-                            .selected(chosen.as_ref() == Some(id));
-                        if let Some(model) = model.filter(|model| !model.description.is_empty()) {
-                            row = row.description(model.description.clone());
-                        }
-                        row
-                    })
-                    .collect();
-                rows.push(
-                    Choice::new(TITLES_OFF)
-                        .description("Keep the first line of the first message.")
-                        .selected(chosen.is_none()),
-                );
-                let pick = cx.listener(move |this, index: &usize, _, cx| {
-                    let choice = match ids.get(*index) {
-                        Some(id) if harness_default.as_ref() == Some(id) => {
-                            TitleChoice::HarnessDefault
-                        }
-                        Some(id) => TitleChoice::Model(id.clone()),
-                        None => TitleChoice::Off,
-                    };
-                    this.choose_title_model(choice, cx);
-                });
-                let dismiss = cx.listener(|this, _, _, cx| {
-                    this.title_menu_open = false;
-                    cx.notify();
-                });
-                wrapper.child(popup(
-                    Placement::BelowRight,
-                    menu("Title model", None, rows, pick),
-                    window,
-                    dismiss,
-                ))
-            })
+        let wrapper = div().relative().flex_none().child(trigger);
+        wrapper.when(self.title_menu_open, |wrapper| {
+            let off = search_menu::row(
+                "titles-off",
+                TITLES_OFF.into(),
+                format!("{TITLES_OFF}, {TITLES_OFF_MEANS}").into(),
+                Some(div().text_color(theme::muted()).child(TITLES_OFF_MEANS)),
+                None,
+                self.titles.is_off(),
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.choose_title_model(TitleChoice::Off, cx);
+                this.close_title_menu(window, cx);
+            }));
+            let menu = self.title_picker.menu(
+                &self.titles.offer(),
+                Some(
+                    div()
+                        .id("titles")
+                        .role(Role::Menu)
+                        .aria_label("Naming")
+                        .child(off),
+                ),
+                cx.listener(|this, event: &ModelMenuEvent, window, cx| {
+                    this.handle_title_menu(event, window, cx)
+                }),
+            );
+            let dismiss = cx.listener(|this, _, window, cx| this.close_title_menu(window, cx));
+            wrapper.child(popup(Placement::BelowRight, menu, window, dismiss))
+        })
     }
 
     #[cfg(test)]
@@ -582,16 +589,19 @@ impl SettingsView {
     fn render_permission_mode(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (label, color) = match self.permission_choice {
             PermissionChoice::LastUsed => (LAST_USED, theme::text()),
-            PermissionChoice::Mode(PermissionMode::FullAccess) => (
-                composer::permission_label(PermissionMode::FullAccess),
-                theme::danger(),
-            ),
-            PermissionChoice::Mode(mode) => (composer::permission_label(mode), theme::text()),
+            PermissionChoice::Mode(PermissionMode::FullAccess) => {
+                (PermissionMode::FullAccess.label(), theme::danger())
+            }
+            PermissionChoice::Mode(mode) => (mode.label(), theme::text()),
+        };
+        let lead = match self.permission_choice {
+            PermissionChoice::LastUsed => None,
+            PermissionChoice::Mode(mode) => Some(composer::permission_icon(mode)),
         };
         let trigger = composer::picker(
             "default-permission-mode",
             "Default permissions",
-            None::<gpui::Div>,
+            lead,
             label,
             None,
             color,
@@ -622,11 +632,14 @@ impl SettingsView {
                     .map(|choice| {
                         let row = match choice {
                             PermissionChoice::LastUsed => Choice::new(LAST_USED)
+                                .lead(Some(
+                                    ui::icon(Icon::Clock)
+                                        .size(px(theme::COMPACT_ICON_SIZE))
+                                        .text_color(theme::muted()),
+                                ))
                                 .description("The mode of your most recent chat."),
                             PermissionChoice::Mode(mode) => {
-                                Choice::new(composer::permission_label(*mode))
-                                    .description(composer::permission_description(*mode))
-                                    .danger(*mode == PermissionMode::FullAccess)
+                                composer::permission_choice(*mode, None)
                             }
                         };
                         row.selected(*choice == self.permission_choice)
@@ -713,7 +726,7 @@ impl SettingsView {
     }
 }
 
-const TITLES_OFF: &str = "Off";
+const TITLES_OFF_MEANS: &str = "Keep the first line of the first message";
 
 const LAST_USED: &str = "Last used";
 
@@ -781,7 +794,7 @@ impl Render for SettingsView {
             ))
             .child(row(
                 "Title model",
-                "Names each new chat from its first message, using the default harness.",
+                "Names each new chat from its first message. Any harness can do it, whatever the chat runs on.",
                 self.render_title_model(window, cx),
             ))
             .child(row(

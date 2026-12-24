@@ -36,8 +36,8 @@ pub use control::{Control, control, icon_control, pane};
 pub use fitted_image::{ShowImage, full_image, open_image};
 pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent, field_border};
 pub use markdown::{
-    COPIED_FOR, Document, Folders, FollowLink, Heading, OpenChat, OpenFile, markdown,
-    set_reply_width,
+    COPIED_FOR, Document, Folders, FollowLink, Heading, OpenChat, OpenFile, RunCommand, markdown,
+    reply, set_reply_width,
 };
 pub use menu::{Choice, Placement, menu, popup};
 pub use modal::{PanelHeight, keep_focus, modal, modal_frame};
@@ -51,7 +51,7 @@ pub use slider::{SliderEvent, nearest_stop, slider, stop_position};
 pub use source_view::SourceView;
 pub use tall_list::{TallList, list_scrollbar};
 pub use text_input::{MenuKey, Submit, TextInput, TextInputEvent};
-pub use tooltip::{hinted_label, shortcut_on_hover, word_hint};
+pub use tooltip::{hinted_label, shortcut, shortcut_on_hover, word_hint};
 
 use crate::theme;
 
@@ -102,6 +102,7 @@ pub enum Icon {
     ArrowUp,
     ArrowUpRight,
     Book,
+    Changes,
     Chat,
     Check,
     ChevronDown,
@@ -125,15 +126,21 @@ pub enum Icon {
     Panel,
     Paperclip,
     Pencil,
+    Play,
     Plus,
+    Question,
     Reload,
     Search,
     Settings,
+    Shield,
     Shrink,
+    SideChat,
     Sidebar,
+    Steps,
     Stop,
     Subagents,
     Terminal,
+    Unlock,
 }
 
 pub fn icon(icon: Icon) -> Svg {
@@ -144,6 +151,7 @@ pub fn icon(icon: Icon) -> Svg {
         Icon::ArrowUp => "arrow-up",
         Icon::ArrowUpRight => "arrow-up-right",
         Icon::Book => "book",
+        Icon::Changes => "changes",
         Icon::Chat => "chat",
         Icon::Check => "check",
         Icon::ChevronDown => "chevron-down",
@@ -167,15 +175,21 @@ pub fn icon(icon: Icon) -> Svg {
         Icon::Panel => "panel",
         Icon::Paperclip => "paperclip",
         Icon::Pencil => "pencil",
+        Icon::Play => "play",
         Icon::Plus => "plus",
+        Icon::Question => "question",
         Icon::Reload => "reload",
         Icon::Search => "search",
         Icon::Settings => "settings",
+        Icon::Shield => "shield",
         Icon::Shrink => "shrink",
+        Icon::SideChat => "side-chat",
         Icon::Sidebar => "sidebar",
+        Icon::Steps => "steps",
         Icon::Stop => "stop",
         Icon::Subagents => "subagents",
         Icon::Terminal => "terminal",
+        Icon::Unlock => "unlock",
     };
     svg()
         .path(SharedString::from(format!("icons/{name}.svg")))
@@ -203,6 +217,7 @@ pub fn check_slot(checked: bool) -> Div {
         })
 }
 
+const CENTERED_WORDS_WIDTH: f32 = 360.;
 const WORKING_PULSE: Duration = Duration::from_millis(1800);
 const WORKING_DIM: f32 = 0.25;
 
@@ -892,6 +907,22 @@ pub fn attachment_chip(
                         .text_size(px(theme::SMALL_SIZE))
                         .text_color(theme::muted())
                 })),
+        )
+}
+
+pub fn centered_words(words: impl IntoElement) -> Div {
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p_6()
+        .child(
+            div()
+                .max_w(px(CENTERED_WORDS_WIDTH))
+                .text_center()
+                .text_color(theme::muted())
+                .child(words),
         )
 }
 

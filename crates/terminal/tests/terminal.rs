@@ -208,3 +208,67 @@ fn a_shell_runs_in_the_terminal_and_answers_input() {
         "command shortcuts belong to the app"
     );
 }
+
+#[test]
+fn a_command_is_run_and_everything_it_printed_can_be_read() {
+    let (terminal, events) = Terminal::spawn(Options {
+        working_dir: std::env::temp_dir(),
+        command: Some(Command {
+            program: "/bin/sh".into(),
+            args: vec![
+                "-c".into(),
+                "stty -echo; printf '\\033[?2004hready\\n'; read -r line; seq 1 40; sleep 0.3; \
+                 printf 'got %s\\n' \"$line\"; sleep 30"
+                    .into(),
+            ],
+        }),
+        size: size(40, 5),
+        palette: palette(),
+    })
+    .unwrap();
+    let mut seen = Vec::new();
+    wait_until(
+        &terminal,
+        &events,
+        &mut seen,
+        "it is ready",
+        |terminal, _| terminal.awaits_a_command(),
+    );
+    terminal.run("make all");
+    wait_until(&terminal, &events, &mut seen, "it ran", |terminal, _| {
+        terminal.text().contains("got")
+    });
+    let text = terminal.text();
+    assert!(text.contains("make all"), "{text}");
+    assert!(
+        text.contains("\n1\n2\n"),
+        "what scrolled away is there too: {text}"
+    );
+}
+
+#[test]
+fn a_shell_that_runs_a_program_is_not_free() {
+    let (terminal, events) = Terminal::spawn(Options {
+        working_dir: std::env::temp_dir(),
+        command: Some(Command {
+            program: "/bin/sh".into(),
+            args: vec!["-i".into()],
+        }),
+        size: size(40, 5),
+        palette: palette(),
+    })
+    .unwrap();
+    let mut seen = Vec::new();
+    assert!(!terminal.is_running_something());
+    terminal.run("sleep 0.5");
+    wait_until(&terminal, &events, &mut seen, "it sleeps", |terminal, _| {
+        terminal.is_running_something()
+    });
+    wait_until(
+        &terminal,
+        &events,
+        &mut seen,
+        "it is done",
+        |terminal, _| !terminal.is_running_something(),
+    );
+}
