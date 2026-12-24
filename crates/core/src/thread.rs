@@ -49,6 +49,7 @@ impl fmt::Display for ThreadId {
 pub enum Unseen {
     Reply,
     Failure,
+    Marked,
 }
 
 impl Unseen {
@@ -245,6 +246,18 @@ impl ThreadMeta {
         let title = title_from(title);
         let changed = self.title != title;
         self.title = title;
+        changed
+    }
+
+    pub fn can_mark_unread(&self, now: u64) -> bool {
+        !self.is_completed() && self.unseen.is_none() && self.woke_at(now).is_none()
+    }
+
+    pub fn mark_unread(&mut self, now: u64) -> bool {
+        let changed = self.can_mark_unread(now);
+        if changed {
+            self.unseen = Some(Unseen::Marked);
+        }
         changed
     }
 
@@ -543,6 +556,24 @@ mod tests {
         let after = at(50, false);
         assert_eq!(titles(&after.ready), ["soon, and working", "changed last"]);
         assert_eq!(titles(&after.snoozed), ["later", "until woken"]);
+    }
+
+    #[test]
+    fn only_a_chat_without_news_can_be_marked_unread() {
+        let mut meta = snoozed_chat("Chat", Snooze::Until(50));
+        assert!(!meta.mark_unread(50), "it says already that it woke up");
+        assert!(meta.mark_unread(49));
+        assert_eq!(meta.unseen, Some(Unseen::Marked));
+        assert_eq!(meta.section(49, false), Section::Snoozed);
+        assert!(meta.mark_seen(49));
+
+        meta.unseen = Some(Unseen::Failure);
+        assert!(!meta.mark_unread(49));
+        assert_eq!(meta.unseen, Some(Unseen::Failure));
+
+        meta.set_completed(true);
+        assert!(!meta.mark_unread(49));
+        assert_eq!(meta.unseen, None);
     }
 
     #[test]

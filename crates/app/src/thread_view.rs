@@ -709,7 +709,10 @@ impl ThreadView {
                     let is_working = runtime.preparing().is_none();
                     Some(now_row(words, is_working.then(|| runtime.turn_for())))
                 }))
-                .children(plan_card(&self.plan))
+                .children(plan_card(
+                    &self.plan,
+                    !runtime.transcript().requests().is_empty(),
+                ))
                 .into_any_element(),
             false => row,
         }
