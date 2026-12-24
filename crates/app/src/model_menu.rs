@@ -6,14 +6,16 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseDownEvent, Role,
     SharedString, Stateful, Toggled, Window, div, prelude::*, px, size,
 };
-use polar_core::{Effort, Harness, HarnessId, Model, ModelPick};
+use polar_core::{
+    CodingScores, Effort, Harness, HarnessId, Model, ModelPick, SCORES_BY, SCORES_BY_URL,
+};
 
 use crate::composer;
 use crate::search_menu::{self, ListSearch, Searched};
 use crate::theme;
 use crate::ui::{
-    Control, LineInput, LineInputEvent, Placement, SliderEvent, harness_logo, icon_control,
-    nearest_stop, popup, slider, stop_position, switch,
+    Control, LineInput, LineInputEvent, Placement, SliderEvent, control, harness_logo,
+    icon_control, nearest_stop, popup, slider, stop_position, switch,
 };
 
 const MENU_WIDTH: f32 = 380.;
@@ -21,6 +23,10 @@ const MENU_WIDTH: f32 = 380.;
 const MOST_ROWS: usize = 6;
 
 const OPTIONS_HEIGHT: f32 = 36.;
+
+const SOURCE_HEIGHT: f32 = 24.;
+
+const SOURCE_LINE: f32 = 18.;
 
 const EFFORT_LABEL_WIDTH: f32 = 40.;
 
@@ -63,6 +69,7 @@ pub struct Offer<'a> {
     pub current_name: String,
     pub is_off: bool,
     pub pick: ModelPick,
+    pub scores: Rc<CodingScores>,
 }
 
 impl Offer<'_> {
@@ -78,6 +85,13 @@ impl Offer<'_> {
         self.harnesses.iter().any(|item| item.id == self.current)
     }
 
+    fn is_scored(&self) -> bool {
+        self.harnesses
+            .iter()
+            .flat_map(|item| self.models_of(&item.id))
+            .any(|model| self.scores.of(model).is_some())
+    }
+
     pub fn menu_height(&self) -> f32 {
         let models = || self.harnesses.iter().map(|item| self.models_of(&item.id));
         let longest = models().map(<[Model]>::len).max().unwrap_or(0);
@@ -87,7 +101,11 @@ impl Offer<'_> {
             true => OPTIONS_HEIGHT,
             false => 0.,
         };
-        search_menu::height_for(rows) + options
+        let source = match self.is_scored() {
+            true => SOURCE_HEIGHT,
+            false => 0.,
+        };
+        search_menu::height_for(rows) + source + options
     }
 
     pub fn has_choices(&self) -> bool {
@@ -337,7 +355,7 @@ impl Menu<'_> {
                 let on_event = on_event.clone();
                 let listed = offer.harnesses.iter().find(|item| item.id == harness);
                 let name = listed.map_or(&offer.current_name, |item| &item.name);
-                row("harness-only", name.clone().into(), false, on_current)
+                row("harness-only", name.clone().into(), false, None, on_current)
                     .on_click(move |_, window, cx| {
                         on_event(&ModelMenuEvent::Model(harness.clone(), None), window, cx)
                     })
@@ -367,7 +385,8 @@ impl Menu<'_> {
                         .flex()
                         .flex_col()
                         .children(search)
-                        .child(search_menu::list("model-list", "Models", models)),
+                        .child(search_menu::list("model-list", "Models", models))
+                        .children(offer.is_scored().then(source)),
                 ),
             )
             .children(self.run_options(&on_event))
@@ -383,6 +402,7 @@ impl Menu<'_> {
             .map(|model| model.id.clone());
         let harness = self.browsing.clone();
         let on_event = on_event.clone();
+        let scores = self.offer.scores.clone();
         let models = self.offer.models_of(&self.browsing);
         self.search
             .rows("models", models, "No models found", move |index, model| {
@@ -392,6 +412,7 @@ impl Menu<'_> {
                     ("model", index),
                     model.name.clone().into(),
                     model.is_default,
+                    scores.of(model),
                     selected.as_ref() == Some(&model.id),
                 )
                 .on_click(move |_, window, cx| on_event(&event, window, cx))
@@ -474,13 +495,48 @@ impl Menu<'_> {
     }
 }
 
-fn row(id: impl Into<ElementId>, name: SharedString, is_default: bool, selected: bool) -> Control {
-    let (spoken, badge) = match is_default {
-        true => (
-            format!("{name}, {DEFAULT}").into(),
-            Some(div().text_color(theme::aurora()).child(DEFAULT)),
-        ),
-        false => (name.clone(), None),
-    };
-    search_menu::row(id, name, spoken, badge, selected)
+fn source() -> Div {
+    let credit = format!("Coding scores by {SCORES_BY}");
+    div()
+        .flex_none()
+        .h(px(SOURCE_HEIGHT))
+        .flex()
+        .justify_end()
+        .px_2p5()
+        .text_size(px(theme::SMALL_SIZE))
+        .text_color(theme::muted())
+        .child(
+            control("scores-source", Role::Link, credit.clone())
+                .with_room_for_focus()
+                .h(px(SOURCE_LINE))
+                .rounded(px(theme::SMALL_RADIUS))
+                .hover(|style| style.text_color(theme::text()).underline())
+                .on_click(|_, _, cx| cx.open_url(SCORES_BY_URL))
+                .child(credit),
+        )
+}
+
+fn row(
+    id: impl Into<ElementId>,
+    name: SharedString,
+    is_default: bool,
+    score: Option<u8>,
+    selected: bool,
+) -> Control {
+    let mut spoken = name.to_string();
+    if is_default {
+        spoken.push_str(&format!(", {DEFAULT}"));
+    }
+    if let Some(score) = score {
+        spoken.push_str(&format!(", coding score {score}"));
+    }
+    let badge = is_default.then(|| div().text_color(theme::aurora()).child(DEFAULT));
+    let figure = score.map(|score| div().text_color(theme::muted()).child(score.to_string()));
+    let row = search_menu::row(id, name, spoken.into(), badge, figure, selected);
+    match score {
+        Some(score) => row.hint(format!(
+            "{score} of 100 as a coding agent, at its best reasoning level"
+        )),
+        None => row,
+    }
 }

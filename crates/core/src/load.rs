@@ -96,10 +96,10 @@ fn memory_of_linux(meminfo: &str) -> Option<(u64, u64)> {
     Some((kilobytes("MemTotal:")?, kilobytes("MemAvailable:")?))
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 const IOSTAT_ARGS: [&str; 6] = ["-n", "0", "-c", "2", "-w", "1"];
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 const SYSCTL_NAMES: [&str; 2] = ["hw.memsize", "kern.memorystatus_level"];
 
 #[cfg(any(target_os = "macos", test))]

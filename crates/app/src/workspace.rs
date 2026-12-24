@@ -1,10 +1,12 @@
 mod beside;
+mod bringing;
 mod desk;
 mod drafts;
 mod families;
 mod machines;
 mod roster;
 mod updates;
+mod visits;
 mod worktrees;
 
 use std::collections::HashMap;
@@ -17,34 +19,38 @@ use anyhow::Context as _;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, ClipboardItem, Context, DispatchPhase,
     Div, ElementId, Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, Role,
-    ScrollHandle, SharedString, Stateful, StyledText, Subscription, Task, Window, canvas, div,
-    ease_in_out, prelude::*, px, relative,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels,
+    Point, Rgba, Role, ScrollHandle, SharedString, Stateful, StyledText, Subscription, Task,
+    Window, canvas, div, ease_in_out, prelude::*, px, relative,
 };
 use polar_core::delegation::Outline;
 use polar_core::{
-    Activity, ChatRef, CompletedWorktrees, Draft, Drafts, Excerpt, Fate, FileLink, FollowUp,
-    HarnessId, HarnessRegistry, Machine, Matches, Message, MessageSearch, Model, PermissionChoice,
-    Query, Section, Sections, Settings, Snooze, SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta,
-    ThreadRuntime, ThreadStore, TitleChoice, Unseen, UpdateChecks, Worktree, age_label, delegation,
-    files, now_millis, paths, snooze_choices, worktree,
+    Activity, ChatRef, CompletedWorktrees, Direction, Draft, Drafts, Excerpt, Fate, FileLink,
+    FollowUp, HarnessId, HarnessRegistry, Machine, Matches, Message, MessageSearch, Model,
+    ModelScores, PermissionChoice, Query, Section, Sections, Settings, Snooze, SnoozeChoice,
+    ThemeChoice, ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, Unseen,
+    UpdateChecks, Visit, Visits, Worktree, age_label, delegation, files, now_millis, paths,
+    snooze_choices, worktree,
 };
 use polar_engine::office::{self, Change};
 use polar_engine::{AppTools, ModelLists, Office};
 use polar_mcp::{AppTool, BrowserTool, Call, ToolOutput};
 use polar_quran::QuranSource;
-use polar_remote::ReadLoad;
+use polar_remote::{ReadLoad, SetUp};
 use polar_speech::Dictate;
 use polar_terminal::Command;
 
+use self::beside::see_news;
+use self::bringing::{Copying, Packing};
 use self::families::Families;
-use self::machines::Connection;
+use self::machines::{AddingMachine, Connection, Consent};
 pub use self::machines::{Connect, over_ssh};
 use self::roster::Roster;
 use crate::chat_menu::KnownChats;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
 use crate::home_view::{HomeEvent, HomeView, ThisMac, Turn};
+use crate::known_scores::{FindScores, KnownScores};
 use crate::message_input::MessageInput;
 use crate::panel::{Kind, Opened, Panel, PanelEvent};
 use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
@@ -239,6 +245,7 @@ pub struct WorkspaceOptions {
     pub title_model: TitleChoice,
     pub completed_worktrees: CompletedWorktrees,
     pub update_checks: UpdateChecks,
+    pub model_scores: ModelScores,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
@@ -255,7 +262,9 @@ pub struct WorkspaceOptions {
     pub read_load: ReadLoad,
     pub machines_dir: PathBuf,
     pub connect: Connect,
+    pub set_up: Arc<dyn SetUp>,
     pub find_offer: FindOffer,
+    pub find_scores: FindScores,
     pub settings_file: PathBuf,
     pub startup_problem: Option<SharedString>,
 }
@@ -265,6 +274,7 @@ pub(crate) enum Dialog {
     Settings,
     Usage,
     Updates,
+    AddMachine,
     Quran,
     Image(ui::ShowImage),
 }
@@ -275,19 +285,24 @@ pub struct Workspace {
     threads: Roster,
     open: HashMap<ThreadId, OpenThread>,
     active: Option<ThreadId>,
+    visits: Visits,
     home: Entity<HomeView>,
     dictation: Entity<Dictation>,
     known_chats: Entity<KnownChats>,
+    known_scores: Entity<KnownScores>,
     settings: Entity<SettingsView>,
     usage: Entity<UsageView>,
     updates: Entity<UpdatesView>,
     dialog: Option<Dialog>,
+    adding_machine: Option<AddingMachine>,
     settings_file: PathBuf,
     machines: Vec<Connection>,
     last_machine: Option<String>,
     any_machine: bool,
     machines_dir: PathBuf,
     connect: Connect,
+    set_up: Arc<dyn SetUp>,
+    base: PathBuf,
     theme: ThemeChoice,
     default_harness: Option<HarnessId>,
     permission_choice: PermissionChoice,
@@ -312,6 +327,9 @@ pub struct Workspace {
     peek_armed: bool,
     peek_timer: Option<Task<()>>,
     problem: Option<SharedString>,
+    notice: Option<SharedString>,
+    copying: Option<Copying>,
+    returning: HashMap<ThreadId, Task<()>>,
     hovered_row: Option<ThreadId>,
     row_menu: Option<RowMenu>,
     asking: Option<Question>,
@@ -349,7 +367,7 @@ struct RowMenu {
 
 #[derive(Clone)]
 enum Offers {
-    Actions(&'static [RowAction]),
+    Actions(Vec<RowAction>),
     Snoozes(Vec<SnoozeChoice>),
 }
 
@@ -359,7 +377,10 @@ enum RowAction {
     Reopen,
     Snooze,
     Wake,
+    MarkUnread,
+    Rename,
     CopyLink,
+    BringBack,
     Delete,
     Discard,
 }
@@ -369,14 +390,15 @@ impl RowAction {
         matches!(self, Self::Delete | Self::Discard)
     }
 
-    fn offered_in(section: Section) -> &'static [Self] {
-        match section {
-            Section::Ready | Section::Running => {
-                &[Self::Complete, Self::Snooze, Self::CopyLink, Self::Delete]
-            }
-            Section::Snoozed => &[Self::Wake, Self::Complete, Self::CopyLink, Self::Delete],
-            Section::Completed => &[Self::Reopen, Self::CopyLink, Self::Delete],
-        }
+    fn offered_in(section: Section, can_mark_unread: bool) -> Vec<Self> {
+        let first: &[Self] = match section {
+            Section::Ready | Section::Running => &[Self::Complete, Self::Snooze],
+            Section::Snoozed => &[Self::Wake, Self::Complete],
+            Section::Completed => &[Self::Reopen],
+        };
+        let mark = can_mark_unread.then_some(Self::MarkUnread);
+        let rest = [Self::Rename, Self::CopyLink, Self::Delete];
+        first.iter().copied().chain(mark).chain(rest).collect()
     }
 
     fn label(self) -> &'static str {
@@ -385,7 +407,10 @@ impl RowAction {
             Self::Reopen => "Reopen",
             Self::Snooze => "Snooze\u{2026}",
             Self::Wake => "Wake",
+            Self::MarkUnread => "Mark as unread",
+            Self::Rename => "Rename\u{2026}",
             Self::CopyLink => "Copy link",
+            Self::BringBack => "Bring back as a branch",
             Self::Delete => "Delete",
             Self::Discard => "Discard",
         }
@@ -403,6 +428,12 @@ enum Question {
     },
     Discard {
         draft: ThreadId,
+    },
+    Bring(Box<Packing>),
+    Rename {
+        chat: ThreadId,
+        name: Entity<LineInput>,
+        _submitted: Subscription,
     },
 }
 
@@ -524,6 +555,7 @@ impl Workspace {
             title_model,
             completed_worktrees,
             update_checks,
+            model_scores,
             sidebar_width,
             sidebar_hidden,
             panel_width,
@@ -540,7 +572,9 @@ impl Workspace {
             read_load,
             machines_dir,
             connect,
+            set_up,
             find_offer,
+            find_scores,
             settings_file,
             startup_problem,
         } = options;
@@ -561,14 +595,16 @@ impl Workspace {
             cx.new(|_| Dictation::new(dictation, dictation_words.clone(), &working_dir));
         let base = working_dir.clone();
         let known_chats = cx.new(|_| KnownChats::default());
+        let known_scores = cx.new(|cx| KnownScores::new(find_scores, model_scores, cx));
         let home = cx.new(|cx| {
             let (dictation, known_chats) = (dictation.clone(), known_chats.clone());
+            let scores = known_scores.clone();
             let here = ThisMac {
                 draft,
                 base: working_dir,
                 read_load,
             };
-            HomeView::new(here, drafts, dictation, known_chats, window, cx)
+            HomeView::new(here, drafts, dictation, known_chats, scores, window, cx)
         });
         for harness in harnesses.iter() {
             Self::load_models(harness, cx);
@@ -577,9 +613,18 @@ impl Workspace {
             &home,
             window,
             |this, _, event: &HomeEvent, window, cx| match event {
-                HomeEvent::Started { meta, message } => {
+                HomeEvent::Started {
+                    meta,
+                    message,
+                    bring,
+                } => {
                     this.remember_any_machine(false);
-                    this.start_chat(*meta.clone(), message.clone(), window, cx)
+                    match bring {
+                        Some(from) => {
+                            this.pack(*meta.clone(), message.clone(), from.clone(), window, cx)
+                        }
+                        None => this.start_chat(*meta.clone(), message.clone(), window, cx),
+                    }
                 }
                 HomeEvent::RoomFound {
                     candidates,
@@ -589,6 +634,8 @@ impl Workspace {
                     this.start_where_there_is_room(candidates, message.clone(), window, cx);
                 }
                 HomeEvent::DraftsChanged => cx.notify(),
+                HomeEvent::CopyCancelled => this.stop_copying(cx),
+                HomeEvent::MachineWanted => this.open_add_machine(window, cx),
             },
         );
 
@@ -602,6 +649,7 @@ impl Workspace {
                     title_choice: title_model.clone(),
                     completed_worktrees,
                     update_checks,
+                    model_scores,
                     dictation_words,
                 },
                 &harnesses,
@@ -677,19 +725,24 @@ impl Workspace {
             threads: Roster::new(threads),
             open: HashMap::new(),
             active: None,
+            visits: Visits::default(),
             home,
             dictation,
             known_chats,
+            known_scores,
             settings,
             usage,
             updates,
             dialog: None,
+            adding_machine: None,
             settings_file,
             machines: Vec::new(),
             last_machine: last_machine.clone(),
             any_machine,
             machines_dir,
             connect,
+            set_up,
+            base: base.clone(),
             theme,
             default_harness,
             permission_choice: permission_mode,
@@ -718,6 +771,9 @@ impl Workspace {
             peek_armed: true,
             peek_timer: None,
             problem: startup_problem.or(list_problem),
+            notice: None,
+            copying: None,
+            returning: HashMap::new(),
             hovered_row: None,
             row_focus: HashMap::new(),
             was_beside: None,
@@ -754,7 +810,7 @@ impl Workspace {
             }
         }
         workspace.home.update(cx, |home, cx| {
-            home.select_machine(last_machine.as_deref(), cx);
+            home.begin_on(last_machine.as_deref(), cx);
             if any_machine {
                 home.select_any_machine(cx);
             }
@@ -766,6 +822,11 @@ impl Workspace {
         workspace.focus_home(window, cx);
         workspace.refresh_title_source(cx);
         workspace
+    }
+
+    #[cfg(test)]
+    pub(crate) fn known_scores(&self) -> Entity<KnownScores> {
+        self.known_scores.clone()
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -1348,8 +1409,18 @@ impl Workspace {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(crate) fn adding_machine(&self) -> Option<Entity<crate::add_machine_view::AddMachineView>> {
+        Some(self.adding_machine.as_ref()?.view.clone())
+    }
+
     pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let closed = self.dialog.take();
+        let adding = self.adding_machine.take();
+        let was_adding = closed == Some(Dialog::AddMachine);
+        if was_adding && adding.is_some_and(|adding| adding.from_settings) {
+            return self.open_settings(window, cx);
+        }
         match (closed, &self.quran) {
             (Some(Dialog::Quran), Some((quran, _))) => {
                 quran.update(cx, |quran, cx| quran.focus(window, cx))
@@ -1408,13 +1479,22 @@ impl Workspace {
                     .update(cx, |updates, cx| updates.choose_checks(*choice, cx));
                 Settings::write_one(&self.settings_file, "update_checks", choice)
             }
+            SettingsEvent::ModelScoresChosen(choice) => {
+                self.known_scores
+                    .update(cx, |scores, cx| scores.choose(*choice, cx));
+                Settings::write_one(&self.settings_file, "model_scores", choice)
+            }
             SettingsEvent::DictationWordsChosen(words) => {
                 self.dictation
                     .update(cx, |dictation, _| dictation.set_words(words.clone()));
                 Settings::write_one(&self.settings_file, "dictation_words", words)
             }
-            SettingsEvent::MachineAdded { ssh, folder } => {
-                self.add_machine(ssh, folder, window, cx);
+            SettingsEvent::MachineWanted => {
+                self.open_add_machine(window, cx);
+                Ok(())
+            }
+            SettingsEvent::MachineUpdated(name) => {
+                self.update_host(name, Consent::Given, cx);
                 Ok(())
             }
             SettingsEvent::MachineRemoved(name) => {
@@ -1470,6 +1550,12 @@ impl Workspace {
         if self.dialog.is_some() || self.asking.is_some() {
             return;
         }
+        self.note_page_left(cx);
+        self.show_blank(window, cx);
+        self.visits.add(Visit::Blank);
+    }
+
+    fn show_blank(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mode = self.permission_choice.resolve(&self.threads);
         self.show_home(Turn::ToBlank(mode), window, cx);
         self.home.update(cx, |home, cx| {
@@ -1529,6 +1615,7 @@ impl Workspace {
         self.remember_machine(&id);
         office::name_chat(&mut self.desk(window, cx), &id, &described);
         if !moved_on {
+            self.note_page_became(&id);
             self.clear_search(window, cx);
             self.select(id, window, cx);
         }
@@ -1618,7 +1705,9 @@ impl Workspace {
         let follow_up = self.follow_up;
         let view = cx.new(|cx| {
             let (dictation, known_chats) = (self.dictation.clone(), self.known_chats.clone());
-            let mut view = ThreadView::new(thread.clone(), dictation, known_chats, window, cx);
+            let scores = self.known_scores.clone();
+            let mut view =
+                ThreadView::new(thread.clone(), dictation, known_chats, scores, window, cx);
             view.set_models(models, cx);
             view.set_follow_up(follow_up);
             view.set_sidebar_hidden(sidebar_hidden, cx);
@@ -1635,7 +1724,7 @@ impl Workspace {
                 }
                 if let ThreadEvent::MetaChanged = event {
                     if this.is_on_screen(&thread.read(cx).state().meta().id, cx) {
-                        thread.update(cx, |thread, cx| thread.mark_seen(cx));
+                        see_news(thread, cx);
                     }
                     let meta = thread.read(cx).state().meta().clone();
                     if let Some(open) = this.open.get(&meta.id) {
@@ -1667,6 +1756,7 @@ impl Workspace {
                 ThreadViewEvent::StopRequested(subagent) => {
                     this.stop_chat(subagent, window, cx);
                 }
+                ThreadViewEvent::BringBack => this.bring_back(&id, cx),
                 ThreadViewEvent::ShowBackground => this.show_background(&id, window, cx),
                 ThreadViewEvent::ShowSubagents => this.show_subagents(window, cx),
                 ThreadViewEvent::OpenOnPage => this.select(id.clone(), window, cx),
@@ -1722,13 +1812,20 @@ impl Workspace {
     }
 
     pub(crate) fn select(&mut self, id: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_page_left(cx);
+        if self.show_chat(id.clone(), window, cx) {
+            self.visits.add(Visit::Chat(id));
+        }
+    }
+
+    fn show_chat(&mut self, id: ThreadId, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.threads.iter().any(|meta| meta.id == id) {
-            return;
+            return false;
         }
         if let Err(error) = self.ensure_open(&id, window, cx) {
             self.problem = Some(format!("{error:#}").into());
             cx.notify();
-            return;
+            return false;
         }
         if let Some(open) = self.open.get_mut(&id) {
             open.panel_full = false;
@@ -1747,6 +1844,7 @@ impl Workspace {
         self.problem.take_if(|problem| problem == CHAT_IS_GONE);
         self.active = Some(id);
         cx.notify();
+        true
     }
 
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2027,7 +2125,7 @@ impl Workspace {
             self.row_menu = Some(RowMenu {
                 id,
                 position,
-                offers: Offers::Actions(&[RowAction::Discard]),
+                offers: Offers::Actions(vec![RowAction::Discard]),
             });
             cx.notify();
             return;
@@ -2036,12 +2134,17 @@ impl Workspace {
             return;
         };
         let families = self.families(cx);
-        let is_running = families.is_running(&id, self.activity(&id, cx));
-        let section = meta.section(families.now, is_running);
+        let activity = self.activity(&id, cx);
+        let section = meta.section(families.now, families.is_running(&id, activity));
+        let can_mark_unread = !activity.is_in_turn() && meta.can_mark_unread(families.now);
+        let mut offered = RowAction::offered_in(section, can_mark_unread);
+        if self.can_bring_back(&id) {
+            offered.insert(offered.len() - 1, RowAction::BringBack);
+        }
         self.row_menu = Some(RowMenu {
             id,
             position,
-            offers: Offers::Actions(RowAction::offered_in(section)),
+            offers: Offers::Actions(offered),
         });
         cx.notify();
     }
@@ -2075,7 +2178,10 @@ impl Workspace {
                 Some(RowAction::Reopen) => self.set_completed(&id, false, cx),
                 Some(RowAction::Snooze) => self.open_snooze_menu(id, position, cx),
                 Some(RowAction::Wake) => self.set_snoozed(&id, None, cx),
+                Some(RowAction::MarkUnread) => self.change(&id, &Change::Unread, cx),
+                Some(RowAction::Rename) => self.ask_to_rename(id, window, cx),
                 Some(RowAction::CopyLink) => self.copy_link(&id, cx),
+                Some(RowAction::BringBack) => self.bring_back(&id, cx),
                 Some(RowAction::Delete) => self.ask_to_delete(id, window, cx),
                 Some(RowAction::Discard) => self.ask_to_discard(id, window, cx),
                 None => {}
@@ -2145,6 +2251,39 @@ impl Workspace {
         self.ask(question, window, cx);
     }
 
+    pub(crate) fn ask_to_rename(
+        &mut self,
+        id: ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(meta) = self.threads.iter().find(|meta| meta.id == id) else {
+            return;
+        };
+        let title = meta.title.clone();
+        let name = cx.new(|cx| {
+            let mut name = LineInput::new("Name", window, cx);
+            name.set_text(&title, window, cx);
+            name
+        });
+        let _submitted = cx.subscribe_in(
+            &name,
+            window,
+            |this, _, event: &LineInputEvent, window, cx| {
+                if let LineInputEvent::Submitted(_) = event {
+                    this.confirm_question(window, cx);
+                }
+            },
+        );
+        self.asking = Some(Question::Rename {
+            chat: id,
+            name: name.clone(),
+            _submitted,
+        });
+        name.update(cx, |name, cx| name.focus(window, cx));
+        cx.notify();
+    }
+
     fn ask(&mut self, question: Question, window: &mut Window, cx: &mut Context<Self>) {
         self.asking = Some(question);
         window.focus(&self.prompt_focus, cx);
@@ -2152,12 +2291,19 @@ impl Workspace {
     }
 
     fn cancel_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.asking = None;
+        if let Some(Question::Bring(_)) = self.asking.take() {
+            self.home.update(cx, |home, cx| home.given_up(cx));
+        }
         self.focus_current(window, cx);
         cx.notify();
     }
 
     pub(crate) fn confirm_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Question::Rename { name, .. }) = &self.asking
+            && name.read(cx).text(cx).trim().is_empty()
+        {
+            return;
+        }
         match self.asking.take() {
             Some(Question::Delete { chat, worktree }) => {
                 let worktree = match worktree {
@@ -2174,6 +2320,16 @@ impl Workspace {
                 cx.notify();
             }
             Some(Question::Discard { draft }) => self.discard(&draft, window, cx),
+            Some(Question::Bring(packing)) => {
+                self.send_along(*packing, window, cx);
+                self.focus_current(window, cx);
+            }
+            Some(Question::Rename { chat, name, .. }) => {
+                let title = name.read(cx).text(cx);
+                self.change(&chat, &Change::Renamed(title), cx);
+                self.focus_current(window, cx);
+                cx.notify();
+            }
             None => {}
         }
     }
@@ -2245,6 +2401,11 @@ impl Workspace {
     #[cfg(test)]
     pub(crate) fn asking_to_delete(&self) -> bool {
         matches!(self.asking, Some(Question::Delete { .. }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn asking_to_rename(&self) -> bool {
+        matches!(self.asking, Some(Question::Rename { .. }))
     }
 
     #[cfg(test)]
@@ -2486,6 +2647,7 @@ impl Workspace {
         let unseen = meta.unseen.map(|unseen| match unseen {
             Unseen::Reply => RowStatus::new("New reply", theme::sidebar_success()),
             Unseen::Failure => RowStatus::new("Failed", theme::sidebar_danger()),
+            Unseen::Marked => RowStatus::new("Unread", theme::sidebar_accent()),
         });
         let woke = meta
             .woke_at(families.now)
@@ -2630,7 +2792,9 @@ impl Workspace {
                 .on_sidebar()
                 .group(NEW_CHAT)
                 .children(shortcut_on_hover(NEW_CHAT, &crate::NewChat, window))
-                .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)));
+                .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)))
+                .flex_1()
+                .min_w_0();
         let settings = icon_button_in(
             theme::sidebar_muted(),
             "settings",
@@ -2713,7 +2877,7 @@ impl Workspace {
                     .gap_0p5()
                     .px_2()
                     .pb_2()
-                    .child(new_chat)
+                    .child(self.render_top_row(new_chat, cx))
                     .child(self.render_search_field(window, cx)),
             )
             .child(div().flex_none().mx_2().h_px().bg(theme::border()))
@@ -2966,10 +3130,21 @@ impl Workspace {
         ))
     }
 
-    fn render_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_question(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let doomed = match self.asking.as_ref()? {
             Question::Delete { worktree, .. } => worktree.as_ref(),
-            Question::Edit { .. } | Question::Discard { .. } => None,
+            Question::Edit { .. }
+            | Question::Discard { .. }
+            | Question::Rename { .. }
+            | Question::Bring(_) => None,
+        };
+        let packing = match self.asking.as_ref()? {
+            Question::Bring(packing) => Some(packing),
+            _ => None,
+        };
+        let name = match self.asking.as_ref()? {
+            Question::Rename { name, .. } => Some(name.clone()),
+            _ => None,
         };
         let mut leaves_subagents = false;
         let mut has_attachments = false;
@@ -3008,19 +3183,27 @@ impl Workspace {
                     "Discard",
                 )
             }
+            Question::Bring(packing) => (packing.question(), packing.consequence(), "Send"),
+            Question::Rename { .. } => ("Rename this chat".to_owned(), String::new(), "Rename"),
         };
         let question = SharedString::from(question);
-        let more = [
+        let explained = [
+            (!consequence.is_empty()).then_some(consequence),
             leaves_subagents.then(|| SUBAGENTS_STAY.to_owned()),
             has_attachments.then(|| ATTACHED_FILES_STAY.to_owned()),
             doomed.and_then(Doomed::consequence),
         ];
-        let more: Vec<String> = more.into_iter().flatten().collect();
-        let description = [consequence.clone()]
-            .into_iter()
-            .chain(more.clone())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let about_files = packing.map(|packing| packing.more()).unwrap_or_default();
+        let explained: Vec<String> = explained.into_iter().flatten().chain(about_files).collect();
+        let description = explained.join(" ");
+        let role = match name {
+            Some(_) => Role::Dialog,
+            None => Role::AlertDialog,
+        };
+        let confirm = match name.is_some() || packing.is_some() {
+            true => button("confirm-question", action),
+            false => danger_button("confirm-question", action),
+        };
         let panel = div()
             .w(px(PROMPT_WIDTH))
             .flex()
@@ -3038,11 +3221,23 @@ impl Workspace {
                     .font_weight(FontWeight::MEDIUM)
                     .child(question.clone()),
             )
-            .child(div().text_color(theme::muted()).child(consequence))
             .children(
-                more.into_iter()
+                explained
+                    .into_iter()
                     .map(|consequence| div().text_color(theme::muted()).child(consequence)),
             )
+            .children(packing.map(|packing| self.render_packing(packing, cx)))
+            .children(name.map(|name| {
+                div()
+                    .h(px(32.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(theme::CONTROL_RADIUS))
+                    .border_1()
+                    .border_color(ui::field_border(name.read(cx).is_focused(window, cx)))
+                    .bg(theme::surface())
+                    .child(name)
+            }))
             .child(
                 div()
                     .flex()
@@ -3057,7 +3252,7 @@ impl Workspace {
                             cx.listener(|this, _, window, cx| this.keep_worktree(window, cx)),
                         )
                     }))
-                    .child(danger_button("confirm-question", action).on_click(
+                    .child(confirm.on_click(
                         cx.listener(|this, _, window, cx| this.confirm_question(window, cx)),
                     )),
             );
@@ -3091,13 +3286,19 @@ impl Workspace {
             .child(panel);
         let dialog = ui::keep_focus(
             "question",
-            Role::AlertDialog,
+            role,
             question,
             &self.prompt_focus,
             false,
             dialog,
         );
-        Some(dialog.aria_description(description).into_any_element())
+        Some(
+            dialog
+                .when(!description.is_empty(), |dialog| {
+                    dialog.aria_description(description)
+                })
+                .into_any_element(),
+        )
     }
 
     fn sidebar_title(&self, top_bar: Div) -> Div {
@@ -3467,6 +3668,14 @@ impl Render for Workspace {
         div()
             .relative()
             .size_full()
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, window, cx| this.go(Direction::Back, window, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _, window, cx| this.go(Direction::Forward, window, cx)),
+            )
             .flex()
             .flex_col()
             .when(!on_glass, |root| root.bg(theme::background()))
@@ -3482,6 +3691,7 @@ impl Render for Workspace {
                     .when(!fills_window, |row| row.child(main))
                     .children(panel),
             )
+            .children(self.render_notice(cx))
             .children(self.problem.clone().map(problem_banner))
             .when(self.sidebar_hidden, |root| {
                 root.child(self.render_pointer_watch(cx))
@@ -3494,11 +3704,15 @@ impl Render for Workspace {
                 Dialog::Settings => Some(self.settings.clone().into_any_element()),
                 Dialog::Usage => Some(self.usage.clone().into_any_element()),
                 Dialog::Updates => Some(self.updates.clone().into_any_element()),
+                Dialog::AddMachine => {
+                    let adding = self.adding_machine.as_ref()?;
+                    Some(adding.view.clone().into_any_element())
+                }
                 Dialog::Quran => self.render_large_quran(cx),
                 Dialog::Image(image) => Some(self.render_full_image(image, window, cx)),
             }))
             .children(self.render_row_menu(window, cx))
-            .children(self.render_question(cx))
+            .children(self.render_question(window, cx))
     }
 }
 

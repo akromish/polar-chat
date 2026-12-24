@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use anyhow::Result;
-use gpui::{App, AppContext as _, Context, SharedString, Task, Window};
+use anyhow::{Result, bail};
+use gpui::{App, AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
 use polar_core::{
     Activity, Draft, Excerpt, Fate, FileLink, HarnessId, HarnessRegistry, Machine, Message,
     Settings, ThreadId, ThreadMeta, load,
@@ -13,12 +13,13 @@ use polar_engine::{Action, Glance, ModelLists};
 use polar_mcp::{AppTool, ToolOutput};
 use polar_remote::wire::{ActReply, FoundMessages, FoundOutline, ToApp};
 use polar_remote::{
-    Ask, BUILD, Greeting, Link, LinkEvent, Naming, PROTOCOL, Ssh, Standing, Welcome, deliver,
+    Ask, BUILD, Greeting, Link, LinkEvent, Look, Naming, PROTOCOL, Ssh, Standing, Welcome, deliver,
     remote_harnesses,
 };
 use serde_json::Value;
 
-use super::Workspace;
+use super::{Dialog, Workspace};
+use crate::add_machine_view::{AddMachineEvent, AddMachineView};
 use crate::distant::Distant;
 use crate::home_view::{Candidate, NO_ROOM_FOUND};
 use crate::settings_view::MachineRow;
@@ -32,6 +33,32 @@ pub fn over_ssh() -> Connect {
     Rc::new(|machine, greeting| Ok(Link::open(Ssh::new(&machine.ssh)?, greeting)))
 }
 
+const UPDATING: &str = "Installing Polar Code there\u{2026}";
+const STARTS_LATER: &str =
+    "Polar Code there was updated. The new version starts when no chat is working there.";
+const OTHER_VERSION: &str = "Connected, but Polar Code there is another version.";
+
+enum HostUpdate {
+    NotTried,
+    Running { _work: Task<()> },
+    Missing,
+    Refused,
+    Failed(String),
+    Done,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Consent {
+    Given,
+    OnlyIfOurs,
+}
+
+pub(super) struct AddingMachine {
+    pub(super) view: Entity<AddMachineView>,
+    pub(super) from_settings: bool,
+    _events: Subscription,
+}
+
 pub(super) struct Connection {
     pub(super) machine: Machine,
     pub(super) place: Distant,
@@ -40,11 +67,13 @@ pub(super) struct Connection {
     pub(super) glances: HashMap<ThreadId, Glance>,
     standing: Standing,
     is_outdated: bool,
+    build: Option<String>,
+    host_update: HostUpdate,
     _events: Task<()>,
 }
 
 impl Connection {
-    fn is_online(&self) -> bool {
+    pub(super) fn is_online(&self) -> bool {
         self.standing == Standing::Online
     }
 
@@ -53,30 +82,41 @@ impl Connection {
         match &self.standing {
             Standing::Online => None,
             Standing::Connecting => Some(format!("Connecting to {name}\u{2026}").into()),
-            Standing::Offline { problem, .. } => {
-                Some(format!("{name} is {NOT_CONNECTED}. {problem}").into())
+            Standing::Offline { trouble, .. } => {
+                Some(format!("{name} is {NOT_CONNECTED}. {}", trouble.problem).into())
             }
         }
     }
 
+    fn wants_update(&self) -> bool {
+        match &self.standing {
+            Standing::Offline { trouble, .. } => trouble.wants_install,
+            Standing::Online => self.is_outdated,
+            Standing::Connecting => false,
+        }
+    }
+
     fn row(&self) -> MachineRow {
-        let (status, is_problem) = match &self.standing {
-            Standing::Connecting => ("Connecting\u{2026}".to_owned(), false),
-            Standing::Offline { problem, .. } => (problem.clone(), true),
-            Standing::Online if self.is_outdated => (
-                format!(
-                    "Connected, but Polar Code there is another version. Run \
-                     scripts/install-host.sh {} to bring it up to date.",
-                    self.machine.ssh
-                ),
-                false,
-            ),
-            Standing::Online => ("Connected".to_owned(), false),
+        let wants_update = self.wants_update();
+        let (status, is_problem) = match (&self.host_update, &self.standing) {
+            (HostUpdate::Running { .. }, _) => (UPDATING.to_owned(), false),
+            (HostUpdate::Failed(problem), _) if wants_update => (problem.clone(), true),
+            (HostUpdate::Done, _) if wants_update => (STARTS_LATER.to_owned(), false),
+            (_, Standing::Connecting) => ("Connecting\u{2026}".to_owned(), false),
+            (_, Standing::Offline { trouble, .. }) => (trouble.problem.clone(), true),
+            (_, Standing::Online) if self.is_outdated => (OTHER_VERSION.to_owned(), false),
+            (_, Standing::Online) => ("Connected".to_owned(), false),
+        };
+        let offer = match self.host_update {
+            HostUpdate::Running { .. } | HostUpdate::Done => None,
+            HostUpdate::Missing => Some("Install"),
+            _ => Some("Update"),
         };
         MachineRow {
             machine: self.machine.clone(),
             status: status.into(),
             is_problem,
+            offer: offer.filter(|_| wants_update),
         }
     }
 }
@@ -177,6 +217,8 @@ impl Workspace {
             glances: HashMap::new(),
             standing: Standing::Connecting,
             is_outdated: false,
+            build: None,
+            host_update: HostUpdate::NotTried,
             _events,
             machine,
         };
@@ -209,27 +251,117 @@ impl Workspace {
         self.report_save(saved);
     }
 
-    pub(super) fn add_machine(
-        &mut self,
-        ssh: &str,
-        folder: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let known: Vec<Machine> = self
+    pub(super) fn open_add_machine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let from_settings = self.dialog == Some(Dialog::Settings);
+        let known = self
             .machines
             .iter()
             .map(|known| known.machine.clone())
             .collect();
-        let machine = Machine::named_in(ssh.trim(), folder, &known);
-        let added = self.connect_to(machine, window, cx);
-        if added.is_ok() {
-            self.save_machines();
-        }
-        self.settings.update(cx, |settings, cx| {
-            let problem = added.err().map(|error| format!("{error:#}").into());
-            settings.machine_added(problem, window, cx);
+        let (set_up, connect, base) =
+            (self.set_up.clone(), self.connect.clone(), self.base.clone());
+        let view = cx.new(|cx| AddMachineView::new(set_up, connect, known, base, window, cx));
+        let _events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
+            AddMachineEvent::Closed => this.close_dialog(window, cx),
+            AddMachineEvent::Added(machine) => this.add_machine(machine.clone(), window, cx),
         });
+        let focus = view.read(cx).focus_handle();
+        self.open_dialog(Dialog::AddMachine, &focus, window, cx);
+        view.update(cx, |view, cx| view.focus_name(window, cx));
+        self.adding_machine = Some(AddingMachine {
+            view,
+            from_settings,
+            _events,
+        });
+    }
+
+    fn add_machine(&mut self, machine: Machine, window: &mut Window, cx: &mut Context<Self>) {
+        let name = machine.name.clone();
+        let from_settings = self
+            .adding_machine
+            .as_ref()
+            .is_some_and(|adding| adding.from_settings);
+        match self.connect_to(machine, window, cx) {
+            Ok(()) => {
+                self.save_machines();
+                if !from_settings {
+                    self.home
+                        .update(cx, |home, cx| home.select_machine(Some(&name), cx));
+                }
+            }
+            Err(error) => {
+                self.problem = Some(format!("Could not add {name}: {error:#}").into());
+            }
+        }
+        self.close_dialog(window, cx);
+    }
+
+    pub(super) fn update_host(&mut self, name: &str, consent: Consent, cx: &mut Context<Self>) {
+        let set_up = self.set_up.clone();
+        let Some(known) = self.machine_mut(name) else {
+            return;
+        };
+        if matches!(known.host_update, HostUpdate::Running { .. }) {
+            return;
+        }
+        let ssh = known.place.ssh.clone();
+        let last_shared = known.machine.host_build.clone();
+        let working = cx.background_spawn(async move {
+            let found = match set_up.look(&ssh)? {
+                Look::Found(found) => found,
+                Look::UnknownKey(_) => bail!("This Mac does not know the key of {}.", ssh.host()),
+            };
+            let is_ours = found.build.is_some() && found.build == last_shared;
+            if found.is_current() {
+                return Ok(HostUpdate::Done);
+            }
+            if consent == Consent::OnlyIfOurs && !is_ours {
+                return Ok(match found.build {
+                    Some(_) => HostUpdate::Refused,
+                    None => HostUpdate::Missing,
+                });
+            }
+            set_up.install(&ssh, &found)?;
+            Ok(HostUpdate::Done)
+        });
+        let name = name.to_owned();
+        let _work = cx.spawn(async move |this, cx| {
+            let ended = working.await;
+            this.update(cx, |this, cx| {
+                let Some(known) = this.machine_mut(&name) else {
+                    return;
+                };
+                known.host_update =
+                    ended.unwrap_or_else(|error| HostUpdate::Failed(format!("{error:#}")));
+                if matches!(known.host_update, HostUpdate::Done) {
+                    known.place.link.reconnect();
+                }
+                this.show_machines(cx);
+            })
+            .ok();
+        });
+        known.host_update = HostUpdate::Running { _work };
+        self.show_machines(cx);
+    }
+
+    fn keep_host_current(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(known) = self.machine_mut(name) else {
+            return;
+        };
+        if !known.wants_update() {
+            let is_shared = known.is_online() && known.build.as_deref() == Some(BUILD);
+            if is_shared && matches!(known.host_update, HostUpdate::Done) {
+                known.host_update = HostUpdate::NotTried;
+            }
+            if is_shared && known.machine.host_build.as_deref() != Some(BUILD) {
+                known.machine.host_build = Some(BUILD.to_owned());
+                self.save_machines();
+            }
+            return;
+        }
+        if matches!(known.host_update, HostUpdate::NotTried) {
+            self.update_host(name, Consent::OnlyIfOurs, cx);
+        }
     }
 
     pub(super) fn remove_machine(
@@ -324,6 +456,7 @@ impl Workspace {
         if is_online {
             self.mark_shown_chats_seen(cx);
         }
+        self.keep_host_current(name, cx);
     }
 
     fn welcomed(
@@ -356,6 +489,7 @@ impl Workspace {
         drop(link.ask::<()>(Ask::NameWith(naming)));
         known.place.home = home.clone();
         known.is_outdated = build != BUILD;
+        known.build = Some(build);
         known.harnesses = remote_harnesses(&harnesses, name, &link);
         known.models = Rc::new(models.into_iter().collect());
         known.glances.clear();
@@ -398,6 +532,8 @@ impl Workspace {
             link.watch(id);
         }
         self.show_models_of(name, cx);
+        self.show_machines(cx);
+        self.keep_host_current(name, cx);
     }
 
     fn show_models_of(&self, name: &str, cx: &mut Context<Self>) {
@@ -645,6 +781,7 @@ impl Workspace {
             Change::Completed(completed) => Action::SetCompleted(*completed),
             Change::Snoozed(snoozed) => Action::SetSnoozed(*snoozed),
             Change::Seen => Action::MarkSeen,
+            Change::Unread => Action::MarkUnread,
             Change::Renamed(title) => Action::Rename(title.clone()),
             Change::ForgetReportTo(_) | Change::ReportedTo(_) => return,
         };
@@ -781,6 +918,7 @@ impl Workspace {
                     }
                     this.remember_machine(&id);
                     if this.active.is_none() {
+                        this.note_page_became(&id);
                         this.clear_search(window, cx);
                         this.select(id, window, cx);
                     }

@@ -197,6 +197,7 @@ pub fn row(
     name: SharedString,
     spoken: SharedString,
     detail: Option<Div>,
+    figure: Option<Div>,
     selected: bool,
 ) -> Control {
     control(id, Role::MenuItemRadio, spoken)
@@ -212,5 +213,6 @@ pub fn row(
         .child(div().truncate().child(name))
         .children(detail.map(|detail| detail.flex_none().text_size(px(theme::SMALL_SIZE))))
         .child(div().flex_1())
+        .children(figure.map(|figure| figure.flex_none().text_size(px(theme::SMALL_SIZE))))
         .child(check_slot(selected))
 }

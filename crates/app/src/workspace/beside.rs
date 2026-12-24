@@ -2,16 +2,23 @@ use std::time::Duration;
 
 use gpui::{App, Context, Entity, Window, prelude::*};
 use polar_core::delegation::{self, Outline};
-use polar_core::{Activity, ItemKind, ThreadId, Transcript};
+use polar_core::{Activity, ItemKind, ThreadId, Transcript, Unseen};
 use polar_engine::office;
 
 use super::{CHAT_IS_GONE, OpenThread, Workspace};
 use crate::message_input::MessageInput;
+use crate::thread::Thread;
 use crate::thread_view::ThreadView;
 
 const WORKTREE_IS_BEING_MADE: &str =
     "This chat's worktree is still being made. Open a side chat once it is there.";
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
+
+pub(super) fn see_news(thread: &Entity<Thread>, cx: &mut Context<Workspace>) {
+    if thread.read(cx).state().meta().unseen != Some(Unseen::Marked) {
+        thread.update(cx, |thread, cx| thread.mark_seen(cx));
+    }
+}
 
 impl Workspace {
     pub fn open_chat(&mut self, chat: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
@@ -177,7 +184,7 @@ impl Workspace {
         let shown = self.on_page().cloned().into_iter().chain(self.beside(cx));
         for chat in shown.collect::<Vec<_>>() {
             if let Some(open) = self.open.get(&chat) {
-                open.thread.update(cx, |thread, cx| thread.mark_seen(cx));
+                see_news(&open.thread, cx);
             }
         }
     }
@@ -194,7 +201,7 @@ impl Workspace {
         if shown == self.was_beside {
             return;
         }
-        let left = std::mem::replace(&mut self.was_beside, shown);
+        let left = std::mem::replace(&mut self.was_beside, shown.clone());
         cx.defer_in(window, move |this, _, cx| {
             if let Some(left) = left
                 && !this.is_on_screen(&left, cx)
@@ -202,6 +209,9 @@ impl Workspace {
             {
                 let input = open.view.read(cx).input();
                 input.update(cx, |input, cx| input.leave_dictation(cx));
+            }
+            if let Some(open) = shown.and_then(|shown| this.open.get(&shown)) {
+                open.thread.update(cx, |thread, cx| thread.mark_seen(cx));
             }
             this.mark_shown_chats_seen(cx);
         });

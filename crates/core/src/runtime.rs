@@ -352,6 +352,11 @@ impl ThreadRuntime {
         self.meta_update(changed)
     }
 
+    pub fn mark_unread(&mut self) -> Update {
+        let changed = self.state.meta.mark_unread(now_millis());
+        self.meta_update(changed)
+    }
+
     pub fn mark_seen(&mut self) -> Update {
         let changed = self.state.meta.mark_seen(now_millis());
         self.meta_update(changed)
@@ -507,6 +512,7 @@ impl ThreadRuntime {
                 folder: working_dir,
                 title: title.to_owned(),
                 chats: self.store.clone(),
+                carried: self.meta.carried.clone(),
             });
         }
         let (worktree, is_own) = match &self.meta.worktree {

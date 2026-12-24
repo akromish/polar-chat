@@ -1,3 +1,4 @@
+mod add_machine_view;
 mod background_view;
 mod browser_view;
 mod changes_view;
@@ -12,6 +13,7 @@ mod files_view;
 mod glass;
 mod greeting;
 mod home_view;
+mod known_scores;
 mod message_input;
 mod model_menu;
 mod panel;
@@ -42,11 +44,11 @@ use gpui::{
     prelude::*, px, size,
 };
 use gpui_platform::application;
-use polar_core::{Drafts, Harness, Load, Settings, ThreadStore, former_name, paths};
+use polar_core::{Direction, Drafts, Harness, Load, Settings, ThreadStore, former_name, paths};
 use polar_engine::AppTools;
 use polar_quran::Library;
 use polar_releases::Releases;
-use polar_remote::installed_harnesses;
+use polar_remote::{OverSsh, Programs, installed_harnesses};
 use polar_speech::Parakeet;
 
 use crate::panel::Kind;
@@ -63,7 +65,9 @@ actions!(
         ToggleSidebar,
         TogglePanel,
         ToggleDictation,
-        ToggleQuran
+        ToggleQuran,
+        GoBack,
+        GoForward
     ]
 );
 
@@ -141,6 +145,11 @@ fn start(cx: &mut App) -> Result<()> {
 
     let machines_dir = paths::machines_dir(&data_dir);
 
+    let program = std::env::current_exe().unwrap_or_default();
+    let set_up = Arc::new(OverSsh {
+        programs: Programs::beside(&program),
+    });
+
     let releases = Releases::default();
     let find_offer = Arc::new(move |harness: &dyn Harness| releases.offer_for(harness));
 
@@ -175,6 +184,7 @@ fn start(cx: &mut App) -> Result<()> {
                         title_model: settings.title_model,
                         completed_worktrees: settings.completed_worktrees,
                         update_checks: settings.update_checks,
+                        model_scores: settings.model_scores,
                         sidebar_width: settings.sidebar_width,
                         sidebar_hidden: settings.sidebar_hidden,
                         panel_width: settings.panel_width,
@@ -191,7 +201,9 @@ fn start(cx: &mut App) -> Result<()> {
                         read_load: Arc::new(Load::read),
                         machines_dir,
                         connect: over_ssh(),
+                        set_up,
                         find_offer,
+                        find_scores: Arc::new(polar_scores::ask),
                         settings_file,
                         startup_problem,
                     },
@@ -225,6 +237,9 @@ fn start(cx: &mut App) -> Result<()> {
             MenuItem::action("Toggle Panel", TogglePanel),
             MenuItem::action("Toggle Quran", ToggleQuran),
             MenuItem::separator(),
+            MenuItem::action("Go Back", GoBack),
+            MenuItem::action("Go Forward", GoForward),
+            MenuItem::separator(),
             MenuItem::action("Changes", panel::ShowChanges),
             MenuItem::action("Browser", panel::ShowBrowser),
             MenuItem::action("Files", panel::ShowFiles),
@@ -253,6 +268,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-j", TogglePanel, None),
         KeyBinding::new("cmd-shift-d", ToggleDictation, None),
         KeyBinding::new("cmd-shift-r", ToggleQuran, None),
+        KeyBinding::new("cmd-[", GoBack, None),
+        KeyBinding::new("cmd-]", GoForward, None),
         KeyBinding::new("cmd-c", terminal_view::Copy, Some(terminal_view::CONTEXT)),
         KeyBinding::new("cmd-v", terminal_view::Paste, Some(terminal_view::CONTEXT)),
         KeyBinding::new("tab", NoAction, Some(terminal_view::CONTEXT)),
@@ -312,6 +329,12 @@ fn handle_workspace_actions(
     });
     handler.on(cx, |workspace, _: &ToggleQuran, window, cx| {
         workspace.toggle_quran(window, cx);
+    });
+    handler.on(cx, |workspace, _: &GoBack, window, cx| {
+        workspace.go(Direction::Back, window, cx);
+    });
+    handler.on(cx, |workspace, _: &GoForward, window, cx| {
+        workspace.go(Direction::Forward, window, cx);
     });
     handler.on(cx, |workspace, _: &TogglePanel, window, cx| {
         workspace.toggle_panel(window, cx);

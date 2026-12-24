@@ -38,6 +38,14 @@ pub enum UpdateChecks {
     Off,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelScores {
+    #[default]
+    On,
+    Off,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionChoice {
@@ -126,6 +134,7 @@ pub struct Settings {
     pub title_model: TitleChoice,
     pub completed_worktrees: CompletedWorktrees,
     pub update_checks: UpdateChecks,
+    pub model_scores: ModelScores,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
     pub panel_width: Option<f32>,
@@ -147,6 +156,8 @@ pub struct Machine {
     pub folder: PathBuf,
     #[serde(default)]
     pub browser: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_build: Option<String>,
 }
 
 fn home_folder() -> PathBuf {
@@ -176,6 +187,7 @@ impl Machine {
             ssh: ssh.to_owned(),
             folder,
             browser: false,
+            host_build: None,
         }
     }
 }
@@ -420,6 +432,7 @@ mod tests {
             title_model: TitleChoice::Model("haiku".into()),
             completed_worktrees: CompletedWorktrees::Keep,
             update_checks: UpdateChecks::Off,
+            model_scores: ModelScores::Off,
             sidebar_width: Some(320.),
             sidebar_hidden: true,
             panel_width: Some(520.),

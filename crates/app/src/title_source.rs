@@ -115,6 +115,7 @@ impl TitleSource {
             current,
             is_off,
             pick: ModelPick::new(model, None, []),
+            scores: Rc::default(),
         }
     }
 

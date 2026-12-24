@@ -76,7 +76,7 @@ impl Desk {
     }
 
     fn create(&self, title: &str) -> Created {
-        create(&self.app(), title, &[], &Cancel::default()).unwrap()
+        create(&self.app(), title, &[], None, &Cancel::default()).unwrap()
     }
 
     fn worktree(&self) -> Worktree {
@@ -155,7 +155,7 @@ fn a_worktree_made_from_another_stands_beside_the_repository() {
     git(&first.working_dir, &["commit", "-q", "-m", "Include"]);
 
     let inside = first.working_dir.join("src");
-    let second = create(&inside, "Second", &[], &Cancel::default()).unwrap();
+    let second = create(&inside, "Second", &[], None, &Cancel::default()).unwrap();
     assert_eq!(
         second.worktree.path,
         desk.root.join(".polar-code/worktrees/app/second")
@@ -231,7 +231,14 @@ fn a_branch_called_polar_does_not_stand_in_the_way() {
 #[test]
 fn a_folder_inside_a_repository_keeps_its_place() {
     let desk = Desk::new();
-    let made = create(&desk.app().join("src"), "Fix it", &[], &Cancel::default()).unwrap();
+    let made = create(
+        &desk.app().join("src"),
+        "Fix it",
+        &[],
+        None,
+        &Cancel::default(),
+    )
+    .unwrap();
     assert_eq!(made.working_dir, made.worktree.path.join("src"));
     assert_eq!(made.worktree.source, desk.app());
 }
@@ -305,7 +312,7 @@ fn hook(desk: &Desk, script: &str) {
 fn a_worktree_that_fails_leaves_nothing_behind() {
     let desk = Desk::new();
     hook(&desk, "#!/bin/sh\necho 'fatal: no tool' >&2\nexit 3\n");
-    let error = create(&desk.app(), "Fix it", &[], &Cancel::default()).unwrap_err();
+    let error = create(&desk.app(), "Fix it", &[], None, &Cancel::default()).unwrap_err();
     assert!(format!("{error:#}").contains("no tool"), "{error:#}");
     desk.assert_untouched();
 }
@@ -317,7 +324,7 @@ fn a_cancelled_worktree_leaves_nothing_behind() {
     let cancel = Cancel::default();
     let maker = thread::spawn({
         let (folder, cancel) = (desk.app(), cancel.clone());
-        move || create(&folder, "Fix it", &[], &cancel)
+        move || create(&folder, "Fix it", &[], None, &cancel)
     });
     let started = desk.root.join(".polar-code/worktrees/app/fix-it/started");
     while !started.exists() {
@@ -615,7 +622,7 @@ fn the_name_of_a_worktree_that_may_come_back_is_not_given_away() {
     let desk = Desk::new();
     let gone = put_away(&desk.worktree());
     let named = [gone.path.clone()];
-    let other = create(&desk.app(), "Fix it", &named, &Cancel::default()).unwrap();
+    let other = create(&desk.app(), "Fix it", &named, None, &Cancel::default()).unwrap();
     assert!(other.worktree.path.ends_with("fix-it-2"));
 }
 

@@ -33,6 +33,8 @@
   playing a word's recording. No GPUI.
 - `crates/releases`: asks each harness's release feed for its newest version. The
   only part of updating that uses the network itself. No GPUI.
+- `crates/scores`: asks OpenRouter's public model list for how well each model does
+  as a coding agent. No GPUI.
 - `crates/app`: the GPUI window, and the only crate that depends on GPUI.
 
 Put logic in `core`, where it is tested without a window. In `app`,
@@ -354,6 +356,24 @@ turns and validates what it emits.
   frame of that menu and of the repo menu are `search_menu.rs`. The model menu's
   height comes from all the harnesses it offers (`Offer::menu_height`), never from
   the one that is looked at, or it would jump.
+- The model menu shows a coding score beside a model. `core`'s `scores` module reads
+  the list and says which score is a model's, `crates/scores` asks for the list,
+  and the app's `KnownScores` decides when: at the start and then once a day, or an
+  hour after a failure. Nothing is saved.
+  - The score is Artificial Analysis's Coding Agent Index, 0 to 100, which OpenRouter's
+    `/api/v1/models` carries and which needs no key. It is the model's best over the
+    agents and reasoning levels they tried, so it does not follow the slider, and the
+    hint says so.
+  - A model is matched by its whole id or whole name, never by a part of it. Claude Code
+    calls a model `opus` and names it "Opus 5.6", so the name counts too. A model without
+    a match shows no score: never show a guess or the score of a version near it.
+  - Artificial Analysis has to be named wherever a score is shown, which is what the line
+    under the list is for. Do not put scores into this repository or a build: their
+    terms restrict redistribution. The tests use made-up lists.
+  - Time to first token and speed are left out. OpenRouter gives them only to a caller
+    with a key, and they would be those of its own routes and not of the user's plan.
+  - With `model_scores` off nothing is asked and nothing is shown.
+  - `cargo test -p polar-scores -- --ignored live` asks the real list. It uses no quota.
 - A harness that can say how much of its plan is used declares `usage` and
   answers `Harness::usage` with its limits (`UsageLimit`). The usage screen
   asks each time it opens, off the main thread. Pace is worked out in
@@ -590,7 +610,7 @@ turns and validates what it emits.
   before anything else lets the work run.
 - A question before something that cannot be undone is a `Question` in
   `workspace.rs`, drawn by `render_question`. Add a kind there rather than
-  another dialog.
+  another dialog. Renaming a chat is one too, with a field instead of a warning.
 - Both screens write in a `MessageInput` (`message_input.rs`): the text
   field, what is attached, and why something could not be. It turns drops,
   pasted files and pasted images into uploads. Pasted text wins over a
@@ -687,6 +707,16 @@ turns and validates what it emits.
 - The list in `thread_view.rs` has one entry per transcript item, so an
   index means the same thing everywhere. A hidden item draws as nothing.
   After changing what is hidden, remeasure the entries that changed.
+- GPUI's list does not know how tall a row is before it has drawn it, and counts it
+  as nothing, so a scrollbar on it would jump and could not reach the top.
+  `ui::TallList` holds the list and an expected height for each row, which
+  `ThreadView::expected_height` works out from the layout and the length of the text.
+  The height a row was seen with replaces it until what is expected changes. A new kind
+  of row needs a rough height there, and a hidden one 0. Do not use GPUI's
+  `measure_all` instead: it draws the whole chat again whenever the width changes.
+- What the message arrows and "Jump to the end" offer depends on where the list
+  stands, which it only settles while it is laid out, after the view was drawn.
+  `watch_standing` compares the two and draws once more if they differ.
 - A thread writes its own switches of harness and times its own turns: the runtime appends a `TurnTime` item when
   a turn ends. A harness never emits one.
 - When a turn ended is the time in its `TurnTime`'s id, a UUID v7
@@ -772,6 +802,27 @@ choices on the home screen, which a draft keeps as its `Choices`.
   was removed, the draft is for this Mac and says so. The drafts themselves are always
   here.
 - What is written in a chat's own composer is not a draft and is not saved.
+
+## Back and forward
+
+The rules come from how Orca does it, and the shortcuts from T3 Code. `core`'s `visits`
+module keeps the list, and `workspace/visits.rs` carries a step out and draws the two
+buttons. `snapshot/visits.rs` tests them in the window.
+
+- A `Visit` is what was on the page: a chat, a draft or a blank page. The panel, a
+  dialog and the Quran are none. The list is not saved.
+- Whatever puts something else on the page calls `note_page_left` first and adds a visit
+  after, as `select`, `new_chat` and `open_draft` do. `go` uses `show_chat` and
+  `show_home` below them, which add nothing, so that a step keeps what is ahead.
+- A blank page that was written on is left as a draft, so `note_page_left` makes its
+  visit that draft's. A chat takes the place of the page it was sent from
+  (`note_page_became`).
+- What is gone is not taken out of the list but passed over (`is_there`), because a chat
+  on another machine can come back. A step never leads to what is already shown.
+- GPUI's text field binds Cmd+[ and Cmd+] to indenting, but passes them on where it
+  cannot indent, as in the composer. In the panel's browser they stay the browser's.
+- macOS reports some swipes, and the side buttons of some mice, as a press of
+  `MouseButton::Navigate` without a release, so the step is taken on the press.
 
 ## The terminal
 
@@ -861,6 +912,9 @@ choices on the home screen, which a draft keeps as its `Choices`.
   blocks. `ui::Document` puts the place back with `KeepPlace`, an empty element
   that must come right after the text in the tree: it runs once the text is laid
   out and before anything is painted.
+- `ui::Document` finds its headings off the main thread with the library's own parser
+  and the same extensions as the preview, so a heading's block has the same number in
+  the preview's list.
 - `EditorState` reveals a selected line at the nearest edge and ignores
   `cursor_surrounding_lines` while doing so. `ui::SourceView` therefore selects
   the line in one frame and moves it up in the next.
@@ -1119,7 +1173,7 @@ host program, and `snapshot/machines.rs` drives the app against a host.
 - A mention, a subagent and a chat tool reach only chats of the same machine.
 - The host's data is in `host` in the data folder there, apart from what an app on
   that machine would keep.
-- `scripts/install-host.sh` builds the host for Linux as a static program with
+- `scripts/build-hosts.sh` builds the host for Linux as a static program with
   Rust's own linker, so a Mac needs no other toolchain. Keep C code out of the
   crates the host uses, or that ends.
 
@@ -1166,10 +1220,57 @@ start elsewhere, `home_view.rs` asks the machines and `workspace/machines.rs` pi
   that answers but cannot say how busy it is comes after all that can.
 - A message that mentions a chat stays on the machine that is shown, because a
   mention reaches only chats of the same machine.
-- Nothing copies a repo between machines. The same name is taken to be the same
-  project; what is checked out there is the user's business.
+- "Any machine" never copies a repo: the choice is only among machines that have one of
+  that name, and what is checked out there is the user's business. `copy_nothing` drops
+  a copy that was offered for one machine and shows this Mac, where the repo is.
 - An agent's `chat_start` does not pick a machine. A subagent runs where its parent
   runs.
+
+## Setting up a machine
+
+The rules come from how T3 Code, Claude Code, Codex and Orca do it. `remote`'s
+`setup.rs` looks at a machine and installs on it, `ssh_config.rs` finds machines to
+offer, and `add_machine_view.rs` draws the steps. `SetUp` is the trait the app knows,
+so its tests reach no machine. `cargo test -p polar-remote --test over_ssh -- --ignored`
+runs it all against an SSH server of its own, in a home of its own. It needs
+`/usr/sbin/sshd` and touches neither `~/.ssh` nor a host that runs here.
+
+- A new key is only fetched, into a file of its own, and shown. It joins the user's
+  known hosts, exactly as shown, once they accept it. A key that changed is never
+  offered for acceptance.
+- The program goes to a file beside the old one, has to be whole and say that it is of
+  this app's build, and only then takes the old one's name. The running host is not
+  stopped: `attach` replaces it when it is idle.
+- `host_build` in a machine's settings is the build that this Mac and the host last had
+  in common. Without asking, the app replaces only a host that still has it. Otherwise
+  two Macs on different versions would replace each other's host over and over. It
+  tries once each time the app runs.
+- `Programs` looks for the hosts the app carries in `Resources/hosts/<triple>`, and in
+  `target/hosts` for `cargo run`. `scripts/build-hosts.sh` builds them.
+
+## Repos that go to another machine and back
+
+`core`'s `carry` module does the git work, `remote`'s `take_along.rs` the order of it,
+`home_view/bringing.rs` what the home screen offers and `workspace/bringing.rs` the
+question and the copying. `carry/tests.rs` tests it on real git.
+
+- Two copies are the same repo if their `origin` is, written either way, and else if
+  they have the same name and the first commit of one is in the other.
+- Commits go with `git push` to a path on the machine, over the app's own ssh options.
+  No forge is involved. They arrive under `refs/polar-code/`, never on a branch.
+- A repo that is missing is put together in `.polar-code/incoming` and moved into place
+  whole. One that is there is never touched: `ThreadMeta::carried` says which commit
+  the chat's worktree starts at, and is cleared once it is made.
+- Uncommitted changes travel as a commit made with an index of its own, so nothing of
+  the user's changes, and are put back as uncommitted. Ignored files go only if
+  `.worktreeinclude` names them, only to a new copy, and only after they were shown.
+- `origin` is copied without a password in it.
+- What a machine sends is untrusted: a file that leaves the repository or enters `.git`
+  is refused.
+- `bring_back` fetches the chat's commit and puts a branch on it. It never moves a
+  branch that is checked out or that has commits of its own, but takes another name.
+- A shallow clone's refs are pushed one at a time, or git refuses them.
+- `Choices::brings` keeps in a draft that its repo comes from this Mac.
 
 ## The agent's tools for the panel
 
@@ -1290,12 +1391,14 @@ start elsewhere, `home_view.rs` asks the machines and `workspace/machines.rs` pi
 - A user message in the log has an `origin` if the user did not write it: another
   chat, or the reports of several.
 - `machines` in `settings.json` lists the other machines, each with a `name`, its
-  `ssh` name and a `folder`. The name is what the app calls it and is also the
-  folder of its images. `last_machine` is where the last new chat was started, and
-  `any_machine` says that its machine was left to the app. A draft has `any_machine`
+  `ssh` name, a `folder` and its `host_build`. The name is what the app calls it and is
+  also the folder of its images. `last_machine` is where the last new chat was started,
+  and `any_machine` says that its machine was left to the app. A draft has `any_machine`
   too, beside the `machine` whose choices it shows.
 - A draft is a folder in the data folder's `drafts`: `draft.json`, with a `version`,
   and its images in `images`, like a chat's. An attached file or folder is only a path.
+- `carried` in `meta.json` is the commit from another machine that the chat's worktree is
+  still to be made from. It is left out once the worktree is there.
 - `queue` in `meta.json` holds the messages that wait to be sent, with their
   images already in the chat's `images` folder. Whether one was being steered
   is not saved: after a restart it is an ordinary waiting message.
@@ -1318,6 +1421,9 @@ start elsewhere, `home_view.rs` asks the machines and `workspace/machines.rs` pi
   turn the user stopped sets nothing). The runtime does not know what is on
   screen, so the workspace clears it with `mark_seen`: at once for the open
   chat, else when the chat is opened. Seeing is not activity either.
+  `Unseen::Marked` is the user's own mark. It can be put on the open chat, so what
+  marks a chat seen only because it is on screen goes through `see_news`, which
+  leaves it alone. Opening the chat or writing to it clears it.
 - `status_changed_at` in `meta.json` is when a chat last started working,
   stopped working, asked, was answered, or was completed, reopened, snoozed or
   woken. The sidebar's sections (`core`'s `Sections`) are ordered by it through

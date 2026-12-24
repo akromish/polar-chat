@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui::{
@@ -10,6 +10,7 @@ use gpui::{
     ListOffset, MouseButton, Role, SharedString, SharedUri, StyleRefinement, Task, Window, div,
     prelude::*, px, rems,
 };
+use gpui_base::text::editor_host::{BlockNode, Paragraph, parse_markdown};
 use gpui_component::text::{
     FrontmatterPlugin, InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode,
     MarkdownParseContext, MarkdownPlugin, TextView, TextViewState, TextViewStyle,
@@ -252,7 +253,7 @@ impl MarkdownPlugin for FileMentions {
                 .font_family(theme::MONO_FONT)
                 .text_size(size)
                 .line_height(height)
-                .text_color(theme::accent())
+                .text_color(theme::link())
                 .hover(|mention| mention.underline())
                 .on_click(move |event, window, cx| {
                     if follows(event) {
@@ -310,10 +311,48 @@ impl MarkdownPlugin for LocalImages {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heading {
+    pub title: SharedString,
+    pub level: u8,
+    pub line: u32,
+    block: usize,
+}
+
+fn words(paragraph: &Paragraph) -> String {
+    let words = paragraph.children().iter().map(|part| part.text());
+    words.collect::<String>().trim().to_owned()
+}
+
+fn headings(text: &str, extensions: MarkdownExtensions) -> Vec<Heading> {
+    let blocks = parse_markdown(text, Arc::new(extensions)).unwrap_or_default();
+    let found = blocks.iter().enumerate().filter_map(|(block, node)| {
+        let BlockNode::Heading {
+            level,
+            children,
+            span,
+        } = node
+        else {
+            return None;
+        };
+        let before = text.get(..span.as_ref()?.start)?;
+        let title = words(children);
+        (!title.is_empty()).then(|| Heading {
+            title: title.into(),
+            level: *level,
+            line: before.matches('\n').count() as u32 + 1,
+            block,
+        })
+    });
+    found.collect()
+}
+
 pub struct Document {
     state: Entity<TextViewState>,
     folders: Folders,
     place: Rc<Cell<Option<ListOffset>>>,
+    headings: Vec<Heading>,
+    _outline: Task<()>,
 }
 
 #[derive(IntoElement)]
@@ -338,9 +377,41 @@ impl Document {
     pub fn new(text: &str, folders: Folders, cx: &mut Context<Self>) -> Self {
         Self {
             state: cx.new(|cx| TextViewState::markdown(text, cx)),
+            _outline: Self::read_headings(text, &folders, cx),
             folders,
             place: Rc::default(),
+            headings: Vec::new(),
         }
+    }
+
+    fn read_headings(text: &str, folders: &Folders, cx: &Context<Self>) -> Task<()> {
+        let text = text.to_owned();
+        let extensions = extensions(Place::Document, folders);
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move { headings(&text, extensions) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.headings = found;
+                cx.notify();
+            })
+            .ok();
+        })
+    }
+
+    pub fn headings(&self) -> &[Heading] {
+        &self.headings
+    }
+
+    pub fn show_heading(&mut self, heading: &Heading, cx: &mut Context<Self>) {
+        self.place.take();
+        let list = self.state.read(cx).list_state().clone();
+        list.scroll_to(ListOffset {
+            item_ix: heading.block,
+            offset_in_item: px(0.),
+        });
+        self.state.update(cx, |_, cx| cx.notify());
+        cx.notify();
     }
 
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -348,6 +419,7 @@ impl Document {
             let place = self.state.read(cx).list_state().logical_scroll_top();
             self.place.set(Some(place));
         }
+        self._outline = Self::read_headings(text, &self.folders, cx);
         self.state.update(cx, |state, cx| state.set_text(text, cx));
     }
 
@@ -443,6 +515,20 @@ mod tests {
 
     fn resolve(uri: &str) -> Option<PathBuf> {
         local_image(&SharedUri::from(uri.to_owned()), Path::new("/work"))
+    }
+
+    #[test]
+    fn an_outline_has_the_headings_of_the_text_itself() {
+        let text = "---\ntitle: x\n---\n\n# One `code`\n\ntext\n\n```sh\n# not one\n```\n\n> # quoted\n\nTwo\n---\n\n###\n";
+        let found = headings(
+            text,
+            extensions(Place::Document, &Folders::Here(Vec::new())),
+        );
+        let found: Vec<_> = found
+            .iter()
+            .map(|heading| (heading.title.as_ref(), heading.level, heading.line))
+            .collect();
+        assert_eq!(found, [("One code", 1, 5), ("Two", 2, 15)]);
     }
 
     #[test]

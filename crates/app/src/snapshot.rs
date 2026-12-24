@@ -16,7 +16,7 @@ use gpui::{
 use polar_core::{
     Attachment, BackgroundOutcome, BackgroundTask, Cancel, Capabilities, ChatRef, Choice,
     CompletedWorktrees, Decision, Drafts, Effort, Fate, FollowUp, Harness, HarnessEvent, HarnessId,
-    HarnessRegistry, Item, ItemKind, Load, Message, Model, Origin, PermissionChoice,
+    HarnessRegistry, Item, ItemKind, Load, Message, Model, ModelScores, Origin, PermissionChoice,
     PermissionMode, PlanStatus, PlanStep, Request, RequestKind, Response, RunSettings, Section,
     Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
     TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UpdateChecks, Upload, UsageLimit,
@@ -31,8 +31,11 @@ mod accessibility;
 mod chats;
 mod drafts;
 mod machines;
+mod moving;
 mod panel;
+mod scores;
 mod updates;
+mod visits;
 
 use crate::home_view::{HomeMenu, HomeView};
 use crate::message_input::MessageInput;
@@ -215,6 +218,7 @@ fn stand_in_options(
         title_model: TitleChoice::HarnessDefault,
         completed_worktrees: CompletedWorktrees::default(),
         update_checks: UpdateChecks::default(),
+        model_scores: ModelScores::default(),
         sidebar_width: None,
         sidebar_hidden: false,
         panel_width: None,
@@ -231,7 +235,9 @@ fn stand_in_options(
         read_load: Arc::new(|| Ok(MAC_LOAD)),
         machines_dir: data.join("machines"),
         connect: crate::workspace::over_ssh(),
+        set_up: Arc::new(machines::NoSsh),
         find_offer: Arc::new(|_| Ok(None)),
+        find_scores: Arc::new(|| anyhow::bail!("not in this test")),
         settings_file: data.join("settings.json"),
         startup_problem: None,
     }
@@ -2168,7 +2174,7 @@ fn a_finished_chat_gives_up_its_worktree_and_gets_it_back_with_the_next_message(
     std::fs::create_dir_all(desk.path().join("workspace/jobradar")).unwrap();
     let repo = make_repository(desk.path());
     let named = "Fix the login bug";
-    let made = polar_core::worktree::create(&repo, named, &[], &Cancel::default()).unwrap();
+    let made = polar_core::worktree::create(&repo, named, &[], None, &Cancel::default()).unwrap();
     let path = made.worktree.path.clone();
     let branch = made.worktree.branch.clone();
     git(&path, &["commit", "-q", "--allow-empty", "-m", "Work"]);
@@ -2386,6 +2392,7 @@ fn settings_apply_at_once_and_are_saved() {
             settings.choose_follow_up(FollowUp::Queue, cx);
             settings.choose_completed_worktrees(CompletedWorktrees::Keep, cx);
             settings.choose_update_checks(UpdateChecks::Off, cx);
+            settings.choose_model_scores(ModelScores::Off, cx);
         });
     });
     app.cx.run_until_parked();
@@ -2409,6 +2416,7 @@ fn settings_apply_at_once_and_are_saved() {
             "follow_up": "queue",
             "completed_worktrees": "keep",
             "update_checks": "off",
+            "model_scores": "off",
         })
     );
 
@@ -3677,8 +3685,8 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     const SIZE: (f32, f32) = (1100., 720.);
     const ROW_TOP: f32 = 157.;
     const ROW_PITCH: f32 = 54.;
-    const COPY_LINK_IN_MENU: f32 = 78.;
-    const DELETE_IN_MENU: f32 = 106.;
+    const COPY_LINK_IN_MENU: f32 = 136.;
+    const DELETE_IN_MENU: f32 = 165.;
     let mut ids = Vec::new();
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |store| {
         for (title, updated_at) in [("First", 1), ("Second", 2), ("Third", 3)] {
@@ -3777,7 +3785,14 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
         let offers = window.read(cx).row_menu_offers().unwrap();
         assert_eq!(
             offers,
-            ["Complete", "Snooze\u{2026}", "Copy link", "Delete"]
+            [
+                "Complete",
+                "Snooze\u{2026}",
+                "Mark as unread",
+                "Rename\u{2026}",
+                "Copy link",
+                "Delete"
+            ]
         );
     });
     app.save_snapshot("sidebar-row-menu.png", SIZE);
@@ -3836,7 +3851,7 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     press(
         &mut app,
         MouseButton::Left,
-        completed_row + gpui::point(px(30.), px(-8.)),
+        completed_row + gpui::point(px(30.), px(-37.)),
     );
     assert_eq!(
         titles(&mut app),
@@ -3849,6 +3864,94 @@ fn a_chat_is_completed_from_its_row_and_deleted_after_confirming() {
     hover(&mut app, at(100., 0));
     hover(&mut app, at(215., 0));
     app.save_snapshot("sidebar-complete-hover-light.png", SIZE);
+}
+
+#[test]
+fn a_chat_is_marked_unread_and_renamed_from_its_menu() {
+    const SIZE: (f32, f32) = (1100., 720.);
+    const ROW: f32 = 175.;
+    const ROW_PITCH: f32 = 54.;
+    const MARK_UNREAD_IN_MENU: f32 = 78.;
+    const RENAME_IN_MENU: f32 = 107.;
+    let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, |store| {
+        for (title, updated_at) in [("Second", 1), ("First", 2)] {
+            let mut meta = ThreadMeta::new(
+                ThreadId::generate(),
+                title,
+                HarnessId::new(ReplayHarness::ID),
+                "/tmp/polar-unread".into(),
+            );
+            meta.updated_at = updated_at;
+            store.save_meta(&meta).unwrap();
+        }
+    });
+    let window = app.window;
+    let chats = |app: &mut Harnessed| -> Vec<(String, Option<Unseen>)> {
+        app.cx.update(|cx| {
+            let threads = window.read(cx).threads().iter();
+            threads
+                .map(|meta| (meta.title.clone(), meta.unseen))
+                .collect()
+        })
+    };
+    let pick = |app: &mut Harnessed, row: f32, choice: f32| {
+        app.mouse(MouseDownEvent {
+            button: MouseButton::Right,
+            position: point(px(80.), px(row)),
+            click_count: 1,
+            ..Default::default()
+        });
+        app.click(120., row + choice);
+    };
+    let marked = Some(Unseen::Marked);
+    let named = |title: &str, unseen| (title.to_owned(), unseen);
+
+    app.click(80., ROW);
+    pick(&mut app, ROW, MARK_UNREAD_IN_MENU);
+    app.cx.run_until_parked();
+    assert_eq!(
+        chats(&mut app),
+        [named("First", marked), named("Second", None)],
+        "the open chat keeps its mark"
+    );
+    app.save_snapshot("sidebar-unread.png", SIZE);
+    app.mouse(MouseDownEvent {
+        button: MouseButton::Right,
+        position: point(px(80.), px(ROW)),
+        click_count: 1,
+        ..Default::default()
+    });
+    let offers = app.cx.update(|cx| window.read(cx).row_menu_offers());
+    assert!(!offers.unwrap().contains(&"Mark as unread"));
+    app.click(600., 300.);
+
+    app.click(80., ROW + ROW_PITCH);
+    assert_eq!(chats(&mut app)[0], named("First", marked));
+    app.click(80., ROW);
+    assert_eq!(
+        chats(&mut app)[0],
+        named("First", None),
+        "opening it reads it"
+    );
+
+    pick(&mut app, ROW + ROW_PITCH, RENAME_IN_MENU);
+    let is_asking = |app: &mut Harnessed| app.cx.update(|cx| window.read(cx).asking_to_rename());
+    assert!(is_asking(&mut app));
+    app.save_snapshot("rename.png", SIZE);
+    app.press("backspace enter");
+    assert!(is_asking(&mut app), "a chat needs a name");
+    app.press("T w o enter");
+    assert!(!is_asking(&mut app));
+    assert_eq!(chats(&mut app)[1], named("Two", None));
+
+    pick(&mut app, ROW + ROW_PITCH, RENAME_IN_MENU);
+    app.press("N o escape");
+    assert!(!is_asking(&mut app));
+    assert_eq!(
+        chats(&mut app)[1],
+        named("Two", None),
+        "Escape keeps the name"
+    );
 }
 
 #[test]

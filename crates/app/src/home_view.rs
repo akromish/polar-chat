@@ -1,33 +1,41 @@
+mod bringing;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Context, Div, Entity, EventEmitter, SharedString, Subscription, Task, Window, div, prelude::*,
-    px, relative, size,
+    App, Context, Div, Entity, EventEmitter, SharedString, Subscription, Task, Window, div,
+    prelude::*, px, relative, size,
 };
 use polar_core::{
-    Choices, Draft, Drafts, HarnessId, Lacks, Load, Message, Model, PermissionMode, Query, Source,
-    ThreadId, ThreadMeta, Unsent, paths,
+    Cancel, Choices, CodingScores, Draft, Drafts, HarnessId, Lacks, Load, Message, Model,
+    PermissionMode, Query, Source, ThreadId, ThreadMeta, Unsent, paths,
 };
 
 use polar_remote::{Ask, Link, ReadLoad};
 
+use self::bringing::Bringing;
+pub use self::bringing::FromHere;
 use crate::chat_menu::KnownChats;
 use crate::composer::{self, HOME_WIDTH};
 use crate::dictation::Dictation;
 use crate::greeting;
+use crate::known_scores::KnownScores;
 use crate::message_input::{MessageInput, MessageInputEvent};
 use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::search_menu::{self, ListSearch, Searchable, Searched};
 use crate::theme;
 use crate::ui::{
-    Choice, Icon, LineInputEvent, Placement, menu, polar_scene, popup, round_button, switch,
+    Choice, Icon, LineInputEvent, Placement, button, menu, polar_scene, popup, round_button, switch,
 };
 
 const NO_REPO: &str = "No repo";
 const NO_REPO_MEANS: &str = "The folder that holds them all";
+const ONLY_HERE_MEANS: &str = "Copied from this Mac";
 const THIS_MAC: &str = "This Mac";
+const FROM_THIS_MAC: &str = "From this Mac";
 const ANY_MACHINE: &str = "Any machine";
 const ANY_MACHINE_MEANS: &str = "Starts where there is the most room.";
 const MEASURING: &str = "Measuring how busy it is\u{2026}";
@@ -35,6 +43,7 @@ const LOOKING_FOR_ROOM: &str = "Looking for the machine with the most room\u{202
 pub(crate) const NO_ROOM_FOUND: &str =
     "No machine could take this chat right now. Pick one yourself, or try again.";
 const NEW_WORKTREE: &str = "New worktree";
+const ADD_MACHINE: &str = "Add a machine\u{2026}";
 
 const REPO_MENU_WIDTH: f32 = 320.;
 
@@ -44,11 +53,30 @@ pub(crate) const KEEP_AFTER: Duration = Duration::from_millis(500);
 pub(crate) const ROOM_IS_KNOWN_WITHIN: Duration = Duration::from_secs(3);
 
 #[derive(Clone, PartialEq, Eq)]
-struct RepoChoice(Option<String>);
+enum RepoChoice {
+    None,
+    There(String),
+    OnlyHere(String),
+}
 
 impl RepoChoice {
+    fn of(repo: Option<&str>) -> Self {
+        repo.map_or(Self::None, |repo| Self::There(repo.to_owned()))
+    }
+
     fn label(&self) -> &str {
-        self.0.as_deref().unwrap_or(NO_REPO)
+        match self {
+            Self::None => NO_REPO,
+            Self::There(repo) | Self::OnlyHere(repo) => repo,
+        }
+    }
+
+    fn means(&self) -> Option<&'static str> {
+        match self {
+            Self::None => Some(NO_REPO_MEANS),
+            Self::There(_) => None,
+            Self::OnlyHere(_) => Some(ONLY_HERE_MEANS),
+        }
     }
 }
 
@@ -81,12 +109,15 @@ pub enum HomeEvent {
     Started {
         meta: Box<ThreadMeta>,
         message: Message,
+        bring: Option<FromHere>,
     },
+    CopyCancelled,
     RoomFound {
         candidates: Vec<Candidate>,
         message: Message,
     },
     DraftsChanged,
+    MachineWanted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +149,7 @@ struct Site {
     held: Option<Choices>,
     base: PathBuf,
     repos: Vec<String>,
+    bringing: Option<Bringing>,
     load: Option<Load>,
     is_measuring: bool,
 }
@@ -142,6 +174,7 @@ impl Site {
         let choices = self.held.clone();
         Choices {
             machine: self.machine.clone(),
+            brings: self.wanted_from_here().map(|repo| repo.name.clone()),
             ..choices.unwrap_or_else(|| self.draft.choices())
         }
     }
@@ -153,6 +186,7 @@ impl Site {
 
     fn start_over(&mut self, mode: PermissionMode) {
         self.held = None;
+        self.bringing = None;
         self.draft.start_over(mode);
     }
 
@@ -245,14 +279,17 @@ pub struct HomeView {
     problem: Option<SharedString>,
     open_menu: Option<HomeMenu>,
     model_picker: ModelPicker,
+    scores: Entity<KnownScores>,
     repo_search: ListSearch,
     greeting: &'static str,
     greeting_turn: usize,
     looking: Option<Task<()>>,
     waiting: Option<Message>,
     starting: Option<SharedString>,
+    copying: Option<Cancel>,
+    repositories_here: Vec<String>,
     listing: Vec<Task<()>>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl EventEmitter<HomeEvent> for HomeView {}
@@ -263,6 +300,7 @@ impl HomeView {
         drafts: Drafts,
         dictation: Entity<Dictation>,
         known: Entity<KnownChats>,
+        scores: Entity<KnownScores>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -289,6 +327,7 @@ impl HomeView {
             this.keep(cx);
             async {}
         });
+        let scored = cx.observe(&scores, |_, _, cx| cx.notify());
         let model_picker = ModelPicker::new(window, cx);
         let searched = cx.subscribe_in(
             model_picker.input(),
@@ -311,6 +350,7 @@ impl HomeView {
                 held: None,
                 base,
                 repos: Vec::new(),
+                bringing: None,
                 load: None,
                 is_measuring: false,
             },
@@ -324,17 +364,20 @@ impl HomeView {
             turning: None,
             keeping: None,
             starting: None,
+            copying: None,
+            repositories_here: Vec::new(),
             listing: Vec::new(),
             input,
             problem: None,
             open_menu: None,
             model_picker,
+            scores,
             repo_search,
             greeting: "",
             greeting_turn: greeting::first_turn(),
             looking: None,
             waiting: None,
-            _subscriptions: [submitted, searched, repo_searched, quitting],
+            _subscriptions: [submitted, searched, repo_searched, quitting, scored],
         };
         home.refresh(cx);
         home
@@ -348,6 +391,7 @@ impl HomeView {
     }
 
     fn list_repos(&mut self, cx: &mut Context<Self>) {
+        self.list_repositories_here();
         self.listing.clear();
         let listed: Vec<Option<String>> = match self.any {
             true => self.sites().map(|site| site.machine.clone()).collect(),
@@ -507,8 +551,12 @@ impl HomeView {
                     .flatten()
                     .map(|name| format!("{name} was removed, so this draft is now for this Mac."));
                 self.any = reopened.choices.any_machine && !self.others.is_empty();
+                let brings = reopened.choices.brings.clone().filter(|_| !self.any);
                 self.site.restore(reopened.choices);
                 self.keep_to_a_connected_machine(cx);
+                if let Some(repo) = brings {
+                    self.bring(repo, true, cx);
+                }
                 self.list_repos(cx);
                 self.look_for_a_repository(cx);
                 self.input.update(cx, |input, cx| {
@@ -558,6 +606,16 @@ impl HomeView {
             .filter(|unsent| self.page.is_listed || unsent.id != self.page.id)
     }
 
+    pub fn written_page(&self, cx: &App) -> Option<&ThreadId> {
+        let input = self.input.read(cx);
+        let is_written = input.is_hearing() || !input.message(cx).is_blank();
+        is_written.then_some(&self.page.id)
+    }
+
+    pub fn has_page(&self, id: &ThreadId) -> bool {
+        *id == self.page.id || self.drafts.get(id).is_some()
+    }
+
     pub fn open_draft(&self) -> Option<&ThreadId> {
         self.page.is_listed.then_some(&self.page.id)
     }
@@ -571,7 +629,8 @@ impl HomeView {
             return;
         }
         self.turning = None;
-        if self.looking.is_some() && self.site.draft.may_want_worktree() {
+        let is_looking = self.looking.is_some() && self.site.draft.may_want_worktree();
+        if is_looking || self.site.is_looking_for_copy() {
             self.waiting = Some(message);
             return;
         }
@@ -586,6 +645,7 @@ impl HomeView {
         cx.emit(HomeEvent::Started {
             meta: Box::new(meta),
             message,
+            bring: self.what_to_bring(),
         });
     }
 
@@ -679,6 +739,9 @@ impl HomeView {
         if let Some(waiting) = &self.site.waiting {
             return waiting.clone();
         }
+        if let Some(place) = self.site.place_of_copy() {
+            return place.into();
+        }
         match self.site.draft.source() {
             Some(source) if self.site.draft.wants_worktree() => {
                 let left_behind = match source.has_changes() {
@@ -702,6 +765,10 @@ impl HomeView {
 
     pub fn started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.starting = None;
+        self.copying = None;
+        if let Some(repo) = &mut self.site.bringing {
+            repo.is_wanted = false;
+        }
         let discarded = self.drafts.discard(&self.page.id);
         self.empty(window, cx);
         self.site.draft.set_new_worktree(false);
@@ -714,6 +781,7 @@ impl HomeView {
 
     pub fn failed(&mut self, problem: SharedString, cx: &mut Context<Self>) {
         self.starting = None;
+        self.copying = None;
         self.problem = Some(problem);
         cx.notify();
     }
@@ -751,6 +819,7 @@ impl HomeView {
             held: None,
             base,
             repos: Vec::new(),
+            bringing: None,
             load: None,
             is_measuring: false,
         });
@@ -818,12 +887,21 @@ impl HomeView {
             self.problem = None;
             self.list_repos(cx);
             self.look_for_a_repository(cx);
+            self.look_for_the_copy(cx);
         } else if is_shown {
             self.keep_to_a_connected_machine(cx);
         } else if self.any && is_reached {
             self.list_repos_of(Some(name.to_owned()), cx);
         }
         cx.notify();
+    }
+
+    pub fn begin_on(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
+        if self.go_to(name, cx) {
+            self.list_repos(cx);
+            self.look_for_a_repository(cx);
+            cx.notify();
+        }
     }
 
     pub fn select_machine(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
@@ -836,20 +914,27 @@ impl HomeView {
 
     pub fn select_any_machine(&mut self, cx: &mut Context<Self>) {
         if !self.any && !self.others.is_empty() {
+            let along = self.repo_to_take_along();
             self.any = true;
             self.problem = None;
             self.keep_soon(cx);
             self.keep_to_a_connected_machine(cx);
+            self.copy_nothing(along, cx);
             self.list_repos(cx);
         }
         self.close_menu(cx);
     }
 
     fn move_to(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
+        let along = self.repo_to_take_along();
         if self.site.machine.as_deref() != name && self.go_to(name, cx) {
             self.problem = None;
             self.keep_soon(cx);
             self.list_repos(cx);
+            match along {
+                Some(repo) => self.take_repo_along(repo, cx),
+                None => self.offer_from_here(cx),
+            }
             self.look_for_a_repository(cx);
         }
     }
@@ -972,12 +1057,19 @@ impl HomeView {
                     None => row,
                 }
             });
-            let rows = std::iter::once(any).chain(machines).collect();
+            let rows = std::iter::once(any)
+                .chain(machines)
+                .chain([Choice::new(ADD_MACHINE)])
+                .collect();
             let pick = cx.listener(move |this, index: &usize, window, cx| {
                 match index.checked_sub(1).map(|index| names.get(index)) {
                     None => this.select_any_machine(cx),
                     Some(Some(name)) => this.select_machine(name.as_deref(), cx),
-                    Some(None) => return,
+                    Some(None) => {
+                        this.close_menu(cx);
+                        cx.emit(HomeEvent::MachineWanted);
+                        return;
+                    }
                 }
                 this.focus_input(window, cx);
             });
@@ -1021,21 +1113,39 @@ impl HomeView {
         cx.notify();
     }
 
-    fn select_repo(&mut self, repo: Option<String>, cx: &mut Context<Self>) {
-        if let Some(repo) = repo.as_deref().filter(|repo| !self.site.has_repo(repo)) {
-            let mut having = self.others.iter().filter(|site| site.has_repo(repo));
-            let having = having
-                .find(|site| self.any && site.waiting.is_none())
-                .map(|site| site.machine.clone());
-            if let Some(machine) = having {
-                self.move_with_choices(machine.as_deref(), cx);
+    fn select_repo(&mut self, choice: RepoChoice, cx: &mut Context<Self>) {
+        match choice {
+            RepoChoice::OnlyHere(repo) => {
+                self.site.draft.select_repo(None);
+                self.bring(repo, true, cx);
+            }
+            RepoChoice::There(repo) => {
+                self.go_where_it_is(&repo, cx);
+                self.site.draft.select_repo(Some(repo));
+                self.offer_from_here(cx);
+            }
+            RepoChoice::None => {
+                self.site.draft.select_repo(None);
+                self.site.bringing = None;
             }
         }
-        self.site.draft.select_repo(repo);
         self.keep_soon(cx);
         self.problem = None;
         self.look_for_a_repository(cx);
         self.close_menu(cx);
+    }
+
+    fn go_where_it_is(&mut self, repo: &str, cx: &mut Context<Self>) {
+        if !self.any || self.site.has_repo(repo) {
+            return;
+        }
+        let mut having = self.others.iter().filter(|site| site.has_repo(repo));
+        let having = having
+            .find(|site| site.waiting.is_none())
+            .map(|site| site.machine.clone());
+        if let Some(machine) = having {
+            self.move_with_choices(machine.as_deref(), cx);
+        }
     }
 
     fn offered_repos(&self) -> Vec<String> {
@@ -1049,17 +1159,26 @@ impl HomeView {
     }
 
     fn repo_choices(&self) -> Vec<RepoChoice> {
-        let repos = self.offered_repos().into_iter();
-        std::iter::once(RepoChoice(None))
-            .chain(repos.map(|repo| RepoChoice(Some(repo))))
+        let there = self.offered_repos().into_iter().map(RepoChoice::There);
+        let only_here = self.only_here().into_iter().map(RepoChoice::OnlyHere);
+        std::iter::once(RepoChoice::None)
+            .chain(there)
+            .chain(only_here)
             .collect()
+    }
+
+    fn current_repo(&self) -> RepoChoice {
+        match self.site.copied_repo() {
+            Some(repo) => RepoChoice::OnlyHere(repo.to_owned()),
+            None => RepoChoice::of(self.site.draft.repo()),
+        }
     }
 
     fn open_repos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.list_repos(cx);
         self.toggle_menu(HomeMenu::Repo, cx);
         self.repo_search.clear(window, cx);
-        let current = RepoChoice(self.site.draft.repo().map(str::to_owned));
+        let current = self.current_repo();
         self.repo_search
             .rest_on(&self.repo_choices(), |choice| *choice == current);
         self.repo_search.focus(window, cx);
@@ -1077,7 +1196,7 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) {
         match self.repo_search.handle(event, &self.repo_choices()) {
-            Some(Searched::Chose(RepoChoice(repo))) => {
+            Some(Searched::Chose(repo)) => {
                 self.select_repo(repo, cx);
                 self.focus_input(window, cx);
             }
@@ -1088,8 +1207,8 @@ impl HomeView {
     }
 
     fn render_repo_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let current = self.site.draft.repo();
-        if current.is_none() && self.offered_repos().is_empty() {
+        let current = self.site.chosen_repo();
+        if self.repo_choices().len() == 1 && current.is_none() {
             return None;
         }
         let (label, color) = match current {
@@ -1107,7 +1226,7 @@ impl HomeView {
             .on_click(cx.listener(|this, _, window, cx| this.open_repos(window, cx)));
         let wrapper = div().relative().flex().min_w_0().child(trigger);
         Some(wrapper.when(open, |wrapper| {
-            let current = RepoChoice(current.map(str::to_owned));
+            let current = self.current_repo();
             let this = cx.entity();
             let choices = self.repo_choices();
             let rows =
@@ -1116,23 +1235,23 @@ impl HomeView {
                         let this = this.clone();
                         let picked = choice.clone();
                         let name = SharedString::from(choice.label().to_owned());
-                        let (spoken, detail) = match choice.0 {
-                            None => (
-                                format!("{name}, {NO_REPO_MEANS}").into(),
-                                Some(div().text_color(theme::muted()).child(NO_REPO_MEANS)),
+                        let (spoken, detail) = match choice.means() {
+                            Some(means) => (
+                                format!("{name}, {means}").into(),
+                                Some(div().text_color(theme::muted()).child(means)),
                             ),
-                            Some(_) => (name.clone(), None),
+                            None => (name.clone(), None),
                         };
                         let is_current = *choice == current;
-                        search_menu::row(("repo", index), name, spoken, detail, is_current)
+                        search_menu::row(("repo", index), name, spoken, detail, None, is_current)
                             .on_click(move |_, window, cx| {
                                 this.update(cx, |this, cx| {
-                                    this.select_repo(picked.0.clone(), cx);
+                                    this.select_repo(picked.clone(), cx);
                                     this.focus_input(window, cx);
                                 });
                             })
                     });
-            let height = offer(&self.site.draft)
+            let height = offer(&self.site.draft, self.scores.read(cx).scores())
                 .map_or(0., |offer| offer.menu_height())
                 .max(search_menu::height_for(FEWEST_REPO_ROWS));
             let size = size(px(REPO_MENU_WIDTH), px(height));
@@ -1146,7 +1265,7 @@ impl HomeView {
 
     fn render_model_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         Some(self.model_picker.render(
-            &offer(&self.site.draft)?,
+            &offer(&self.site.draft, self.scores.read(cx).scores())?,
             self.open_menu == Some(HomeMenu::Harness),
             window,
             cx.listener(|this, _, window, cx| this.open_models(window, cx)),
@@ -1159,7 +1278,7 @@ impl HomeView {
 
     pub(crate) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_menu(HomeMenu::Harness, cx);
-        if let Some(offer) = offer(&self.site.draft) {
+        if let Some(offer) = offer(&self.site.draft, self.scores.read(cx).scores()) {
             self.model_picker.open(&offer, window, cx);
         }
     }
@@ -1175,7 +1294,7 @@ impl HomeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(offer) = offer(&self.site.draft) else {
+        let Some(offer) = offer(&self.site.draft, self.scores.read(cx).scores()) else {
             return;
         };
         match self.model_picker.typed(event, &offer) {
@@ -1191,7 +1310,7 @@ impl HomeView {
     }
 
     fn handle_menu(&mut self, event: &ModelMenuEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let change = offer(&self.site.draft)
+        let change = offer(&self.site.draft, self.scores.read(cx).scores())
             .and_then(|offer| self.model_picker.handle(event, &offer, window, cx));
         if let Some(change) = change {
             self.change_pick(change);
@@ -1277,7 +1396,12 @@ impl HomeView {
 
     #[cfg(test)]
     pub(crate) fn repo(&self) -> Option<&str> {
-        self.site.draft.repo()
+        self.site.chosen_repo()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn place_shown(&self) -> SharedString {
+        self.place()
     }
 
     #[cfg(test)]
@@ -1287,7 +1411,13 @@ impl HomeView {
 
     #[cfg(test)]
     pub(crate) fn pick_repo(&mut self, repo: Option<&str>, cx: &mut Context<Self>) {
-        self.select_repo(repo.map(str::to_owned), cx);
+        let choice = match repo {
+            Some(repo) if self.only_here().iter().any(|here| here == repo) => {
+                RepoChoice::OnlyHere(repo.to_owned())
+            }
+            repo => RepoChoice::of(repo),
+        };
+        self.select_repo(choice, cx);
     }
 
     #[cfg(test)]
@@ -1384,7 +1514,7 @@ impl HomeView {
     }
 }
 
-fn offer(draft: &Draft) -> Option<Offer<'_>> {
+fn offer(draft: &Draft, scores: Rc<CodingScores>) -> Option<Offer<'_>> {
     let harness = draft.harness()?;
     Some(Offer {
         harnesses: draft.harnesses().map(RailItem::of).collect(),
@@ -1393,6 +1523,7 @@ fn offer(draft: &Draft) -> Option<Offer<'_>> {
         current_name: harness.name().to_owned(),
         is_off: false,
         pick: draft.pick().clone(),
+        scores,
     })
 }
 
@@ -1400,7 +1531,20 @@ impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let machine = self.render_machine_picker(window, cx);
         let repo = self.render_repo_picker(window, cx);
-        let new_worktree = self.site.draft.source().is_some().then(|| {
+        let from_here = self.site.copy_choice().map(|on| {
+            let hint = match on {
+                true => "Start from the copy on the other machine",
+                false => "Send the commits this Mac has and start from them",
+            };
+            div().px_1().child(
+                switch("from-this-mac", FROM_THIS_MAC, on)
+                    .hint(hint)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_from_here(cx))),
+            )
+        });
+        let is_brought = self.site.wanted_from_here().is_some();
+        let offers_worktree = self.site.draft.source().is_some() && !is_brought;
+        let new_worktree = offers_worktree.then(|| {
             let wanted = self.site.draft.wants_worktree();
             let hint = match wanted {
                 true => "Start in the repo itself",
@@ -1472,6 +1616,7 @@ impl Render for HomeView {
             .justify_end()
             .children(machine)
             .children(repo)
+            .children(from_here)
             .children(new_worktree)
             .children(model)
             .children(permission_mode);
@@ -1495,7 +1640,18 @@ impl Render for HomeView {
                 .px_2()
                 .text_size(px(theme::LABEL_SIZE))
                 .text_color(theme::muted())
+                .flex()
+                .items_center()
+                .gap_2()
                 .child(starting)
+                .children(self.copying.is_some().then(|| {
+                    button("cancel-copy", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(cancel) = this.copying.take() {
+                            cancel.cancel();
+                        }
+                        cx.emit(HomeEvent::CopyCancelled);
+                    }))
+                }))
         });
 
         composer::drop_zone(div(), &self.input)

@@ -6,7 +6,7 @@ use anyhow::Result;
 use polar_core::{
     Activity, Capabilities, FollowUp, Harness, HarnessId, HarnessRegistry, Item, ItemKind, Message,
     ModelChoice, Origin, Prompt, SessionHandle, SessionOptions, SessionRef, Snapshot, ThreadId,
-    ThreadMeta, ThreadStore,
+    ThreadMeta, ThreadStore, Unseen,
 };
 use polar_engine::{Action, AppTools, Engine, EngineOptions, Input, Notice, Taken};
 use polar_harness_replay::ReplayHarness;
@@ -293,6 +293,15 @@ fn revisions_of_a_watched_chat_have_no_gaps() {
         rig.notices.as_slice(),
         [Notice::Listed { meta, .. }] if meta.title == "Mine"
     ));
+    let is_marked = |rig: &Rig| {
+        let meta = rig.engine.meta(&id).unwrap();
+        meta.unseen == Some(Unseen::Marked)
+    };
+    rig.engine.act(&id, Action::MarkSeen).unwrap();
+    rig.engine.act(&id, Action::MarkUnread).unwrap();
+    assert!(is_marked(&rig));
+    rig.engine.act(&id, Action::MarkSeen).unwrap();
+    assert!(!is_marked(&rig));
 }
 
 #[test]

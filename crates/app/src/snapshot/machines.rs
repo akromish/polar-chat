@@ -4,12 +4,15 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use polar_core::{Choices, FileLink, Image as Picture, Load, Machine, ModelPick};
-use polar_remote::{Connector, Host, HostOptions, Link, Wire};
+use polar_core::{Choices, FileLink, GitRoute, Image as Picture, Load, Machine, ModelPick};
+use polar_remote::{
+    BUILD, Connector, Found, Host, HostKey, HostOptions, KnownHost, Link, Look, SetUp, Ssh, Wire,
+};
 use serde_json::json;
 
 use super::chats::{Crew, chat_beside, open_chat};
 use super::*;
+use crate::add_machine_view::AddMachineView;
 use crate::settings_view::SettingsEvent;
 
 const SIZE: (f32, f32) = (1100., 720.);
@@ -28,6 +31,87 @@ pub(super) struct Pc {
     is_out: AtomicBool,
     load: Arc<Mutex<Option<Load>>>,
     is_slow: Arc<AtomicBool>,
+}
+
+pub(super) struct NoSsh;
+
+impl SetUp for NoSsh {
+    fn known_hosts(&self) -> Vec<KnownHost> {
+        Vec::new()
+    }
+
+    fn route(&self, _: &Ssh) -> GitRoute {
+        GitRoute::local()
+    }
+
+    fn look(&self, ssh: &Ssh) -> anyhow::Result<Look> {
+        anyhow::bail!("{} cannot be reached from a test", ssh.host())
+    }
+
+    fn trust(&self, _: &Ssh, _: &HostKey) -> anyhow::Result<()> {
+        anyhow::bail!("a test trusts nobody")
+    }
+
+    fn install(&self, _: &Ssh, _: &Found) -> anyhow::Result<()> {
+        anyhow::bail!("a test installs nothing")
+    }
+}
+
+pub(super) struct Unboxed {
+    is_known: AtomicBool,
+    build: Mutex<Option<String>>,
+    pub(super) installs: Mutex<usize>,
+}
+
+impl Unboxed {
+    pub(super) fn with_build(build: Option<&str>) -> Arc<Self> {
+        Arc::new(Self {
+            is_known: AtomicBool::new(false),
+            build: Mutex::new(build.map(str::to_owned)),
+            installs: Mutex::new(0),
+        })
+    }
+}
+
+impl SetUp for Unboxed {
+    fn known_hosts(&self) -> Vec<KnownHost> {
+        [("pc", Some("pc.local")), ("attic", None)]
+            .map(|(alias, address)| KnownHost {
+                alias: alias.into(),
+                address: address.map(str::to_owned),
+            })
+            .into()
+    }
+
+    fn route(&self, _: &Ssh) -> GitRoute {
+        GitRoute::local()
+    }
+
+    fn look(&self, _: &Ssh) -> anyhow::Result<Look> {
+        if !self.is_known.load(Ordering::SeqCst) {
+            return Ok(Look::UnknownKey(HostKey {
+                kind: "ED25519".into(),
+                fingerprint: "SHA256:uNiVztksCsDhcc0u9e8BgrJXVGDaO6JmXH5+3NlvEeY".into(),
+                lines: "pc ssh-ed25519 AAAA\n".into(),
+            }));
+        }
+        Ok(Look::Found(Found {
+            system: "Linux x86_64".into(),
+            build: self.build.lock().unwrap().clone(),
+            has_git: true,
+        }))
+    }
+
+    fn trust(&self, _: &Ssh, _: &HostKey) -> anyhow::Result<()> {
+        self.is_known.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn install(&self, _: &Ssh, _: &Found) -> anyhow::Result<()> {
+        *self.build.lock().unwrap() = Some(BUILD.to_owned());
+        *self.installs.lock().unwrap() += 1;
+        Ok(())
+    }
 }
 
 struct Cable(Arc<Pc>);
@@ -120,6 +204,7 @@ impl Pc {
                 ssh: "me@pc".into(),
                 folder: "~/git".into(),
                 browser: false,
+                host_build: None,
             }];
         }
     }
@@ -470,6 +555,29 @@ fn a_file_there_is_shown_here_and_the_browser_stays_shut() {
     });
 }
 
+fn adding(app: &mut Harnessed) -> Entity<AddMachineView> {
+    let window = app.window;
+    app.cx
+        .update(|cx| window.read(cx).adding_machine())
+        .expect("a machine is being added")
+}
+
+fn in_dialog(
+    app: &mut Harnessed,
+    act: impl FnOnce(&mut AddMachineView, &mut gpui::Context<AddMachineView>),
+) {
+    let view = adding(app);
+    app.cx.update(|cx| view.update(cx, act));
+}
+
+fn open_settings(app: &mut Harnessed) {
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            workspace.open_settings(window, cx);
+        })
+        .unwrap();
+}
+
 #[test]
 fn a_side_chat_and_the_folder_of_a_chat_there_are_shown_here() {
     let crew = Crew::default();
@@ -531,11 +639,13 @@ fn a_side_chat_and_the_folder_of_a_chat_there_are_shown_here() {
 }
 
 #[test]
-fn a_machine_is_added_and_removed_in_the_settings() {
+fn a_machine_is_set_up_from_the_settings_and_removed_again() {
     const TALL: (f32, f32) = (1100., 1500.);
     let crew = Crew::default();
     let pc = Pc::new(&crew);
+    std::fs::create_dir_all(pc.dir.path().join("music")).unwrap();
     let connect = pc.connect();
+    let set_up = Unboxed::with_build(None);
     let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
     let mut app = open_workspace_changed(
         vec![demo],
@@ -543,25 +653,36 @@ fn a_machine_is_added_and_removed_in_the_settings() {
         |_| {},
         |options| {
             options.connect = connect;
+            options.set_up = set_up.clone();
         },
     );
-    app.window
-        .update(&mut app.cx, |workspace, window, cx| {
-            workspace.open_settings(window, cx);
-        })
-        .unwrap();
-    let window = app.window;
-    let settings = app.cx.update(|cx| window.read(cx).settings());
-    let add = |app: &mut Harnessed, ssh: &str| {
-        app.window
-            .update(&mut app.cx, |_, window, cx| {
-                settings.update(cx, |settings, cx| {
-                    settings.type_machine(ssh, "~/git", window, cx);
-                });
-            })
-            .unwrap();
-        app.cx.run_until_parked();
-    };
+    open_settings(&mut app);
+    tell_settings(&mut app, SettingsEvent::MachineWanted);
+    let view = adding(&mut app);
+    app.wait_until("the machines ssh knows are listed", |cx| {
+        view.read(cx).offered_hosts() == ["pc", "attic"]
+    });
+    app.save_snapshot("machines-add.png", SIZE);
+    in_dialog(&mut app, |view, cx| {
+        view.connect_with("-oProxyCommand=evil", cx);
+        assert!(view.problem().unwrap().contains("not the name"));
+    });
+    app.save_snapshot("machines-add-refused.png", SIZE);
+
+    in_dialog(&mut app, |view, cx| view.connect_with("me@pc", cx));
+    app.wait_until("its key is shown", |cx| view.read(cx).asks_about_key());
+    assert_eq!(*set_up.installs.lock().unwrap(), 0);
+    app.save_snapshot("machines-add-key.png", SIZE);
+    in_dialog(&mut app, AddMachineView::accept_key);
+    let git = pc.dir.path().join("git");
+    app.wait_until("the usual folder is open", |cx| {
+        view.read(cx).folder() == Some(git.as_path())
+    });
+    assert_eq!(*set_up.installs.lock().unwrap(), 1);
+    app.save_snapshot("machines-add-folder.png", SIZE);
+    in_dialog(&mut app, AddMachineView::use_folder);
+    wait_for_status(&mut app, "Connected");
+
     let scroll_down = |app: &mut Harnessed| {
         app.mouse(gpui::ScrollEvent {
             position: point(px(550.), px(750.)),
@@ -569,12 +690,6 @@ fn a_machine_is_added_and_removed_in_the_settings() {
             ..Default::default()
         });
     };
-    add(&mut app, "-oProxyCommand=evil");
-    assert_eq!(status(&mut app), "");
-    scroll_down(&mut app);
-    app.save_snapshot("machines-settings-refused.png", TALL);
-    add(&mut app, "me@pc");
-    wait_for_status(&mut app, "Connected");
     scroll_down(&mut app);
     app.save_snapshot("machines-settings.png", TALL);
     pc.unplug();
@@ -584,10 +699,48 @@ fn a_machine_is_added_and_removed_in_the_settings() {
 
     let file = app._data.path().join("settings.json");
     let saved = || std::fs::read_to_string(&file).unwrap();
-    assert!(saved().contains("me@pc"));
+    assert!(saved().contains("me@pc") && saved().contains("~/git"));
+    assert!(saved().contains(BUILD));
+
+    tell_settings(&mut app, SettingsEvent::MachineWanted);
+    in_dialog(&mut app, |view, cx| {
+        view.connect_with("me@pc", cx);
+        assert!(view.problem().unwrap().contains("already added as pc"));
+    });
+    app.press("escape");
     tell_settings(&mut app, SettingsEvent::MachineRemoved("pc".into()));
     assert!(!saved().contains("me@pc"));
     assert_eq!(status(&mut app), "");
+}
+
+#[test]
+fn a_host_that_somebody_else_updated_is_only_replaced_when_asked() {
+    let crew = Crew::default();
+    let pc = Pc::new(&crew);
+    let set_up = Unboxed::with_build(Some("from another Mac"));
+    set_up.is_known.store(true, Ordering::SeqCst);
+    let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
+    let mut app = open_workspace_changed(
+        vec![demo],
+        SIZE,
+        |_| {},
+        |options| {
+            options.connect = pc.connect();
+            options.set_up = set_up.clone();
+        },
+    );
+    open_settings(&mut app);
+    tell_settings(&mut app, SettingsEvent::MachineWanted);
+    let view = adding(&mut app);
+    in_dialog(&mut app, |view, cx| view.connect_with("pc", cx));
+    app.wait_until("it asks first", |cx| view.read(cx).offers_update());
+    assert_eq!(*set_up.installs.lock().unwrap(), 0);
+    app.save_snapshot("machines-add-other-version.png", SIZE);
+    in_dialog(&mut app, AddMachineView::accept_update);
+    app.wait_until("the folders are listed", |cx| {
+        view.read(cx).folder().is_some()
+    });
+    assert_eq!(*set_up.installs.lock().unwrap(), 1);
 }
 
 fn new_chat(app: &mut Harnessed) {
@@ -617,6 +770,7 @@ fn draft_for(machine: &str) -> Choices {
         repo: Some("radio".into()),
         new_worktree: false,
         machine: Some(machine.into()),
+        brings: None,
         any_machine: false,
     }
 }
@@ -705,6 +859,163 @@ fn a_draft_keeps_its_choices_until_its_machine_can_be_reached() {
     });
     app.press("enter");
     assert_eq!(sent_first(&mut app, &crew).text, "Tune the radio");
+}
+
+fn take_jobradar_there(app: &mut Harnessed) {
+    let home = app.home();
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| {
+            home.pick_repo(Some("jobradar"), cx);
+            home.select_machine(Some("pc"), cx);
+        });
+    });
+}
+
+fn open_with_repo_here(pc: &Arc<Pc>) -> (Harnessed, PathBuf) {
+    let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
+    let known = pc.known();
+    let mut app = open_workspace_changed(
+        vec![demo],
+        SIZE,
+        |_| {},
+        |options| {
+            known(options);
+            options.set_up = Arc::new(NoSsh);
+        },
+    );
+    wait_for_status(&mut app, "Connected");
+    let repo = make_repository(app._data.path());
+    (app, repo)
+}
+
+fn send(app: &mut Harnessed, text: &str) {
+    let home = app.home();
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            home.update(cx, |home, cx| home.type_and_submit(text, window, cx));
+        })
+        .unwrap();
+}
+
+fn wait_for_place(app: &mut Harnessed, wanted: &str) {
+    let home = app.home();
+    app.wait_until(wanted, |cx| home.read(cx).place_shown() == wanted);
+}
+
+#[test]
+fn a_repo_only_this_mac_has_is_copied_with_the_first_message() {
+    let crew = Crew::default();
+    let pc = Pc::new(&crew);
+    let (mut app, repo) = open_with_repo_here(&pc);
+    std::fs::write(repo.join("notes.txt"), "not committed").unwrap();
+    std::fs::write(repo.join(".gitignore"), ".env\n").unwrap();
+    std::fs::write(repo.join(".worktreeinclude"), ".env\n").unwrap();
+    std::fs::write(repo.join(".env"), "KEY=1").unwrap();
+    take_jobradar_there(&mut app);
+    wait_for_place(&mut app, "Will be copied to pc");
+    let home = app.home();
+    app.cx
+        .update(|cx| assert_eq!(home.read(cx).repo(), Some("jobradar")));
+    app.save_snapshot("machines-repo-missing.png", SIZE);
+
+    send(&mut app, "Fix the radar");
+    let window = app.window;
+    app.wait_until("it asks what to send", |cx| {
+        window.read(cx).is_asking_what_to_send()
+    });
+    app.save_snapshot("machines-repo-question.png", SIZE);
+    let there = pc.dir.path().join("git/jobradar");
+    assert!(!there.exists(), "nothing is sent before the answer");
+    app.press("escape");
+    app.cx.update(|cx| {
+        assert_eq!(home.read(cx).input_text(cx), "Fix the radar");
+        assert!(home.read(cx).problem().is_none());
+    });
+
+    app.press("enter");
+    app.wait_until("it asks again", |cx| {
+        window.read(cx).is_asking_what_to_send()
+    });
+    app.window
+        .update(&mut app.cx, |workspace, _, cx| {
+            workspace.send_changes_too(cx)
+        })
+        .unwrap();
+    app.press("enter");
+    assert_eq!(sent_first(&mut app, &crew).text, "Fix the radar");
+    let folder = crew.0.lock().unwrap()[0].options.working_dir.clone();
+    assert_eq!(folder, there);
+    let read = |name: &str| std::fs::read_to_string(there.join(name)).unwrap();
+    assert_eq!(read("notes.txt"), "not committed");
+    assert_eq!(read(".env"), "KEY=1");
+    assert_eq!(
+        git(&there, &["rev-parse", "HEAD"]),
+        git(&repo, &["rev-parse", "HEAD"])
+    );
+}
+
+#[test]
+fn a_repo_both_have_gets_the_commits_from_here_and_gives_the_work_back() {
+    let crew = Crew::default();
+    let pc = Pc::new(&crew);
+    let (mut app, repo) = open_with_repo_here(&pc);
+    let there = pc.dir.path().join("git/jobradar");
+    let (from, to) = (repo.display().to_string(), there.display().to_string());
+    git(pc.dir.path(), &["clone", "-q", &from, &to]);
+    git(&there, &["remote", "remove", "origin"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "Second"]);
+
+    take_jobradar_there(&mut app);
+    wait_for_place(&mut app, "New worktree from main on this Mac");
+    app.save_snapshot("machines-repo-there.png", SIZE);
+    send(&mut app, "Fix the radar");
+    sent_first(&mut app, &crew);
+    let folder = crew.0.lock().unwrap()[0].options.working_dir.clone();
+    assert_ne!(folder, there);
+    assert_eq!(git(&folder, &["log", "-1", "--format=%s"]), "Second");
+    assert_eq!(git(&there, &["log", "-1", "--format=%s"]), "First");
+
+    git(&folder, &["commit", "-q", "--allow-empty", "-m", "Fixed"]);
+    let window = app.window;
+    app.wait_until("the chat is on screen", |cx| {
+        window.read(cx).active_thread().is_some()
+    });
+    let (thread, _) = app.active().unwrap();
+    app.wait_until("the chat is read", |cx| !thread.read(cx).is_unread());
+    let id = id_of(&mut app, &thread);
+    app.window
+        .update(&mut app.cx, |workspace, _, cx| {
+            workspace.bring_back_now(&id, cx)
+        })
+        .unwrap();
+    app.wait_until("the branch is here", |cx| {
+        let notice = window.read(cx).notice();
+        notice.is_some_and(|notice| notice.contains("It is now the branch"))
+    });
+    app.save_snapshot("machines-brought-back.png", SIZE);
+    let branch = git(&folder, &["branch", "--show-current"]);
+    assert_eq!(git(&repo, &["log", "-1", "--format=%s", &branch]), "Fixed");
+    assert_eq!(git(&repo, &["log", "-1", "--format=%s", "main"]), "Second");
+}
+
+#[test]
+fn any_machine_takes_back_a_repo_that_was_to_be_copied() {
+    let crew = Crew::default();
+    let pc = Pc::new(&crew);
+    let (mut app, _) = open_with_repo_here(&pc);
+    take_jobradar_there(&mut app);
+    wait_for_place(&mut app, "Will be copied to pc");
+    let home = app.home();
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| home.select_any_machine(cx));
+        let home = home.read(cx);
+        assert!(home.is_for_any_machine());
+        assert_eq!((home.machine(), home.repo()), (None, Some("jobradar")));
+        assert_eq!(
+            home.said_of(Some("pc")).as_deref(),
+            Some("jobradar is not there.")
+        );
+    });
 }
 
 const IDLE: Load = Load {
