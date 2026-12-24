@@ -412,6 +412,9 @@ right-click it and choose "Snooze…". It comes back on top at the time you pick
 or sooner if its harness asks something or fails, or you write to it. The
 harness keeps working in the meantime.
 
+Right-click a chat to rename it or to mark it as unread. An unread chat says so on
+its row until you open it again or write to it.
+
 ## Search
 
 "Search chats" under "New chat" (Cmd+K) finds chats by their title and by

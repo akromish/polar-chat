@@ -786,6 +786,31 @@ fn return_deletes_a_chat_only_when_no_other_button_has_the_keyboard() {
 }
 
 #[test]
+fn a_chat_is_renamed_with_the_keyboard_alone() {
+    let mut app = open(
+        vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],
+        |store| {
+            saved_chat(store, "First", 1, Vec::new());
+        },
+    );
+    app.act(|workspace, window, cx| {
+        let id = workspace.threads()[0].id.clone();
+        workspace.ask_to_rename(id, window, cx);
+    });
+    app.check("rename a chat", &[]);
+    assert_eq!(app.names("Dialog"), ["Rename this chat"]);
+    app.tab_to("Name");
+    app.press("O n e");
+    app.tab_to("Rename");
+    app.press("enter");
+    assert!(app.names("Dialog").is_empty());
+    let title = app
+        .workspace
+        .read_with(&app.cx, |workspace, _| workspace.threads()[0].title.clone());
+    assert_eq!(title, "One");
+}
+
+#[test]
 fn a_chat_is_completed_with_the_keyboard_alone() {
     let mut app = open(
         vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],

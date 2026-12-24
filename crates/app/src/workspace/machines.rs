@@ -643,6 +643,7 @@ impl Workspace {
             Change::Completed(completed) => Action::SetCompleted(*completed),
             Change::Snoozed(snoozed) => Action::SetSnoozed(*snoozed),
             Change::Seen => Action::MarkSeen,
+            Change::Unread => Action::MarkUnread,
             Change::Renamed(title) => Action::Rename(title.clone()),
             Change::ForgetReportTo(_) | Change::ReportedTo(_) => return,
         };

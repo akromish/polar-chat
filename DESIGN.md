@@ -436,7 +436,8 @@ larger. Use a dot where a quantity has a few fixed steps.
   both ends. The tip stays still. It appears while a harness
   is working: before what it is doing now at the end of the transcript, and
   beside the word "Diving…" on the chat's row in the sidebar. It also takes the place of a browser tab's
-  icon while the agent is using that page. It is in `muted`, like the word.
+  icon while the agent is using that page, and marks the step a plan is on. It is in
+  `muted`, like the word, but in a plan in `text`, like the step.
   It is not shown while a request is open, because then the harness is
   waiting, not working, and the request's accent border says so.
 - With reduced motion the mark stays still and the word beside it carries
@@ -549,6 +550,12 @@ chat with a worktree adds a paragraph on what happens to the worktree and why, a
 unless it stays anyway. If the worktree was put away already, the
 paragraph is there only when its branch stays, and there is no "Keep worktree". Deleting a chat with subagents says that they stay, as
 chats of their own.
+
+**Renaming a chat.** "Rename…" opens the panel of a confirmation, titled "Rename this
+chat". In place of the sentences is a field of one line, 32 high, with the name it has,
+selected. The buttons are "Cancel" and "Rename", neither in `danger`, because nothing
+is lost. Return in the field renames, Escape or a press on the scrim cancels, and with
+an empty field nothing happens.
 
 **Polar scene** (`ui::polar_scene`). The one picture in the app, along the
 bottom of the home screen: a low sun or a crescent moon, a far range, three
@@ -678,10 +685,11 @@ turn and does not start again with a step or a reply.
 **Plan** (`plan_card.rs`). While a turn runs, the steps the harness means to take
 stand as a card under the line that says what is happening now, at the very end
 of the transcript: `surface`, a border, radius 10, 14 px text on 20 px lines. A
-step that is done has a 16 px check, the one it is on a filled 8 px dot, and one
-still to come an empty dot, so the state is told by shape and not by color alone.
+step that is done has a 16 px check, the one it is on the working mark at 16, and one
+still to come an empty 8 px dot, so the state is told by shape and not by color alone.
+While a request is open the harness waits, and a filled dot takes the mark's place.
 Only the step it is on is in `text`; the others, their marks too, are `muted`. A long step runs on
-to more lines. Nothing in the card moves or can be pressed. It is there only if the
+to more lines. Nothing else in the card moves, and nothing can be pressed. It is there only if the
 harness sent a plan, stays while a request is open, and goes when the turn ends:
 then the answer is what counts. The call that sent it is not a step of the work.
 
@@ -812,7 +820,8 @@ its right. It is empty unless the chat is working, is waiting on an answer,
 or finished a turn while it was not the open chat: then it says "New reply"
 in `success`, or "Failed" in `danger`, until the chat is opened. One whose
 snooze ran out says "Woke up" in `accent`, because you asked for it back, also
-until it is opened. A harness with no logo shows its name there. `hover` under the
+until it is opened. So does one you marked as unread, with "Unread"; if it was open
+then, the word stays until you open it again. A harness with no logo shows its name there. `hover` under the
 pointer, `selected` when open.
 Under the pointer, an open chat's age gives way to a clock (`Icon::Clock`),
 which opens the choices for snoozing it, and "Complete" with a check, in 12 px
@@ -820,9 +829,10 @@ which opens the choices for snoozing it, and "Complete" with a check, in 12 px
 fill, and its word and icon turn `text`: the row under it is already
 `hover`, which in the light palette is the same as `button`, so the button
 needs the darker step to stand apart. A right click opens a menu with
-"Complete", "Snooze…", "Copy link" and "Delete" in `danger`, which asks for confirmation. A
-snoozed chat's has "Wake" first and no "Snooze…"; a completed chat's has
-"Reopen", "Copy link" and "Delete". The keyboard on a row, or on a button in it, shows the
+"Complete", "Snooze…", "Mark as unread", "Rename…", "Copy link" and "Delete" in `danger`,
+which asks for confirmation. A snoozed chat's has "Wake" first and no "Snooze…"; a
+completed chat's has "Reopen", "Rename…", "Copy link" and "Delete". "Mark as unread" is
+left out while the chat works or asks, and when its row already says something new. The keyboard on a row, or on a button in it, shows the
 same buttons as the pointer does. A chat that does nothing itself while its
 subagents do says so on its status line: "2 subagents working", or "A subagent
 needs your answer" in `accent`.
@@ -1162,7 +1172,7 @@ message, whichever it is closer to, and goes into `fixtures/gallery.jsonl`.
   background", then "failed" or "stopped". A subagent's is "working", "needs
   your answer", "done", "failed", "stopped" or "cut off". A chat's status, in
   the sidebar or at the end of the transcript, is a short phrase in
-  sentence case: "Diving…", "Needs your answer", "New reply", "Woke up",
+  sentence case: "Diving…", "Needs your answer", "New reply", "Woke up", "Unread",
   "Running in background", "2 subagents working".
 - What the user starts and reads is a "chat", also when an agent started it.
   "Subagent" says how two chats are related, so it is only used where the other
@@ -1204,7 +1214,8 @@ an entry when it is fixed.
    setting while the app runs takes effect the next time it is opened.
 3. **Menus are only half usable from the keyboard.** Tab reaches their rows,
    but the keyboard does not move into a menu when it opens, and Up, Down and
-   Escape do nothing in it, apart from the menus with a search. "Delete"
-   and "Reopen" are only in the menu that a right click opens.
+   Escape do nothing in it, apart from the menus with a search. "Delete",
+   "Reopen", "Rename…" and "Mark as unread" are only in the menu that a right click
+   opens.
 4. **A long screen does not follow the keyboard.** Tab can reach a control that
    is scrolled out of view, in Settings for example.

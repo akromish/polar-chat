@@ -3,13 +3,13 @@ use polar_core::{PlanStatus, PlanStep};
 
 use crate::composer;
 use crate::theme;
-use crate::ui::{Icon, icon};
+use crate::ui::{Icon, icon, working};
 
 const ROW_HEIGHT: f32 = 20.;
 
 const DOT_SIZE: f32 = 8.;
 
-pub fn plan_card(steps: &[PlanStep]) -> Option<AnyElement> {
+pub fn plan_card(steps: &[PlanStep], is_waiting: bool) -> Option<AnyElement> {
     if steps.is_empty() {
         return None;
     }
@@ -29,13 +29,18 @@ pub fn plan_card(steps: &[PlanStep]) -> Option<AnyElement> {
         .bg(theme::surface())
         .text_size(px(theme::TEXT_SIZE))
         .line_height(px(ROW_HEIGHT))
-        .children(steps.iter().enumerate().map(row));
+        .children(
+            steps
+                .iter()
+                .enumerate()
+                .map(|(index, step)| row(index, step, is_waiting)),
+        );
     let column = composer::column().child(card);
     let centered = div().w_full().flex().justify_center().child(column);
     Some(centered.into_any_element())
 }
 
-fn row((index, step): (usize, &PlanStep)) -> impl IntoElement {
+fn row(index: usize, step: &PlanStep, is_waiting: bool) -> impl IntoElement {
     let color = match step.status {
         PlanStatus::Working => theme::text(),
         PlanStatus::Pending | PlanStatus::Done => theme::muted(),
@@ -55,7 +60,7 @@ fn row((index, step): (usize, &PlanStep)) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(mark(step.status)),
+                .child(mark(step.status, is_waiting)),
         )
         .child(
             div()
@@ -65,14 +70,17 @@ fn row((index, step): (usize, &PlanStep)) -> impl IntoElement {
         )
 }
 
-fn mark(status: PlanStatus) -> AnyElement {
+fn mark(status: PlanStatus, is_waiting: bool) -> AnyElement {
     let dot = div().size(px(DOT_SIZE)).rounded_full();
     match status {
         PlanStatus::Pending => dot
             .border_1()
             .border_color(theme::muted())
             .into_any_element(),
-        PlanStatus::Working => dot.bg(theme::text()).into_any_element(),
+        PlanStatus::Working if is_waiting => dot.bg(theme::text()).into_any_element(),
+        PlanStatus::Working => {
+            working(px(theme::COMPACT_ICON_SIZE), theme::text()).into_any_element()
+        }
         PlanStatus::Done => icon(Icon::Check)
             .size(px(theme::COMPACT_ICON_SIZE))
             .text_color(theme::muted())
@@ -108,6 +116,6 @@ mod tests {
         };
         let steps = [PlanStatus::Done, PlanStatus::Working, PlanStatus::Pending].map(step);
         assert_eq!(progress(&steps), "Plan, 1 of 3 done");
-        assert!(plan_card(&[]).is_none());
+        assert!(plan_card(&[], false).is_none());
     }
 }

@@ -573,7 +573,7 @@ turns and validates what it emits.
   before anything else lets the work run.
 - A question before something that cannot be undone is a `Question` in
   `workspace.rs`, drawn by `render_question`. Add a kind there rather than
-  another dialog.
+  another dialog. Renaming a chat is one too, with a field instead of a warning.
 - Both screens write in a `MessageInput` (`message_input.rs`): the text
   field, what is attached, and why something could not be. It turns drops,
   pasted files and pasted images into uploads. Pasted text wins over a
@@ -1192,6 +1192,9 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   turn the user stopped sets nothing). The runtime does not know what is on
   screen, so the workspace clears it with `mark_seen`: at once for the open
   chat, else when the chat is opened. Seeing is not activity either.
+  `Unseen::Marked` is the user's own mark. It can be put on the open chat, so what
+  marks a chat seen only because it is on screen goes through `see_news`, which
+  leaves it alone. Opening the chat or writing to it clears it.
 - `status_changed_at` in `meta.json` is when a chat last started working,
   stopped working, asked, was answered, or was completed, reopened, snoozed or
   woken. The sidebar's sections (`core`'s `Sections`) are ordered by it through
