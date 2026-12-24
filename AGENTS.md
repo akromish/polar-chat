@@ -766,6 +766,27 @@ choices on the home screen, which a draft keeps as its `Choices`.
   here.
 - What is written in a chat's own composer is not a draft and is not saved.
 
+## Back and forward
+
+The rules come from how Orca does it, and the shortcuts from T3 Code. `core`'s `visits`
+module keeps the list, and `workspace/visits.rs` carries a step out and draws the two
+buttons. `snapshot/visits.rs` tests them in the window.
+
+- A `Visit` is what was on the page: a chat, a draft or a blank page. The panel, a
+  dialog and the Quran are none. The list is not saved.
+- Whatever puts something else on the page calls `note_page_left` first and adds a visit
+  after, as `select`, `new_chat` and `open_draft` do. `go` uses `show_chat` and
+  `show_home` below them, which add nothing, so that a step keeps what is ahead.
+- A blank page that was written on is left as a draft, so `note_page_left` makes its
+  visit that draft's. A chat takes the place of the page it was sent from
+  (`note_page_became`).
+- What is gone is not taken out of the list but passed over (`is_there`), because a chat
+  on another machine can come back. A step never leads to what is already shown.
+- GPUI's text field binds Cmd+[ and Cmd+] to indenting, but passes them on where it
+  cannot indent, as in the composer. In the panel's browser they stay the browser's.
+- macOS reports some swipes, and the side buttons of some mice, as a press of
+  `MouseButton::Navigate` without a release, so the step is taken on the press.
+
 ## The terminal
 
 - `crates/terminal` owns the shell and its screen and is tested without a

@@ -796,6 +796,12 @@ under the pointer and while dragging, and a double click puts the width
 back to 260. Wherever it holds nothing to press, it is a title bar: a drag
 there moves the window, and a double click does what one on a title bar does.
 
+**Back and forward** (`workspace/visits.rs`). Two 28 px icon buttons at the right of
+the "New chat" row, `Icon::ArrowLeft` and `Icon::ArrowRight`, "Go back" and "Go
+forward", also Cmd+[ and Cmd+]. They go through the chats, drafts and blank pages that were on the
+page, as in a web browser. One that leads nowhere keeps its place, with its icon in
+`border` and no hover, like the browser's own two.
+
 **Search.** Under "New chat", a 32 px field with its icon and text in line
 with that button's, reading "Search chats". At rest it is as quiet as the
 button: no fill, no border, `hover` under the pointer, on glass too, where

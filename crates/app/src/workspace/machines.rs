@@ -917,6 +917,7 @@ impl Workspace {
                     }
                     this.remember_machine(&id);
                     if this.active.is_none() {
+                        this.note_page_became(&id);
                         this.clear_search(window, cx);
                         this.select(id, window, cx);
                     }

@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{
-    Context, Div, Entity, EventEmitter, SharedString, Subscription, Task, Window, div, prelude::*,
-    px, relative, size,
+    App, Context, Div, Entity, EventEmitter, SharedString, Subscription, Task, Window, div,
+    prelude::*, px, relative, size,
 };
 use polar_core::{
     Cancel, Choices, Draft, Drafts, HarnessId, Lacks, Load, Message, Model, PermissionMode, Query,
@@ -588,6 +588,16 @@ impl HomeView {
         self.drafts
             .iter()
             .filter(|unsent| self.page.is_listed || unsent.id != self.page.id)
+    }
+
+    pub fn written_page(&self, cx: &App) -> Option<&ThreadId> {
+        let input = self.input.read(cx);
+        let is_written = input.is_hearing() || !input.message(cx).is_blank();
+        is_written.then_some(&self.page.id)
+    }
+
+    pub fn has_page(&self, id: &ThreadId) -> bool {
+        *id == self.page.id || self.drafts.get(id).is_some()
     }
 
     pub fn open_draft(&self) -> Option<&ThreadId> {

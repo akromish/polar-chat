@@ -1,5 +1,5 @@
 use gpui::{ClickEvent, Context, Div, Role, Stateful, Window, div, prelude::*, px, relative};
-use polar_core::{ThreadId, Unsent, age_label};
+use polar_core::{ThreadId, Unsent, Visit, age_label};
 
 use super::{Question, Workspace, row_button, section_heading};
 use crate::home_view::Turn;
@@ -21,7 +21,9 @@ impl Workspace {
             return;
         }
         let mode = self.permission_choice.resolve(&self.threads);
+        self.note_page_left(cx);
         self.show_home(Turn::ToDraft(id.clone(), mode), window, cx);
+        self.visits.add(Visit::Draft(id.clone()));
     }
 
     pub(super) fn is_draft(&self, id: &ThreadId, cx: &gpui::App) -> bool {
@@ -40,13 +42,17 @@ impl Workspace {
         self.ask(Question::Discard { draft: id }, window, cx);
     }
 
-    pub(super) fn discard(&mut self, id: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn discard(&mut self, id: &ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        let was_open = self.is_open_draft(id, cx);
         let mode = self.permission_choice.resolve(&self.threads);
         let discarded = self
             .home
             .update(cx, |home, cx| home.discard(id, mode, window, cx));
         match discarded {
             Ok(()) => {
+                if was_open {
+                    self.visits.replace(Visit::Blank);
+                }
                 self.row_focus.remove(id);
                 self.hovered_row.take_if(|hovered| hovered == id);
             }

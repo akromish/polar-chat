@@ -379,15 +379,23 @@ pub fn icon_button_when(
 ) -> Control {
     match enabled {
         true => icon_button(id, glyph, name).on_click(on_click),
-        false => icon_control(id, Role::Button, name)
-            .unavailable()
-            .flex_none()
-            .size(px(ICON_BUTTON_SIZE))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(icon(glyph).text_color(theme::border())),
+        false => unavailable_icon_button(id, glyph, name),
     }
+}
+
+pub fn unavailable_icon_button(
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    name: impl Into<SharedString>,
+) -> Control {
+    icon_control(id, Role::Button, name)
+        .unavailable()
+        .flex_none()
+        .size(px(ICON_BUTTON_SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(glyph).text_color(theme::border()))
 }
 
 const SWITCH_WIDTH: f32 = 26.;
