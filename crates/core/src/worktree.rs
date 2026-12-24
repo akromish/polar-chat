@@ -485,7 +485,7 @@ impl Taken {
     }
 }
 
-fn short_name(title: &str) -> String {
+pub(crate) fn short_name(title: &str) -> String {
     let loses_letters = title
         .chars()
         .any(|letter| letter.is_alphabetic() && !letter.is_ascii());

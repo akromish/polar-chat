@@ -259,14 +259,44 @@ turns and validates what it emits.
   - The level goes along if the new model has it. Switches never do.
   - A message sent to an earlier harness can be edited too. The chat then stays
     on the harness it is on now, which gets what is left as history.
-- A chat works in the base folder (`working_dir` in the settings) or in one of
-  its visible subfolders, its `repo`. A new chat starts on the choice of the
-  chat created last. `None` is a full choice and is remembered like any other:
-  never require a repo or warn about its absence. A remembered repo whose
-  folder is gone is dropped when the home screen opens. Only the base folder is
-  created when it is missing; starting in a repo that is gone is an error,
-  because an empty folder in its place would look like lost work. A chat cannot
-  change its repo.
+- A chat works in a folder that was picked for it, or in a folder of its own.
+  Any folder can be picked. `repo` in `meta.json` is only its name, for the
+  chat's header; `working_dir` says where it is. The picker offers the base
+  folder (`working_dir` in the settings), its visible subfolders, the folders
+  that earlier chats were started in, and macOS's own dialog, which can also
+  make a new folder. `Draft::folders` puts them in order. Without a base folder
+  only the last two are offered. A new chat starts on the choice of the chat
+  created last. `None` is a full choice and is remembered like any other: never
+  require a repo or warn about its absence. A remembered folder that is gone is
+  dropped when the home screen opens. Starting in a picked folder that is gone
+  is an error, because an empty folder in its place would look like lost work.
+  A chat cannot change its folder.
+- A chat with no repo works in a folder of its own, which `core`'s `own_folder`
+  module makes and gives up. `core/tests/runtime.rs` tests it.
+  - It lives in `chat_folders` from the settings, or in `polar-code` in the
+    home folder: visible, because what an agent writes there is the user's, and
+    without spaces in the path. Nothing is made before a chat needs it.
+  - The chat makes it with its first message, not the home screen, so it is
+    also made on another machine, in `polar-code` in the home folder there.
+    `wants_folder` in `meta.json` says it is still to be made, inside
+    `working_dir`. It is named after the chat's title, as a worktree is. A
+    message that cannot be sent leaves no folder behind.
+  - Never give it a path that a chat names as its `working_dir`, also when
+    that folder is gone, or the old chat would come back into the new one's
+    files.
+  - `own_folder` says that `working_dir` was made for this chat, and only that
+    chat gives it up. A subagent works in its parent's and has no `own_folder`.
+  - Deleting the chat removes the folder only if it holds nothing
+    (`ThreadStore::delete`). Finder's `.DS_Store` counts as nothing. Never
+    remove one that holds something: it is the user's work.
+  - A chat's own folder and a worktree are never offered as a place to start
+    (`started_in` in `draft.rs`). A chat in a worktree counts for the folder
+    its worktree was made from.
+  - A chat from before all this with no `repo` worked in the base folder of its
+    time. It counts for the base folder if that is still the base, so the next
+    chat starts there too. `workspace` in the data folder, which chats shared
+    when no base folder was set, is not offered: those chats stay there, and
+    new ones get a folder of their own.
 - A chat can start in a git worktree of its own, which `core`'s `worktree`
   module makes and removes. The harness is only started in that folder and is
   told nothing. The home screen offers it when `Source::of` finds a git
@@ -300,7 +330,8 @@ turns and validates what it emits.
   - Its branch goes only if its commits are on another branch, a remote branch
     of another name or a tag. A squash-merged branch looks unmerged and stays.
   - The folder is renamed aside before it is deleted, so it goes whole or not
-    at all. `finish_removals` deletes what a quit left half done. Never run
+    at all. `finish_removals` deletes what a quit left half done, beside the
+    base folder and beside every repository a chat has a worktree from. Never run
     `git worktree prune`: it forgets worktrees on a disk that is not mounted.
   - A completed chat gives its worktree up after a day (`worktree::due`), if
     `Fate` says that nothing would be lost. `workspace/worktrees.rs` looks at start
@@ -1170,6 +1201,15 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   folder of its images. `last_machine` is where the last new chat was started.
 - A draft is a folder in the data folder's `drafts`: `draft.json`, with a `version`,
   and its images in `images`, like a chat's. An attached file or folder is only a path.
+- `folder` in a `draft.json` is the folder picked for the draft. Older drafts have
+  `repo` instead, the name of a subfolder of the base folder, which is still read
+  and no longer written. A draft with neither gets a folder of its own, also an
+  older one, which meant the base folder.
+- `wants_folder` and `own_folder` in `meta.json` are about a chat's own folder, and
+  are left out when false. `repo` is the name of the folder that was picked. In
+  files from before any folder could be picked, it is a subfolder of the base.
+- `chat_folders` in `settings.json` is where the chats' own folders are made on this
+  Mac. Changing it moves nothing: a chat keeps the folder it has.
 - `queue` in `meta.json` holds the messages that wait to be sent, with their
   images already in the chat's `images` folder. Whether one was being steered
   is not saved: after a restart it is an ordinary waiting message.

@@ -109,6 +109,7 @@ pub struct AgentCommand {
 #[serde(default)]
 pub struct Settings {
     pub working_dir: Option<PathBuf>,
+    pub chat_folders: Option<PathBuf>,
     pub permission_mode: PermissionChoice,
     pub default_harness: Option<HarnessId>,
     pub theme: ThemeChoice,
@@ -179,10 +180,14 @@ impl Settings {
         }
     }
 
-    pub fn resolve_working_dir(&self, data_dir: &Path) -> PathBuf {
-        match &self.working_dir {
+    pub fn resolve_working_dir(&self) -> Option<PathBuf> {
+        self.working_dir.as_deref().map(paths::expand_home)
+    }
+
+    pub fn resolve_chat_folders(&self, data_dir: &Path) -> PathBuf {
+        match &self.chat_folders {
             Some(configured) => paths::expand_home(configured),
-            None => paths::default_working_dir(data_dir),
+            None => paths::default_chat_folders(data_dir),
         }
     }
 
@@ -394,6 +399,7 @@ mod tests {
         let path = dir.path().join("nested").join("settings.json");
         let settings = Settings {
             working_dir: Some("~/git".into()),
+            chat_folders: Some("~/scratch".into()),
             permission_mode: PermissionChoice::Mode(PermissionMode::AcceptEdits),
             default_harness: Some(HarnessId::new("claude")),
             theme: ThemeChoice::Light,
@@ -424,17 +430,30 @@ mod tests {
     }
 
     #[test]
-    fn the_working_folder_is_the_configured_one_or_the_apps_own() {
-        let data_dir = Path::new("/data");
-        assert_eq!(
-            Settings::default().resolve_working_dir(data_dir),
-            Path::new("/data/workspace")
-        );
+    fn there_is_a_base_folder_only_if_one_is_configured() {
+        assert_eq!(Settings::default().resolve_working_dir(), None);
 
         let configured: Settings = serde_json::from_str(r#"{"working_dir": "~/git"}"#).unwrap();
         assert_eq!(
-            configured.resolve_working_dir(data_dir),
-            dirs::home_dir().unwrap().join("git")
+            configured.resolve_working_dir(),
+            Some(dirs::home_dir().unwrap().join("git"))
+        );
+    }
+
+    #[test]
+    fn the_chats_own_folders_are_in_the_home_folder_unless_configured() {
+        let data_dir = Path::new("/data");
+        let home = dirs::home_dir().unwrap();
+        assert_eq!(
+            Settings::default().resolve_chat_folders(data_dir),
+            home.join("polar-code")
+        );
+
+        let configured: Settings =
+            serde_json::from_str(r#"{"chat_folders": "~/scratch"}"#).unwrap();
+        assert_eq!(
+            configured.resolve_chat_folders(data_dir),
+            home.join("scratch")
         );
     }
 

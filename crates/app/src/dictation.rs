@@ -17,8 +17,12 @@ pub struct Dictation {
 }
 
 impl Dictation {
-    pub fn new(engine: Option<Arc<dyn Dictate>>, words: Vec<String>, working_dir: &Path) -> Self {
-        let mut folders = paths::visible_folders(working_dir);
+    pub fn new(
+        engine: Option<Arc<dyn Dictate>>,
+        words: Vec<String>,
+        working_dir: Option<&Path>,
+    ) -> Self {
+        let mut folders = working_dir.map(paths::visible_folders).unwrap_or_default();
         folders.truncate(MOST_FOLDERS);
         Self {
             engine,

@@ -105,7 +105,8 @@ fn start(cx: &mut App) -> Result<()> {
         cx,
     );
 
-    let mut working_dir = settings.resolve_working_dir(&data_dir);
+    let mut working_dir = settings.resolve_working_dir();
+    let chat_folders = settings.resolve_chat_folders(&data_dir);
     let mut startup_problem = startup_problem;
     if let Err(error) = browser_stores {
         startup_problem = Some(SharedString::from(format!(
@@ -121,13 +122,11 @@ fn start(cx: &mut App) -> Result<()> {
             None
         }
     };
-    if settings.working_dir.is_some() && !working_dir.is_dir() {
+    if let Some(missing) = working_dir.take_if(|folder| !folder.is_dir()) {
         startup_problem = Some(SharedString::from(format!(
-            "The working_dir in settings.json, {}, is not a folder. New chats will use {} instead.",
-            working_dir.display(),
-            paths::default_working_dir(&data_dir).display(),
+            "The working_dir in settings.json, {}, is not a folder, so its folders are not offered.",
+            missing.display(),
         )));
-        working_dir = paths::default_working_dir(&data_dir);
     }
 
     let harnesses = installed_harnesses(&settings);
@@ -164,6 +163,7 @@ fn start(cx: &mut App) -> Result<()> {
                         harnesses,
                         default_harness: settings.default_harness,
                         working_dir,
+                        chat_folders,
                         permission_mode: settings.permission_mode,
                         theme: settings.theme,
                         follow_up: settings.follow_up,

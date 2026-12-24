@@ -266,7 +266,8 @@ mod tests {
             harness: Some(HarnessId::new("claude")),
             pick: ModelPick::new(Some("opus".into()), None, ["fast".to_owned()]),
             permission_mode: PermissionMode::Plan,
-            repo: Some("polar-code".into()),
+            folder: Some("/work/polar-code".into()),
+            repo: None,
             new_worktree: true,
             machine: Some("tower".into()),
         }

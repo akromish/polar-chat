@@ -9,10 +9,14 @@ use super::Workspace;
 const LOOK_EVERY: Duration = Duration::from_secs(60 * 60);
 
 impl Workspace {
-    pub(super) fn keep_worktrees_tidy(&self, base: PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn keep_worktrees_tidy(&self, folders: Vec<PathBuf>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            cx.background_spawn(async move { worktree::finish_removals(&base) })
-                .await;
+            cx.background_spawn(async move {
+                for folder in folders {
+                    worktree::finish_removals(&folder);
+                }
+            })
+            .await;
             while put_away_what_is_due(&this, cx).await.is_ok() {
                 cx.background_executor().timer(LOOK_EVERY).await;
             }

@@ -327,7 +327,12 @@ fn user_message(text: &str) -> ItemKind {
     }
 }
 
-const REPOS: [&str; 2] = ["No repo, The folder that holds them all", "jobradar"];
+const REPOS: [&str; 4] = [
+    "No repo, A folder of its own",
+    "workspace, The folder that holds them all",
+    "jobradar",
+    "Choose folder\u{2026}",
+];
 const MODELS: [&str; 4] = ["Fable 5.2", "Haiku 5.5", "Opus 5.5, Default", "Sonnet 5.5"];
 
 #[test]

@@ -223,7 +223,21 @@ terminal's name.
 
 ## Where chats work
 
-Set one folder in `settings.json`, somewhere that contains your work:
+Nothing has to be picked before you can ask something. With no repo picked, a
+chat gets a folder of its own in `~/polar-code`, named after the chat, so an
+agent does not start among your files and two chats do not write over each
+other. The folder is made when you send the first message. What the agent
+writes there is yours: deleting the chat removes the folder only if it is
+empty.
+
+To work somewhere else, pick a folder under the message box. "Choose folder…"
+opens macOS's dialog, where you can take any folder or make a new one, whether
+or not it uses git. The agent and the chat's terminal then start there, and the
+chat keeps that folder for good. Folders you have used are offered again, and
+the next new chat starts with the same choice, a folder or none, until you pick
+another.
+
+If your work is in one place, name it in `settings.json`:
 
 ```json
 {
@@ -231,19 +245,13 @@ Set one folder in `settings.json`, somewhere that contains your work:
 }
 ```
 
-With no repo picked, a chat starts in that folder, and you tell the agent where
-to go in the conversation ("in jobradar, fix the login bug"). Nothing has to be
-picked before you can ask something. A short `AGENTS.md` in the folder, listing
-what each subfolder is, helps the agent find its way.
+Its subfolders are then offered too, without the hidden ones, and so is the
+folder itself. A chat started in it can be told where to go in the conversation
+("in jobradar, fix the login bug"), and a short `AGENTS.md` there, listing what
+each subfolder is, helps the agent find its way.
 
-To start inside one of the subfolders instead, pick it under the message box.
-Any subfolder can be picked, whether or not it uses git; hidden ones are left
-out. The agent and the chat's terminal then start there, and the chat keeps
-that repo for good. The next new chat starts with the same choice, a repo or
-none, until you pick another.
-
-Until you set the folder, chats share an empty one of the app's own, so an
-agent does not start among your files.
+`"chat_folders": "~/scratch"` puts the chats' own folders somewhere other than
+`~/polar-code`. Chats that already have one keep it.
 
 ### A worktree for one chat
 
@@ -303,7 +311,8 @@ use the machine's Tailscale name.
    that holds your repos there.
 
 The home screen then has a menu for the machine. Its repos, harnesses and models
-are the ones of the machine you pick, and so is a new worktree. Chats from every
+are the ones of the machine you pick, and so is a new worktree. A chat with no
+repo gets its folder in `~/polar-code` on that machine. Chats from every
 machine are in one sidebar, each with its machine's name, and search looks
 through all of them.
 

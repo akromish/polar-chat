@@ -404,6 +404,9 @@ fn a_file_there_is_shown_here_and_the_browser_stays_shut() {
     std::fs::write(pc.dir.path().join("git/plan.md"), "# The plan\n\nWalk.").unwrap();
     let mut app = open_beside(&pc);
     go_there(&mut app);
+    let (home, base) = (app.home(), pc.dir.path().join("git"));
+    app.cx
+        .update(|cx| home.update(cx, |home, cx| home.pick_folder(Some(&base), cx)));
     let (thread, _) = start_there(&mut app, "Make a plan");
     sent_first(&mut app, &crew);
     let chat = id_of(&mut app, &thread);
@@ -524,12 +527,13 @@ fn open_draft(app: &mut Harnessed, title: &str) {
     app.cx.run_until_parked();
 }
 
-fn draft_for(machine: &str) -> Choices {
+fn draft_for(machine: &str, folder: &Path) -> Choices {
     Choices {
         harness: Some(HarnessId::new("claude")),
         pick: ModelPick::default(),
         permission_mode: PermissionMode::Plan,
-        repo: Some("radio".into()),
+        folder: Some(folder.to_owned()),
+        repo: None,
         new_worktree: false,
         machine: Some(machine.into()),
     }
@@ -574,6 +578,8 @@ fn a_draft_keeps_its_choices_until_its_machine_can_be_reached() {
     let pc = Pc::new(&crew);
     pc.unplug();
     let waits = ThreadId::generate();
+    let radio = pc.dir.path().join("git/radio");
+    let (there, gone) = (radio.clone(), Path::new("/attic/git/radio"));
     let demo = Arc::new(ReplayHarness::demo(Duration::ZERO));
     let known = pc.known();
     let mut app = open_workspace_changed(
@@ -582,11 +588,11 @@ fn a_draft_keeps_its_choices_until_its_machine_can_be_reached() {
         |_| {},
         |options| {
             known(options);
-            for (id, text, machine) in [
-                (waits.clone(), "Tune the radio", "pc"),
-                (ThreadId::generate(), "Old plans", "attic"),
+            for (id, text, machine, folder) in [
+                (waits.clone(), "Tune the radio", "pc", there.as_path()),
+                (ThreadId::generate(), "Old plans", "attic", gone),
             ] {
-                let choices = draft_for(machine);
+                let choices = draft_for(machine, folder);
                 options.drafts.keep(&id, &text.into(), choices).unwrap();
             }
         },
@@ -606,7 +612,7 @@ fn a_draft_keeps_its_choices_until_its_machine_can_be_reached() {
     open_draft(&mut app, "Tune the radio");
     new_chat(&mut app);
     let kept = Drafts::open(app._data.path()).unwrap();
-    assert_eq!(kept.get(&waits).unwrap().choices, draft_for("pc"));
+    assert_eq!(kept.get(&waits).unwrap().choices, draft_for("pc", &radio));
 
     open_draft(&mut app, "Tune the radio");
     pc.plug_in();

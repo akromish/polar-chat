@@ -1,6 +1,6 @@
 # Privacy policy for Polar Code
 
-Effective and last updated: 2026-12-23
+Effective and last updated: 2026-12-24
 
 Polar Code is a free, open-source Mac app by
 [akromish](https://github.com/akromish). It has no account and no server of its
@@ -19,6 +19,9 @@ These are in `~/Library/Application Support/Polar Code` unless noted:
   return to them.
 - **Drafts** of new chats, with their attached images, until you send or discard
   them.
+- **A folder for each chat that you start with no repo picked**, in
+  `~/polar-code` unless you set another place. The coding agent works there, and
+  what it writes there is yours.
 - **The Quran's text and fonts**, so it opens without a connection.
 - **The verse and reading you were last on**, so the reader can return there.
   This can say something about your religion, which many laws treat as
@@ -96,7 +99,9 @@ allow to read files on your Mac could read the app's files too.
 
 The files are yours to open, copy or correct. To delete:
 
-- **A chat:** delete it in the app. This removes its folder. The coding agent
+- **A chat:** delete it in the app. This removes what the app kept of it. The
+  folder the agent worked in stays, with one exception: a folder that was made
+  for the chat is removed if it is empty. The coding agent
   may keep its own history of the chat, on your Mac or with its provider; delete
   that with the agent.
 - **Chats on another machine:** delete them in the app while it is connected.

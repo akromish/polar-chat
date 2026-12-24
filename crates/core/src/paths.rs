@@ -8,6 +8,8 @@ pub const DATA_DIR_ENV: &str = "POLAR_CODE_DATA_DIR";
 
 const APP_DIR_NAME: &str = "Polar Code";
 
+const CHAT_FOLDERS: &str = "polar-code";
+
 fn data_dir_override() -> Option<PathBuf> {
     env::var_os(DATA_DIR_ENV)
         .filter(|dir| !dir.is_empty())
@@ -42,8 +44,15 @@ pub fn quran_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("quran")
 }
 
-pub fn default_working_dir(data_dir: &Path) -> PathBuf {
-    data_dir.join("workspace")
+pub fn chat_folders_in(home: &Path) -> PathBuf {
+    home.join(CHAT_FOLDERS)
+}
+
+pub fn default_chat_folders(data_dir: &Path) -> PathBuf {
+    match dirs::home_dir() {
+        Some(home) => chat_folders_in(&home),
+        None => data_dir.join(CHAT_FOLDERS),
+    }
 }
 
 pub fn expand_home(path: &Path) -> PathBuf {
@@ -103,9 +112,38 @@ pub fn abbreviate(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
+pub fn brief(shown: &str, most: usize) -> String {
+    if shown.chars().count() <= most {
+        return shown.to_owned();
+    }
+    let mut kept = String::new();
+    for part in shown.rsplit('/') {
+        if !kept.is_empty() && kept.chars().count() + part.chars().count() + 3 > most {
+            break;
+        }
+        kept = match kept.is_empty() {
+            true => part.to_owned(),
+            false => format!("{part}/{kept}"),
+        };
+    }
+    format!("\u{2026}/{kept}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_path_keeps_its_end() {
+        assert_eq!(brief("~/code", 12), "~/code");
+        assert_eq!(brief("~/work/clients/acme", 16), "\u{2026}/clients/acme");
+        assert_eq!(brief("~/work/clients/acme", 8), "\u{2026}/acme");
+        assert_eq!(
+            brief("/srv/a-very-long-name", 8),
+            "\u{2026}/a-very-long-name",
+            "the last name is never cut"
+        );
+    }
 
     #[test]
     fn a_leading_tilde_becomes_the_home_folder() {

@@ -200,7 +200,8 @@ fn stand_in_options(
         drafts: Drafts::open(data).unwrap(),
         harnesses: registry,
         default_harness: None,
-        working_dir,
+        working_dir: Some(working_dir),
+        chat_folders: data.join("own"),
         permission_mode: PermissionChoice::default(),
         theme: ThemeChoice::Dark,
         follow_up: FollowUp::default(),
@@ -273,6 +274,13 @@ impl Harnessed {
                 Some((workspace.active_thread()?, workspace.active_view()?))
             })
             .unwrap()
+    }
+
+    fn work_in_the_base_folder(&mut self) {
+        let base = self._data.path().join("workspace");
+        let home = self.home();
+        self.cx
+            .update(|cx| home.update(cx, |home, cx| home.pick_folder(Some(&base), cx)));
     }
 
     fn start_chat(&mut self, text: &str) -> (Entity<Thread>, Entity<ThreadView>) {
@@ -1573,6 +1581,7 @@ fn a_chat_starts_in_the_picked_repo_and_so_does_the_next_one() {
     const SIZE: (f32, f32) = (1100., 720.);
     let mut app = open_workspace_with(two_harnesses(), SIZE, |_| {});
     let base = app._data.path().join("workspace");
+    let own = app._data.path().join("own");
     let home = app.home();
     app.wait_until("the models are listed", |cx| {
         home.read(cx).model_id().is_some()
@@ -1581,14 +1590,36 @@ fn a_chat_starts_in_the_picked_repo_and_so_does_the_next_one() {
         home.update(cx, |home, cx| {
             assert_eq!(home.repo(), None);
             assert_eq!(home.repos(), ["jobradar"]);
+            let offered = home.offered_repos();
+            let offered: Vec<(&str, Option<&str>)> = offered
+                .iter()
+                .map(|(name, means)| (name.as_str(), means.as_deref()))
+                .collect();
+            assert_eq!(
+                offered,
+                [
+                    ("No repo", Some("A folder of its own")),
+                    ("workspace", Some("The folder that holds them all")),
+                    ("jobradar", None),
+                    ("Choose folder\u{2026}", None),
+                ]
+            );
+            assert!(
+                home.place().starts_with("New folder in "),
+                "{}",
+                home.place()
+            );
             home.choose(&HarnessId::new(ReplayHarness::ID), None, None, cx);
         });
     });
+    assert!(!own.exists(), "nothing is made before a chat needs it");
 
     let (without, _) = app.start_chat("Look around");
+    let alone = own.join("look-around");
     app.cx.update(|cx| {
         let meta = without.read(cx).state().meta().clone();
-        assert_eq!((meta.working_dir, meta.repo), (base.clone(), None));
+        assert_eq!((&meta.working_dir, &meta.repo), (&alone, &None));
+        assert!(meta.own_folder && alone.is_dir());
     });
 
     for index in 0..24 {
@@ -1610,8 +1641,8 @@ fn a_chat_starts_in_the_picked_repo_and_so_does_the_next_one() {
         });
     });
     const PICKER: (f32, f32) = (690., 433.);
-    const FIRST_REPO: (f32, f32) = (506., 165.);
-    const LAST_REPO: (f32, f32) = (506., 390.);
+    const FIRST_REPO: (f32, f32) = (506., 193.);
+    const LAST_REPO: (f32, f32) = (506., 362.);
     app.click(PICKER.0, PICKER.1);
     app.save_snapshot("home-repos.png", SIZE);
     let scroll = |app: &mut Harnessed, by: f32| {
@@ -1671,6 +1702,39 @@ fn a_chat_starts_in_the_picked_repo_and_so_does_the_next_one() {
         assert_eq!(home.read(cx).repo(), None, "a repo that is gone is dropped");
         assert_eq!(home.read(cx).problem(), None);
     });
+
+    let elsewhere = app._data.path().join("clients").join("blog");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    app.cx.update(|cx| {
+        home.update(cx, |home, cx| home.pick_folder(Some(&elsewhere), cx));
+    });
+    let (outside, _) = app.start_chat("Write the post");
+    app.cx.update(|cx| {
+        let meta = outside.read(cx).state().meta().clone();
+        assert_eq!(meta.working_dir, elsewhere);
+        assert_eq!(meta.repo.as_deref(), Some("blog"));
+        assert!(!meta.own_folder);
+    });
+    new_chat(&mut app);
+    app.cx.update(|cx| {
+        let home = home.read(cx);
+        assert_eq!(home.folder(), Some(elsewhere.as_path()));
+        let offered = home.offered_repos();
+        assert!(
+            offered.iter().any(|(name, _)| name == "blog"),
+            "{offered:?}"
+        );
+    });
+
+    app.window
+        .update(&mut app.cx, |workspace, window, cx| {
+            let id = without.read(cx).state().meta().id.clone();
+            workspace.ask_to_delete(id, window, cx);
+            workspace.confirm_question(window, cx);
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+    assert!(!alone.exists(), "an empty folder goes with its chat");
 }
 
 #[test]
@@ -4582,6 +4646,7 @@ fn open_chat_with_tools(window_size: (f32, f32)) -> (Harnessed, Toolbox) {
         |_| {},
         |options| options.app_tools = Some(tools),
     );
+    app.work_in_the_base_folder();
     let (thread, _) = app.start_chat("Show me the demo");
     let chat = app
         .cx
@@ -4918,6 +4983,7 @@ fn files_a_chat_names_or_changed_open_in_the_panel() {
         .map(|line| format!("fn step_{line}() {{}}\n"))
         .collect();
     app.write_file("workspace/src/steps.rs", code.as_bytes());
+    app.work_in_the_base_folder();
     let (thread, view) = app.start_chat("write the report");
     app.wait_until("the turn ends", |cx| {
         !thread.read(cx).state().transcript().is_turn_active()

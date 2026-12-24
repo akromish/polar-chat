@@ -1,5 +1,6 @@
 use std::fs;
 use std::ops::Deref;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -21,6 +22,7 @@ use crate::harness::{
 };
 use crate::message::{Message, Upload};
 use crate::model::RunSettings;
+use crate::own_folder;
 use crate::paths;
 use crate::plan::PLAN_FLAG;
 use crate::snooze::Snooze;
@@ -388,10 +390,18 @@ impl ThreadRuntime {
             true => title_from(&message.headline()),
             false => self.state.meta.title.clone(),
         };
+        let made_in = self.make_own_folder(&title)?;
         let work = self.worktree_work(&title);
-        let events = match work {
-            Some(_) => None,
-            None => self.deliver(&self.with_notes(&message, history.clone()))?,
+        let delivered = match work {
+            Some(_) => Ok(None),
+            None => self.deliver(&self.with_notes(&message, history.clone())),
+        };
+        let events = match delivered {
+            Ok(events) => events,
+            Err(error) => {
+                self.unmake_own_folder(made_in);
+                return Err(error);
+            }
         };
         self.carries_history = self.state.meta.handoff.is_some() && !is_command(&message.text);
         let returnable = message.clone();
@@ -457,6 +467,29 @@ impl ThreadRuntime {
             events,
             worktree,
         })
+    }
+
+    fn make_own_folder(&mut self, title: &str) -> Result<Option<PathBuf>> {
+        if !self.state.meta.wants_folder {
+            return Ok(None);
+        }
+        let named = self.store.list()?.into_iter();
+        let named: Vec<PathBuf> = named.map(|chat| chat.working_dir).collect();
+        let parent = self.state.meta.working_dir.clone();
+        let folder = own_folder::make(&parent, title, &named)?;
+        self.state.meta.work_in_own(folder);
+        Ok(Some(parent))
+    }
+
+    fn unmake_own_folder(&mut self, made_in: Option<PathBuf>) {
+        let Some(parent) = made_in else {
+            return;
+        };
+        let meta = &mut self.state.meta;
+        fs::remove_dir(&meta.working_dir).ok();
+        meta.working_dir = parent;
+        meta.wants_folder = true;
+        meta.own_folder = false;
     }
 
     fn worktree_work(&self, title: &str) -> Option<Work> {

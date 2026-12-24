@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use anyhow::Result;
@@ -180,7 +180,7 @@ impl Workspace {
             machine,
         };
         let (base, waiting) = (connection.machine.folder.clone(), connection.waiting());
-        let draft = self.new_draft(HarnessRegistry::default(), &[]);
+        let draft = self.new_draft(HarnessRegistry::default(), &[], None);
         let link = connection.place.link.clone();
         self.home.update(cx, |home, cx| {
             home.add_machine(&name, link, draft, base, waiting, cx)
@@ -190,9 +190,14 @@ impl Workspace {
         Ok(())
     }
 
-    fn new_draft(&self, harnesses: HarnessRegistry, chats: &[ThreadMeta]) -> Draft {
+    fn new_draft(
+        &self,
+        harnesses: HarnessRegistry,
+        chats: &[ThreadMeta],
+        base: Option<&Path>,
+    ) -> Draft {
         let mode = self.permission_choice.resolve(&self.threads);
-        Draft::new(harnesses, chats, self.default_harness.clone(), mode)
+        Draft::new(harnesses, chats, base, self.default_harness.clone(), mode)
     }
 
     fn show_machines(&self, cx: &mut Context<Self>) {
@@ -381,7 +386,7 @@ impl Workspace {
         self.updates.update(cx, |updates, cx| {
             updates.set_harnesses(name, &harnesses, cx)
         });
-        let draft = self.new_draft(harnesses, &metas);
+        let draft = self.new_draft(harnesses, &metas, Some(&folder));
         self.home.update(cx, |view, cx| {
             view.machine_ready(name, draft, folder, home, cx);
             for (harness, models) in models.iter() {

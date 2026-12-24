@@ -1,12 +1,12 @@
-{"protocol":2}
-{"to_host":{"hello":{"protocol":2,"client":"c-1","folder":"~/git","naming":{"harness":"claude","model":"off"}}}}
+{"protocol":3}
+{"to_host":{"hello":{"protocol":3,"client":"c-1","folder":"~/git","naming":{"harness":"claude","model":"off"}}}}
 {"to_host":"status"}
 {"to_host":{"retire":{"only_if_idle":true}}}
 {"to_host":{"watch":"019b0000-0000-7000-8000-000000000001"}}
 {"to_host":{"unwatch":"019b0000-0000-7000-8000-000000000001"}}
 {"to_host":{"panel_answer":{"call":3,"output":{"content":[{"type":"text","text":"done"}],"isError":false}}}}
 {"to_host":"ping"}
-{"to_host":{"ask":{"id":1,"settled":1,"ask":{"start":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"message":{"text":"Look at this","uploads":[{"image":{"name":"shot.png","data":"iVBORw0KGgo="}},{"file":{"path":"/home/me/a.txt"}},{"chat":{"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build"}}]}}}}}}
+{"to_host":{"ask":{"id":1,"settled":1,"ask":{"start":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/polar-code","wants_folder":true,"session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"message":{"text":"Look at this","uploads":[{"image":{"name":"shot.png","data":"iVBORw0KGgo="}},{"file":{"path":"/home/me/a.txt"}},{"chat":{"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build"}}]}}}}}}
 {"to_host":{"ask":{"id":2,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"submit":{"message":{"text":"Go on"},"how":"steer"}}}}}}}
 {"to_host":{"ask":{"id":3,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"send_queued":"q"}}}}}}
 {"to_host":{"ask":{"id":4,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":{"edit_queued":"q"}}}}}}
@@ -42,9 +42,9 @@
 {"to_host":{"ask":{"id":34,"settled":1,"ask":{"locate":{"links":["src/main.rs:4"],"folders":["/home/me/git/app"]}}}}}
 {"to_host":{"ask":{"id":35,"settled":1,"ask":{"installed":"claude"}}}}
 {"to_host":{"ask":{"id":36,"settled":1,"ask":{"update":{"harness":"claude","wanted":"2.1.357"}}}}}
-{"to_app":{"welcome":{"protocol":2,"build":"0123","run":"r-1","home":"/home/me","folder":"/home/me/git","harnesses":[{"id":"claude","name":"Claude Code","permission_modes":["ask","plan"],"resume":true,"interrupt":true,"switch_model":true,"app_tools":true,"rewind":true,"usage":true,"steer":true,"background":true,"plan":true}],"models":[["claude",[{"id":"opus","name":"Opus","description":"Best","is_default":true,"efforts":["low","high"],"default_effort":"high","toggles":[]}]]],"chats":[{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"glance":{"activity":"working","busy":true}}]}}}
+{"to_app":{"welcome":{"protocol":3,"build":"0123","run":"r-1","home":"/home/me","folder":"/home/me/git","harnesses":[{"id":"claude","name":"Claude Code","permission_modes":["ask","plan"],"resume":true,"interrupt":true,"switch_model":true,"app_tools":true,"rewind":true,"usage":true,"steer":true,"background":true,"plan":true}],"models":[["claude",[{"id":"opus","name":"Opus","description":"Best","is_default":true,"efforts":["low","high"],"default_effort":"high","toggles":[]}]]],"chats":[{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"glance":{"activity":"working","busy":true}}]}}}
 {"to_app":{"refused":"Too old."}}
-{"to_app":{"status":{"protocol":2,"build":"0123","is_idle":false}}}
+{"to_app":{"status":{"protocol":3,"build":"0123","is_idle":false}}}
 {"to_app":{"retiring":true}}
 {"to_app":{"reply":{"id":1,"result":{"Ok":null}}}}
 {"to_app":{"reply":{"id":35,"result":{"Ok":{"version":"2.1.352","by":"itself","channel":"latest"}}}}}

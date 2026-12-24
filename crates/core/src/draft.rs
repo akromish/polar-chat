@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::event::PermissionMode;
 use crate::harness::{Harness, HarnessId, HarnessRegistry};
 use crate::model::{Effort, Model, ModelPick, Toggle};
+use crate::paths;
 use crate::thread::{DEFAULT_TITLE, ThreadId, ThreadMeta};
 use crate::worktree::Source;
 
@@ -19,11 +20,32 @@ pub struct Choices {
     #[serde(default)]
     pub permission_mode: PermissionMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
+    #[serde(default, skip_serializing)]
     pub repo: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub new_worktree: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Folder {
+    Base(PathBuf),
+    InBase(PathBuf),
+    Elsewhere(PathBuf),
+}
+
+impl Folder {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Base(path) | Self::InBase(path) | Self::Elsewhere(path) => path,
+        }
+    }
+
+    pub fn name(&self) -> String {
+        paths::file_name(self.path())
+    }
 }
 
 pub struct Draft {
@@ -32,15 +54,39 @@ pub struct Draft {
     models: BTreeMap<HarnessId, Vec<Model>>,
     pick: ModelPick,
     wanted_mode: PermissionMode,
-    repo: Option<String>,
+    folder: Option<PathBuf>,
+    known: Vec<PathBuf>,
     source: Option<Source>,
     new_worktree: bool,
+}
+
+fn started_in(chat: &ThreadMeta, chats: &[ThreadMeta], base: Option<&Path>) -> Option<PathBuf> {
+    let folder = &chat.working_dir;
+    let is_a_chats_own = chats
+        .iter()
+        .any(|other| other.own_folder && folder.starts_with(&other.working_dir));
+    if chat.wants_folder || is_a_chats_own {
+        return None;
+    }
+    let worktrees = chats.iter().filter_map(|other| other.worktree.as_ref());
+    let original = worktrees
+        .filter_map(|worktree| {
+            Some(
+                worktree
+                    .source
+                    .join(folder.strip_prefix(&worktree.path).ok()?),
+            )
+        })
+        .next();
+    let folder = original.unwrap_or_else(|| folder.clone());
+    (chat.repo.is_some() || Some(folder.as_path()) == base).then_some(folder)
 }
 
 impl Draft {
     pub fn new(
         harnesses: HarnessRegistry,
         threads: &[ThreadMeta],
+        base: Option<&Path>,
         preferred: Option<HarnessId>,
         permission_mode: PermissionMode,
     ) -> Self {
@@ -51,7 +97,16 @@ impl Draft {
             .chain(newest_first.iter().map(|meta| meta.harness.clone()))
             .find(|id| harnesses.get(id).is_some())
             .or_else(|| harnesses.iter().next().map(|harness| harness.id()));
-        let repo = newest_first.first().and_then(|meta| meta.repo.clone());
+        let folders = newest_first
+            .iter()
+            .map(|meta| started_in(meta, threads, base));
+        let folders: Vec<Option<PathBuf>> = folders.collect();
+        let mut known = Vec::new();
+        for folder in folders.iter().flatten() {
+            if !known.contains(folder) {
+                known.push(folder.clone());
+            }
+        }
         let last_chat = newest_first
             .into_iter()
             .find(|meta| Some(&meta.harness) == harness.as_ref());
@@ -65,7 +120,8 @@ impl Draft {
                 [],
             ),
             wanted_mode: permission_mode,
-            repo,
+            folder: folders.into_iter().next().flatten(),
+            known,
             source: None,
             new_worktree: false,
         }
@@ -76,13 +132,14 @@ impl Draft {
             harness: self.harness.clone(),
             pick: self.pick.clone(),
             permission_mode: self.wanted_mode,
-            repo: self.repo.clone(),
+            folder: self.folder.clone(),
+            repo: None,
             new_worktree: self.new_worktree,
             machine: None,
         }
     }
 
-    pub fn restore(&mut self, choices: Choices) {
+    pub fn restore(&mut self, choices: Choices, base: Option<&Path>) {
         if let Some(harness) = choices.harness
             && self.harnesses.get(&harness).is_some()
         {
@@ -90,7 +147,8 @@ impl Draft {
             self.pick = choices.pick;
             self.wanted_mode = choices.permission_mode;
         }
-        self.select_repo(choices.repo);
+        let named = choices.repo.and_then(|name| Some(base?.join(name)));
+        self.select_folder(choices.folder.or(named));
         self.new_worktree = choices.new_worktree;
     }
 
@@ -203,15 +261,34 @@ impl Draft {
         self.wanted_mode = mode;
     }
 
-    pub fn repo(&self) -> Option<&str> {
-        self.repo.as_deref()
+    pub fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
     }
 
-    pub fn select_repo(&mut self, repo: Option<String>) {
-        if self.repo != repo {
+    pub fn select_folder(&mut self, folder: Option<PathBuf>) {
+        if self.folder != folder {
             self.source = None;
         }
-        self.repo = repo;
+        if let Some(folder) = &folder
+            && !self.known.contains(folder)
+        {
+            self.known.push(folder.clone());
+        }
+        self.folder = folder;
+    }
+
+    pub fn folders(&self, base: Option<&Path>, inside: &[String]) -> Vec<Folder> {
+        let in_base = inside.iter().filter_map(|name| Some(base?.join(name)));
+        let mut rest: Vec<Folder> = in_base.map(Folder::InBase).collect();
+        for folder in &self.known {
+            let is_listed = rest.iter().any(|listed| listed.path() == folder);
+            if !is_listed && Some(folder.as_path()) != base {
+                rest.push(Folder::Elsewhere(folder.clone()));
+            }
+        }
+        rest.sort_by_cached_key(|folder| (folder.name(), folder.path().to_owned()));
+        let base = base.map(|base| Folder::Base(base.to_owned()));
+        base.into_iter().chain(rest).collect()
     }
 
     pub fn set_source(&mut self, source: Option<Source>) {
@@ -234,24 +311,25 @@ impl Draft {
         self.new_worktree = wanted;
     }
 
-    pub fn drop_repo_unless_in(&mut self, repos: &[String]) {
-        if self.repo.take_if(|repo| !repos.contains(repo)).is_some() {
+    pub fn drop_folders_unless(&mut self, is_there: impl Fn(&Path) -> bool) {
+        self.known.retain(|folder| is_there(folder));
+        if self.folder.take_if(|folder| !is_there(folder)).is_some() {
             self.source = None;
         }
     }
 
-    pub fn working_dir(&self, base: &Path) -> PathBuf {
-        match &self.repo {
-            Some(repo) => base.join(repo),
-            None => base.to_owned(),
-        }
+    pub fn drop_folders_not_in(&mut self, base: &Path, inside: &[String]) {
+        self.drop_folders_unless(|folder| {
+            folder.parent() != Some(base) || inside.iter().any(|name| folder.ends_with(name))
+        });
     }
 
-    pub fn start(&self, base: &Path) -> Option<ThreadMeta> {
+    pub fn start(&self, own_folders: &Path) -> Option<ThreadMeta> {
         let harness = self.harness.clone()?;
-        let working_dir = self.working_dir(base);
+        let working_dir = self.folder.as_deref().unwrap_or(own_folders).to_owned();
         let mut meta = ThreadMeta::new(ThreadId::generate(), DEFAULT_TITLE, harness, working_dir);
-        meta.repo = self.repo.clone();
+        meta.repo = self.folder.as_deref().map(paths::file_name);
+        meta.wants_folder = self.folder.is_none();
         meta.wants_worktree = self.wants_worktree();
         meta.permission_mode = self.permission_mode();
         let settings = self.pick.settle(self.current_models());
@@ -269,6 +347,7 @@ mod tests {
     use super::*;
     use crate::event::PermissionMode::{AcceptEdits, Ask, FullAccess, Plan};
     use crate::harness::{Capabilities, SessionHandle, SessionOptions};
+    use crate::worktree::Worktree;
 
     struct Stub {
         id: &'static str,
@@ -325,25 +404,25 @@ mod tests {
 
     #[test]
     fn choices_come_back_as_they_were_and_a_new_chat_drops_the_risky_ones() {
-        let mut draft = Draft::new(registry(), &[], None, Ask);
+        let mut draft = Draft::new(registry(), &[], None, None, Ask);
         draft.select_model(&HarnessId::new("beta"), Some("large"));
         draft.set_toggle("fast", true);
         draft.select_permission_mode(FullAccess);
-        draft.select_repo(Some("polar-code".into()));
+        draft.select_folder(Some("/work/polar-code".into()));
         draft.set_new_worktree(true);
         let choices = draft.choices();
 
         draft.start_over(Ask);
         assert_eq!(harness_id(&draft), "beta");
-        assert_eq!(draft.repo(), Some("polar-code"));
+        assert_eq!(draft.folder(), Some(Path::new("/work/polar-code")));
         assert_eq!(draft.permission_mode(), Ask);
         assert!(!draft.may_want_worktree());
         assert_eq!(draft.pick().wanted_model(), Some("large"));
         assert_ne!(draft.choices().pick, choices.pick, "the switch is off");
 
         select(&mut draft, "alpha");
-        draft.select_repo(None);
-        draft.restore(choices.clone());
+        draft.select_folder(None);
+        draft.restore(choices.clone(), None);
         assert_eq!(draft.choices(), choices);
 
         let gone = Choices {
@@ -351,22 +430,28 @@ mod tests {
             ..choices
         };
         select(&mut draft, "alpha");
-        draft.restore(gone);
+        draft.restore(gone, None);
         assert_eq!(harness_id(&draft), "alpha");
         assert_eq!(draft.pick().wanted_model(), None);
     }
 
     #[test]
     fn it_starts_on_the_preferred_harness_if_it_is_registered() {
-        let preferred = Draft::new(registry(), &[], Some(HarnessId::new("beta")), Ask);
+        let preferred = Draft::new(registry(), &[], None, Some(HarnessId::new("beta")), Ask);
         assert_eq!(harness_id(&preferred), "beta");
-        let unknown = Draft::new(registry(), &[], Some(HarnessId::new("missing")), Ask);
+        let unknown = Draft::new(registry(), &[], None, Some(HarnessId::new("missing")), Ask);
         assert_eq!(harness_id(&unknown), "alpha");
-        let unset = Draft::new(registry(), &[], None, Ask);
+        let unset = Draft::new(registry(), &[], None, None, Ask);
         assert_eq!(harness_id(&unset), "alpha");
 
         let threads = [chat("gamma", 100)];
-        let draft = Draft::new(registry(), &threads, Some(HarnessId::new("beta")), Ask);
+        let draft = Draft::new(
+            registry(),
+            &threads,
+            None,
+            Some(HarnessId::new("beta")),
+            Ask,
+        );
         assert_eq!(harness_id(&draft), "beta");
     }
 
@@ -375,24 +460,30 @@ mod tests {
         let mut older = chat("gamma", 100);
         older.updated_at = 900;
         let threads = [older, chat("beta", 300), chat("alpha", 200)];
-        let draft = Draft::new(registry(), &threads, None, Ask);
+        let draft = Draft::new(registry(), &threads, None, None, Ask);
         assert_eq!(harness_id(&draft), "beta");
     }
 
     #[test]
     fn a_harness_that_is_gone_is_passed_over() {
         let threads = [chat("missing", 300), chat("gamma", 200), chat("beta", 100)];
-        let draft = Draft::new(registry(), &threads, None, Ask);
+        let draft = Draft::new(registry(), &threads, None, None, Ask);
         assert_eq!(harness_id(&draft), "gamma");
 
         let threads = [chat("beta", 300)];
-        let draft = Draft::new(registry(), &threads, Some(HarnessId::new("missing")), Ask);
+        let draft = Draft::new(
+            registry(),
+            &threads,
+            None,
+            Some(HarnessId::new("missing")),
+            Ask,
+        );
         assert_eq!(harness_id(&draft), "beta");
     }
 
     #[test]
     fn any_registered_harness_can_be_selected() {
-        let mut draft = Draft::new(registry(), &[], None, Ask);
+        let mut draft = Draft::new(registry(), &[], None, None, Ask);
         let offered: Vec<String> = draft.harnesses().map(|h| h.id().to_string()).collect();
         assert_eq!(offered, ["alpha", "beta", "gamma"]);
         select(&mut draft, "gamma");
@@ -401,50 +492,166 @@ mod tests {
         assert_eq!(harness_id(&draft), "gamma", "an unknown harness is ignored");
     }
 
-    #[test]
-    fn a_chat_works_in_the_base_folder_unless_a_repo_is_picked() {
-        let base = Path::new("/work");
-        let mut draft = Draft::new(registry(), &[], None, Ask);
-        assert_eq!(draft.repo(), None);
-        let meta = draft.start(base).unwrap();
-        assert_eq!((meta.working_dir, meta.repo), ("/work".into(), None));
+    fn in_folder(created_at: u64, folder: &str, repo: Option<&str>) -> ThreadMeta {
+        let mut meta = chat("alpha", created_at);
+        meta.working_dir = folder.into();
+        meta.repo = repo.map(str::to_owned);
+        meta
+    }
 
-        draft.select_repo(Some("jobradar".into()));
-        let meta = draft.start(base).unwrap();
+    #[test]
+    fn a_chat_works_in_the_folder_picked_or_in_one_of_its_own() {
+        let own = Path::new("/home/me/polar-code");
+        let mut draft = Draft::new(registry(), &[], None, None, Ask);
+        assert_eq!(draft.folder(), None);
+        let meta = draft.start(own).unwrap();
+        assert_eq!((meta.working_dir.as_path(), &meta.repo), (own, &None));
+        assert!(meta.wants_folder, "the chat makes its folder in there");
+
+        draft.select_folder(Some("/work/jobradar".into()));
+        let meta = draft.start(own).unwrap();
         assert_eq!(meta.working_dir, Path::new("/work/jobradar"));
         assert_eq!(meta.repo.as_deref(), Some("jobradar"));
+        assert!(!meta.wants_folder);
 
-        draft.select_repo(None);
-        assert_eq!(draft.start(base).unwrap().working_dir, base);
+        draft.select_folder(None);
+        assert!(draft.start(own).unwrap().wants_folder);
     }
 
     #[test]
-    fn it_starts_in_the_repo_of_the_newest_chat_whatever_its_harness() {
-        let in_repo = |created_at, repo: Option<&str>| {
-            let mut meta = chat("alpha", created_at);
-            meta.repo = repo.map(str::to_owned);
-            meta
-        };
-        let mut older = in_repo(100, Some("arc2zen"));
+    fn it_starts_in_the_folder_of_the_newest_chat_whatever_its_harness() {
+        let mut older = in_folder(100, "/work/arc2zen", Some("arc2zen"));
         older.updated_at = 900;
-        let threads = [older.clone(), in_repo(200, Some("jobradar"))];
-        let draft = Draft::new(registry(), &threads, Some(HarnessId::new("beta")), Ask);
-        assert_eq!(draft.repo(), Some("jobradar"));
+        let newest = in_folder(200, "/work/jobradar", Some("jobradar"));
+        let threads = [older.clone(), newest];
+        let beta = Some(HarnessId::new("beta"));
+        let draft = Draft::new(registry(), &threads, None, beta, Ask);
+        assert_eq!(draft.folder(), Some(Path::new("/work/jobradar")));
 
-        let threads = [older, in_repo(200, None)];
-        let draft = Draft::new(registry(), &threads, None, Ask);
-        assert_eq!(draft.repo(), None, "no repo is remembered like any other");
+        let mut own = in_folder(200, "/home/me/polar-code/notes", None);
+        own.own_folder = true;
+        let draft = Draft::new(registry(), &[older, own], None, None, Ask);
+        assert_eq!(draft.folder(), None, "no repo is remembered like any other");
     }
 
     #[test]
-    fn a_repo_that_is_no_longer_offered_is_dropped() {
-        let mut last = chat("alpha", 100);
-        last.repo = Some("jobradar".into());
-        let mut draft = Draft::new(registry(), &[last], None, Ask);
-        draft.drop_repo_unless_in(&["arc2zen".into(), "jobradar".into()]);
-        assert_eq!(draft.repo(), Some("jobradar"));
-        draft.drop_repo_unless_in(&["arc2zen".into()]);
-        assert_eq!(draft.repo(), None);
+    fn a_chat_from_before_with_no_repo_worked_in_the_base_folder() {
+        let base = Path::new("/work");
+        let threads = [in_folder(100, "/work", None)];
+        let still = Draft::new(registry(), &threads, Some(base), None, Ask);
+        assert_eq!(still.folder(), Some(base), "a new chat starts there too");
+
+        let other = Some(Path::new("/code"));
+        let moved = Draft::new(registry(), &threads, other, None, Ask);
+        assert_eq!(moved.folder(), None, "unless the base is another by now");
+        let unset = Draft::new(registry(), &threads, None, None, Ask);
+        assert_eq!(unset.folder(), None);
+        assert!(unset.folders(None, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_chats_own_folder_and_a_worktree_are_never_offered() {
+        let mut parent = in_folder(100, "/home/me/polar-code/notes", None);
+        parent.own_folder = true;
+        let subagent = in_folder(200, "/home/me/polar-code/notes", None);
+        let draft = Draft::new(registry(), &[parent, subagent], None, None, Ask);
+        assert_eq!(draft.folder(), None);
+        assert!(draft.folders(None, &[]).is_empty());
+
+        let worktree = "/work/.polar-code/worktrees/jobradar/fix";
+        let inside = format!("{worktree}/api");
+        let mut parent = in_folder(100, &inside, Some("api"));
+        parent.worktree = Some(Worktree {
+            path: worktree.into(),
+            source: "/work/jobradar".into(),
+            branch: "polar/fix".into(),
+            base: "abc".into(),
+            left_at: None,
+        });
+        let subagent = in_folder(200, &inside, Some("api"));
+        let draft = Draft::new(registry(), &[parent, subagent], None, None, Ask);
+        assert_eq!(draft.folder(), Some(Path::new("/work/jobradar/api")));
+        assert_eq!(
+            draft.folders(None, &[]),
+            [Folder::Elsewhere("/work/jobradar/api".into())]
+        );
+    }
+
+    #[test]
+    fn the_base_is_offered_first_and_the_rest_by_name() {
+        let base = Path::new("/work");
+        let threads = [
+            in_folder(100, "/work/jobradar", Some("jobradar")),
+            in_folder(200, "/elsewhere/blog", Some("blog")),
+            in_folder(300, "/work", Some("work")),
+        ];
+        let draft = Draft::new(registry(), &threads, Some(base), None, Ask);
+        let inside = ["arc2zen".to_owned(), "jobradar".to_owned()];
+        assert_eq!(
+            draft.folders(Some(base), &inside),
+            [
+                Folder::Base("/work".into()),
+                Folder::InBase("/work/arc2zen".into()),
+                Folder::Elsewhere("/elsewhere/blog".into()),
+                Folder::InBase("/work/jobradar".into()),
+            ]
+        );
+        assert_eq!(
+            draft.folders(None, &[]),
+            [
+                Folder::Elsewhere("/elsewhere/blog".into()),
+                Folder::Elsewhere("/work/jobradar".into()),
+                Folder::Elsewhere("/work".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_is_dropped() {
+        let last = in_folder(100, "/work/jobradar", Some("jobradar"));
+        let mut draft = Draft::new(registry(), &[last], None, None, Ask);
+        draft.drop_folders_unless(|_| true);
+        assert_eq!(draft.folder(), Some(Path::new("/work/jobradar")));
+        draft.drop_folders_unless(|folder| folder != Path::new("/work/jobradar"));
+        assert_eq!(draft.folder(), None);
+        assert!(draft.folders(None, &[]).is_empty());
+    }
+
+    #[test]
+    fn on_another_machine_only_what_the_base_lists_can_be_missed() {
+        let base = Path::new("/work");
+        let threads = [
+            in_folder(100, "/elsewhere/blog", Some("blog")),
+            in_folder(200, "/work/jobradar", Some("jobradar")),
+        ];
+        let mut draft = Draft::new(registry(), &threads, Some(base), None, Ask);
+        draft.drop_folders_not_in(base, &["jobradar".into()]);
+        assert_eq!(draft.folder(), Some(Path::new("/work/jobradar")));
+        draft.drop_folders_not_in(base, &["arc2zen".into()]);
+        assert_eq!(draft.folder(), None);
+        assert_eq!(
+            draft.folders(Some(base), &[]),
+            [
+                Folder::Base("/work".into()),
+                Folder::Elsewhere("/elsewhere/blog".into()),
+            ],
+            "what lies elsewhere cannot be looked up from here"
+        );
+    }
+
+    #[test]
+    fn a_draft_from_before_names_its_repo_inside_the_base() {
+        let old = r#"{"harness": "beta", "model": null, "effort": null, "repo": "jobradar"}"#;
+        let old: Choices = serde_json::from_str(old).unwrap();
+        let mut draft = Draft::new(registry(), &[], None, None, Ask);
+        draft.restore(old.clone(), Some(Path::new("/work")));
+        assert_eq!(draft.folder(), Some(Path::new("/work/jobradar")));
+        let written = serde_json::to_value(draft.choices()).unwrap();
+        assert_eq!(written["folder"], "/work/jobradar");
+        assert!(written.get("repo").is_none());
+
+        draft.restore(old, None);
+        assert_eq!(draft.folder(), None, "with no base it cannot be found");
     }
 
     #[test]
@@ -472,20 +679,20 @@ mod tests {
         }
         let source = Source::of(repository.path()).unwrap();
 
-        let mut draft = Draft::new(registry(), &[], None, Ask);
+        let mut draft = Draft::new(registry(), &[], None, None, Ask);
         assert!(!draft.wants_worktree());
         draft.set_new_worktree(true);
         assert!(!draft.wants_worktree(), "nothing is known of the folder");
         draft.set_source(Some(source));
         assert!(draft.wants_worktree());
-        draft.select_repo(Some("jobradar".into()));
+        draft.select_folder(Some("/work/jobradar".into()));
         assert!(!draft.wants_worktree(), "another folder may not have git");
         assert!(draft.may_want_worktree(), "or it may");
     }
 
     #[test]
     fn with_no_harness_there_is_nothing_to_start() {
-        let mut draft = Draft::new(HarnessRegistry::default(), &[], None, Ask);
+        let mut draft = Draft::new(HarnessRegistry::default(), &[], None, None, Ask);
         select(&mut draft, "alpha");
         draft.select_permission_mode(Plan);
         assert!(draft.harness().is_none());
@@ -496,7 +703,7 @@ mod tests {
 
     #[test]
     fn the_mode_asked_for_survives_a_harness_that_lacks_it() {
-        let mut draft = Draft::new(registry(), &[], None, Plan);
+        let mut draft = Draft::new(registry(), &[], None, None, Plan);
         assert_eq!(draft.permission_mode(), Plan);
         select(&mut draft, "beta");
         assert_eq!(draft.permission_mode(), Ask, "beta has no plan mode");
@@ -508,7 +715,7 @@ mod tests {
 
     #[test]
     fn a_reset_mode_applies_even_if_the_harness_in_use_lacks_it() {
-        let mut draft = Draft::new(registry(), &[], Some(HarnessId::new("beta")), Ask);
+        let mut draft = Draft::new(registry(), &[], None, Some(HarnessId::new("beta")), Ask);
         draft.reset_permission_mode(Plan);
         assert_eq!(draft.permission_mode(), Ask, "beta has no plan mode");
         select(&mut draft, "alpha");
@@ -517,7 +724,7 @@ mod tests {
 
     #[test]
     fn every_mode_the_harness_has_can_be_selected() {
-        let mut draft = Draft::new(registry(), &[], None, Ask);
+        let mut draft = Draft::new(registry(), &[], None, None, Ask);
         assert_eq!(
             draft.permission_choices(),
             [Ask, AcceptEdits, Plan, FullAccess]
@@ -553,7 +760,7 @@ mod tests {
     }
 
     fn with_models() -> Draft {
-        let mut draft = Draft::new(registry(), &[], None, Ask);
+        let mut draft = Draft::new(registry(), &[], None, None, Ask);
         let mut big = model(
             "big",
             &[Effort::Low, Effort::High, Effort::Max],
@@ -595,7 +802,7 @@ mod tests {
             "an unknown harness changes nothing"
         );
 
-        let mut unmarked = Draft::new(registry(), &[], None, Ask);
+        let mut unmarked = Draft::new(registry(), &[], None, None, Ask);
         unmarked.set_models(&alpha, vec![model("a", &[], None), model("b", &[], None)]);
         assert_eq!(
             model_id(&unmarked),
@@ -688,7 +895,13 @@ mod tests {
         older_alpha.model = Some("plain".into());
         let threads = [older_alpha, newest, last_alpha];
 
-        let mut draft = Draft::new(registry(), &threads, Some(HarnessId::new("alpha")), Ask);
+        let mut draft = Draft::new(
+            registry(),
+            &threads,
+            None,
+            Some(HarnessId::new("alpha")),
+            Ask,
+        );
         let meta = draft.start(Path::new("/work")).unwrap();
         assert_eq!(meta.model.as_deref(), Some("light"));
         assert_eq!(
@@ -724,14 +937,14 @@ mod tests {
         assert_eq!(meta.model.as_deref(), Some("light"));
         assert_eq!(meta.effort, Some(Effort::High));
 
-        let plain = Draft::new(registry(), &[], None, Ask);
+        let plain = Draft::new(registry(), &[], None, None, Ask);
         let meta = plain.start(Path::new("/work")).unwrap();
         assert_eq!((meta.model, meta.effort), (None, None));
     }
 
     #[test]
     fn starting_produces_a_thread_with_the_choices_made() {
-        let mut draft = Draft::new(registry(), &[], None, Ask);
+        let mut draft = Draft::new(registry(), &[], None, None, Ask);
         draft.select_permission_mode(AcceptEdits);
         let meta = draft.start(Path::new("/work")).unwrap();
         assert_eq!(meta.harness, HarnessId::new("alpha"));
@@ -740,7 +953,7 @@ mod tests {
         assert_eq!(meta.title, DEFAULT_TITLE);
         assert_eq!(meta.session, None);
 
-        let mut draft = Draft::new(registry(), &[], None, Plan);
+        let mut draft = Draft::new(registry(), &[], None, None, Plan);
         select(&mut draft, "beta");
         assert_eq!(
             draft.start(Path::new("/work")).unwrap().permission_mode,

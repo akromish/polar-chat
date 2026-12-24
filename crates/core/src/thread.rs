@@ -80,6 +80,10 @@ pub struct ThreadMeta {
     pub worktree: Option<Worktree>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wants_worktree: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_folder: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_folder: bool,
     #[serde(default)]
     pub session: Option<SessionRef>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -134,6 +138,8 @@ impl ThreadMeta {
             repo: None,
             worktree: None,
             wants_worktree: false,
+            wants_folder: false,
+            own_folder: false,
             session: None,
             rewound: false,
             handoff: None,
@@ -156,6 +162,12 @@ impl ThreadMeta {
         self.worktree = Some(worktree);
         self.wants_worktree = false;
         self.working_dir = working_dir;
+    }
+
+    pub fn work_in_own(&mut self, folder: PathBuf) {
+        self.wants_folder = false;
+        self.own_folder = true;
+        self.working_dir = folder;
     }
 
     pub fn set_left_at(&mut self, left_at: LeftAt) -> bool {
@@ -392,6 +404,7 @@ mod tests {
         assert_eq!(meta.version, 1);
         assert_eq!(meta.session, None);
         assert_eq!((&meta.repo, &meta.worktree), (&None, &None));
+        assert!(!meta.wants_folder && !meta.own_folder);
         assert!(!meta.rewound);
         assert_eq!(meta.permission_mode, PermissionMode::Ask);
         assert_eq!(meta.title, "Show me the demo");
@@ -402,7 +415,13 @@ mod tests {
         assert!(meta.queue.is_empty());
         assert_eq!((&meta.parent, meta.reports_to.len()), (&None, 0));
         let written = serde_json::to_value(&meta).unwrap();
-        for left_out in ["queue", "parent", "reports_to"] {
+        for left_out in [
+            "queue",
+            "parent",
+            "reports_to",
+            "wants_folder",
+            "own_folder",
+        ] {
             assert!(written.get(left_out).is_none(), "{left_out}");
         }
     }

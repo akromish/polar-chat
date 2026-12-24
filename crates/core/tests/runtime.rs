@@ -253,6 +253,50 @@ fn a_repo_that_is_gone_is_reported_and_not_created() {
 }
 
 #[test]
+fn a_chat_with_no_repo_makes_a_folder_of_its_own_with_its_first_message() {
+    let mut fixture = fixture();
+    let folders = fixture.dir.path().join("polar-code");
+    fixture.meta.working_dir = folders.clone();
+    fixture.meta.wants_folder = true;
+
+    let mut without_harness = open(&fixture, None);
+    assert!(without_harness.send("Plan the trip").is_err());
+    let meta = without_harness.meta();
+    assert!(meta.wants_folder && !meta.own_folder);
+    assert_eq!(meta.working_dir, folders);
+    assert_eq!(
+        fs::read_dir(&folders).unwrap().count(),
+        0,
+        "nothing is left"
+    );
+
+    let mut runtime = open(&fixture, replay(Duration::ZERO));
+    let events = runtime.send("Plan the trip").unwrap().events.unwrap();
+    let own = folders.join("plan-the-trip");
+    let meta = runtime.meta().clone();
+    assert_eq!(meta.working_dir, own);
+    assert!(own.is_dir() && meta.own_folder && !meta.wants_folder);
+    assert_eq!(fixture.store.list().unwrap(), [meta]);
+    pump(&mut runtime, &events, Decision::Accept);
+
+    runtime.send("And the way back").unwrap();
+    assert_eq!(runtime.meta().working_dir, own, "it keeps the one it has");
+
+    let mut second = fixture.meta.clone();
+    second.id = ThreadId::generate();
+    let mut second =
+        ThreadRuntime::open(second, fixture.store.clone(), replay(Duration::ZERO)).unwrap();
+    second.send("Plan the trip").unwrap();
+    assert_eq!(second.meta().working_dir, folders.join("plan-the-trip-2"));
+
+    fs::write(own.join("route.md"), "north").unwrap();
+    runtime.delete().unwrap();
+    second.delete().unwrap();
+    assert!(own.join("route.md").is_file(), "what it holds is kept");
+    assert!(!folders.join("plan-the-trip-2").exists());
+}
+
+#[test]
 fn a_second_message_reuses_the_session() {
     let fixture = fixture();
     let mut runtime = open(&fixture, replay(Duration::ZERO));

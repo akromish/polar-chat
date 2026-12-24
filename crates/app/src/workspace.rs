@@ -43,7 +43,7 @@ use self::roster::Roster;
 use crate::chat_menu::KnownChats;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
-use crate::home_view::{HomeEvent, HomeView, Turn};
+use crate::home_view::{HomeEvent, HomeView, Places, Turn};
 use crate::message_input::MessageInput;
 use crate::panel::{Opened, Panel, PanelEvent};
 use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
@@ -230,7 +230,8 @@ pub struct WorkspaceOptions {
     pub drafts: Drafts,
     pub harnesses: HarnessRegistry,
     pub default_harness: Option<HarnessId>,
-    pub working_dir: PathBuf,
+    pub working_dir: Option<PathBuf>,
+    pub chat_folders: PathBuf,
     pub permission_mode: PermissionChoice,
     pub theme: ThemeChoice,
     pub follow_up: FollowUp,
@@ -512,6 +513,7 @@ impl Workspace {
             harnesses,
             default_harness,
             working_dir,
+            chat_folders,
             permission_mode,
             theme,
             follow_up,
@@ -546,24 +548,28 @@ impl Workspace {
         let draft = Draft::new(
             harnesses.clone(),
             &threads,
+            working_dir.as_deref(),
             default_harness.clone(),
             permission_mode.resolve(&threads),
         );
         let dictation =
-            cx.new(|_| Dictation::new(dictation, dictation_words.clone(), &working_dir));
-        let base = working_dir.clone();
+            cx.new(|_| Dictation::new(dictation, dictation_words.clone(), working_dir.as_deref()));
+        let repositories = threads.iter().filter_map(|meta| meta.worktree.as_ref());
+        let mut tidied: Vec<PathBuf> = working_dir
+            .iter()
+            .cloned()
+            .chain(repositories.map(|worktree| worktree.source.clone()))
+            .collect();
+        tidied.sort();
+        tidied.dedup();
         let known_chats = cx.new(|_| KnownChats::default());
         let home = cx.new(|cx| {
             let (dictation, known_chats) = (dictation.clone(), known_chats.clone());
-            HomeView::new(
-                draft,
-                drafts,
-                working_dir,
-                dictation,
-                known_chats,
-                window,
-                cx,
-            )
+            let places = Places {
+                base: working_dir,
+                own_folders: chat_folders,
+            };
+            HomeView::new(draft, drafts, places, dictation, known_chats, window, cx)
         });
         for harness in harnesses.iter() {
             Self::load_models(harness, cx);
@@ -743,7 +749,7 @@ impl Workspace {
             home.select_machine(last_machine.as_deref(), cx)
         });
         workspace.keep_quran_current(cx);
-        workspace.keep_worktrees_tidy(base, cx);
+        workspace.keep_worktrees_tidy(tidied, cx);
         workspace.keep_updates_known(cx);
         workspace.apply_theme(window, cx);
         workspace.focus_home(window, cx);
@@ -2905,6 +2911,7 @@ impl Workspace {
         };
         let mut leaves_subagents = false;
         let mut has_attachments = false;
+        let mut own_folder = None;
         let (question, consequence, action) = match self.asking.as_ref()? {
             Question::Delete { chat, .. } => {
                 leaves_subagents = delegation::subagents_of(chat, &self.threads)
@@ -2912,6 +2919,13 @@ impl Workspace {
                     .is_some();
                 let meta = self.threads.iter().find(|meta| meta.id == *chat)?;
                 let place = meta.machine.as_deref().unwrap_or("this Mac");
+                own_folder = meta.own_folder.then(|| {
+                    let folder = match meta.machine {
+                        Some(_) => meta.working_dir.display().to_string(),
+                        None => paths::abbreviate_home(&meta.working_dir),
+                    };
+                    format!("Its folder, {folder}, goes too only if it is empty.")
+                });
                 (
                     format!("Delete \u{201c}{}\u{201d}?", meta.title),
                     format!(
@@ -2945,6 +2959,7 @@ impl Workspace {
         let more = [
             leaves_subagents.then(|| SUBAGENTS_STAY.to_owned()),
             has_attachments.then(|| ATTACHED_FILES_STAY.to_owned()),
+            own_folder,
             doomed.and_then(Doomed::consequence),
         ];
         let more: Vec<String> = more.into_iter().flatten().collect();

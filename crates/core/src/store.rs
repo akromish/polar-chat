@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::event::Item;
+use crate::own_folder;
 use crate::thread::{META_VERSION, ThreadId, ThreadMeta};
 
 const META_FILE: &str = "meta.json";
@@ -144,12 +145,19 @@ impl ThreadStore {
         ) {
             bail!("{id} is not the name of a chat");
         }
+        let own_folder = self.load_meta(id).filter(|meta| meta.own_folder);
         let dir = self.thread_dir(id);
         match fs::remove_dir_all(&dir) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error).with_context(|| format!("removing {}", dir.display())),
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("removing {}", dir.display()));
+            }
         }
+        if let Some(meta) = own_folder {
+            own_folder::give_up(&meta.working_dir);
+        }
+        Ok(())
     }
 
     pub fn save_image(&self, id: &ThreadId, media_type: &str, bytes: &[u8]) -> Result<String> {
@@ -493,6 +501,31 @@ mod tests {
         assert_eq!(store.list().unwrap(), [kept]);
         assert!(!dir.path().join("threads").join(gone.id.as_str()).exists());
         store.delete(&gone.id).unwrap();
+    }
+
+    #[test]
+    fn a_deleted_chat_takes_its_own_folder_along_only_if_it_holds_nothing() {
+        let (dir, store) = store();
+        let chat_in = |name: &str, is_own: bool| {
+            let mut chat = meta(name, 1);
+            chat.working_dir = dir.path().join(name);
+            chat.own_folder = is_own;
+            fs::create_dir(&chat.working_dir).unwrap();
+            store.save_meta(&chat).unwrap();
+            chat
+        };
+        let unused = chat_in("unused", true);
+        let used = chat_in("used", true);
+        fs::write(used.working_dir.join("report.md"), "work").unwrap();
+        let picked = chat_in("picked", false);
+
+        for chat in [&unused, &used, &picked] {
+            store.delete(&chat.id).unwrap();
+        }
+        assert!(store.list().unwrap().is_empty());
+        assert!(!unused.working_dir.exists());
+        assert!(used.working_dir.join("report.md").is_file());
+        assert!(picked.working_dir.is_dir(), "it was never the chat's own");
     }
 
     #[test]

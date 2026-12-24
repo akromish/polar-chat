@@ -496,10 +496,16 @@ too, in the interface font and not in mono, since it is no path. Without other
 machines there is no such picker.
 
 On the home screen the repo picker comes first after it: "No repo" in `muted`, or the
-repo's name in `text`. It starts on the last chat's choice. "No repo" tops its
-menu, with "The folder that holds them all" beside it in 12 px `muted`. A long repo name is cut short so that the row stays as wide as the
+folder's name in `text`. It starts on the last chat's choice. "No repo" tops its
+menu, with "A folder of its own" beside it in 12 px `muted`. The base folder is next,
+with "The folder that holds them all", and then every other folder by name. One that
+is not in the base folder has the folder it lies in beside it, of which only the end
+is shown if it is long. "Choose folder…" is last and opens macOS's own dialog; a
+menu for another machine has no such row. A long repo name is cut short so that the row stays as wide as the
 composer. The path under the greeting
-follows the choice. With no folders to offer, the picker is not drawn.
+follows the choice, and with no repo it says where the chat's folder will be made:
+"New folder in ~/polar-code". With nothing but "No repo" to offer, which only
+another machine can have, the picker is not drawn.
 A repo that uses git has the switch "New worktree" after its picker, off for
 every new chat. On, the line under the greeting says where the worktree starts
 instead of the path: "New worktree from main", and ", without the uncommitted
@@ -548,7 +554,8 @@ presses that button. The keyboard stays in it, as in a modal. Deleting a
 chat with a worktree adds a paragraph on what happens to the worktree and why, and "Keep worktree" between the two buttons
 unless it stays anyway. If the worktree was put away already, the
 paragraph is there only when its branch stays, and there is no "Keep worktree". Deleting a chat with subagents says that they stay, as
-chats of their own.
+chats of their own. Deleting a chat with a folder of its own names the folder and
+says that it goes too only if it is empty.
 
 **Polar scene** (`ui::polar_scene`). The one picture in the app, along the
 bottom of the home screen: a low sun or a crescent moon, a far range, three

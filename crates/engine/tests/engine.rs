@@ -359,6 +359,34 @@ fn what_only_the_app_can_show_is_passed_on() {
 }
 
 #[test]
+fn a_chat_with_no_repo_gets_a_folder_of_its_own_and_takes_it_along() {
+    let mut rig = rig(|_| None);
+    let folders = rig.dir.path().join("polar-code");
+    let harness = HarnessId::new(ReplayHarness::ID);
+    let mut meta = ThreadMeta::new(
+        ThreadId::generate(),
+        "Plan the trip",
+        harness,
+        folders.clone(),
+    );
+    meta.wants_folder = true;
+    let id = meta.id.clone();
+    rig.engine
+        .start(meta, Message::from("Plan the trip"))
+        .unwrap();
+    rig.take(Box::new(|_| {}));
+
+    let own = folders.join("plan-the-trip");
+    let meta = rig.engine.meta(&id).unwrap();
+    assert_eq!(meta.working_dir, own);
+    assert!(meta.own_folder && own.is_dir());
+
+    rig.engine.delete(&id, false).unwrap();
+    assert!(!own.exists(), "it held nothing");
+    assert!(folders.is_dir());
+}
+
+#[test]
 fn a_deleted_chat_is_gone() {
     let mut rig = rig(|_| None);
     let id = rig.start("One");
