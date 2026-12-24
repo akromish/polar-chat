@@ -311,6 +311,11 @@ impl ThreadRuntime {
         self.meta_update(changed)
     }
 
+    pub fn mark_unread(&mut self) -> Update {
+        let changed = self.state.meta.mark_unread(now_millis());
+        self.meta_update(changed)
+    }
+
     pub fn mark_seen(&mut self) -> Update {
         let changed = self.state.meta.mark_seen(now_millis());
         self.meta_update(changed)

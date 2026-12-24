@@ -91,7 +91,7 @@ impl HomeView {
     }
 
     pub(super) fn only_here(&self) -> Vec<String> {
-        if self.site.machine.is_none() {
+        if self.any || self.site.machine.is_none() {
             return Vec::new();
         }
         self.repositories_here
@@ -133,6 +133,16 @@ impl HomeView {
             Some(_) => self.bring(repo, true, cx),
             None if self.site.repos.contains(&repo) => self.site.draft.select_repo(Some(repo)),
             None => {}
+        }
+    }
+
+    pub(super) fn copy_nothing(&mut self, along: Option<String>, cx: &mut Context<Self>) {
+        for site in self.sites() {
+            site.bringing = None;
+        }
+        if let Some(repo) = along {
+            self.move_with_choices(None, cx);
+            self.site.draft.select_repo(Some(repo));
         }
     }
 
@@ -245,9 +255,10 @@ impl HomeView {
             self.site.bringing = None;
             return;
         };
-        let is_here = self
-            .here()
-            .is_some_and(|here| carry::is_repository(&here.base.join(&repo)));
+        let is_here = !self.any
+            && self
+                .here()
+                .is_some_and(|here| carry::is_repository(&here.base.join(&repo)));
         match is_here {
             true => self.bring(repo, false, cx),
             false => self.site.bringing = None,

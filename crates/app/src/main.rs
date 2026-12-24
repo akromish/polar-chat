@@ -39,7 +39,7 @@ use gpui::{
     TitlebarOptions, WeakEntity, WindowBounds, WindowOptions, actions, prelude::*, px, size,
 };
 use gpui_platform::application;
-use polar_core::{Drafts, Harness, Settings, ThreadStore, former_name, paths};
+use polar_core::{Drafts, Harness, Load, Settings, ThreadStore, former_name, paths};
 use polar_engine::AppTools;
 use polar_quran::Library;
 use polar_releases::Releases;
@@ -188,6 +188,8 @@ fn start(cx: &mut App) -> Result<()> {
                         dictation_words: settings.dictation_words,
                         machines: settings.machines,
                         last_machine: settings.last_machine,
+                        any_machine: settings.any_machine,
+                        read_load: Arc::new(Load::read),
                         machines_dir,
                         connect: over_ssh(),
                         set_up,

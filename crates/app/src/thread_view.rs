@@ -4,9 +4,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FollowMode,
-    FontWeight, ListAlignment, ListOffset, ListState, Rgba, Role, SharedString, Stateful,
-    Subscription, Task, Window, div, list, prelude::*, px, relative,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FontWeight,
+    Rgba, Role, SharedString, Stateful, Subscription, Task, Window, canvas, div, list, prelude::*,
+    px, relative,
 };
 use polar_core::{
     Activity, Answer, Attachment, ChatState, Choice, Decision, FileChange, FileLink, FollowUp,
@@ -28,14 +28,15 @@ use crate::search_menu::Searched;
 use crate::theme;
 use crate::thread::{NOT_CONNECTED, Thread, ThreadEvent};
 use crate::ui::{
-    self, Folders, Icon, LineInputEvent, OpenFile, Submit, attachment_chip, button,
+    self, Folders, Icon, LineInputEvent, OpenFile, Submit, TallList, attachment_chip, button,
     compact_icon_button, control, disclosure, harness_logo, hinted_label, icon, icon_button,
-    live_disclosure, markdown, problem_banner, round_button, selectable_text, title_bar, working,
+    icon_button_when, live_disclosure, markdown, problem_banner, round_button, selectable_text,
+    title_bar, working,
 };
 
 pub struct ThreadView {
     thread: Entity<Thread>,
-    list_state: ListState,
+    rows: TallList,
     input: Entity<MessageInput>,
     mode_menu_open: bool,
     model_menu_open: bool,
@@ -61,6 +62,14 @@ pub struct ThreadView {
     _subscriptions: [Subscription; 4],
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Standing {
+    previous: Option<usize>,
+    next: Option<usize>,
+    far_from_end: bool,
+    scrolls: bool,
+}
+
 pub enum ThreadViewEvent {
     EditRequested(String),
     StopRequested(ThreadId),
@@ -81,8 +90,7 @@ impl ThreadView {
         cx: &mut Context<Self>,
     ) -> Self {
         let item_count = thread.read(cx).state().transcript().items().len();
-        let list_state = ListState::new(item_count, ListAlignment::Top, px(1000.));
-        list_state.set_follow_mode(FollowMode::Tail);
+        let rows = TallList::new(item_count);
         let id = thread.read(cx).state().meta().id.clone();
         let input = cx.new(|cx| {
             MessageInput::new("Message", 1, dictation, known.clone(), window, cx).in_chat(id)
@@ -119,7 +127,7 @@ impl ThreadView {
 
         let mut view = Self {
             thread,
-            list_state,
+            rows,
             input,
             mode_menu_open: false,
             model_menu_open: false,
@@ -306,27 +314,167 @@ impl ThreadView {
         {
             self.toggle_turn(turn, cx);
         }
-        self.list_state.scroll_to(ListOffset {
-            item_ix: index,
-            offset_in_item: px(0.),
-        });
+        self.rows.go_to(index);
         cx.notify();
+    }
+
+    fn standing(&self, cx: &App) -> Standing {
+        let transcript = self.thread.read(cx).state().transcript();
+        let top = self.rows.state().logical_scroll_top();
+        let is_inside = top.offset_in_item > px(1.);
+        let next = transcript.own_message_after(top.item_ix);
+        Standing {
+            previous: transcript.own_message_before(top.item_ix + usize::from(is_inside)),
+            next: next.filter(|_| !self.rows.is_at_end()),
+            far_from_end: self.rows.left_below() > px(FAR_FROM_END),
+            scrolls: self.rows.is_taller_than_its_room(),
+        }
+    }
+
+    fn go_to_message(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.rows.go_to(index);
+        cx.notify();
+    }
+
+    fn go_to_end(&mut self, cx: &mut Context<Self>) {
+        self.rows.go_to_end();
+        cx.notify();
+    }
+
+    fn expected_heights(&self, cx: &App) -> Vec<f32> {
+        let transcript = self.thread.read(cx).state().transcript();
+        let width = composer::column_room(self.page_width);
+        let items = transcript.items().iter().enumerate();
+        items
+            .map(|(index, item)| self.expected_height(index, item, width))
+            .collect()
+    }
+
+    fn expected_height(&self, index: usize, item: &Item, width: f32) -> f32 {
+        let line = match self.layout.place(index) {
+            Place::Hidden => return 0.,
+            Place::Work(turn) if !self.open_turns.contains(&turn) => {
+                let is_head = self
+                    .layout
+                    .turn(turn)
+                    .is_some_and(|fold| fold.work.start == index);
+                return if is_head { STEP_HEIGHT } else { 0. };
+            }
+            Place::Shown | Place::Work(_) => STEP_HEIGHT,
+        };
+        match &item.kind {
+            ItemKind::UserMessage {
+                origin: Some(Origin::Reports { .. }),
+                ..
+            } => line,
+            ItemKind::UserMessage { text, .. } => {
+                MESSAGE_FRAME_HEIGHT + prose_height(text, width * BUBBLE_SHARE)
+            }
+            ItemKind::AssistantMessage { text } => line + prose_height(text, width),
+            _ => match self.layout.group_at(index) {
+                Some(group) if group.steps.start != index => 0.,
+                _ => line,
+            },
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn offers(&self, cx: &App) -> (bool, bool, bool) {
+        let standing = self.standing(cx);
+        (
+            standing.previous.is_some(),
+            standing.next.is_some(),
+            standing.far_from_end,
+        )
+    }
+
+    fn render_message_arrows(&self, standing: Standing, cx: &Context<Self>) -> Option<Div> {
+        let transcript = self.thread.read(cx).state().transcript();
+        let last = transcript.own_message_before(transcript.items().len());
+        last.filter(|_| standing.scrolls)?;
+        let arrow = |id, glyph, name, to: Option<usize>| {
+            icon_button_when(
+                to.is_some(),
+                id,
+                glyph,
+                name,
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(to) = to {
+                        this.go_to_message(to, cx);
+                    }
+                }),
+            )
+        };
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .on_mouse_down(gpui::MouseButton::Left, ui::keep_double_click)
+                .child(arrow(
+                    "previous-message",
+                    Icon::ChevronUp,
+                    "Your previous message",
+                    standing.previous,
+                ))
+                .child(arrow(
+                    "next-message",
+                    Icon::ChevronDown,
+                    "Your next message",
+                    standing.next,
+                )),
+        )
+    }
+
+    fn watch_standing(&self, drawn: Standing, cx: &Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        canvas(
+            move |_, window, cx| {
+                let now = view.read_with(cx, |this, cx| this.standing(cx));
+                if now.is_ok_and(|now| now != drawn) {
+                    window.defer(cx, move |_, cx| {
+                        view.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
+    }
+
+    fn render_jump_to_end(&self, cx: &Context<Self>) -> Div {
+        div()
+            .absolute()
+            .bottom_2()
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                round_button("jump-to-end", Icon::ArrowDown, "Jump to the end", false)
+                    .bg(theme::surface())
+                    .border_1()
+                    .border_color(theme::border())
+                    .occlude()
+                    .on_click(cx.listener(|this, _, _, cx| this.go_to_end(cx))),
+            )
     }
 
     #[cfg(test)]
     pub(crate) fn top_row(&self) -> usize {
-        self.list_state.logical_scroll_top().item_ix
+        self.rows.state().logical_scroll_top().item_ix
     }
 
     #[cfg(test)]
     pub(crate) fn scroll_place(&self) -> (usize, gpui::Pixels) {
-        let top = self.list_state.logical_scroll_top();
+        let top = self.rows.state().logical_scroll_top();
         (top.item_ix, top.offset_in_item)
     }
 
     #[cfg(test)]
     pub(crate) fn transcript_height(&self) -> gpui::Pixels {
-        self.list_state.viewport_bounds().size.height
+        self.rows.state().viewport_bounds().size.height
     }
 
     pub fn add_to_composer(&mut self, block: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -421,20 +569,21 @@ impl ThreadView {
 
     fn sync_list(&mut self, updated: &[usize], cx: &mut Context<Self>) {
         let item_count = self.thread.read(cx).state().transcript().items().len();
-        let known = self.list_state.item_count();
+        let known = self.rows.state().item_count();
         if item_count < known {
-            self.list_state.splice(item_count..known, 0);
-            self.list_state
+            self.rows.state().splice(item_count..known, 0);
+            self.rows
+                .state()
                 .remeasure_items(item_count.saturating_sub(1)..item_count);
         }
         if item_count > known {
-            self.list_state.splice(known..known, item_count - known);
+            self.rows.state().splice(known..known, item_count - known);
             if known > 0 {
-                self.list_state.remeasure_items(known - 1..known);
+                self.rows.state().remeasure_items(known - 1..known);
             }
         }
         for &index in updated {
-            self.list_state.remeasure_items(index..index + 1);
+            self.rows.state().remeasure_items(index..index + 1);
         }
         self.refresh_layout(cx);
         if item_count < known {
@@ -444,7 +593,7 @@ impl ThreadView {
         for &index in updated {
             if let Some(group) = self.layout.group_at(index) {
                 let head = group.steps.start;
-                self.list_state.remeasure_items(head..head + 1);
+                self.rows.state().remeasure_items(head..head + 1);
             }
         }
         if let Some(wanted) = self.wanted.take() {
@@ -460,13 +609,13 @@ impl ThreadView {
         });
         let now = layout.now(transcript);
         let plan = transcript.plan().to_vec();
-        let known = self.list_state.item_count();
+        let known = self.rows.state().item_count();
         let moved = (0..known).any(|index| !layout.arranges_like(&self.layout, index));
         self.layout = layout;
         if moved {
-            self.list_state.remeasure();
+            self.rows.state().remeasure();
         } else if (now != self.now || plan != self.plan) && known > 0 {
-            self.list_state.remeasure_items(known - 1..known);
+            self.rows.state().remeasure_items(known - 1..known);
         }
         self.now = now;
         self.plan = plan;
@@ -482,7 +631,7 @@ impl ThreadView {
             self.open_turns.insert(turn);
         }
         if let Some(fold) = self.layout.turn(turn) {
-            self.list_state.remeasure_items(fold.work.clone());
+            self.rows.state().remeasure_items(fold.work.clone());
         }
         cx.notify();
     }
@@ -510,7 +659,7 @@ impl ThreadView {
             self.open_groups.insert(id.to_owned());
         }
         if let Some(group) = self.layout.group_at(index) {
-            self.list_state.remeasure_items(group.steps.clone());
+            self.rows.state().remeasure_items(group.steps.clone());
         }
         cx.notify();
     }
@@ -519,7 +668,7 @@ impl ThreadView {
         if !self.open_items.remove(id) {
             self.open_items.insert(id.to_owned());
         }
-        self.list_state.remeasure_items(index..index + 1);
+        self.rows.state().remeasure_items(index..index + 1);
         cx.notify();
     }
 
@@ -530,7 +679,7 @@ impl ThreadView {
         self.open_turns = (0..ids.len()).collect();
         self.open_groups = ids.iter().cloned().collect();
         self.open_items = ids.into_iter().collect();
-        self.list_state.remeasure();
+        self.rows.state().remeasure();
         cx.notify();
     }
 
@@ -552,7 +701,10 @@ impl ThreadView {
                     let is_working = runtime.preparing().is_none();
                     Some(now_row(words, is_working.then(|| runtime.turn_for())))
                 }))
-                .children(plan_card(&self.plan))
+                .children(plan_card(
+                    &self.plan,
+                    !runtime.transcript().requests().is_empty(),
+                ))
                 .into_any_element(),
             false => row,
         }
@@ -819,7 +971,7 @@ impl ThreadView {
                 .when(!text.trim().is_empty(), |message| {
                     message.child(
                         div()
-                            .max_w(relative(0.8))
+                            .max_w(relative(BUBBLE_SHARE))
                             .px_3()
                             .py_2()
                             .rounded(px(theme::PANEL_RADIUS))
@@ -1502,7 +1654,7 @@ fn handing_over(runtime: &ChatState) -> Option<String> {
 }
 
 impl ThreadView {
-    fn render_header(&self, window: &Window, cx: &Context<Self>) -> Div {
+    fn render_header(&self, standing: Standing, window: &Window, cx: &Context<Self>) -> Div {
         let runtime = self.thread.read(cx).state();
         let machine = self.machine_label(cx);
         let is_reached = machine.is_some() && !self.thread.read(cx).is_offline();
@@ -1555,6 +1707,10 @@ impl ThreadView {
                     .on_mouse_down(gpui::MouseButton::Left, ui::keep_double_click)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::BringBack)))
             }))
+            .children(
+                self.render_message_arrows(standing, cx)
+                    .map(|arrows| arrows.ml_auto()),
+            )
     }
 
     fn machine_label(&self, cx: &App) -> Option<SharedString> {
@@ -1566,7 +1722,7 @@ impl ThreadView {
         })
     }
 
-    fn render_header_beside(&self, cx: &Context<Self>) -> Div {
+    fn render_header_beside(&self, standing: Standing, cx: &Context<Self>) -> Div {
         let runtime = self.thread.read(cx).state();
         ui::toolbar()
             .gap_2()
@@ -1584,6 +1740,7 @@ impl ThreadView {
                 runtime.activity(),
                 Some(&runtime.outline()),
             ))
+            .children(self.render_message_arrows(standing, cx))
             .child(
                 icon_button("open-on-page", Icon::ArrowUpRight, "Open in main view")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::OpenOnPage))),
@@ -1593,6 +1750,8 @@ impl ThreadView {
 
 impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.rows.expect(self.expected_heights(cx));
+        let standing = self.standing(cx);
         let thread = self.thread.read(cx);
         let runtime = thread.state();
         let can_interrupt = runtime.can_interrupt();
@@ -1604,8 +1763,8 @@ impl Render for ThreadView {
             (runtime.capabilities().permission_modes.len() > 1).then(|| runtime.permission_mode());
         let problem = thread.problem();
         let header = match self.beside {
-            true => self.render_header_beside(cx).into_any_element(),
-            false => self.render_header(window, cx).into_any_element(),
+            true => self.render_header_beside(standing, cx).into_any_element(),
+            false => self.render_header(standing, window, cx).into_any_element(),
         };
 
         let transcript = if is_empty {
@@ -1622,15 +1781,25 @@ impl Render for ThreadView {
                 })
                 .into_any_element()
         } else {
-            list(
-                self.list_state.clone(),
+            let rows = list(
+                self.rows.state().clone(),
                 cx.processor(|this, index: usize, _window, cx| {
                     ui::set_reply_width(composer::column_room(this.page_width));
                     this.render_item(index, cx)
                 }),
             )
-            .flex_1()
-            .into_any_element()
+            .size_full();
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(rows)
+                .child(self.watch_standing(standing, cx))
+                .child(ui::list_scrollbar(&self.rows))
+                .when(standing.far_from_end, |transcript| {
+                    transcript.child(self.render_jump_to_end(cx))
+                })
+                .into_any_element()
         };
 
         composer::drop_zone(div(), &self.input)
@@ -1826,6 +1995,23 @@ fn actions_under(id: &str, message: &'static str) -> Stateful<Div> {
         .in_focus(|actions| actions.opacity(1.))
         .group_hover(message, |actions| actions.opacity(1.))
 }
+
+fn prose_height(text: &str, width: f32) -> f32 {
+    let letters = (width / LETTER_WIDTH).max(1.);
+    let breaks = text.bytes().filter(|byte| *byte == b'\n').count();
+    let lines = (text.len() as f32 / letters).ceil() + breaks as f32;
+    lines * theme::PROSE_LINE_HEIGHT
+}
+
+const LETTER_WIDTH: f32 = 7.;
+
+const BUBBLE_SHARE: f32 = 0.8;
+
+const STEP_HEIGHT: f32 = 32.;
+
+const MESSAGE_FRAME_HEIGHT: f32 = 52.;
+
+const FAR_FROM_END: f32 = 240.;
 
 const REPO_MAX_WIDTH: f32 = 200.;
 

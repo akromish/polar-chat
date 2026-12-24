@@ -253,6 +253,7 @@ impl Engine {
             Action::SetCompleted(completed) => Change::Completed(completed),
             Action::SetSnoozed(snoozed) => Change::Snoozed(snoozed),
             Action::MarkSeen => Change::Seen,
+            Action::MarkUnread => Change::Unread,
             Action::Rename(title) => Change::Renamed(title),
             action => {
                 Office::open(self, id)?;

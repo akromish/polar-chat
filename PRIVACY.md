@@ -64,7 +64,9 @@ receives under its own policy.
   program on a machine you add, and adds the machine's key to your list of known hosts
   when you accept it. An agent there can show you files of that machine. It can
   use the browser on your Mac, with your sign-ins, only if you allow it for that
-  machine.
+  machine. The app also asks such a machine how busy its processor and memory are,
+  to show it in the menu of machines and to choose one for a chat you send to
+  "Any machine". The answer is not saved.
 - **Quran Foundation**, when you use the Quran. It gets your keys, and requests
   for the text, its corrections and the fonts. Once there is a copy, the app
   asks for corrections about once a day while it runs. The page you are on is

@@ -12,7 +12,7 @@ pub mod wire;
 
 pub use chat::RemoteChat;
 pub use harnesses::{HarnessInfo, installed_harnesses, remote_harnesses};
-pub use host::{Host, HostOptions};
+pub use host::{Host, HostOptions, ReadLoad};
 pub use link::{Connector, Link, LinkEvent, Reply, Standing, Trouble, Wire};
 pub use parcel::deliver;
 pub use setup::{Found, HostKey, Look, OverSsh, Programs, SetUp};

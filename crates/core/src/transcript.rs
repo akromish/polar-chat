@@ -111,6 +111,17 @@ impl Transcript {
         paths
     }
 
+    pub fn own_message_before(&self, index: usize) -> Option<usize> {
+        let earlier = &self.items[..index.min(self.items.len())];
+        earlier.iter().rposition(is_own_message)
+    }
+
+    pub fn own_message_after(&self, index: usize) -> Option<usize> {
+        let start = index + 1;
+        let later = self.items.get(start..)?;
+        Some(start + later.iter().position(is_own_message)?)
+    }
+
     pub fn push_user_message(
         &mut self,
         text: impl Into<String>,
@@ -314,6 +325,10 @@ pub(crate) fn new_item_id() -> String {
     uuid::Uuid::now_v7().to_string()
 }
 
+fn is_own_message(item: &Item) -> bool {
+    matches!(item.kind, ItemKind::UserMessage { origin: None, .. })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,6 +403,26 @@ mod tests {
         ]);
         assert_eq!(transcript.changed_files(), ["main.rs", "report.md"]);
         assert!(Transcript::default().changed_files().is_empty());
+    }
+
+    #[test]
+    fn a_users_own_messages_are_found_in_both_directions() {
+        let mut transcript = Transcript::default();
+        let from_a_chat = Origin::Reports { chats: Vec::new() };
+        transcript.push_user_message("first", Vec::new(), None, None);
+        transcript.apply(HarnessEvent::ItemStarted {
+            item: assistant("a1", "reply"),
+        });
+        transcript.push_user_message("report", Vec::new(), None, Some(from_a_chat));
+        transcript.push_user_message("second", Vec::new(), None, None);
+
+        assert_eq!(transcript.own_message_before(0), None);
+        assert_eq!(transcript.own_message_before(3), Some(0));
+        assert_eq!(transcript.own_message_before(4), Some(3));
+        assert_eq!(transcript.own_message_before(99), Some(3));
+        assert_eq!(transcript.own_message_after(0), Some(3));
+        assert_eq!(transcript.own_message_after(3), None);
+        assert_eq!(transcript.own_message_after(99), None);
     }
 
     #[test]

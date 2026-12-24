@@ -26,6 +26,15 @@ pub struct Choices {
     pub machine: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brings: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub any_machine: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lacks {
+    Harness,
+    Model,
+    PermissionMode,
 }
 
 pub struct Draft {
@@ -82,6 +91,7 @@ impl Draft {
             new_worktree: self.new_worktree,
             machine: None,
             brings: None,
+            any_machine: false,
         }
     }
 
@@ -262,6 +272,35 @@ impl Draft {
         meta.effort = settings.effort;
         meta.toggles = settings.toggles;
         Some(meta)
+    }
+
+    pub fn start_as(&self, chosen: &ThreadMeta, base: &Path) -> Result<ThreadMeta, Lacks> {
+        let harness = self.harnesses.get(&chosen.harness).ok_or(Lacks::Harness)?;
+        let models = self.models(&chosen.harness);
+        let has_model = |wanted: &String| models.iter().any(|model| model.id == *wanted);
+        if !chosen.model.as_ref().is_none_or(has_model) {
+            return Err(Lacks::Model);
+        }
+        let modes = harness.capabilities().permission_modes;
+        if chosen.permission_mode.resolve_in(modes) != chosen.permission_mode {
+            return Err(Lacks::PermissionMode);
+        }
+        let pick = ModelPick::new(
+            chosen.model.clone(),
+            chosen.effort,
+            chosen.toggles.iter().cloned(),
+        );
+        let settings = pick.settle(models);
+        Ok(ThreadMeta {
+            working_dir: match &chosen.repo {
+                Some(repo) => base.join(repo),
+                None => base.to_owned(),
+            },
+            model: settings.model,
+            effort: settings.effort,
+            toggles: settings.toggles,
+            ..chosen.clone()
+        })
     }
 }
 
@@ -749,5 +788,76 @@ mod tests {
             draft.start(Path::new("/work")).unwrap().permission_mode,
             Ask
         );
+    }
+
+    #[test]
+    fn the_same_chat_starts_elsewhere_in_that_machines_folder() {
+        let mut here = with_models();
+        here.select_model(&HarnessId::new("alpha"), Some("light"));
+        here.select_effort(Effort::High);
+        here.select_repo(Some("polar-code".into()));
+        here.select_permission_mode(Plan);
+        let chosen = here.start(Path::new("/Users/me/git")).unwrap();
+
+        let there = with_models().start_as(&chosen, Path::new("/home/me/code"));
+        let there = there.unwrap();
+        assert_eq!(there.working_dir, Path::new("/home/me/code/polar-code"));
+        assert_eq!(
+            ThreadMeta {
+                working_dir: chosen.working_dir.clone(),
+                ..there
+            },
+            chosen
+        );
+    }
+
+    #[test]
+    fn a_chat_does_not_start_where_its_harness_model_or_mode_is_missing() {
+        let alpha = HarnessId::new("alpha");
+        let mut here = with_models();
+        here.select_model(&alpha, Some("light"));
+        let chosen = here.start(Path::new("/work")).unwrap();
+        let base = Path::new("/work");
+
+        let mut other_models = Draft::new(registry(), &[], None, Ask);
+        let lacks = |draft: &Draft, chosen: &ThreadMeta| draft.start_as(chosen, base).unwrap_err();
+        assert_eq!(
+            lacks(&other_models, &chosen),
+            Lacks::Model,
+            "not listed yet"
+        );
+        other_models.set_models(&alpha, vec![model("big", &[], None)]);
+        assert_eq!(lacks(&other_models, &chosen), Lacks::Model);
+
+        let mut only_beta = HarnessRegistry::default();
+        only_beta.register(Arc::new(Stub {
+            id: "beta",
+            modes: &[Ask],
+        }));
+        let without = Draft::new(only_beta, &[], None, Ask);
+        assert_eq!(lacks(&without, &chosen), Lacks::Harness);
+
+        let mut narrow = HarnessRegistry::default();
+        narrow.register(Arc::new(Stub {
+            id: "alpha",
+            modes: &[Ask],
+        }));
+        let mut narrow = Draft::new(narrow, &[], None, Ask);
+        narrow.set_models(&alpha, vec![model("light", &[], None)]);
+        assert!(narrow.start_as(&chosen, base).is_ok());
+        here.select_permission_mode(FullAccess);
+        let risky = here.start(base).unwrap();
+        assert_eq!(lacks(&narrow, &risky), Lacks::PermissionMode);
+    }
+
+    #[test]
+    fn a_chat_with_no_model_chosen_takes_the_other_machines_default() {
+        let chosen = Draft::new(registry(), &[], None, Ask)
+            .start(Path::new("/work"))
+            .unwrap();
+        assert_eq!(chosen.model, None);
+        let there = with_models().start_as(&chosen, Path::new("/work")).unwrap();
+        assert_eq!(there.model.as_deref(), Some("big"));
+        assert_eq!(there.effort, Some(Effort::High));
     }
 }

@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use async_channel::Receiver;
 use polar_core::{
-    Cancel, ChatState, FollowUp, GitRoute, HarnessId, HarnessRegistry, Item, ItemKind, Luggage,
-    Message, Snapshot, ThreadId, ThreadMeta, ThreadStore, files,
+    Cancel, ChatState, FollowUp, GitRoute, HarnessId, HarnessRegistry, Item, ItemKind, Load,
+    Luggage, Message, Snapshot, ThreadId, ThreadMeta, ThreadStore, files,
 };
 use polar_engine::{Action, Taken};
 use polar_harness_replay::ReplayHarness;
@@ -25,6 +25,12 @@ use polar_remote::{
 use serde_json::{Value, json};
 
 const PATIENCE: Duration = Duration::from_secs(10);
+const LOAD: Load = Load {
+    cores: 16,
+    busy_cores: 0.5,
+    memory: 64 << 30,
+    free_memory: 50 << 30,
+};
 const REPLIES: usize = 3;
 const PIECES: usize = 40;
 
@@ -69,6 +75,7 @@ fn started(dir: &tempfile::TempDir, script: &str, delay: Duration) -> Host {
         }),
         tools: None,
         home: dir.path().to_owned(),
+        load: Arc::new(|| Ok(LOAD)),
     };
     Host::start(options).unwrap().0
 }
@@ -436,6 +443,13 @@ fn nothing_is_promised_while_there_is_no_connection() {
     mac.cable.is_out.store(false, Ordering::SeqCst);
     mac.link.retry_now();
     mac.until(|mac| mac.standing == Some(Standing::Online));
+}
+
+#[test]
+fn a_machine_says_how_busy_it_is() {
+    let pc = Pc::new(&long_turn(), Duration::ZERO);
+    let mac = Mac::connect(&pc);
+    assert_eq!(mac.link.ask::<Load>(Ask::Load).wait().unwrap(), LOAD);
 }
 
 #[test]

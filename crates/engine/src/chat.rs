@@ -57,6 +57,7 @@ pub enum Action {
     SetCompleted(bool),
     SetSnoozed(Option<Snooze>),
     MarkSeen,
+    MarkUnread,
     Rename(String),
 }
 
@@ -107,6 +108,7 @@ impl Chat {
             Action::SetCompleted(completed) => self.set_completed(completed),
             Action::SetSnoozed(snoozed) => self.set_snoozed(snoozed),
             Action::MarkSeen => self.mark_seen(),
+            Action::MarkUnread => self.mark_unread(),
             Action::Rename(title) => self.rename(&title),
         }
         acted
@@ -269,6 +271,11 @@ impl Chat {
             self.is_outdated = false;
             self.runtime.end_session();
         }
+    }
+
+    pub fn mark_unread(&mut self) {
+        let update = self.runtime.mark_unread();
+        self.publish_if_changed(update);
     }
 
     pub fn mark_seen(&mut self) {

@@ -948,6 +948,13 @@ fn a_finished_turn_is_unseen_until_marked_seen() {
     assert_eq!(runtime.meta().updated_at, updated_at);
     assert!(!runtime.mark_seen().meta_changed);
 
+    let since = runtime.meta().status_changed_at;
+    assert!(runtime.mark_unread().meta_changed);
+    assert_eq!(saved(), Some(Unseen::Marked));
+    assert_eq!(runtime.meta().updated_at, updated_at);
+    assert_eq!(runtime.meta().status_changed_at, since, "it stays in place");
+    assert!(!runtime.mark_unread().meta_changed);
+
     runtime.send("two").unwrap();
     pump(&mut runtime, &events, Decision::Accept);
     runtime.set_completed(true);

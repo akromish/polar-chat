@@ -11,6 +11,7 @@ pub mod former_name;
 mod git;
 pub mod handoff;
 pub mod harness;
+pub mod load;
 pub mod message;
 pub mod mirror;
 pub mod model;
@@ -36,7 +37,7 @@ pub use background::{
 };
 pub use carry::{Carried, GitRoute, Identity, Luggage, Outgoing, PackedFile};
 pub use chats::{Activity, CHAT_LINK, ChatRef, Origin, linked_chat, mention_at};
-pub use draft::{Choices, Draft};
+pub use draft::{Choices, Draft, Lacks};
 pub use event::{
     Attachment, Choice, Decision, FileChange, HarnessEvent, Image, Item, ItemKind, PermissionMode,
     Request, RequestKind, Response, SessionRef, ToolKind, ToolStatus, TurnOutcome,
@@ -50,6 +51,7 @@ pub use harness::{
     APP_TOOL_SERVER, Capabilities, Harness, HarnessId, HarnessRegistry, Session, SessionHandle,
     SessionOptions, ToolServer,
 };
+pub use load::Load;
 pub use message::{ImageUpload, Message, Upload};
 pub use mirror::{Applied, ItemPatch, Patch, Publisher, Snapshot, Standing};
 pub use model::{Effort, Model, ModelChoice, ModelPick, Prompt, RunSettings, Toggle};

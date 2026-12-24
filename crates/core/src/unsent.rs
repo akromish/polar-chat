@@ -270,6 +270,7 @@ mod tests {
             new_worktree: true,
             machine: Some("tower".into()),
             brings: Some("radio".into()),
+            any_machine: true,
         }
     }
 
