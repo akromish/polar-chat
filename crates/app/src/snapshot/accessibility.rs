@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::updates::{Dated, offer_new};
 use super::*;
+use crate::file_view::FileMenu;
 
 const SIZE: (f32, f32) = (1280., 1400.);
 const MOST_TAB_STOPS: usize = 200;
@@ -465,7 +466,7 @@ fn a_chat_in_every_state() {
         thread.submit("And then this".into(), FollowUp::Queue, cx);
     });
     view.update(&mut app.cx, |view, cx| view.open_everything(cx));
-    app.check("chat with everything open", &[]);
+    app.check("chat with everything open", &["Your next message"]);
     assert_eq!(app.names("List"), ["Plan, 1 of 3 done"]);
     let steps = app.names("ListItem");
     assert!(
@@ -604,6 +605,22 @@ fn the_menu_that_mentions_a_chat() {
 }
 
 #[test]
+fn moving_through_a_long_chat() {
+    let mut app = open(
+        vec![Arc::new(ReplayHarness::demo(Duration::ZERO))],
+        super::moving::long_chat,
+    );
+    app.open_first_chat();
+    app.check("a long chat at its end", &["Your next message"]);
+    app.tab_to("Your previous message");
+    app.press("enter enter");
+    app.check("a long chat, further up", &[]);
+    app.tab_to("Jump to the end");
+    app.press("enter");
+    app.check("a long chat, back at its end", &["Your next message"]);
+}
+
+#[test]
 fn a_chat_moving_to_another_harness() {
     let mut app = open(takeover(), |store| {
         saved_chat(store, "Moving", 1, vec![user_message("Map the coast")]);
@@ -693,7 +710,17 @@ fn the_panel_and_what_it_shows() {
         let file = panel.read(cx).file().unwrap();
         file.read(cx).document().is_some()
     });
+    let file = panel.read_with(&app.cx, |panel, _| panel.file().unwrap());
+    app.wait_until("its headings are found", |cx| {
+        let document = file.read(cx).document().unwrap();
+        !document.read(cx).headings().is_empty()
+    });
     app.check("panel, a file", &[]);
+    for menu in [FileMenu::Outline, FileMenu::More] {
+        file.update(&mut app.cx, |file, cx| file.open_menu(Some(menu), cx));
+        app.check(&format!("panel, a file, {menu:?} menu"), &[]);
+    }
+    file.update(&mut app.cx, |file, cx| file.open_menu(None, cx));
 
     panel.update(&mut app.cx, |panel, cx| panel.open_background(None, cx));
     app.check("panel, work in the background", &[]);

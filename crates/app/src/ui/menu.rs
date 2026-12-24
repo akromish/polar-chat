@@ -15,6 +15,7 @@ pub struct Choice {
     badge: Option<SharedString>,
     selected: bool,
     danger: bool,
+    depth: usize,
 }
 
 impl Choice {
@@ -26,6 +27,7 @@ impl Choice {
             badge: None,
             selected: false,
             danger: false,
+            depth: 0,
         }
     }
 
@@ -46,6 +48,11 @@ impl Choice {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    pub fn depth(mut self, depth: usize) -> Self {
+        self.depth = depth;
         self
     }
 
@@ -87,6 +94,7 @@ fn choice_row(id: impl Into<ElementId>, choice: Choice, exclusive: bool) -> Cont
             div()
                 .flex_1()
                 .min_w_0()
+                .pl(px(DEPTH_INDENT * choice.depth as f32))
                 .flex()
                 .flex_col()
                 .child(
@@ -114,6 +122,8 @@ fn choice_row(id: impl Into<ElementId>, choice: Choice, exclusive: bool) -> Cont
         )
         .child(check_slot(choice.selected))
 }
+
+const DEPTH_INDENT: f32 = 12.;
 
 const MENU_MAX_HEIGHT: f32 = 320.;
 

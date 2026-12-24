@@ -31,6 +31,7 @@ mod accessibility;
 mod chats;
 mod drafts;
 mod machines;
+mod moving;
 mod updates;
 
 use crate::home_view::{HomeMenu, HomeView};

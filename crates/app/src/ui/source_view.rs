@@ -55,7 +55,6 @@ impl SourceView {
         self.state.update(cx, |state, cx| state.focus(window, cx));
     }
 
-    #[cfg(test)]
     pub fn text(&self, cx: &App) -> String {
         self.state.read(cx).value().to_string()
     }

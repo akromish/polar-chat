@@ -33,7 +33,8 @@ is above the line keeps one form, whichever harness a chat runs on.
 2. **One light.** The app's own surfaces and ink are neutral grays with a
    trace of blue, never cream or brown, so the window looks crisp and the
    light one airy. Amber is the one strong color
-   the app owns, like a lit window, and it means something wants you. Any
+   the app owns, like a lit window, and it means something wants you. A link is
+   blue, because that is what people know a link by. Any
    other strong color belongs to someone else (a harness's logo, an image a
    tool returned) or reports a status.
 3. **The transcript is the content.** Chrome is muted and narrow so that
@@ -165,6 +166,7 @@ functions in `theme.rs`; never write a hex value in a view.
 | `bubble_selection` | `#6e5526` | `#e2c27c` | Text you selected in your own message, where `selection` would not show. |
 | `accent` | `#f2b84b` | `#865400` | Yours to act on. |
 | `aurora` | `#b4b8f0` | `#5556b0` | The harness's own default. |
+| `link` | `#6cb2ff` | `#0a5fce` | A link in a reply or a document, and a path that opens a file. |
 | `success` | `#8ccb86` | `#2b6e2f` | It worked. A reply not opened yet. Added lines. |
 | `danger` | `#f47f75` | `#b83227` | It failed, was denied, or is risky. Removed lines. |
 | `added` | `#1c2a1a` | `#e6f2df` | Behind an added line. |
@@ -205,7 +207,7 @@ measured over plain white, black, yellow and blue desktops.
 
 - **Accent means "yours".** It marks the one thing waiting on the user or
   chosen by them: the send button, the border of a request, "Needs your
-  answer", "needs approval", the check beside the current choice, a link.
+  answer", "needs approval", the check beside the current choice.
   It is never decoration, and never a heading or an icon at rest.
 - **Aurora means "theirs by default".** It marks what a harness does when
   nothing is chosen: the word "Default" beside a model, and the stop for a
@@ -214,6 +216,9 @@ measured over plain white, black, yellow and blue desktops.
   periwinkle, far from amber, so it cannot be taken for accent. On a fill
   of `text` (the filled part of a slider) use the other palette's aurora,
   `theme::aurora_on_text`, which is the one that shows there.
+- **Link means "this opens something".** It is for words inside text that a
+  model or a file wrote. The app's own controls, such as the title of a chat's
+  parent, are not drawn in it.
 - **One accent fill per screen.** Only the primary round button is filled
   with accent. Everything else that uses accent is a line or a word: a
   switch that is on has an accent outline and knob, not a filled track.
@@ -400,7 +405,8 @@ larger. Use a dot where a quantity has a few fixed steps.
 
 - Drawn on a 24 grid with a 1.75-unit stroke, round caps and round joins, and
   no fill, apart from a dot where the drawing needs one. Keep the drawing
-  within the middle 16 units.
+  within the middle 16 units. A narrow one, such as the microphone, may be 18
+  high, or it looks smaller than the icons beside it.
 - Three sizes, in real pixels. `theme::ICON_SIZE`, 20, is the usual one:
   alone in a button, or beside 13 or 14 px text with a gap of 8.
   `COMPACT_ICON_SIZE`, 16, is for a 24 px button, a panel tab, a check in a
@@ -577,7 +583,8 @@ is not the mark, and the mark is never cut from it.
 
 **Segmented control.** A `button` track with radius 10 and 2 of padding. The
 chosen segment is `surface` with `text`; the others are `muted`. For two to
-four exclusive choices that fit on a line.
+four exclusive choices that fit on a line. In a toolbar the segments can be 16 px
+icons with their names in tooltips (`ui::icon_segments`).
 
 **Composer** (`composer::frame`). `surface`, a border, radius 14. The input
 grows with its text up to eight rows. In a chat it starts as a single line,
@@ -898,6 +905,20 @@ hairline (16 above the row's own 8), and the last row ends 16 above the
 row's own bottom space, so scrolled to the end it clears the composer by
 32. Both gaps belong to the end rows and scroll away with them.
 
+**Moving through a chat.** Once a chat is longer than the page, its header ends
+with two 28 px icon buttons, `Icon::ChevronUp` and `Icon::ChevronDown`, "Your
+previous message" and "Your next message". Each puts one of your own messages at the
+top of the page, counted from what is at the top now. What another chat sent and
+reports are passed over. One with nowhere to go has its icon in `border`. They are
+in the header because there they never cover the transcript. In a chat in the panel
+they stand in its toolbar.
+
+A scrollbar is always shown along the right edge of the transcript. It can be dragged, and
+reaches both ends of a chat however little of it has been drawn. More than 240 above
+the end, a round button with `Icon::ArrowDown`, "Jump to the end", stands centered 8
+above the composer: `surface` with a border. It goes back to the end, which the
+transcript then follows again.
+
 **Panel** (`panel.rs`). What a chat opens beside itself, on the right,
 on the page color behind a hairline. Each chat has its own. The button that
 shows and hides it (`Icon::Panel`, also Cmd+J) sits at the window's top
@@ -950,15 +971,21 @@ on its tab without taking the keyboard, and the working mark takes the place of
 the tab's icon while the agent works.
 
 **File** (`file_view.rs`). A file, to be read and not edited. A 40 px toolbar
-like the browser's holds its path in 12 px mono `muted`, cut in the middle and
-written from the chat's folder if it is inside, then "Show in Finder" as a
-quiet button. Markdown also has a segmented control there, "Preview" and
-"Source". Preview is drawn like an assistant message, 24 in from the sides, 12
+like the browser's starts with where it is, in 13 px: the folders in `muted` with
+slashes between them, from the chat's folder if it is inside, then its name in `text`.
+When there is no room the folders are cut in the middle first. At the right are 28
+px icon buttons: "Copy contents" (`Icon::Copy`), which turns into a check for two
+seconds, and "More" (`Icon::More`), a menu with "Copy path", "Copy path in the
+chat’s folder" and "Show in Finder". Markdown has a segmented control of icons before them,
+"Preview" (`Icon::Eye`) and "Source" (`Icon::Code`), and "Outline"
+(`Icon::Outline`) between them if it has headings: a menu of the headings, each
+12 further in than the level above, that puts the one picked at the top in Preview and
+selects its line in Source. Preview is drawn like an assistant message, 24 in from the sides, 12
 from the toolbar and at most 720 wide. Source and every other text are mono 12
 on 16 px lines with line numbers in `muted`. A line that was asked for is
 `selected` from edge to edge and stands in the upper third. A picture is
 centered, 24 in, and never larger than it is. What cannot be shown says why in
-one centered `muted` sentence, and then the toolbar has the path alone. A file
+one centered `muted` sentence, and then the toolbar has only the path and a "More" that copies it. A file
 that changes on disk changes here within a second and keeps its place. "Add to
 chat" (Cmd+L) puts the path in the composer, with the selection under it if
 there is one: a quotation from Preview, a fenced block from Source. When the
@@ -1000,7 +1027,7 @@ the chat on the page opens it here, except its row in the sidebar, which opens i
 the page like any row. The panel never opens on a subagent by itself.
 
 **Path in a reply.** Inline code that names a file that exists is drawn like
-any inline code, in `accent`, and is underlined under the pointer. A click
+any inline code, in `link`, and is underlined under the pointer. A click
 opens the file in the panel, and so does a link to a file on this machine.
 
 **Quran** (`quran_view.rs`). The Quran beside the chat, for reading while a

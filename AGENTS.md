@@ -670,6 +670,16 @@ turns and validates what it emits.
 - The list in `thread_view.rs` has one entry per transcript item, so an
   index means the same thing everywhere. A hidden item draws as nothing.
   After changing what is hidden, remeasure the entries that changed.
+- GPUI's list does not know how tall a row is before it has drawn it, and counts it
+  as nothing, so a scrollbar on it would jump and could not reach the top.
+  `ui::TallList` holds the list and an expected height for each row, which
+  `ThreadView::expected_height` works out from the layout and the length of the text.
+  The height a row was seen with replaces it until what is expected changes. A new kind
+  of row needs a rough height there, and a hidden one 0. Do not use GPUI's
+  `measure_all` instead: it draws the whole chat again whenever the width changes.
+- What the message arrows and "Jump to the end" offer depends on where the list
+  stands, which it only settles while it is laid out, after the view was drawn.
+  `watch_standing` compares the two and draws once more if they differ.
 - A thread writes its own switches of harness and times its own turns: the runtime appends a `TurnTime` item when
   a turn ends. A harness never emits one.
 - When a turn ended is the time in its `TurnTime`'s id, a UUID v7
@@ -834,6 +844,9 @@ choices on the home screen, which a draft keeps as its `Choices`.
   blocks. `ui::Document` puts the place back with `KeepPlace`, an empty element
   that must come right after the text in the tree: it runs once the text is laid
   out and before anything is painted.
+- `ui::Document` finds its headings off the main thread with the library's own parser
+  and the same extensions as the preview, so a heading's block has the same number in
+  the preview's list.
 - `EditorState` reveals a selected line at the nearest edge and ignores
   `cursor_surrounding_lines` while doing so. `ui::SourceView` therefore selects
   the line in one frame and moves it up in the next.

@@ -11,13 +11,12 @@ use polar_mcp::{BrowserTool, Content, ToolOutput};
 
 use crate::theme;
 use crate::ui::{
-    self, Control, Icon, LineInput, LineInputEvent, field_border, icon, icon_control, pane,
+    self, ICON_BUTTON_SIZE, Icon, LineInput, LineInputEvent, field_border, icon_button_when, pane,
 };
 
 actions!(browser, [FocusAddress, Reload, GoBack, GoForward]);
 
 pub const CONTEXT: &str = "Browser";
-const NAV_BUTTON_SIZE: f32 = 28.;
 const SETTLE: Duration = Duration::from_millis(250);
 const POLL: Duration = Duration::from_millis(100);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
@@ -323,24 +322,14 @@ impl BrowserView {
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        icon_control(id, Role::Button, name)
-            .flex_none()
-            .size(px(NAV_BUTTON_SIZE))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(theme::CONTROL_RADIUS))
-            .when(!enabled, Control::unavailable)
-            .when(enabled, |button| {
-                button
-                    .hover(|style| style.bg(theme::hover()))
-                    .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
-            })
-            .child(icon(glyph).text_color(match enabled {
-                true => theme::muted(),
-                false => theme::border(),
-            }))
-            .into_any_element()
+        icon_button_when(
+            enabled,
+            id,
+            glyph,
+            name,
+            cx.listener(move |this, _, window, cx| on_click(this, window, cx)),
+        )
+        .into_any_element()
     }
 
     fn render_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -387,7 +376,7 @@ impl BrowserView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .h(px(NAV_BUTTON_SIZE))
+                    .h(px(ICON_BUTTON_SIZE))
                     .flex()
                     .items_center()
                     .px_2()
