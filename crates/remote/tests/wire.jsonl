@@ -1,5 +1,5 @@
-{"protocol":2}
-{"to_host":{"hello":{"protocol":2,"client":"c-1","folder":"~/git","naming":{"harness":"claude","model":"off"}}}}
+{"protocol":4}
+{"to_host":{"hello":{"protocol":4,"client":"c-1","folder":"~/git","naming":{"harness":"claude","model":"off"}}}}
 {"to_host":"status"}
 {"to_host":{"retire":{"only_if_idle":true}}}
 {"to_host":{"watch":"019b0000-0000-7000-8000-000000000001"}}
@@ -42,18 +42,21 @@
 {"to_host":{"ask":{"id":34,"settled":1,"ask":{"locate":{"links":["src/main.rs:4"],"folders":["/home/me/git/app"]}}}}}
 {"to_host":{"ask":{"id":35,"settled":1,"ask":{"installed":"claude"}}}}
 {"to_host":{"ask":{"id":36,"settled":1,"ask":{"update":{"harness":"claude","wanted":"2.1.357"}}}}}
-{"to_app":{"welcome":{"protocol":2,"build":"0123","run":"r-1","home":"/home/me","folder":"/home/me/git","harnesses":[{"id":"claude","name":"Claude Code","permission_modes":["ask","plan"],"resume":true,"interrupt":true,"switch_model":true,"app_tools":true,"rewind":true,"usage":true,"steer":true,"background":true,"plan":true}],"models":[["claude",[{"id":"opus","name":"Opus","description":"Best","is_default":true,"efforts":["low","high"],"default_effort":"high","toggles":[]}]]],"chats":[{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"glance":{"activity":"working","busy":true}}]}}}
+{"to_host":{"ask":{"id":37,"settled":1,"ask":"load"}}}
+{"to_host":{"ask":{"id":38,"settled":1,"ask":{"act":{"chat":"019b0000-0000-7000-8000-000000000001","action":"mark_unread"}}}}}
+{"to_app":{"welcome":{"protocol":4,"build":"0123","run":"r-1","home":"/home/me","folder":"/home/me/git","harnesses":[{"id":"claude","name":"Claude Code","permission_modes":["ask","plan"],"resume":true,"interrupt":true,"switch_model":true,"app_tools":true,"rewind":true,"usage":true,"steer":true,"background":true,"plan":true}],"models":[["claude",[{"id":"opus","name":"Opus","description":"Best","is_default":true,"efforts":["low","high"],"default_effort":"high","toggles":[]}]]],"chats":[{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"glance":{"activity":"working","busy":true}}]}}}
 {"to_app":{"refused":"Too old."}}
-{"to_app":{"status":{"protocol":2,"build":"0123","is_idle":false}}}
+{"to_app":{"status":{"protocol":4,"build":"0123","is_idle":false}}}
 {"to_app":{"retiring":true}}
 {"to_app":{"reply":{"id":1,"result":{"Ok":null}}}}
 {"to_app":{"reply":{"id":35,"result":{"Ok":{"version":"2.1.352","by":"itself","channel":"latest"}}}}}
+{"to_app":{"reply":{"id":37,"result":{"Ok":{"cores":16,"busy_cores":0.5,"memory":68719476736,"free_memory":53687091200}}}}}
 {"to_app":{"reply":{"id":2,"result":{"Err":"This chat has been deleted."}}}}
 {"to_app":{"watched":{"chat":"019b0000-0000-7000-8000-000000000001","watched":{"revision":4,"snapshot":{"standing":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"open":["m-2"],"turn_active":true,"requests":[{"id":"r","item_id":"t-1","kind":"approval","title":"Bash","detail":"ls","options":["accept","decline"]}],"plan":[{"text":"Read the log","status":"done"},{"text":"Fix the test","status":"working"},{"text":"Run it","status":"pending"}],"background":{"runs":[],"begun":0},"queue_paused":false,"stopping":false},"clocks":{"turn_millis":5},"items":[{"id":"m-1","kind":"user_message","text":"Fix the build"},{"id":"t-1","kind":"tool_call","name":"Bash","input":"ls","output":null,"status":"running"},{"id":"m-2","kind":"assistant_message","text":"I am"}]},"news":{}}}}}
 {"to_app":{"not_watched":{"chat":"019b0000-0000-7000-8000-000000000001","problem":"This chat has been deleted."}}}
 {"to_app":{"chat":{"chat":"019b0000-0000-7000-8000-000000000001","revision":5,"news":{"patch":{"items":[{"append":{"index":2,"from":4,"text":" done"}},{"put":{"index":3,"item":{"id":"e-1","kind":"error","message":"No"}}},{"cut":{"len":2}}]},"problem":"No","has_returned":true}}}}
 {"to_app":{"chat":{"chat":"019b0000-0000-7000-8000-000000000001","revision":6,"news":{"patch":{"standing":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"open":["m-2"],"turn_active":true,"requests":[{"id":"r","item_id":"t-1","kind":"approval","title":"Bash","detail":"ls","options":["accept","decline"]}],"background":{"runs":[],"begun":0},"queue_paused":false,"stopping":false},"clocks":{"turn_millis":null}}}}}}
-{"to_app":{"listed":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"glance":{"activity":"idle"}}}}
+{"to_app":{"listed":{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2,"unseen":"marked"},"glance":{"activity":"idle"}}}}
 {"to_app":{"gone":"019b0000-0000-7000-8000-000000000001"}}
 {"to_app":{"models":{"harness":"claude","models":[]}}}
 {"to_app":{"problem":"The disk is full."}}

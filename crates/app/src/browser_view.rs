@@ -10,12 +10,13 @@ use polar_browser::{Action, BrowserEvent, Color, Page, WebView};
 use polar_mcp::{BrowserTool, Content, ToolOutput};
 
 use crate::theme;
-use crate::ui::{self, Icon, LineInput, LineInputEvent, field_border, pane};
+use crate::ui::{
+    self, ICON_BUTTON_SIZE, Icon, LineInput, LineInputEvent, field_border, icon_button_when, pane,
+};
 
 actions!(browser, [FocusAddress, Reload, GoBack, GoForward]);
 
 pub const CONTEXT: &str = "Browser";
-const NAV_BUTTON_SIZE: f32 = 28.;
 const SETTLE: Duration = Duration::from_millis(250);
 const POLL: Duration = Duration::from_millis(100);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
@@ -321,11 +322,14 @@ impl BrowserView {
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        ui::step_button(theme::muted(), id, glyph, name, enabled)
-            .when(enabled, |button| {
-                button.on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
-            })
-            .into_any_element()
+        icon_button_when(
+            enabled,
+            id,
+            glyph,
+            name,
+            cx.listener(move |this, _, window, cx| on_click(this, window, cx)),
+        )
+        .into_any_element()
     }
 
     fn render_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -372,7 +376,7 @@ impl BrowserView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .h(px(NAV_BUTTON_SIZE))
+                    .h(px(ICON_BUTTON_SIZE))
                     .flex()
                     .items_center()
                     .px_2()

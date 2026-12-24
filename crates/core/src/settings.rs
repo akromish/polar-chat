@@ -126,6 +126,7 @@ pub struct Settings {
     pub acp_agents: BTreeMap<HarnessId, AgentCommand>,
     pub machines: Vec<Machine>,
     pub last_machine: Option<String>,
+    pub any_machine: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -418,6 +419,7 @@ mod tests {
             )]),
             machines: vec![Machine::named_in("me@pc", "~/git", &[])],
             last_machine: Some("pc".into()),
+            any_machine: true,
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), settings);

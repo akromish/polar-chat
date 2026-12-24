@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::harnesses::HarnessInfo;
 
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 4;
 
 pub const BUILD: &str = env!("POLAR_HOST_BUILD");
 
@@ -98,6 +98,7 @@ pub enum Ask {
         links: Vec<String>,
         folders: Vec<PathBuf>,
     },
+    Load,
 }
 
 impl Ask {

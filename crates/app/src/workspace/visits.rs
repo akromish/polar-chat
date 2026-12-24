@@ -4,7 +4,7 @@ use polar_core::{Direction, ThreadId, Visit};
 use super::Workspace;
 use crate::home_view::Turn;
 use crate::theme;
-use crate::ui::{Control, Icon, step_button};
+use crate::ui::{Control, Icon, icon_button_in, unavailable_icon_button};
 
 impl Workspace {
     pub fn go(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
@@ -70,22 +70,19 @@ impl Workspace {
     }
 
     fn render_step(&self, direction: Direction, cx: &mut Context<Self>) -> Control {
-        let is_offered = self.can_go(direction, cx);
-        let ink = theme::sidebar_muted();
-        let button = match direction {
-            Direction::Back => step_button(ink, "go-back", Icon::ArrowLeft, "Go back", is_offered)
-                .hint_with_shortcut("Go back", crate::GoBack),
-            Direction::Forward => step_button(
-                ink,
-                "go-forward",
-                Icon::ArrowRight,
-                "Go forward",
-                is_offered,
-            )
-            .hint_with_shortcut("Go forward", crate::GoForward),
+        let (id, glyph, name) = match direction {
+            Direction::Back => ("go-back", Icon::ArrowLeft, "Go back"),
+            Direction::Forward => ("go-forward", Icon::ArrowRight, "Go forward"),
         };
-        button.on_sidebar().when(is_offered, |button| {
-            button.on_click(cx.listener(move |this, _, window, cx| this.go(direction, window, cx)))
-        })
+        let button = match self.can_go(direction, cx) {
+            true => icon_button_in(theme::sidebar_muted(), id, glyph, name)
+                .on_click(cx.listener(move |this, _, window, cx| this.go(direction, window, cx))),
+            false => unavailable_icon_button(id, glyph, name),
+        };
+        let button = match direction {
+            Direction::Back => button.hint_with_shortcut(name, crate::GoBack),
+            Direction::Forward => button.hint_with_shortcut(name, crate::GoForward),
+        };
+        button.on_sidebar()
     }
 }

@@ -11,6 +11,7 @@ mod scroll_box;
 mod selectable_text;
 mod slider;
 mod source_view;
+mod tall_list;
 mod text_input;
 mod thin_text;
 mod tooltip;
@@ -23,8 +24,8 @@ use std::time::Duration;
 #[cfg(test)]
 use gpui::AnyWindowHandle;
 use gpui::{
-    AnyView, App, AppContext as _, Div, Easing, ElementId, Entity, ImageSource, Img, MouseButton,
-    MouseDownEvent, ObjectFit, Pixels, Point, Rgba, Role, SharedString, Stateful, Svg,
+    AnyView, App, AppContext as _, ClickEvent, Div, Easing, ElementId, Entity, ImageSource, Img,
+    MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, Rgba, Role, SharedString, Stateful, Svg,
     TextOverflow, TimedTransformation, Toggled, Transformation, Window, div, img, point,
     prelude::*, px, svg,
 };
@@ -35,7 +36,8 @@ pub use control::{Control, control, icon_control, pane};
 pub use fitted_image::{ShowImage, full_image, open_image};
 pub use line_input::{LINE_INPUT_PADDING, LineInput, LineInputEvent, field_border};
 pub use markdown::{
-    COPIED_FOR, Document, Folders, FollowLink, OpenChat, OpenFile, markdown, set_reply_width,
+    COPIED_FOR, Document, Folders, FollowLink, Heading, OpenChat, OpenFile, markdown,
+    set_reply_width,
 };
 pub use menu::{Choice, Placement, menu, popup};
 pub use modal::{PanelHeight, keep_focus, modal, modal_frame};
@@ -47,6 +49,7 @@ pub use selectable_text::selectable_text;
 pub use slider::last_painted_slider;
 pub use slider::{SliderEvent, nearest_stop, slider, stop_position};
 pub use source_view::SourceView;
+pub use tall_list::{TallList, list_scrollbar};
 pub use text_input::{MenuKey, Submit, TextInput, TextInputEvent};
 pub use tooltip::{hinted_label, shortcut_on_hover, word_hint};
 
@@ -72,8 +75,8 @@ pub fn apply_theme(scheme: theme::Scheme, cx: &mut App) {
         colors.muted_foreground = theme::muted().into();
         colors.border = theme::border().into();
         colors.accent = theme::button().into();
-        colors.link = theme::accent().into();
-        colors.link_hover = theme::accent().into();
+        colors.link = theme::link().into();
+        colors.link_hover = theme::link().into();
         colors.popover = theme::background().into();
         colors.table_head = theme::surface().into();
         colors.table_head_foreground = theme::muted().into();
@@ -93,6 +96,7 @@ pub fn apply_theme(scheme: theme::Scheme, cx: &mut App) {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
+    ArrowDown,
     ArrowLeft,
     ArrowRight,
     ArrowUp,
@@ -102,17 +106,22 @@ pub enum Icon {
     Check,
     ChevronDown,
     ChevronRight,
+    ChevronUp,
     Clock,
     Close,
+    Code,
     Copy,
     Download,
     Expand,
+    Eye,
     File,
     Folder,
     Gauge,
     Globe,
     Layers,
     Microphone,
+    More,
+    Outline,
     Panel,
     Paperclip,
     Pencil,
@@ -129,6 +138,7 @@ pub enum Icon {
 
 pub fn icon(icon: Icon) -> Svg {
     let name = match icon {
+        Icon::ArrowDown => "arrow-down",
         Icon::ArrowLeft => "arrow-left",
         Icon::ArrowRight => "arrow-right",
         Icon::ArrowUp => "arrow-up",
@@ -138,17 +148,22 @@ pub fn icon(icon: Icon) -> Svg {
         Icon::Check => "check",
         Icon::ChevronDown => "chevron-down",
         Icon::ChevronRight => "chevron-right",
+        Icon::ChevronUp => "chevron-up",
         Icon::Clock => "clock",
         Icon::Close => "close",
+        Icon::Code => "code",
         Icon::Copy => "copy",
         Icon::Download => "download",
         Icon::Expand => "expand",
+        Icon::Eye => "eye",
         Icon::File => "file",
         Icon::Folder => "folder",
         Icon::Gauge => "gauge",
         Icon::Globe => "globe",
         Icon::Layers => "layers",
         Icon::Microphone => "microphone",
+        Icon::More => "more",
+        Icon::Outline => "outline",
         Icon::Panel => "panel",
         Icon::Paperclip => "paperclip",
         Icon::Pencil => "pencil",
@@ -336,30 +351,6 @@ pub fn small_icon_button(
     )
 }
 
-pub fn step_button(
-    ink: Rgba,
-    id: impl Into<ElementId>,
-    glyph: Icon,
-    name: impl Into<SharedString>,
-    leads_somewhere: bool,
-) -> Control {
-    let button = icon_control(id, Role::Button, name)
-        .flex_none()
-        .size(px(ICON_BUTTON_SIZE))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(theme::CONTROL_RADIUS));
-    match leads_somewhere {
-        true => button
-            .hover(|style| style.bg(theme::hover()))
-            .child(icon(glyph).text_color(ink)),
-        false => button
-            .unavailable()
-            .child(icon(glyph).text_color(theme::border())),
-    }
-}
-
 fn icon_button_sized(
     ink: Rgba,
     id: impl Into<ElementId>,
@@ -377,6 +368,34 @@ fn icon_button_sized(
         .rounded(px(theme::CONTROL_RADIUS))
         .hover(|style| style.bg(theme::hover()))
         .child(icon(glyph).size(px(icon_size)).text_color(ink))
+}
+
+pub fn icon_button_when(
+    enabled: bool,
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    name: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Control {
+    match enabled {
+        true => icon_button(id, glyph, name).on_click(on_click),
+        false => unavailable_icon_button(id, glyph, name),
+    }
+}
+
+pub fn unavailable_icon_button(
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    name: impl Into<SharedString>,
+) -> Control {
+    icon_control(id, Role::Button, name)
+        .unavailable()
+        .flex_none()
+        .size(px(ICON_BUTTON_SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(glyph).text_color(theme::border()))
 }
 
 const SWITCH_WIDTH: f32 = 26.;
@@ -681,6 +700,50 @@ pub fn segments<T: Copy + PartialEq + 'static>(
     chosen: T,
     on_choose: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let segments = options.iter().enumerate().map(|(index, &(option, label))| {
+        let segment = control((id, index), Role::RadioButton, label)
+            .px_3()
+            .text_size(px(theme::LABEL_SIZE))
+            .child(label);
+        (option, segment)
+    });
+    segment_track(id, name, segments, chosen, on_choose)
+}
+
+pub fn icon_segments<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    name: &'static str,
+    options: &[(T, Icon, &'static str)],
+    chosen: T,
+    on_choose: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let segments = options
+        .iter()
+        .enumerate()
+        .map(|(index, &(option, glyph, label))| {
+            let ink = match option == chosen {
+                true => theme::text(),
+                false => theme::muted(),
+            };
+            let segment = icon_control((id, index), Role::RadioButton, label)
+                .px_2()
+                .child(
+                    icon(glyph)
+                        .size(px(theme::COMPACT_ICON_SIZE))
+                        .text_color(ink),
+                );
+            (option, segment)
+        });
+    segment_track(id, name, segments, chosen, on_choose)
+}
+
+fn segment_track<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    name: &'static str,
+    segments: impl Iterator<Item = (T, Control)>,
+    chosen: T,
+    on_choose: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let on_choose = Rc::new(on_choose);
     div()
         .id(id)
@@ -692,14 +755,12 @@ pub fn segments<T: Copy + PartialEq + 'static>(
         .gap_0p5()
         .rounded(px(theme::CARD_RADIUS))
         .bg(theme::button())
-        .children(options.iter().enumerate().map(|(index, &(option, label))| {
+        .children(segments.map(|(option, segment)| {
             let on_choose = on_choose.clone();
-            control((id, index), Role::RadioButton, label)
+            segment
                 .aria_toggled(Toggled::from(option == chosen))
-                .px_3()
                 .py_1()
                 .rounded(px(theme::CONTROL_RADIUS))
-                .text_size(px(theme::LABEL_SIZE))
                 .map(|segment| match option == chosen {
                     true => segment.bg(theme::surface()),
                     false => segment
@@ -707,7 +768,6 @@ pub fn segments<T: Copy + PartialEq + 'static>(
                         .hover(|style| style.text_color(theme::text())),
                 })
                 .on_click(move |_, window, cx| on_choose(option, window, cx))
-                .child(label)
         }))
 }
 

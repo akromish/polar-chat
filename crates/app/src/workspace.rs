@@ -35,9 +35,11 @@ use polar_engine::office::{self, Change};
 use polar_engine::{AppTools, ModelLists, Office};
 use polar_mcp::{AppTool, BrowserTool, Call, ToolOutput};
 use polar_quran::QuranSource;
+use polar_remote::ReadLoad;
 use polar_speech::Dictate;
 use polar_terminal::Command;
 
+use self::beside::see_news;
 use self::families::Families;
 use self::machines::Connection;
 pub use self::machines::{Connect, over_ssh};
@@ -45,7 +47,7 @@ use self::roster::Roster;
 use crate::chat_menu::KnownChats;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
-use crate::home_view::{HomeEvent, HomeView, Turn};
+use crate::home_view::{HomeEvent, HomeView, ThisMac, Turn};
 use crate::message_input::MessageInput;
 use crate::panel::{Opened, Panel, PanelEvent};
 use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
@@ -251,6 +253,8 @@ pub struct WorkspaceOptions {
     pub dictation_words: Vec<String>,
     pub machines: Vec<Machine>,
     pub last_machine: Option<String>,
+    pub any_machine: bool,
+    pub read_load: ReadLoad,
     pub machines_dir: PathBuf,
     pub connect: Connect,
     pub find_offer: FindOffer,
@@ -284,6 +288,7 @@ pub struct Workspace {
     settings_file: PathBuf,
     machines: Vec<Connection>,
     last_machine: Option<String>,
+    any_machine: bool,
     machines_dir: PathBuf,
     connect: Connect,
     theme: ThemeChoice,
@@ -347,7 +352,7 @@ struct RowMenu {
 
 #[derive(Clone)]
 enum Offers {
-    Actions(&'static [RowAction]),
+    Actions(Vec<RowAction>),
     Snoozes(Vec<SnoozeChoice>),
 }
 
@@ -357,6 +362,8 @@ enum RowAction {
     Reopen,
     Snooze,
     Wake,
+    MarkUnread,
+    Rename,
     CopyLink,
     Delete,
     Discard,
@@ -367,14 +374,15 @@ impl RowAction {
         matches!(self, Self::Delete | Self::Discard)
     }
 
-    fn offered_in(section: Section) -> &'static [Self] {
-        match section {
-            Section::Ready | Section::Running => {
-                &[Self::Complete, Self::Snooze, Self::CopyLink, Self::Delete]
-            }
-            Section::Snoozed => &[Self::Wake, Self::Complete, Self::CopyLink, Self::Delete],
-            Section::Completed => &[Self::Reopen, Self::CopyLink, Self::Delete],
-        }
+    fn offered_in(section: Section, can_mark_unread: bool) -> Vec<Self> {
+        let first: &[Self] = match section {
+            Section::Ready | Section::Running => &[Self::Complete, Self::Snooze],
+            Section::Snoozed => &[Self::Wake, Self::Complete],
+            Section::Completed => &[Self::Reopen],
+        };
+        let mark = can_mark_unread.then_some(Self::MarkUnread);
+        let rest = [Self::Rename, Self::CopyLink, Self::Delete];
+        first.iter().copied().chain(mark).chain(rest).collect()
     }
 
     fn label(self) -> &'static str {
@@ -383,6 +391,8 @@ impl RowAction {
             Self::Reopen => "Reopen",
             Self::Snooze => "Snooze\u{2026}",
             Self::Wake => "Wake",
+            Self::MarkUnread => "Mark as unread",
+            Self::Rename => "Rename\u{2026}",
             Self::CopyLink => "Copy link",
             Self::Delete => "Delete",
             Self::Discard => "Discard",
@@ -401,6 +411,11 @@ enum Question {
     },
     Discard {
         draft: ThreadId,
+    },
+    Rename {
+        chat: ThreadId,
+        name: Entity<LineInput>,
+        _submitted: Subscription,
     },
 }
 
@@ -533,6 +548,8 @@ impl Workspace {
             dictation_words,
             machines,
             last_machine,
+            any_machine,
+            read_load,
             machines_dir,
             connect,
             find_offer,
@@ -558,15 +575,12 @@ impl Workspace {
         let known_chats = cx.new(|_| KnownChats::default());
         let home = cx.new(|cx| {
             let (dictation, known_chats) = (dictation.clone(), known_chats.clone());
-            HomeView::new(
+            let here = ThisMac {
                 draft,
-                drafts,
-                working_dir,
-                dictation,
-                known_chats,
-                window,
-                cx,
-            )
+                base: working_dir,
+                read_load,
+            };
+            HomeView::new(here, drafts, dictation, known_chats, window, cx)
         });
         for harness in harnesses.iter() {
             Self::load_models(harness, cx);
@@ -576,7 +590,15 @@ impl Workspace {
             window,
             |this, _, event: &HomeEvent, window, cx| match event {
                 HomeEvent::Started { meta, message } => {
+                    this.remember_any_machine(false);
                     this.start_chat(*meta.clone(), message.clone(), window, cx)
+                }
+                HomeEvent::RoomFound {
+                    candidates,
+                    message,
+                } => {
+                    this.remember_any_machine(true);
+                    this.start_where_there_is_room(candidates, message.clone(), window, cx);
                 }
                 HomeEvent::DraftsChanged => cx.notify(),
             },
@@ -678,6 +700,7 @@ impl Workspace {
             settings_file,
             machines: Vec::new(),
             last_machine: last_machine.clone(),
+            any_machine,
             machines_dir,
             connect,
             theme,
@@ -744,7 +767,10 @@ impl Workspace {
             }
         }
         workspace.home.update(cx, |home, cx| {
-            home.select_machine(last_machine.as_deref(), cx)
+            home.select_machine(last_machine.as_deref(), cx);
+            if any_machine {
+                home.select_any_machine(cx);
+            }
         });
         workspace.keep_quran_current(cx);
         workspace.keep_worktrees_tidy(base, cx);
@@ -1594,7 +1620,7 @@ impl Workspace {
                 }
                 if let ThreadEvent::MetaChanged = event {
                     if this.is_on_screen(&thread.read(cx).state().meta().id, cx) {
-                        thread.update(cx, |thread, cx| thread.mark_seen(cx));
+                        see_news(thread, cx);
                     }
                     let meta = thread.read(cx).state().meta().clone();
                     if let Some(open) = this.open.get(&meta.id) {
@@ -1982,7 +2008,7 @@ impl Workspace {
             self.row_menu = Some(RowMenu {
                 id,
                 position,
-                offers: Offers::Actions(&[RowAction::Discard]),
+                offers: Offers::Actions(vec![RowAction::Discard]),
             });
             cx.notify();
             return;
@@ -1991,12 +2017,13 @@ impl Workspace {
             return;
         };
         let families = self.families(cx);
-        let is_running = families.is_running(&id, self.activity(&id, cx));
-        let section = meta.section(families.now, is_running);
+        let activity = self.activity(&id, cx);
+        let section = meta.section(families.now, families.is_running(&id, activity));
+        let can_mark_unread = !activity.is_in_turn() && meta.can_mark_unread(families.now);
         self.row_menu = Some(RowMenu {
             id,
             position,
-            offers: Offers::Actions(RowAction::offered_in(section)),
+            offers: Offers::Actions(RowAction::offered_in(section, can_mark_unread)),
         });
         cx.notify();
     }
@@ -2030,6 +2057,8 @@ impl Workspace {
                 Some(RowAction::Reopen) => self.set_completed(&id, false, cx),
                 Some(RowAction::Snooze) => self.open_snooze_menu(id, position, cx),
                 Some(RowAction::Wake) => self.set_snoozed(&id, None, cx),
+                Some(RowAction::MarkUnread) => self.change(&id, &Change::Unread, cx),
+                Some(RowAction::Rename) => self.ask_to_rename(id, window, cx),
                 Some(RowAction::CopyLink) => self.copy_link(&id, cx),
                 Some(RowAction::Delete) => self.ask_to_delete(id, window, cx),
                 Some(RowAction::Discard) => self.ask_to_discard(id, window, cx),
@@ -2100,6 +2129,39 @@ impl Workspace {
         self.ask(question, window, cx);
     }
 
+    pub(crate) fn ask_to_rename(
+        &mut self,
+        id: ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(meta) = self.threads.iter().find(|meta| meta.id == id) else {
+            return;
+        };
+        let title = meta.title.clone();
+        let name = cx.new(|cx| {
+            let mut name = LineInput::new("Name", window, cx);
+            name.set_text(&title, window, cx);
+            name
+        });
+        let _submitted = cx.subscribe_in(
+            &name,
+            window,
+            |this, _, event: &LineInputEvent, window, cx| {
+                if let LineInputEvent::Submitted(_) = event {
+                    this.confirm_question(window, cx);
+                }
+            },
+        );
+        self.asking = Some(Question::Rename {
+            chat: id,
+            name: name.clone(),
+            _submitted,
+        });
+        name.update(cx, |name, cx| name.focus(window, cx));
+        cx.notify();
+    }
+
     fn ask(&mut self, question: Question, window: &mut Window, cx: &mut Context<Self>) {
         self.asking = Some(question);
         window.focus(&self.prompt_focus, cx);
@@ -2113,6 +2175,11 @@ impl Workspace {
     }
 
     pub(crate) fn confirm_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Question::Rename { name, .. }) = &self.asking
+            && name.read(cx).text(cx).trim().is_empty()
+        {
+            return;
+        }
         match self.asking.take() {
             Some(Question::Delete { chat, worktree }) => {
                 let worktree = match worktree {
@@ -2129,6 +2196,12 @@ impl Workspace {
                 cx.notify();
             }
             Some(Question::Discard { draft }) => self.discard(&draft, window, cx),
+            Some(Question::Rename { chat, name, .. }) => {
+                let title = name.read(cx).text(cx);
+                self.change(&chat, &Change::Renamed(title), cx);
+                self.focus_current(window, cx);
+                cx.notify();
+            }
             None => {}
         }
     }
@@ -2200,6 +2273,11 @@ impl Workspace {
     #[cfg(test)]
     pub(crate) fn asking_to_delete(&self) -> bool {
         matches!(self.asking, Some(Question::Delete { .. }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn asking_to_rename(&self) -> bool {
+        matches!(self.asking, Some(Question::Rename { .. }))
     }
 
     #[cfg(test)]
@@ -2437,6 +2515,7 @@ impl Workspace {
         let unseen = meta.unseen.map(|unseen| match unseen {
             Unseen::Reply => RowStatus::new("New reply", theme::sidebar_success()),
             Unseen::Failure => RowStatus::new("Failed", theme::sidebar_danger()),
+            Unseen::Marked => RowStatus::new("Unread", theme::sidebar_accent()),
         });
         let woke = meta
             .woke_at(families.now)
@@ -2919,10 +2998,14 @@ impl Workspace {
         ))
     }
 
-    fn render_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_question(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let doomed = match self.asking.as_ref()? {
             Question::Delete { worktree, .. } => worktree.as_ref(),
-            Question::Edit { .. } | Question::Discard { .. } => None,
+            Question::Edit { .. } | Question::Discard { .. } | Question::Rename { .. } => None,
+        };
+        let name = match self.asking.as_ref()? {
+            Question::Rename { name, .. } => Some(name.clone()),
+            Question::Delete { .. } | Question::Edit { .. } | Question::Discard { .. } => None,
         };
         let mut leaves_subagents = false;
         let mut has_attachments = false;
@@ -2961,19 +3044,25 @@ impl Workspace {
                     "Discard",
                 )
             }
+            Question::Rename { .. } => ("Rename this chat".to_owned(), String::new(), "Rename"),
         };
         let question = SharedString::from(question);
-        let more = [
+        let explained = [
+            (!consequence.is_empty()).then_some(consequence),
             leaves_subagents.then(|| SUBAGENTS_STAY.to_owned()),
             has_attachments.then(|| ATTACHED_FILES_STAY.to_owned()),
             doomed.and_then(Doomed::consequence),
         ];
-        let more: Vec<String> = more.into_iter().flatten().collect();
-        let description = [consequence.clone()]
-            .into_iter()
-            .chain(more.clone())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let explained: Vec<String> = explained.into_iter().flatten().collect();
+        let description = explained.join(" ");
+        let role = match name {
+            Some(_) => Role::Dialog,
+            None => Role::AlertDialog,
+        };
+        let confirm = match name {
+            Some(_) => button("confirm-question", action),
+            None => danger_button("confirm-question", action),
+        };
         let panel = div()
             .w(px(PROMPT_WIDTH))
             .flex()
@@ -2991,11 +3080,22 @@ impl Workspace {
                     .font_weight(FontWeight::MEDIUM)
                     .child(question.clone()),
             )
-            .child(div().text_color(theme::muted()).child(consequence))
             .children(
-                more.into_iter()
+                explained
+                    .into_iter()
                     .map(|consequence| div().text_color(theme::muted()).child(consequence)),
             )
+            .children(name.map(|name| {
+                div()
+                    .h(px(32.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(theme::CONTROL_RADIUS))
+                    .border_1()
+                    .border_color(ui::field_border(name.read(cx).is_focused(window, cx)))
+                    .bg(theme::surface())
+                    .child(name)
+            }))
             .child(
                 div()
                     .flex()
@@ -3010,7 +3110,7 @@ impl Workspace {
                             cx.listener(|this, _, window, cx| this.keep_worktree(window, cx)),
                         )
                     }))
-                    .child(danger_button("confirm-question", action).on_click(
+                    .child(confirm.on_click(
                         cx.listener(|this, _, window, cx| this.confirm_question(window, cx)),
                     )),
             );
@@ -3044,13 +3144,19 @@ impl Workspace {
             .child(panel);
         let dialog = ui::keep_focus(
             "question",
-            Role::AlertDialog,
+            role,
             question,
             &self.prompt_focus,
             false,
             dialog,
         );
-        Some(dialog.aria_description(description).into_any_element())
+        Some(
+            dialog
+                .when(!description.is_empty(), |dialog| {
+                    dialog.aria_description(description)
+                })
+                .into_any_element(),
+        )
     }
 
     fn sidebar_title(&self, top_bar: Div) -> Div {
@@ -3450,7 +3556,7 @@ impl Render for Workspace {
                 Dialog::Image(image) => Some(self.render_full_image(image, window, cx)),
             }))
             .children(self.render_row_menu(window, cx))
-            .children(self.render_question(cx))
+            .children(self.render_question(window, cx))
     }
 }
 
