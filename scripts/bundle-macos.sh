@@ -9,12 +9,14 @@ plist="$contents/Info.plist"
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
 
 cargo build --release --package polar-code
+scripts/build-hosts.sh
 
 rm -rf "$bundle"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$target/release/polar-code" "$contents/MacOS/polar-code"
 cp crates/app/assets/brand/AppIcon.icns "$contents/Resources/AppIcon.icns"
 cp LICENSE "$contents/Resources/LICENSE"
+cp -R "$target/hosts" "$contents/Resources/hosts"
 cp crates/app/Info.plist "$plist"
 
 put() {
@@ -33,6 +35,9 @@ put CFBundleVersion -string "$version"
 put LSApplicationCategoryType -string "public.app-category.developer-tools"
 put NSPrincipalClass -string "NSApplication"
 
+for host in "$contents"/Resources/hosts/*-apple-darwin/polar-code-host; do
+  codesign --force --sign "${POLAR_CODE_SIGN_AS:--}" "$host"
+done
 codesign --force --sign "${POLAR_CODE_SIGN_AS:--}" "$bundle"
 codesign --verify --strict "$bundle"
 echo "$bundle"

@@ -1,4 +1,5 @@
 mod beside;
+mod bringing;
 mod desk;
 mod drafts;
 mod families;
@@ -33,11 +34,13 @@ use polar_engine::office::{self, Change};
 use polar_engine::{AppTools, ModelLists, Office};
 use polar_mcp::{AppTool, BrowserTool, Call, ToolOutput};
 use polar_quran::QuranSource;
+use polar_remote::SetUp;
 use polar_speech::Dictate;
 use polar_terminal::Command;
 
+use self::bringing::{Copying, Packing};
 use self::families::Families;
-use self::machines::Connection;
+use self::machines::{AddingMachine, Connection, Consent};
 pub use self::machines::{Connect, over_ssh};
 use self::roster::Roster;
 use crate::chat_menu::KnownChats;
@@ -251,6 +254,7 @@ pub struct WorkspaceOptions {
     pub last_machine: Option<String>,
     pub machines_dir: PathBuf,
     pub connect: Connect,
+    pub set_up: Arc<dyn SetUp>,
     pub find_offer: FindOffer,
     pub settings_file: PathBuf,
     pub startup_problem: Option<SharedString>,
@@ -261,6 +265,7 @@ pub(crate) enum Dialog {
     Settings,
     Usage,
     Updates,
+    AddMachine,
     Quran,
     Image(ui::ShowImage),
 }
@@ -278,11 +283,14 @@ pub struct Workspace {
     usage: Entity<UsageView>,
     updates: Entity<UpdatesView>,
     dialog: Option<Dialog>,
+    adding_machine: Option<AddingMachine>,
     settings_file: PathBuf,
     machines: Vec<Connection>,
     last_machine: Option<String>,
     machines_dir: PathBuf,
     connect: Connect,
+    set_up: Arc<dyn SetUp>,
+    base: PathBuf,
     theme: ThemeChoice,
     default_harness: Option<HarnessId>,
     permission_choice: PermissionChoice,
@@ -307,6 +315,9 @@ pub struct Workspace {
     peek_armed: bool,
     peek_timer: Option<Task<()>>,
     problem: Option<SharedString>,
+    notice: Option<SharedString>,
+    copying: Option<Copying>,
+    returning: HashMap<ThreadId, Task<()>>,
     hovered_row: Option<ThreadId>,
     row_menu: Option<RowMenu>,
     asking: Option<Question>,
@@ -344,7 +355,7 @@ struct RowMenu {
 
 #[derive(Clone)]
 enum Offers {
-    Actions(&'static [RowAction]),
+    Actions(Vec<RowAction>),
     Snoozes(Vec<SnoozeChoice>),
 }
 
@@ -355,6 +366,7 @@ enum RowAction {
     Snooze,
     Wake,
     CopyLink,
+    BringBack,
     Delete,
     Discard,
 }
@@ -381,6 +393,7 @@ impl RowAction {
             Self::Snooze => "Snooze\u{2026}",
             Self::Wake => "Wake",
             Self::CopyLink => "Copy link",
+            Self::BringBack => "Bring back as a branch",
             Self::Delete => "Delete",
             Self::Discard => "Discard",
         }
@@ -399,6 +412,7 @@ enum Question {
     Discard {
         draft: ThreadId,
     },
+    Bring(Box<Packing>),
 }
 
 struct Doomed {
@@ -532,6 +546,7 @@ impl Workspace {
             last_machine,
             machines_dir,
             connect,
+            set_up,
             find_offer,
             settings_file,
             startup_problem,
@@ -572,10 +587,19 @@ impl Workspace {
             &home,
             window,
             |this, _, event: &HomeEvent, window, cx| match event {
-                HomeEvent::Started { meta, message } => {
-                    this.start_chat(*meta.clone(), message.clone(), window, cx)
-                }
+                HomeEvent::Started {
+                    meta,
+                    message,
+                    bring,
+                } => match bring {
+                    Some(from) => {
+                        this.pack(*meta.clone(), message.clone(), from.clone(), window, cx)
+                    }
+                    None => this.start_chat(*meta.clone(), message.clone(), window, cx),
+                },
                 HomeEvent::DraftsChanged => cx.notify(),
+                HomeEvent::CopyCancelled => this.stop_copying(cx),
+                HomeEvent::MachineWanted => this.open_add_machine(window, cx),
             },
         );
 
@@ -671,11 +695,14 @@ impl Workspace {
             usage,
             updates,
             dialog: None,
+            adding_machine: None,
             settings_file,
             machines: Vec::new(),
             last_machine: last_machine.clone(),
             machines_dir,
             connect,
+            set_up,
+            base: base.clone(),
             theme,
             default_harness,
             permission_choice: permission_mode,
@@ -704,6 +731,9 @@ impl Workspace {
             peek_armed: true,
             peek_timer: None,
             problem: startup_problem.or(list_problem),
+            notice: None,
+            copying: None,
+            returning: HashMap::new(),
             hovered_row: None,
             row_focus: HashMap::new(),
             was_beside: None,
@@ -739,9 +769,9 @@ impl Workspace {
                 workspace.problem = Some(format!("{name} was left out: {error:#}").into());
             }
         }
-        workspace.home.update(cx, |home, cx| {
-            home.select_machine(last_machine.as_deref(), cx)
-        });
+        workspace
+            .home
+            .update(cx, |home, cx| home.begin_on(last_machine.as_deref(), cx));
         workspace.keep_quran_current(cx);
         workspace.keep_worktrees_tidy(base, cx);
         workspace.keep_updates_known(cx);
@@ -1302,8 +1332,18 @@ impl Workspace {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(crate) fn adding_machine(&self) -> Option<Entity<crate::add_machine_view::AddMachineView>> {
+        Some(self.adding_machine.as_ref()?.view.clone())
+    }
+
     pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let closed = self.dialog.take();
+        let adding = self.adding_machine.take();
+        let was_adding = closed == Some(Dialog::AddMachine);
+        if was_adding && adding.is_some_and(|adding| adding.from_settings) {
+            return self.open_settings(window, cx);
+        }
         match (closed, &self.quran) {
             (Some(Dialog::Quran), Some((quran, _))) => {
                 quran.update(cx, |quran, cx| quran.focus(window, cx))
@@ -1367,8 +1407,12 @@ impl Workspace {
                     .update(cx, |dictation, _| dictation.set_words(words.clone()));
                 Settings::write_one(&self.settings_file, "dictation_words", words)
             }
-            SettingsEvent::MachineAdded { ssh, folder } => {
-                self.add_machine(ssh, folder, window, cx);
+            SettingsEvent::MachineWanted => {
+                self.open_add_machine(window, cx);
+                Ok(())
+            }
+            SettingsEvent::MachineUpdated(name) => {
+                self.update_host(name, Consent::Given, cx);
                 Ok(())
             }
             SettingsEvent::MachineRemoved(name) => {
@@ -1614,6 +1658,7 @@ impl Workspace {
                 ThreadViewEvent::StopRequested(subagent) => {
                     this.stop_chat(subagent, window, cx);
                 }
+                ThreadViewEvent::BringBack => this.bring_back(&id, cx),
                 ThreadViewEvent::ShowBackground => this.show_background(&id, window, cx),
                 ThreadViewEvent::ShowSubagents => this.show_subagents(window, cx),
                 ThreadViewEvent::OpenOnPage => this.select(id.clone(), window, cx),
@@ -1963,7 +2008,7 @@ impl Workspace {
             self.row_menu = Some(RowMenu {
                 id,
                 position,
-                offers: Offers::Actions(&[RowAction::Discard]),
+                offers: Offers::Actions(vec![RowAction::Discard]),
             });
             cx.notify();
             return;
@@ -1974,10 +2019,14 @@ impl Workspace {
         let families = self.families(cx);
         let is_running = families.is_running(&id, self.activity(&id, cx));
         let section = meta.section(families.now, is_running);
+        let mut offered = RowAction::offered_in(section).to_vec();
+        if self.can_bring_back(&id) {
+            offered.insert(offered.len() - 1, RowAction::BringBack);
+        }
         self.row_menu = Some(RowMenu {
             id,
             position,
-            offers: Offers::Actions(RowAction::offered_in(section)),
+            offers: Offers::Actions(offered),
         });
         cx.notify();
     }
@@ -2012,6 +2061,7 @@ impl Workspace {
                 Some(RowAction::Snooze) => self.open_snooze_menu(id, position, cx),
                 Some(RowAction::Wake) => self.set_snoozed(&id, None, cx),
                 Some(RowAction::CopyLink) => self.copy_link(&id, cx),
+                Some(RowAction::BringBack) => self.bring_back(&id, cx),
                 Some(RowAction::Delete) => self.ask_to_delete(id, window, cx),
                 Some(RowAction::Discard) => self.ask_to_discard(id, window, cx),
                 None => {}
@@ -2088,7 +2138,9 @@ impl Workspace {
     }
 
     fn cancel_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.asking = None;
+        if let Some(Question::Bring(_)) = self.asking.take() {
+            self.home.update(cx, |home, cx| home.given_up(cx));
+        }
         self.focus_current(window, cx);
         cx.notify();
     }
@@ -2110,6 +2162,10 @@ impl Workspace {
                 cx.notify();
             }
             Some(Question::Discard { draft }) => self.discard(&draft, window, cx),
+            Some(Question::Bring(packing)) => {
+                self.send_along(*packing, window, cx);
+                self.focus_current(window, cx);
+            }
             None => {}
         }
     }
@@ -2901,7 +2957,11 @@ impl Workspace {
     fn render_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let doomed = match self.asking.as_ref()? {
             Question::Delete { worktree, .. } => worktree.as_ref(),
-            Question::Edit { .. } | Question::Discard { .. } => None,
+            Question::Edit { .. } | Question::Discard { .. } | Question::Bring(_) => None,
+        };
+        let packing = match self.asking.as_ref()? {
+            Question::Bring(packing) => Some(packing),
+            _ => None,
         };
         let mut leaves_subagents = false;
         let mut has_attachments = false;
@@ -2940,6 +3000,7 @@ impl Workspace {
                     "Discard",
                 )
             }
+            Question::Bring(packing) => (packing.question(), packing.consequence(), "Send"),
         };
         let question = SharedString::from(question);
         let more = [
@@ -2947,7 +3008,8 @@ impl Workspace {
             has_attachments.then(|| ATTACHED_FILES_STAY.to_owned()),
             doomed.and_then(Doomed::consequence),
         ];
-        let more: Vec<String> = more.into_iter().flatten().collect();
+        let about_files = packing.map(|packing| packing.more()).unwrap_or_default();
+        let more: Vec<String> = more.into_iter().flatten().chain(about_files).collect();
         let description = [consequence.clone()]
             .into_iter()
             .chain(more.clone())
@@ -2975,6 +3037,7 @@ impl Workspace {
                 more.into_iter()
                     .map(|consequence| div().text_color(theme::muted()).child(consequence)),
             )
+            .children(packing.map(|packing| self.render_packing(packing, cx)))
             .child(
                 div()
                     .flex()
@@ -2989,9 +3052,15 @@ impl Workspace {
                             cx.listener(|this, _, window, cx| this.keep_worktree(window, cx)),
                         )
                     }))
-                    .child(danger_button("confirm-question", action).on_click(
-                        cx.listener(|this, _, window, cx| this.confirm_question(window, cx)),
-                    )),
+                    .child(
+                        match packing {
+                            Some(_) => button("confirm-question", action),
+                            None => danger_button("confirm-question", action),
+                        }
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.confirm_question(window, cx)),
+                        ),
+                    ),
             );
         let cancel = cx.listener(|this, _: &(), window, cx| this.cancel_question(window, cx));
         let dialog = div()
@@ -3405,6 +3474,7 @@ impl Render for Workspace {
                     .child(main)
                     .children(panel),
             )
+            .children(self.render_notice(cx))
             .children(self.problem.clone().map(problem_banner))
             .when(self.sidebar_hidden, |root| {
                 root.child(self.render_pointer_watch(cx))
@@ -3417,6 +3487,10 @@ impl Render for Workspace {
                 Dialog::Settings => Some(self.settings.clone().into_any_element()),
                 Dialog::Usage => Some(self.usage.clone().into_any_element()),
                 Dialog::Updates => Some(self.updates.clone().into_any_element()),
+                Dialog::AddMachine => {
+                    let adding = self.adding_machine.as_ref()?;
+                    Some(adding.view.clone().into_any_element())
+                }
                 Dialog::Quran => self.render_large_quran(cx),
                 Dialog::Image(image) => Some(self.render_full_image(image, window, cx)),
             }))

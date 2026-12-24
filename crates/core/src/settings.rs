@@ -136,6 +136,8 @@ pub struct Machine {
     pub folder: PathBuf,
     #[serde(default)]
     pub browser: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_build: Option<String>,
 }
 
 fn home_folder() -> PathBuf {
@@ -165,6 +167,7 @@ impl Machine {
             ssh: ssh.to_owned(),
             folder,
             browser: false,
+            host_build: None,
         }
     }
 }

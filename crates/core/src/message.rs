@@ -62,6 +62,20 @@ pub fn decoded(data: &str) -> Result<Vec<u8>> {
     Ok(BASE64.decode(data)?)
 }
 
+pub mod as_base64 {
+    use serde::de::Error as _;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&super::encoded(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        let data = String::deserialize(deserializer)?;
+        super::decoded(&data).map_err(D::Error::custom)
+    }
+}
+
 impl From<ImageUpload> for EncodedImage {
     fn from(image: ImageUpload) -> Self {
         Self {

@@ -1,5 +1,5 @@
-{"protocol":2}
-{"to_host":{"hello":{"protocol":2,"client":"c-1","folder":"~/git","naming":{"harness":"claude","model":"off"}}}}
+{"protocol":3}
+{"to_host":{"hello":{"protocol":3,"client":"c-1","folder":"~/git","naming":{"harness":"claude","model":"off"}}}}
 {"to_host":"status"}
 {"to_host":{"retire":{"only_if_idle":true}}}
 {"to_host":{"watch":"019b0000-0000-7000-8000-000000000001"}}
@@ -42,9 +42,13 @@
 {"to_host":{"ask":{"id":34,"settled":1,"ask":{"locate":{"links":["src/main.rs:4"],"folders":["/home/me/git/app"]}}}}}
 {"to_host":{"ask":{"id":35,"settled":1,"ask":{"installed":"claude"}}}}
 {"to_host":{"ask":{"id":36,"settled":1,"ask":{"update":{"harness":"claude","wanted":"2.1.357"}}}}}
-{"to_app":{"welcome":{"protocol":2,"build":"0123","run":"r-1","home":"/home/me","folder":"/home/me/git","harnesses":[{"id":"claude","name":"Claude Code","permission_modes":["ask","plan"],"resume":true,"interrupt":true,"switch_model":true,"app_tools":true,"rewind":true,"usage":true,"steer":true,"background":true,"plan":true}],"models":[["claude",[{"id":"opus","name":"Opus","description":"Best","is_default":true,"efforts":["low","high"],"default_effort":"high","toggles":[]}]]],"chats":[{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"glance":{"activity":"working","busy":true}}]}}}
+{"to_host":{"ask":{"id":37,"settled":1,"ask":{"find_repo":{"base":"/home/me/git","name":"radio","identity":{"origin":"github.com/me/radio"}}}}}}
+{"to_host":{"ask":{"id":38,"settled":1,"ask":{"make_room":{"base":"/home/me/git","name":"radio","identity":{"root":"0123"},"chat":"019b0000-0000-7000-8000-000000000001"}}}}}
+{"to_host":{"ask":{"id":39,"settled":1,"ask":{"unpack":{"base":"/home/me/git","delivery":{"carried":{"id":"019b0000-0000-7000-8000-000000000001","commit":"0123","changes":"4567"},"name":"radio","branch":"main","origin":"git@github.com:me/radio.git","files":[{"path":".env","mode":384,"bytes":"QT0x"}]}}}}}}
+{"to_host":{"ask":{"id":40,"settled":1,"ask":{"outgoing":"019b0000-0000-7000-8000-000000000001"}}}}
+{"to_app":{"welcome":{"protocol":3,"build":"0123","run":"r-1","home":"/home/me","folder":"/home/me/git","harnesses":[{"id":"claude","name":"Claude Code","permission_modes":["ask","plan"],"resume":true,"interrupt":true,"switch_model":true,"app_tools":true,"rewind":true,"usage":true,"steer":true,"background":true,"plan":true}],"models":[["claude",[{"id":"opus","name":"Opus","description":"Best","is_default":true,"efforts":["low","high"],"default_effort":"high","toggles":[]}]]],"chats":[{"meta":{"version":1,"id":"019b0000-0000-7000-8000-000000000001","title":"Fix the build","harness":"claude","model":"opus","effort":"high","working_dir":"/home/me/git/app","session":{"native_id":"s-1"},"permission_mode":"ask","created_at":1,"updated_at":2,"status_changed_at":2},"glance":{"activity":"working","busy":true}}]}}}
 {"to_app":{"refused":"Too old."}}
-{"to_app":{"status":{"protocol":2,"build":"0123","is_idle":false}}}
+{"to_app":{"status":{"protocol":3,"build":"0123","is_idle":false}}}
 {"to_app":{"retiring":true}}
 {"to_app":{"reply":{"id":1,"result":{"Ok":null}}}}
 {"to_app":{"reply":{"id":35,"result":{"Ok":{"version":"2.1.352","by":"itself","channel":"latest"}}}}}

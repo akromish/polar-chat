@@ -1,3 +1,4 @@
+mod add_machine_view;
 mod background_view;
 mod browser_view;
 mod chat_menu;
@@ -42,7 +43,7 @@ use polar_core::{Drafts, Harness, Settings, ThreadStore, former_name, paths};
 use polar_engine::AppTools;
 use polar_quran::Library;
 use polar_releases::Releases;
-use polar_remote::installed_harnesses;
+use polar_remote::{OverSsh, Programs, installed_harnesses};
 use polar_speech::Parakeet;
 
 use crate::workspace::{
@@ -136,6 +137,11 @@ fn start(cx: &mut App) -> Result<()> {
 
     let machines_dir = paths::machines_dir(&data_dir);
 
+    let program = std::env::current_exe().unwrap_or_default();
+    let set_up = Arc::new(OverSsh {
+        programs: Programs::beside(&program),
+    });
+
     let releases = Releases::default();
     let find_offer = Arc::new(move |harness: &dyn Harness| releases.offer_for(harness));
 
@@ -184,6 +190,7 @@ fn start(cx: &mut App) -> Result<()> {
                         last_machine: settings.last_machine,
                         machines_dir,
                         connect: over_ssh(),
+                        set_up,
                         find_offer,
                         settings_file,
                         startup_problem,

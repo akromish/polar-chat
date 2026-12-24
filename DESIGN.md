@@ -492,8 +492,21 @@ harness changes nothing until one of its models is picked.
 With other machines in Settings, the machine picker comes before all the others:
 "This Mac", then the machines by name, in `text`. One that cannot be reached says
 why in its row and can still be picked. The line under the greeting then says so
-too, in the interface font and not in mono, since it is no path. Without other
-machines there is no such picker.
+too, in the interface font and not in mono, since it is no path. "Add a machine…"
+ends the menu. Without other machines there is no such picker.
+
+The picked repo stays when the machine changes. If the other machine lacks it, the
+line under the greeting says "Will be copied to pc". If it has it, a switch, "From
+this Mac", stands where "New worktree" does, and the line says "New worktree from main
+on this Mac". The repo menu lists this Mac's repos that the machine lacks after its
+own, with "Copied from this Mac" beside them in 12 px `muted`. While a repo is copied,
+"Copying radio to pc…" stands under the composer in `muted`, with "Cancel" beside it.
+
+**What goes along.** Asked only if there are uncommitted changes or files that
+`.worktreeinclude` names, in the frame of the other questions: "Send radio to pc?",
+what the machine gets, the files by name, and a switch for each kind. Uncommitted
+changes are off and ignored files on. Nothing is destroyed, so "Send" is an ordinary
+button and not a `danger` one.
 
 On the home screen the repo picker comes first after it: "No repo" in `muted`, or the
 repo's name in `text`. It starts on the last chat's choice. "No repo" tops its
@@ -868,16 +881,27 @@ an error, so it is `muted`. A message that is being sent stands with the queued 
 above the composer, with "sending" in `muted` at its right.
 
 **Machines in Settings.** A `surface` card with radius 10 for each: its name in
-Medium with its ssh name and folder in `muted`, then "Try again" if it cannot be
-reached, and "Remove". Under it is how it stands, in `danger` with the reason when
-there is a problem, and the switch that lets its chats use this Mac's browser. Two
-fields and "Add" stand below the cards.
+Medium with its ssh name and folder in `muted`, then "Install" or "Update" if Polar
+Code there is missing or another version, "Try again" if it cannot be reached, and
+"Remove". Under it is how it stands, in `danger` with the reason when
+there is a problem, and the switch that lets its chats use this Mac's browser. "Add a
+machine…" stands below the cards.
+
+**Add a machine.** A dialog that shows one step at a time, with "Back" beside each
+step's own button. First a field for the ssh name with "Connect", over the machines in
+the user's SSH settings, in a bordered list with radius 10. Then, only where they are
+needed: the machine's key in mono on `surface`, with "Trust and connect", and a
+question before another version there is replaced. While it works, one `muted` line
+says what it does, with "Cancel". Last the folder with the repos: its path in mono, the
+folders in it as rows with a folder icon, the agents found there in `muted`, and "Use
+this folder". A problem is told in `danger` and leads back to the first step.
 
 **Chat header.** The title in Medium, then the chat's machine if it is another
 one, the chat's repo if it has one, the
 branch of its worktree if it has one, and
 the harness's logo and what the chat runs on, all in 13 px `muted`, over a
-hairline. The repo and the branch are each cut short at 200. In a chat that
+hairline. A chat with a repo on a machine that is connected ends it with a download
+icon, "Bring back as a branch". The repo and the branch are each cut short at 200. In a chat that
 another one started, that one's title comes first, in `muted` and cut short at
 200 too, then a 14 px chevron. It turns `text` under the pointer, and a click goes back
 to that chat. The transcript scrolls
@@ -1084,6 +1108,10 @@ says what a click will do ("Attach files", "Hide sidebar", then "Show
 sidebar"), names what is chosen ("Model"), or gives what the label leaves out, such as the repo's path.
 A control with its menu open has none. Shortcuts are read from the key
 bindings, never written out.
+
+**Notice.** What came of something that was asked for and shows nowhere else, such as
+the branch that work was brought back as. It sits where the problem banner does, in
+13 px `muted` with a close icon at its right, and stays until it is closed.
 
 **Problem banner** (`ui::problem_banner`). One line of `danger` text over a
 hairline. No fill and no icon.

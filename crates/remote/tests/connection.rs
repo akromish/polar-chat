@@ -11,16 +11,16 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use async_channel::Receiver;
 use polar_core::{
-    ChatState, FollowUp, HarnessId, HarnessRegistry, Item, ItemKind, Message, Snapshot, ThreadId,
-    ThreadMeta, ThreadStore, files,
+    Cancel, ChatState, FollowUp, GitRoute, HarnessId, HarnessRegistry, Item, ItemKind, Luggage,
+    Message, Snapshot, ThreadId, ThreadMeta, ThreadStore, files,
 };
 use polar_engine::{Action, Taken};
 use polar_harness_replay::ReplayHarness;
 use polar_mcp::ToolOutput;
 use polar_remote::wire::{ActReply, KeptFile, ToApp};
 use polar_remote::{
-    Ask, Connector, Greeting, Host, HostOptions, Link, LinkEvent, Naming, PROTOCOL, RemoteChat,
-    Standing, Welcome, Wire, remote_harnesses,
+    Ask, Bring, Connector, Greeting, Host, HostOptions, Link, LinkEvent, Naming, PROTOCOL,
+    RemoteChat, Standing, Welcome, Wire, remote_harnesses, take_along,
 };
 use serde_json::{Value, json};
 
@@ -430,8 +430,8 @@ fn nothing_is_promised_while_there_is_no_connection() {
             .contains("not connected")
     );
     mac.until(|mac| {
-        matches!(&mac.standing, Some(Standing::Offline { problem, .. })
-            if problem.contains("unplugged"))
+        matches!(&mac.standing, Some(Standing::Offline { trouble, .. })
+            if trouble.problem.contains("unplugged"))
     });
     mac.cable.is_out.store(false, Ordering::SeqCst);
     mac.link.retry_now();
@@ -443,8 +443,8 @@ fn another_protocol_is_refused_with_a_reason() {
     let pc = Pc::new(&long_turn(), Duration::ZERO);
     let mut mac = Mac::new(&pc, PROTOCOL + 1);
     mac.until(|mac| {
-        matches!(&mac.standing, Some(Standing::Offline { problem, .. })
-            if problem.contains("app is newer"))
+        matches!(&mac.standing, Some(Standing::Offline { trouble, .. })
+            if trouble.problem.contains("app is newer") && trouble.wants_install)
     });
     assert!(mac.welcome.is_none());
 }
@@ -519,4 +519,70 @@ fn two_apps_see_the_same_chat() {
     assert_eq!(shown(&first), shown(&second));
     let answered = ToolOutput::text("nobody asked");
     first.link.answer_panel(7, answered);
+}
+
+fn git(folder: &std::path::Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(["-c", "user.name=A", "-c", "user.email=a@example.com"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn a_chat_works_on_what_was_sent_from_here_and_leaves_the_repo_there_alone() {
+    let pc = Pc::new(&long_turn(), Duration::ZERO);
+    let mut mac = Mac::connect(&pc);
+    let here = tempfile::tempdir().unwrap();
+    let repo = here.path().join("radio");
+    let there = pc.dir.path().join("git/radio");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "--quiet", "-b", "main"]);
+    git(
+        &repo,
+        &["commit", "--quiet", "--allow-empty", "-m", "first"],
+    );
+    std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+    let (from, to) = (repo.display().to_string(), there.display().to_string());
+    git(here.path(), &["clone", "--quiet", &from, &to]);
+    git(&there, &["remote", "remove", "origin"]);
+    git(
+        &repo,
+        &["commit", "--quiet", "--allow-empty", "-m", "second"],
+    );
+    std::fs::write(repo.join("draft"), "not committed").unwrap();
+
+    let mut meta = pc.new_chat();
+    let bring = Bring {
+        luggage: Luggage::of(&repo).unwrap(),
+        with_changes: true,
+        with_files: true,
+    };
+    let base = pc.dir.path().join("git");
+    let arrived = {
+        let (route, cancel) = (GitRoute::local(), Cancel::default());
+        let sending = take_along(&mac.link, &route, &base, &meta.id, &bring, &cancel);
+        let mut sending = std::pin::pin!(sending);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            match sending.as_mut().poll(&mut context) {
+                std::task::Poll::Ready(arrived) => break arrived.unwrap(),
+                std::task::Poll::Pending => thread::sleep(Duration::from_millis(1)),
+            }
+        }
+    };
+    arrived.settle(&mut meta, &base);
+    mac.start(meta, "Go on");
+    mac.until(is_done);
+    let worktree = mac.state().meta().worktree.clone().unwrap();
+    assert_eq!(git(&worktree.path, &["log", "-1", "--format=%s"]), "second");
+    let draft = std::fs::read_to_string(worktree.path.join("draft")).unwrap();
+    assert_eq!(draft, "not committed");
+    assert_eq!(git(&there, &["log", "-1", "--format=%s"]), "first");
+    assert!(!there.join("draft").exists());
 }

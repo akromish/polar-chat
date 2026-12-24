@@ -1,3 +1,5 @@
+mod bringing;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -6,12 +8,14 @@ use gpui::{
     px, relative, size,
 };
 use polar_core::{
-    Choices, Draft, Drafts, HarnessId, Message, Model, PermissionMode, Query, Source, ThreadId,
-    ThreadMeta, Unsent, paths,
+    Cancel, Choices, Draft, Drafts, HarnessId, Message, Model, PermissionMode, Query, Source,
+    ThreadId, ThreadMeta, Unsent, paths,
 };
 
 use polar_remote::{Ask, Link};
 
+use self::bringing::Bringing;
+pub use self::bringing::FromHere;
 use crate::chat_menu::KnownChats;
 use crate::composer::{self, HOME_WIDTH};
 use crate::dictation::Dictation;
@@ -21,24 +25,46 @@ use crate::model_menu::{Change, ModelMenuEvent, ModelPicker, Offer, RailItem};
 use crate::search_menu::{self, ListSearch, Searchable, Searched};
 use crate::theme;
 use crate::ui::{
-    Choice, Icon, LineInputEvent, Placement, menu, polar_scene, popup, round_button, switch,
+    Choice, Icon, LineInputEvent, Placement, button, menu, polar_scene, popup, round_button, switch,
 };
 
 const NO_REPO: &str = "No repo";
 const NO_REPO_MEANS: &str = "The folder that holds them all";
+const ONLY_HERE_MEANS: &str = "Copied from this Mac";
 const THIS_MAC: &str = "This Mac";
+const FROM_THIS_MAC: &str = "From this Mac";
 const NEW_WORKTREE: &str = "New worktree";
+const ADD_MACHINE: &str = "Add a machine\u{2026}";
 
 const REPO_MENU_SIDE: f32 = 320.;
 
 pub(crate) const KEEP_AFTER: Duration = Duration::from_millis(500);
 
 #[derive(Clone, PartialEq, Eq)]
-struct RepoChoice(Option<String>);
+enum RepoChoice {
+    None,
+    There(String),
+    OnlyHere(String),
+}
 
 impl RepoChoice {
+    fn of(repo: Option<&str>) -> Self {
+        repo.map_or(Self::None, |repo| Self::There(repo.to_owned()))
+    }
+
     fn label(&self) -> &str {
-        self.0.as_deref().unwrap_or(NO_REPO)
+        match self {
+            Self::None => NO_REPO,
+            Self::There(repo) | Self::OnlyHere(repo) => repo,
+        }
+    }
+
+    fn means(&self) -> Option<&'static str> {
+        match self {
+            Self::None => Some(NO_REPO_MEANS),
+            Self::There(_) => None,
+            Self::OnlyHere(_) => Some(ONLY_HERE_MEANS),
+        }
     }
 }
 
@@ -60,8 +86,11 @@ pub enum HomeEvent {
     Started {
         meta: Box<ThreadMeta>,
         message: Message,
+        bring: Option<FromHere>,
     },
+    CopyCancelled,
     DraftsChanged,
+    MachineWanted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +122,7 @@ struct Site {
     held: Option<Choices>,
     base: PathBuf,
     repos: Vec<String>,
+    bringing: Option<Bringing>,
 }
 
 impl Site {
@@ -107,6 +137,7 @@ impl Site {
         let choices = self.held.clone();
         Choices {
             machine: self.machine.clone(),
+            brings: self.wanted_from_here().map(|repo| repo.name.clone()),
             ..choices.unwrap_or_else(|| self.draft.choices())
         }
     }
@@ -118,6 +149,7 @@ impl Site {
 
     fn start_over(&mut self, mode: PermissionMode) {
         self.held = None;
+        self.bringing = None;
         self.draft.start_over(mode);
     }
 
@@ -146,6 +178,8 @@ pub struct HomeView {
     looking: Option<Task<()>>,
     waiting: Option<Message>,
     starting: Option<SharedString>,
+    copying: Option<Cancel>,
+    repositories_here: Vec<String>,
     listing: Option<Task<()>>,
     _subscriptions: [Subscription; 4],
 }
@@ -202,6 +236,7 @@ impl HomeView {
                 held: None,
                 base,
                 repos: Vec::new(),
+                bringing: None,
             },
             others: Vec::new(),
             drafts,
@@ -209,6 +244,8 @@ impl HomeView {
             turning: None,
             keeping: None,
             starting: None,
+            copying: None,
+            repositories_here: Vec::new(),
             listing: None,
             input,
             problem: None,
@@ -238,6 +275,7 @@ impl HomeView {
             self.site.draft.drop_repo_unless_in(&self.site.repos);
             return;
         };
+        self.list_repositories_here();
         if self.site.waiting.is_some() {
             return;
         }
@@ -368,7 +406,11 @@ impl HomeView {
                     .then_some(machine)
                     .flatten()
                     .map(|name| format!("{name} was removed, so this draft is now for this Mac."));
+                let brings = reopened.choices.brings.clone();
                 self.site.restore(reopened.choices);
+                if let Some(repo) = brings {
+                    self.bring(repo, true, cx);
+                }
                 self.list_repos(cx);
                 self.look_for_a_repository(cx);
                 self.input.update(cx, |input, cx| {
@@ -431,7 +473,8 @@ impl HomeView {
             return;
         }
         self.turning = None;
-        if self.looking.is_some() && self.site.draft.may_want_worktree() {
+        let is_looking = self.looking.is_some() && self.site.draft.may_want_worktree();
+        if is_looking || self.site.is_looking_for_copy() {
             self.waiting = Some(message);
             return;
         }
@@ -443,6 +486,7 @@ impl HomeView {
         cx.emit(HomeEvent::Started {
             meta: Box::new(meta),
             message,
+            bring: self.what_to_bring(),
         });
     }
 
@@ -459,6 +503,9 @@ impl HomeView {
     fn place(&self) -> SharedString {
         if let Some(waiting) = &self.site.waiting {
             return waiting.clone();
+        }
+        if let Some(place) = self.site.place_of_copy() {
+            return place.into();
         }
         match self.site.draft.source() {
             Some(source) if self.site.draft.wants_worktree() => {
@@ -483,6 +530,10 @@ impl HomeView {
 
     pub fn started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.starting = None;
+        self.copying = None;
+        if let Some(repo) = &mut self.site.bringing {
+            repo.is_wanted = false;
+        }
         let discarded = self.drafts.discard(&self.page.id);
         self.empty(window, cx);
         self.site.draft.set_new_worktree(false);
@@ -495,6 +546,7 @@ impl HomeView {
 
     pub fn failed(&mut self, problem: SharedString, cx: &mut Context<Self>) {
         self.starting = None;
+        self.copying = None;
         self.problem = Some(problem);
         cx.notify();
     }
@@ -532,6 +584,7 @@ impl HomeView {
             held: None,
             base,
             repos: Vec::new(),
+            bringing: None,
         });
         cx.notify();
     }
@@ -591,15 +644,29 @@ impl HomeView {
             self.problem = None;
             self.list_repos(cx);
             self.look_for_a_repository(cx);
+            self.look_for_the_copy(cx);
         }
         cx.notify();
     }
 
+    pub fn begin_on(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
+        if self.go_to(name, cx) {
+            self.list_repos(cx);
+            self.look_for_a_repository(cx);
+            cx.notify();
+        }
+    }
+
     pub fn select_machine(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
+        let along = self.repo_to_take_along();
         if self.site.machine.as_deref() != name && self.go_to(name, cx) {
             self.problem = None;
             self.keep_soon(cx);
             self.list_repos(cx);
+            match along {
+                Some(repo) => self.take_repo_along(repo, cx),
+                None => self.offer_from_here(cx),
+            }
             self.look_for_a_repository(cx);
         }
         self.close_menu(cx);
@@ -650,13 +717,21 @@ impl HomeView {
                         None => row,
                     }
                 })
+                .chain([Choice::new(ADD_MACHINE)])
                 .collect();
-            let pick = cx.listener(move |this, index: &usize, window, cx| {
-                if let Some(name) = names.get(*index) {
-                    this.select_machine(name.as_deref(), cx);
-                    this.focus_input(window, cx);
-                }
-            });
+            let pick =
+                cx.listener(
+                    move |this, index: &usize, window, cx| match names.get(*index) {
+                        Some(name) => {
+                            this.select_machine(name.as_deref(), cx);
+                            this.focus_input(window, cx);
+                        }
+                        None => {
+                            this.close_menu(cx);
+                            cx.emit(HomeEvent::MachineWanted);
+                        }
+                    },
+                );
             let dismiss = cx.listener(|this, _, _, cx| this.close_menu(cx));
             let list = menu("Machine", Some("Machine"), rows, pick);
             wrapper.child(popup(Placement::AboveRight, list, window, dismiss))
@@ -697,8 +772,21 @@ impl HomeView {
         cx.notify();
     }
 
-    fn select_repo(&mut self, repo: Option<String>, cx: &mut Context<Self>) {
-        self.site.draft.select_repo(repo);
+    fn select_repo(&mut self, choice: RepoChoice, cx: &mut Context<Self>) {
+        match choice {
+            RepoChoice::OnlyHere(repo) => {
+                self.site.draft.select_repo(None);
+                self.bring(repo, true, cx);
+            }
+            RepoChoice::There(repo) => {
+                self.site.draft.select_repo(Some(repo));
+                self.offer_from_here(cx);
+            }
+            RepoChoice::None => {
+                self.site.draft.select_repo(None);
+                self.site.bringing = None;
+            }
+        }
         self.keep_soon(cx);
         self.problem = None;
         self.look_for_a_repository(cx);
@@ -706,22 +794,26 @@ impl HomeView {
     }
 
     fn repo_choices(&self) -> Vec<RepoChoice> {
-        std::iter::once(RepoChoice(None))
-            .chain(
-                self.site
-                    .repos
-                    .iter()
-                    .cloned()
-                    .map(|repo| RepoChoice(Some(repo))),
-            )
+        let there = self.site.repos.iter().cloned().map(RepoChoice::There);
+        let only_here = self.only_here().into_iter().map(RepoChoice::OnlyHere);
+        std::iter::once(RepoChoice::None)
+            .chain(there)
+            .chain(only_here)
             .collect()
+    }
+
+    fn current_repo(&self) -> RepoChoice {
+        match self.site.copied_repo() {
+            Some(repo) => RepoChoice::OnlyHere(repo.to_owned()),
+            None => RepoChoice::of(self.site.draft.repo()),
+        }
     }
 
     fn open_repos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.list_repos(cx);
         self.toggle_menu(HomeMenu::Repo, cx);
         self.repo_search.clear(window, cx);
-        let current = RepoChoice(self.site.draft.repo().map(str::to_owned));
+        let current = self.current_repo();
         self.repo_search
             .rest_on(&self.repo_choices(), |choice| *choice == current);
         self.repo_search.focus(window, cx);
@@ -739,7 +831,7 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) {
         match self.repo_search.handle(event, &self.repo_choices()) {
-            Some(Searched::Chose(RepoChoice(repo))) => {
+            Some(Searched::Chose(repo)) => {
                 self.select_repo(repo, cx);
                 self.focus_input(window, cx);
             }
@@ -750,8 +842,8 @@ impl HomeView {
     }
 
     fn render_repo_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let current = self.site.draft.repo();
-        if self.site.repos.is_empty() && current.is_none() {
+        let current = self.site.chosen_repo();
+        if self.repo_choices().len() == 1 && current.is_none() {
             return None;
         }
         let (label, color) = match current {
@@ -769,7 +861,7 @@ impl HomeView {
             .on_click(cx.listener(|this, _, window, cx| this.open_repos(window, cx)));
         let wrapper = div().relative().flex().min_w_0().child(trigger);
         Some(wrapper.when(open, |wrapper| {
-            let current = RepoChoice(current.map(str::to_owned));
+            let current = self.current_repo();
             let this = cx.entity();
             let choices = self.repo_choices();
             let rows =
@@ -778,18 +870,18 @@ impl HomeView {
                         let this = this.clone();
                         let picked = choice.clone();
                         let name = SharedString::from(choice.label().to_owned());
-                        let (spoken, detail) = match choice.0 {
-                            None => (
-                                format!("{name}, {NO_REPO_MEANS}").into(),
-                                Some(div().text_color(theme::muted()).child(NO_REPO_MEANS)),
+                        let (spoken, detail) = match choice.means() {
+                            Some(means) => (
+                                format!("{name}, {means}").into(),
+                                Some(div().text_color(theme::muted()).child(means)),
                             ),
-                            Some(_) => (name.clone(), None),
+                            None => (name.clone(), None),
                         };
                         let is_current = *choice == current;
                         search_menu::row(("repo", index), name, spoken, detail, is_current)
                             .on_click(move |_, window, cx| {
                                 this.update(cx, |this, cx| {
-                                    this.select_repo(picked.0.clone(), cx);
+                                    this.select_repo(picked.clone(), cx);
                                     this.focus_input(window, cx);
                                 });
                             })
@@ -896,7 +988,12 @@ impl HomeView {
 
     #[cfg(test)]
     pub(crate) fn repo(&self) -> Option<&str> {
-        self.site.draft.repo()
+        self.site.chosen_repo()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn place_shown(&self) -> SharedString {
+        self.place()
     }
 
     #[cfg(test)]
@@ -906,7 +1003,13 @@ impl HomeView {
 
     #[cfg(test)]
     pub(crate) fn pick_repo(&mut self, repo: Option<&str>, cx: &mut Context<Self>) {
-        self.select_repo(repo.map(str::to_owned), cx);
+        let choice = match repo {
+            Some(repo) if self.only_here().iter().any(|here| here == repo) => {
+                RepoChoice::OnlyHere(repo.to_owned())
+            }
+            repo => RepoChoice::of(repo),
+        };
+        self.select_repo(choice, cx);
     }
 
     #[cfg(test)]
@@ -1018,7 +1121,20 @@ impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let machine = self.render_machine_picker(window, cx);
         let repo = self.render_repo_picker(window, cx);
-        let new_worktree = self.site.draft.source().is_some().then(|| {
+        let from_here = self.site.copy_choice().map(|on| {
+            let hint = match on {
+                true => "Start from the copy on the other machine",
+                false => "Send the commits this Mac has and start from them",
+            };
+            div().px_1().child(
+                switch("from-this-mac", FROM_THIS_MAC, on)
+                    .hint(hint)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_from_here(cx))),
+            )
+        });
+        let is_brought = self.site.wanted_from_here().is_some();
+        let offers_worktree = self.site.draft.source().is_some() && !is_brought;
+        let new_worktree = offers_worktree.then(|| {
             let wanted = self.site.draft.wants_worktree();
             let hint = match wanted {
                 true => "Start in the repo itself",
@@ -1083,6 +1199,7 @@ impl Render for HomeView {
             .justify_end()
             .children(machine)
             .children(repo)
+            .children(from_here)
             .children(new_worktree)
             .children(model)
             .children(permission_mode);
@@ -1098,7 +1215,18 @@ impl Render for HomeView {
                 .px_2()
                 .text_size(px(theme::LABEL_SIZE))
                 .text_color(theme::muted())
+                .flex()
+                .items_center()
+                .gap_2()
                 .child(starting)
+                .children(self.copying.is_some().then(|| {
+                    button("cancel-copy", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(cancel) = this.copying.take() {
+                            cancel.cancel();
+                        }
+                        cx.emit(HomeEvent::CopyCancelled);
+                    }))
+                }))
         });
 
         composer::drop_zone(div(), &self.input)

@@ -13,8 +13,8 @@ use crate::composer;
 use crate::dictation::parse_words;
 use crate::theme;
 use crate::ui::{
-    self, Choice, LineInput, LineInputEvent, Placement, TextInput, TextInputEvent, button,
-    field_border, harness_logo, menu, modal, popup, segments, switch,
+    self, Choice, Placement, TextInput, TextInputEvent, button, field_border, harness_logo, menu,
+    modal, popup, segments, switch,
 };
 
 pub enum SettingsEvent {
@@ -26,7 +26,8 @@ pub enum SettingsEvent {
     CompletedWorktreesChosen(CompletedWorktrees),
     UpdateChecksChosen(UpdateChecks),
     DictationWordsChosen(Vec<String>),
-    MachineAdded { ssh: String, folder: String },
+    MachineWanted,
+    MachineUpdated(String),
     MachineRemoved(String),
     MachineRetried(String),
     BrowserAllowed { machine: String, allowed: bool },
@@ -37,6 +38,7 @@ pub struct MachineRow {
     pub machine: Machine,
     pub status: SharedString,
     pub is_problem: bool,
+    pub offer: Option<&'static str>,
 }
 
 pub struct SavedChoices {
@@ -68,12 +70,8 @@ pub struct SettingsView {
     words: Entity<TextInput>,
     chosen_words: Vec<String>,
     machines: Vec<MachineRow>,
-    machine_ssh: Entity<LineInput>,
-    machine_folder: Entity<LineInput>,
-    machine_problem: Option<SharedString>,
     focus: FocusHandle,
     _words_typed: Subscription,
-    _machine_typed: [Subscription; 2],
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -122,18 +120,6 @@ impl SettingsView {
                 }
             }
         });
-        let machine_ssh = cx.new(|cx| LineInput::new(SSH_NAME, window, cx));
-        let machine_folder = cx.new(|cx| LineInput::new(MACHINE_FOLDER, window, cx));
-        let _machine_typed = [&machine_ssh, &machine_folder].map(|field| {
-            cx.subscribe(field, |this, _, event: &LineInputEvent, cx| match event {
-                LineInputEvent::Submitted(_) => this.add_machine(cx),
-                LineInputEvent::Changed(_) => {
-                    this.machine_problem = None;
-                    cx.notify();
-                }
-                LineInputEvent::Stepped(_) | LineInputEvent::Cancelled => {}
-            })
-        });
         Self {
             theme,
             default_harness: default_harness
@@ -153,12 +139,8 @@ impl SettingsView {
             words,
             chosen_words: dictation_words,
             machines: Vec::new(),
-            machine_ssh,
-            machine_folder,
-            machine_problem: None,
             focus: cx.focus_handle(),
             _words_typed,
-            _machine_typed,
         }
     }
 
@@ -178,52 +160,17 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn add_machine(&mut self, cx: &mut Context<Self>) {
-        let ssh = self.machine_ssh.read(cx).text(cx);
-        let folder = self.machine_folder.read(cx).text(cx);
-        if !ssh.trim().is_empty() {
-            cx.emit(SettingsEvent::MachineAdded { ssh, folder });
-        }
-    }
-
-    pub fn machine_added(
-        &mut self,
-        problem: Option<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if problem.is_none() {
-            for field in [&self.machine_ssh, &self.machine_folder] {
-                field.update(cx, |field, cx| field.set_text("", window, cx));
-            }
-        }
-        self.machine_problem = problem;
-        cx.notify();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn type_machine(
-        &mut self,
-        ssh: &str,
-        folder: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        for (field, text) in [(&self.machine_ssh, ssh), (&self.machine_folder, folder)] {
-            field.update(cx, |field, cx| field.set_text(text, window, cx));
-        }
-        self.add_machine(cx);
-    }
-
     fn render_machine(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let MachineRow {
             machine,
             status,
             is_problem,
+            offer,
         } = &self.machines[index];
         let name = SharedString::from(machine.name.clone());
         let told = [machine.ssh.clone(), machine.folder.display().to_string()];
         let (removed, retried) = (machine.name.clone(), machine.name.clone());
+        let updated = machine.name.clone();
         let (asked, allowed) = (machine.name.clone(), !machine.browser);
         div()
             .id(("machine", index))
@@ -252,6 +199,13 @@ impl SettingsView {
                             .text_color(theme::muted())
                             .child(told.join(" \u{b7} ")),
                     )
+                    .children(offer.map(|offer| {
+                        button(("update-machine", index), offer).on_click(cx.listener(
+                            move |_, _, _, cx| {
+                                cx.emit(SettingsEvent::MachineUpdated(updated.clone()));
+                            },
+                        ))
+                    }))
                     .when(*is_problem, |row| {
                         row.child(button(("retry-machine", index), "Try again").on_click(
                             cx.listener(move |_, _, _, cx| {
@@ -293,25 +247,10 @@ impl SettingsView {
             )
     }
 
-    fn render_machines(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_machines(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let rows: Vec<_> = (0..self.machines.len())
             .map(|index| self.render_machine(index, cx).into_any_element())
             .collect();
-        let field = |field: &Entity<LineInput>, cx: &Context<Self>| {
-            let focused = field.read(cx).is_focused(window, cx);
-            div()
-                .flex_1()
-                .min_w_0()
-                .rounded(px(theme::CONTROL_RADIUS))
-                .border_1()
-                .border_color(field_border(focused))
-                .bg(theme::surface())
-                .child(field.clone())
-        };
-        let fields = [
-            field(&self.machine_ssh, cx),
-            field(&self.machine_folder, cx),
-        ];
         div()
             .flex()
             .flex_col()
@@ -321,22 +260,17 @@ impl SettingsView {
             .border_color(theme::border())
             .child(setting_name(
                 "Machines",
-                "Other computers to run chats on, reached with ssh. Install Polar Code there first \
-                 with scripts/install-host.sh. Removing one here leaves its chats where they are.",
+                "Other computers to run chats on, reached with ssh. Removing one here leaves its \
+                 chats where they are.",
             ))
             .children(rows)
             .child(
-                div().flex().items_center().gap_2().children(fields).child(
-                    button("add-machine", "Add")
-                        .on_click(cx.listener(|this, _, _, cx| this.add_machine(cx))),
-                ),
-            )
-            .children(self.machine_problem.clone().map(|problem| {
                 div()
-                    .text_size(px(theme::LABEL_SIZE))
-                    .text_color(theme::danger())
-                    .child(problem)
-            }))
+                    .flex()
+                    .child(button("add-machine", "Add a machine\u{2026}").on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::MachineWanted)),
+                    )),
+            )
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
@@ -754,10 +688,6 @@ impl SettingsView {
     }
 }
 
-const SSH_NAME: &str = "Name for ssh, such as me@pc";
-
-const MACHINE_FOLDER: &str = "Folder with your repos, such as ~/git";
-
 const TITLES_OFF: &str = "Off";
 
 const LAST_USED: &str = "Last used";
@@ -839,7 +769,7 @@ impl Render for SettingsView {
                 "Asks once an hour, where your harnesses are released, whether there is a newer version.",
                 self.render_update_checks(cx),
             ))
-            .child(self.render_machines(window, cx))
+            .child(self.render_machines(cx))
             .child(
                 div()
                     .flex()

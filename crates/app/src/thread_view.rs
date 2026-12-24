@@ -64,6 +64,7 @@ pub struct ThreadView {
 pub enum ThreadViewEvent {
     EditRequested(String),
     StopRequested(ThreadId),
+    BringBack,
     ShowBackground,
     ShowSubagents,
     OpenOnPage,
@@ -1504,6 +1505,8 @@ impl ThreadView {
     fn render_header(&self, window: &Window, cx: &Context<Self>) -> Div {
         let runtime = self.thread.read(cx).state();
         let machine = self.machine_label(cx);
+        let is_reached = machine.is_some() && !self.thread.read(cx).is_offline();
+        let can_bring_back = is_reached && runtime.meta().repo.is_some();
         let repo = runtime.meta().repo.clone().map(SharedString::from);
         let branch = runtime.meta().worktree.as_ref();
         let branch = branch.map(|worktree| SharedString::from(worktree.branch.clone()));
@@ -1547,6 +1550,11 @@ impl ThreadView {
                     .children(logo)
                     .child(running_on),
             )
+            .children(can_bring_back.then(|| {
+                icon_button("bring-back", Icon::Download, "Bring back as a branch")
+                    .on_mouse_down(gpui::MouseButton::Left, ui::keep_double_click)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::BringBack)))
+            }))
     }
 
     fn machine_label(&self, cx: &App) -> Option<SharedString> {

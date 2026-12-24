@@ -221,6 +221,7 @@ fn stand_in_options(
         last_machine: None,
         machines_dir: data.join("machines"),
         connect: crate::workspace::over_ssh(),
+        set_up: Arc::new(machines::NoSsh),
         find_offer: Arc::new(|_| Ok(None)),
         settings_file: data.join("settings.json"),
         startup_problem: None,
@@ -2094,7 +2095,7 @@ fn a_finished_chat_gives_up_its_worktree_and_gets_it_back_with_the_next_message(
     std::fs::create_dir_all(desk.path().join("workspace/jobradar")).unwrap();
     let repo = make_repository(desk.path());
     let named = "Fix the login bug";
-    let made = polar_core::worktree::create(&repo, named, &[], &Cancel::default()).unwrap();
+    let made = polar_core::worktree::create(&repo, named, &[], None, &Cancel::default()).unwrap();
     let path = made.worktree.path.clone();
     let branch = made.worktree.branch.clone();
     git(&path, &["commit", "-q", "--allow-empty", "-m", "Work"]);
