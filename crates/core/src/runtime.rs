@@ -471,6 +471,7 @@ impl ThreadRuntime {
                 folder: working_dir,
                 title: title.to_owned(),
                 chats: self.store.clone(),
+                carried: self.meta.carried.clone(),
             });
         }
         let (worktree, is_own) = match &self.meta.worktree {

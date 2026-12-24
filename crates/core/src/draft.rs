@@ -24,6 +24,8 @@ pub struct Choices {
     pub new_worktree: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brings: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub any_machine: bool,
 }
@@ -88,6 +90,7 @@ impl Draft {
             repo: self.repo.clone(),
             new_worktree: self.new_worktree,
             machine: None,
+            brings: None,
             any_machine: false,
         }
     }

@@ -348,17 +348,18 @@ The app reaches the machine with the `ssh` you already have, your keys and your
 `~/.ssh/config`. Nothing listens on the network for Polar Code. Over Tailscale,
 use the machine's Tailscale name.
 
-1. Make sure `ssh me@pc` works from a terminal without asking for a password.
+1. Make sure you can sign in to the machine with an SSH key. Passwords do not work.
 2. On the machine, install the agents you want, such as Claude Code, and sign in
    with each once.
-3. In this repository, run `scripts/install-host.sh me@pc`. It builds a small
-   program for the machine and puts it in `~/.local/bin/polar-code-host`. It
-   needs Rust through `rustup`, and works for Linux and macOS on x86-64 and ARM.
-4. In the app, open Settings, and under "Machines" add `me@pc` and the folder
-   that holds your repos there.
+3. In the app, open Settings and press "Add a machine…". Pick one from your SSH
+   settings or type `me@pc`.
 
-The home screen then has a menu for the machine. Its repos, harnesses and models
-are the ones of the machine you pick, and so is a new worktree. Chats from every
+The app shows the machine's key if it is new, puts a small program in
+`~/.local/bin/polar-code-host` there, asks which folder holds your repos and says
+which agents it found. It works for Linux and macOS on x86-64 and ARM.
+
+The home screen then has a menu for the machine. Its harnesses and models are the
+ones of the machine you pick, and so is a new worktree. Chats from every
 machine are in one sidebar, each with its machine's name, and search looks
 through all of them.
 
@@ -366,9 +367,28 @@ Pick "Any machine" there if you do not mind where a chat runs. When you send the
 message, the app asks every connected machine how busy it is and starts the chat
 on the one with the most room: the most cores that are not busy, or the most free
 memory at 2 GB a chat, whichever runs out first. A machine is only asked if it has
-the repo you chose, by its name, and the harness and model. Nothing copies a repo
-from one machine to another, so keep them in step yourself, with git. A chat stays
-on the machine it started on.
+the repo you chose, by its name, and the harness and model. "Any machine" never copies
+a repo; pick a machine by its name for that. A chat stays on the machine it started on.
+
+### Your repos there
+
+Pick a repo on this Mac and switch to the other machine: the repo stays picked.
+
+- If the machine does not have it, it is copied there with your first message. If
+  it does, "From this Mac" sends the commits it lacks and starts the chat in a new
+  worktree. The copy there is not touched. It is known by its git remote, whatever
+  its folder is called.
+- Commits you have not pushed come along. They go over SSH from this Mac, so the
+  machine needs git but no sign-in to GitHub.
+- Uncommitted changes and the ignored files your `.worktreeinclude` names go only if
+  you say so. The app asks each time and names them, because they can hold secrets.
+- "Bring back as a branch", in the chat's header and in its menu in the sidebar, gets
+  the chat's commits as a branch in your repo here. It never changes a branch you
+  are on. Ask the agent to commit first: what is not committed stays there.
+- Dependencies, compilers and databases are not copied, and neither are submodules
+  or files in Git LFS. A folder without git cannot be copied.
+
+### Good to know
 
 - Files and images you attach are copied to the machine, up to 30 MB and 2,000
   files for each file or folder. A chat's terminal opens a shell there.
@@ -389,10 +409,15 @@ If the machine restarts, a turn that was running is lost, and the chat can be
 picked up with a new message. Some Linux systems end everything you started when
 you log out; `loginctl enable-linger` on the machine turns that off.
 
-After updating the app, run the install script again. Settings says when a
-machine has another version. The new one takes over as soon as no chat there is
-working. On the machine, `polar-code-host status` says whether it runs and
+After an update of the app, it updates its program on your machines by itself. If
+another Mac has put a different version there, Settings offers "Update" instead. The
+new one takes over as soon as no chat there is working. On the machine, `polar-code-host status` says whether it runs and
 `polar-code-host stop` stops it.
+
+The app carries its program for each kind of machine when it is built with
+`scripts/bundle-macos.sh`. If you run it with `cargo run`, build them once with
+`scripts/build-hosts.sh`, and again after a change; that needs Rust through `rustup`.
+`scripts/install-host.sh me@pc` still installs it by hand.
 
 To remove a machine, press "Remove" in Settings. Its chats stay on it.
 
@@ -504,6 +529,13 @@ its row until you open it again or write to it.
 "Search chats" under "New chat" (Cmd+K) finds chats by their title and by
 what was said in them, snoozed and completed ones included. Up, Down and Return
 open a result; Escape, or a click anywhere else, brings the list back.
+
+## Back and forward
+
+The arrows beside "New chat" (Cmd+[ and Cmd+]) go back to the chat or draft you had
+open before, and forward again, as in a web browser. The side buttons of a mouse do
+the same. Chats that are deleted meanwhile are skipped. While the panel's browser has
+the keyboard, the two shortcuts go through its pages instead.
 
 ## Quran
 
@@ -628,6 +660,7 @@ Anthropic.
 | --- | --- |
 | Cmd+N | New chat |
 | Cmd+K | Search chats |
+| Cmd+[, Cmd+] | Back and forward through chats and drafts |
 | Cmd+S | Show or hide the sidebar |
 | Cmd+J | Show or hide the panel |
 | Cmd+Shift+D | Start or finish dictating |

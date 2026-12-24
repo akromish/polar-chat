@@ -29,13 +29,30 @@ const RETRY_AFTER: [Duration; 5] = [
 ];
 const NOT_CONNECTED: &str = "This machine is not connected right now.";
 const UNKNOWN_OUTCOME: &str = "The machine was restarted before it answered, so this may not have been done. Look before you try again.";
+const CONNECTING_AGAIN: &str = "Connecting again.";
+pub const APP_IS_NEWER: &str = "The app is newer";
 const NO_ANSWER: &str = "The connection to this machine was closed.";
 
 pub struct Wire {
     pub reader: Box<dyn BufRead + Send>,
     pub writer: Box<dyn Write + Send>,
     pub starts_after: Option<&'static str>,
-    pub hang_up: Box<dyn FnOnce() -> Option<String> + Send>,
+    pub hang_up: Box<dyn FnOnce() -> Option<Trouble> + Send>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trouble {
+    pub problem: String,
+    pub wants_install: bool,
+}
+
+impl From<String> for Trouble {
+    fn from(problem: String) -> Self {
+        Self {
+            problem,
+            wants_install: false,
+        }
+    }
 }
 
 pub trait Connector: Send + 'static {
@@ -46,7 +63,10 @@ pub trait Connector: Send + 'static {
 pub enum Standing {
     Connecting,
     Online,
-    Offline { problem: String, retry_in: Duration },
+    Offline {
+        trouble: Trouble,
+        retry_in: Duration,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +99,7 @@ enum Event {
     },
     Send(ToHost),
     Retry,
+    Reconnect,
     Close,
     Frame {
         connection: u64,
@@ -162,6 +183,10 @@ impl Link {
 
     pub fn retry_now(&self) {
         self.inbox.send(Event::Retry).ok();
+    }
+
+    pub fn reconnect(&self) {
+        self.inbox.send(Event::Reconnect).ok();
     }
 
     pub fn close(&self) {
@@ -257,7 +282,7 @@ struct Driver {
 
 enum End {
     Closed,
-    Lost { problem: String, was_online: bool },
+    Lost { trouble: Trouble, was_online: bool },
 }
 
 struct Talk {
@@ -275,16 +300,16 @@ impl Driver {
         let mut attempt = 0;
         loop {
             self.tell(LinkEvent::Standing(Standing::Connecting));
-            let (problem, was_online) = match self.talk() {
+            let (trouble, was_online) = match self.talk() {
                 End::Closed => return,
                 End::Lost {
-                    problem,
+                    trouble,
                     was_online,
-                } => (problem, was_online),
+                } => (trouble, was_online),
             };
             attempt = if was_online { 0 } else { attempt + 1 };
             let retry_in = RETRY_AFTER[attempt.min(RETRY_AFTER.len() - 1)];
-            self.tell(LinkEvent::Standing(Standing::Offline { problem, retry_in }));
+            self.tell(LinkEvent::Standing(Standing::Offline { trouble, retry_in }));
             if !self.wait(retry_in) {
                 return;
             }
@@ -303,7 +328,9 @@ impl Driver {
                 Ok(Event::Ask { reply, .. }) => {
                     reply.try_send(Err(NOT_CONNECTED.to_owned())).ok();
                 }
-                Ok(Event::Retry) | Err(RecvTimeoutError::Timeout) => return true,
+                Ok(Event::Retry | Event::Reconnect) | Err(RecvTimeoutError::Timeout) => {
+                    return true;
+                }
                 Ok(Event::Close) | Err(RecvTimeoutError::Disconnected) => return false,
                 Ok(Event::Send(_) | Event::Frame { .. } | Event::Ended { .. }) => {}
             }
@@ -317,7 +344,7 @@ impl Driver {
             Ok(wire) => wire,
             Err(error) => {
                 return End::Lost {
-                    problem: format!("{error:#}"),
+                    trouble: format!("{error:#}").into(),
                     was_online: false,
                 };
             }
@@ -347,8 +374,8 @@ impl Driver {
         let explained = (wire.hang_up)();
         match ended {
             None => End::Closed,
-            Some(problem) => End::Lost {
-                problem: explained.unwrap_or(problem),
+            Some(trouble) => End::Lost {
+                trouble: explained.unwrap_or(trouble),
                 was_online: talk.run.is_some(),
             },
         }
@@ -396,7 +423,7 @@ impl Driver {
         frames
     }
 
-    fn listen(&mut self, talk: &mut Talk) -> Option<String> {
+    fn listen(&mut self, talk: &mut Talk) -> Option<Trouble> {
         loop {
             let event = match self.inbox.recv_timeout(TICK) {
                 Ok(event) => Some(event),
@@ -405,6 +432,7 @@ impl Driver {
             };
             match event {
                 Some(Event::Close) => return None,
+                Some(Event::Reconnect) => return Some(CONNECTING_AGAIN.to_owned().into()),
                 Some(Event::Ask { ask, reply }) => self.asked(talk, ask, reply),
                 Some(Event::Send(frame)) if talk.run.is_some() => {
                     talk.frames.send(frame).ok();
@@ -418,13 +446,14 @@ impl Driver {
                     connection,
                     problem,
                 }) if connection == talk.connection => {
-                    return Some(problem.unwrap_or_else(|| "The connection was closed.".into()));
+                    let problem = problem.unwrap_or_else(|| "The connection was closed.".into());
+                    return Some(problem.into());
                 }
                 Some(Event::Retry | Event::Send(_) | Event::Frame { .. } | Event::Ended { .. })
                 | None => {}
             }
             if let Some(problem) = talk.look_at_the_clock() {
-                return Some(problem);
+                return Some(problem.into());
             }
         }
     }
@@ -458,7 +487,7 @@ impl Driver {
             .ok();
     }
 
-    fn heard(&mut self, talk: &mut Talk, frame: ToApp) -> Option<String> {
+    fn heard(&mut self, talk: &mut Talk, frame: ToApp) -> Option<Trouble> {
         match frame {
             ToApp::Welcome(welcome) => {
                 let run = welcome.run.clone();
@@ -477,7 +506,12 @@ impl Driver {
                     self.send_ask(talk, id);
                 }
             }
-            ToApp::Refused(problem) => return Some(problem),
+            ToApp::Refused(problem) => {
+                return Some(Trouble {
+                    wants_install: problem.starts_with(APP_IS_NEWER),
+                    problem,
+                });
+            }
             ToApp::Reply { id, result } => {
                 if let Some(pending) = self.pending.remove(&id) {
                     pending.reply.try_send(result).ok();

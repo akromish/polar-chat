@@ -786,6 +786,27 @@ choices on the home screen, which a draft keeps as its `Choices`.
   here.
 - What is written in a chat's own composer is not a draft and is not saved.
 
+## Back and forward
+
+The rules come from how Orca does it, and the shortcuts from T3 Code. `core`'s `visits`
+module keeps the list, and `workspace/visits.rs` carries a step out and draws the two
+buttons. `snapshot/visits.rs` tests them in the window.
+
+- A `Visit` is what was on the page: a chat, a draft or a blank page. The panel, a
+  dialog and the Quran are none. The list is not saved.
+- Whatever puts something else on the page calls `note_page_left` first and adds a visit
+  after, as `select`, `new_chat` and `open_draft` do. `go` uses `show_chat` and
+  `show_home` below them, which add nothing, so that a step keeps what is ahead.
+- A blank page that was written on is left as a draft, so `note_page_left` makes its
+  visit that draft's. A chat takes the place of the page it was sent from
+  (`note_page_became`).
+- What is gone is not taken out of the list but passed over (`is_there`), because a chat
+  on another machine can come back. A step never leads to what is already shown.
+- GPUI's text field binds Cmd+[ and Cmd+] to indenting, but passes them on where it
+  cannot indent, as in the composer. In the panel's browser they stay the browser's.
+- macOS reports some swipes, and the side buttons of some mice, as a press of
+  `MouseButton::Navigate` without a release, so the step is taken on the press.
+
 ## The terminal
 
 - `crates/terminal` owns the shell and its screen and is tested without a
@@ -1082,7 +1103,7 @@ host program, and `snapshot/machines.rs` drives the app against a host.
 - A mention, a subagent and a chat tool reach only chats of the same machine.
 - The host's data is in `host` in the data folder there, apart from what an app on
   that machine would keep.
-- `scripts/install-host.sh` builds the host for Linux as a static program with
+- `scripts/build-hosts.sh` builds the host for Linux as a static program with
   Rust's own linker, so a Mac needs no other toolchain. Keep C code out of the
   crates the host uses, or that ends.
 
@@ -1129,10 +1150,57 @@ start elsewhere, `home_view.rs` asks the machines and `workspace/machines.rs` pi
   that answers but cannot say how busy it is comes after all that can.
 - A message that mentions a chat stays on the machine that is shown, because a
   mention reaches only chats of the same machine.
-- Nothing copies a repo between machines. The same name is taken to be the same
-  project; what is checked out there is the user's business.
+- "Any machine" never copies a repo: the choice is only among machines that have one of
+  that name, and what is checked out there is the user's business. `copy_nothing` drops
+  a copy that was offered for one machine and shows this Mac, where the repo is.
 - An agent's `chat_start` does not pick a machine. A subagent runs where its parent
   runs.
+
+## Setting up a machine
+
+The rules come from how T3 Code, Claude Code, Codex and Orca do it. `remote`'s
+`setup.rs` looks at a machine and installs on it, `ssh_config.rs` finds machines to
+offer, and `add_machine_view.rs` draws the steps. `SetUp` is the trait the app knows,
+so its tests reach no machine. `cargo test -p polar-remote --test over_ssh -- --ignored`
+runs it all against an SSH server of its own, in a home of its own. It needs
+`/usr/sbin/sshd` and touches neither `~/.ssh` nor a host that runs here.
+
+- A new key is only fetched, into a file of its own, and shown. It joins the user's
+  known hosts, exactly as shown, once they accept it. A key that changed is never
+  offered for acceptance.
+- The program goes to a file beside the old one, has to be whole and say that it is of
+  this app's build, and only then takes the old one's name. The running host is not
+  stopped: `attach` replaces it when it is idle.
+- `host_build` in a machine's settings is the build that this Mac and the host last had
+  in common. Without asking, the app replaces only a host that still has it. Otherwise
+  two Macs on different versions would replace each other's host over and over. It
+  tries once each time the app runs.
+- `Programs` looks for the hosts the app carries in `Resources/hosts/<triple>`, and in
+  `target/hosts` for `cargo run`. `scripts/build-hosts.sh` builds them.
+
+## Repos that go to another machine and back
+
+`core`'s `carry` module does the git work, `remote`'s `take_along.rs` the order of it,
+`home_view/bringing.rs` what the home screen offers and `workspace/bringing.rs` the
+question and the copying. `carry/tests.rs` tests it on real git.
+
+- Two copies are the same repo if their `origin` is, written either way, and else if
+  they have the same name and the first commit of one is in the other.
+- Commits go with `git push` to a path on the machine, over the app's own ssh options.
+  No forge is involved. They arrive under `refs/polar-code/`, never on a branch.
+- A repo that is missing is put together in `.polar-code/incoming` and moved into place
+  whole. One that is there is never touched: `ThreadMeta::carried` says which commit
+  the chat's worktree starts at, and is cleared once it is made.
+- Uncommitted changes travel as a commit made with an index of its own, so nothing of
+  the user's changes, and are put back as uncommitted. Ignored files go only if
+  `.worktreeinclude` names them, only to a new copy, and only after they were shown.
+- `origin` is copied without a password in it.
+- What a machine sends is untrusted: a file that leaves the repository or enters `.git`
+  is refused.
+- `bring_back` fetches the chat's commit and puts a branch on it. It never moves a
+  branch that is checked out or that has commits of its own, but takes another name.
+- A shallow clone's refs are pushed one at a time, or git refuses them.
+- `Choices::brings` keeps in a draft that its repo comes from this Mac.
 
 ## The agent's tools for the panel
 
@@ -1247,12 +1315,14 @@ start elsewhere, `home_view.rs` asks the machines and `workspace/machines.rs` pi
 - A user message in the log has an `origin` if the user did not write it: another
   chat, or the reports of several.
 - `machines` in `settings.json` lists the other machines, each with a `name`, its
-  `ssh` name and a `folder`. The name is what the app calls it and is also the
-  folder of its images. `last_machine` is where the last new chat was started, and
-  `any_machine` says that its machine was left to the app. A draft has `any_machine`
+  `ssh` name, a `folder` and its `host_build`. The name is what the app calls it and is
+  also the folder of its images. `last_machine` is where the last new chat was started,
+  and `any_machine` says that its machine was left to the app. A draft has `any_machine`
   too, beside the `machine` whose choices it shows.
 - A draft is a folder in the data folder's `drafts`: `draft.json`, with a `version`,
   and its images in `images`, like a chat's. An attached file or folder is only a path.
+- `carried` in `meta.json` is the commit from another machine that the chat's worktree is
+  still to be made from. It is left out once the worktree is there.
 - `queue` in `meta.json` holds the messages that wait to be sent, with their
   images already in the chat's `images` folder. Whether one was being steered
   is not saved: after a restart it is an ordinary waiting message.

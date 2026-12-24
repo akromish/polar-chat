@@ -1,4 +1,5 @@
 pub mod background;
+pub mod carry;
 pub mod chats;
 pub mod delegation;
 pub mod draft;
@@ -30,11 +31,13 @@ pub mod transcript;
 pub mod unsent;
 pub mod update;
 pub mod usage;
+pub mod visits;
 pub mod worktree;
 
 pub use background::{
     BackgroundEnd, BackgroundOutcome, BackgroundRun, BackgroundTask, BackgroundWork,
 };
+pub use carry::{Carried, GitRoute, Identity, Luggage, Outgoing, PackedFile};
 pub use chats::{Activity, CHAT_LINK, ChatRef, Origin, linked_chat, mention_at};
 pub use draft::{Choices, Draft, Lacks};
 pub use event::{
@@ -73,4 +76,5 @@ pub use transcript::{Change, Transcript};
 pub use unsent::{Drafts, Reopened, Unsent};
 pub use update::{Channel, Feed, How, Installed, InstalledBy, Offer, Version, Way};
 pub use usage::{Outlook, UsageLimit, countdown_label};
+pub use visits::{Direction, Visit, Visits};
 pub use worktree::{Created, Fate, LeftAt, Order, SetAside, Source, Worktree};

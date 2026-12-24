@@ -1,4 +1,4 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -57,6 +57,7 @@ pub(crate) struct Git {
     folder: PathBuf,
     patience: Option<Duration>,
     cancel: Cancel,
+    variables: Vec<(&'static str, OsString)>,
 }
 
 impl Git {
@@ -65,6 +66,7 @@ impl Git {
             folder: folder.to_owned(),
             patience: Some(PATIENCE),
             cancel: Cancel::default(),
+            variables: Vec::new(),
         }
     }
 
@@ -73,7 +75,13 @@ impl Git {
             folder: folder.to_owned(),
             patience: None,
             cancel: cancel.clone(),
+            variables: Vec::new(),
         }
+    }
+
+    pub fn with(mut self, variable: &'static str, value: impl Into<OsString>) -> Self {
+        self.variables.push((variable, value.into()));
+        self
     }
 
     pub fn run<S: AsRef<OsStr>>(&self, args: impl IntoIterator<Item = S>) -> Result<Vec<u8>> {
@@ -112,6 +120,7 @@ impl Git {
         for name in ABOUT_ANOTHER_REPOSITORY {
             command.env_remove(name);
         }
+        command.envs(self.variables.iter().map(|(name, value)| (name, value)));
         #[cfg(test)]
         command.env("GIT_CONFIG_GLOBAL", "/dev/null");
         let mut child = command.spawn().context("git could not be started")?;
@@ -216,7 +225,11 @@ fn shortened(complaint: &[u8], status: ExitStatus) -> String {
         .collect();
     let from = said
         .iter()
-        .position(|line| line.starts_with("fatal: ") || line.starts_with("error: "))
+        .position(|line| {
+            ["fatal: ", "error: ", "! ["]
+                .iter()
+                .any(|start| line.starts_with(start))
+        })
         .unwrap_or(said.len().saturating_sub(3));
     let mut short: String = said[from..]
         .join(" ")

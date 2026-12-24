@@ -57,7 +57,12 @@ receives under its own policy.
 - **Other machines of yours**, if you add them in Settings. The app reaches them
   with SSH and your own keys. Chats you start on such a machine are stored there,
   with what you attach to them, and its agents send what they need to their
-  providers, as above. An agent there can show you files of that machine. It can
+  providers, as above. If you start a chat there on a repo of this Mac, the repo's
+  commits are copied to that machine. Uncommitted changes, and ignored files that the
+  repo's `.worktreeinclude` names, are copied only if you agree when asked. To offer
+  machines to add, the app reads the names in your SSH settings. It puts its own
+  program on a machine you add, and adds the machine's key to your list of known hosts
+  when you accept it. An agent there can show you files of that machine. It can
   use the browser on your Mac, with your sign-ins, only if you allow it for that
   machine. The app also asks such a machine how busy its processor and memory are,
   to show it in the menu of machines and to choose one for a chat you send to
@@ -107,6 +112,7 @@ The files are yours to open, copy or correct. To delete:
 - **A chat:** delete it in the app. This removes its folder. The coding agent
   may keep its own history of the chat, on your Mac or with its provider; delete
   that with the agent.
+- **Repos copied to another machine:** delete their folders there.
 - **Chats on another machine:** delete them in the app while it is connected.
   Removing the machine in Settings leaves them there. To delete everything there,
   run `polar-code-host stop` on it, then delete `~/.local/share/Polar Code/host`

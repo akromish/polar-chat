@@ -4,7 +4,7 @@ use gpui::{
     Bounds, KeyUpEvent, TestAppContext, TestDispatcher, VisualTestContext, WindowBounds,
     WindowOptions,
 };
-use polar_core::{FileLink, How};
+use polar_core::{Direction, FileLink, How};
 use serde_json::Value;
 
 use super::scores::score_models;
@@ -274,6 +274,20 @@ impl Reader {
         panic!("{screen}: Tab never comes back to where it started");
     }
 
+    fn steps_that_lead_nowhere(&self) -> Vec<&'static str> {
+        let steps = [
+            (Direction::Back, "Go back"),
+            (Direction::Forward, "Go forward"),
+        ];
+        self.workspace.read_with(&self.cx, |workspace, cx| {
+            let (_, is_hidden) = workspace.sidebar();
+            let idle = steps
+                .into_iter()
+                .filter(|(direction, _)| !is_hidden && !workspace.can_go(*direction, cx));
+            idle.map(|(_, name)| name).collect()
+        })
+    }
+
     fn check(&mut self, screen: &str, beyond_tab: &[&str]) {
         let round = self.tab_round(screen);
         let tree = self.tree();
@@ -296,6 +310,10 @@ impl Reader {
             }
         }
         let mut beyond_tab = beyond_tab.to_vec();
+        let steps = self.steps_that_lead_nowhere();
+        if dialog.is_none() {
+            beyond_tab.extend(steps.iter().copied());
+        }
         skipped.sort_unstable();
         beyond_tab.sort_unstable();
         assert_eq!(skipped, beyond_tab, "{screen}: what Tab does not reach");
@@ -1026,4 +1044,74 @@ fn another_machine_and_a_chat_on_it() {
     app.check("a chat on a machine that is gone", &["Edit message"]);
     app.act(|workspace, window, cx| workspace.open_settings(window, cx));
     app.check("settings, a machine that is gone", &[]);
+}
+
+#[test]
+fn a_new_machine_step_by_step() {
+    let crew = super::chats::Crew::default();
+    let pc = super::machines::Pc::new(&crew);
+    let set_up = super::machines::Unboxed::with_build(Some("another"));
+    let mut app = open_after(
+        two_harnesses(),
+        |_| {},
+        |options| {
+            pc.known()(options);
+            options.machines.clear();
+            options.set_up = set_up;
+        },
+    );
+    app.act(|workspace, window, cx| workspace.open_settings(window, cx));
+    app.tab_to("Add a machine\u{2026}");
+    app.press("space");
+    let workspace = app.workspace.clone();
+    let view = workspace
+        .update(&mut app.cx, |workspace, _| workspace.adding_machine())
+        .expect("the dialog is open");
+    app.wait_until("the machines ssh knows are listed", |cx| {
+        !view.read(cx).offered_hosts().is_empty()
+    });
+    app.check("add a machine", &[]);
+    app.tab_to("attic");
+    app.press("space");
+    app.wait_until("its key is shown", |cx| view.read(cx).asks_about_key());
+    app.check("add a machine, its key", &[]);
+    app.tab_to("Trust and connect");
+    app.press("space");
+    app.wait_until("it asks first", |cx| view.read(cx).offers_update());
+    app.check("add a machine, another version", &[]);
+    app.tab_to("Update it");
+    app.press("space");
+    app.wait_until("the folders are listed", |cx| {
+        view.read(cx).folder().is_some()
+    });
+    app.check("add a machine, its folders", &[]);
+}
+
+#[test]
+fn what_goes_along_to_another_machine() {
+    let crew = super::chats::Crew::default();
+    let pc = super::machines::Pc::new(&crew);
+    let mut app = open_after(two_harnesses(), |_| {}, pc.known());
+    let repo = super::make_repository(app.data.path());
+    std::fs::write(repo.join("notes.txt"), "not committed").unwrap();
+    let home = app.home();
+    app.wait_until("the machine is connected", |cx| {
+        home.read(cx).is_waiting_for("pc") == Some(false)
+    });
+    home.update(&mut app.cx, |home, cx| {
+        home.pick_repo(Some("jobradar"), cx);
+        home.select_machine(Some("pc"), cx);
+    });
+    app.wait_until("it will be copied", |cx| {
+        home.read(cx).place_shown() == "Will be copied to pc"
+    });
+    app.check("home, a repo to copy", &[]);
+    app.cx.update(|window, cx| {
+        home.update(cx, |home, cx| home.type_and_submit("Hi", window, cx));
+    });
+    let workspace = app.workspace.clone();
+    app.wait_until("it asks what to send", |cx| {
+        workspace.read(cx).is_asking_what_to_send()
+    });
+    app.check("a question, what to send", &[]);
 }

@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::carry::Carried;
 use crate::event::{PermissionMode, SessionRef, TurnOutcome};
 use crate::follow_up::Queued;
 use crate::handoff::{Handoff, Parked};
@@ -81,6 +82,8 @@ pub struct ThreadMeta {
     pub worktree: Option<Worktree>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wants_worktree: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried: Option<Carried>,
     #[serde(default)]
     pub session: Option<SessionRef>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -135,6 +138,7 @@ impl ThreadMeta {
             repo: None,
             worktree: None,
             wants_worktree: false,
+            carried: None,
             session: None,
             rewound: false,
             handoff: None,
@@ -156,6 +160,7 @@ impl ThreadMeta {
     pub fn work_in(&mut self, worktree: Worktree, working_dir: PathBuf) {
         self.worktree = Some(worktree);
         self.wants_worktree = false;
+        self.carried = None;
         self.working_dir = working_dir;
     }
 
