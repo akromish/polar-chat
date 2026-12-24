@@ -6,12 +6,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
-use polar_core::{Settings, ThreadStore, paths};
+use polar_core::{Load, Settings, ThreadStore, paths};
 use polar_engine::AppTools;
 use rustix::fs::{FlockOperation, flock};
 
@@ -172,6 +172,7 @@ impl Place {
             }),
             tools: Some(AppTools::start_at(self.folder.join("tools.sock"), program)?),
             home: paths::expand_home("~".as_ref()),
+            load: Arc::new(Load::read),
         })?;
         let listener = UnixListener::bind(&socket)
             .with_context(|| format!("listening on {}", socket.display()))?;

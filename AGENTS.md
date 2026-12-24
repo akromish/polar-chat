@@ -670,6 +670,16 @@ turns and validates what it emits.
 - The list in `thread_view.rs` has one entry per transcript item, so an
   index means the same thing everywhere. A hidden item draws as nothing.
   After changing what is hidden, remeasure the entries that changed.
+- GPUI's list does not know how tall a row is before it has drawn it, and counts it
+  as nothing, so a scrollbar on it would jump and could not reach the top.
+  `ui::TallList` holds the list and an expected height for each row, which
+  `ThreadView::expected_height` works out from the layout and the length of the text.
+  The height a row was seen with replaces it until what is expected changes. A new kind
+  of row needs a rough height there, and a hidden one 0. Do not use GPUI's
+  `measure_all` instead: it draws the whole chat again whenever the width changes.
+- What the message arrows and "Jump to the end" offer depends on where the list
+  stands, which it only settles while it is laid out, after the view was drawn.
+  `watch_standing` compares the two and draws once more if they differ.
 - A thread writes its own switches of harness and times its own turns: the runtime appends a `TurnTime` item when
   a turn ends. A harness never emits one.
 - When a turn ended is the time in its `TurnTime`'s id, a UUID v7
@@ -834,6 +844,9 @@ choices on the home screen, which a draft keeps as its `Choices`.
   blocks. `ui::Document` puts the place back with `KeepPlace`, an empty element
   that must come right after the text in the tree: it runs once the text is laid
   out and before anything is painted.
+- `ui::Document` finds its headings off the main thread with the library's own parser
+  and the same extensions as the preview, so a heading's block has the same number in
+  the preview's list.
 - `EditorState` reveals a selected line at the nearest edge and ignores
   `cursor_surrounding_lines` while doing so. `ui::SourceView` therefore selects
   the line in one frame and moves it up in the next.
@@ -1053,6 +1066,54 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   Rust's own linker, so a Mac needs no other toolchain. Keep C code out of the
   crates the host uses, or that ends.
 
+### Any machine
+
+The rules come from how T3 Code does it ("Auto balance"), without its mistake of
+keeping a pick that was made when the draft was opened. `core`'s `load` module
+measures a machine and ranks them, `Draft::start_as` says whether the same chat can
+start elsewhere, `home_view.rs` asks the machines and `workspace/machines.rs` picks.
+`snapshot/machines.rs` tests it against a host with a load the test sets.
+
+- "Any machine" is a choice of the home screen, not a machine. The pick is made
+  when the message is sent, from numbers asked for at that moment (`Ask::Load`, and
+  `Load::read` for this Mac). Never pick from numbers kept from before.
+- `Load` is the cores, how many of them were in use during one second, and the
+  memory that is free. Linux reads `/proc`. A Mac runs `iostat`, whose first line is
+  the average since it started and is skipped, and `sysctl`, whose
+  `kern.memorystatus_level` is the share of memory macOS calls free. No crate and no C
+  code, so the host still builds for Linux from a Mac.
+- Never use the load average for this. On a Mac it counts threads that only wait
+  a moment for their turn: it can say 6 while seven of eight cores are idle.
+- `Load::read` takes that second, so call it off the main thread. A row of the machine
+  menu keeps its place with "Measuring how busy it is…" until the first answer.
+- `Load::room` is how many more chats fit: the cores that are not busy, or the free
+  memory at 2 GB a chat, whichever is less. A chat that works counts as one busy
+  core even while it waits for its model, because it uses hardly any CPU then and will
+  again later. Without that, chats sent one after the other all land on the
+  same machine. The workspace counts them (`chats_working_on`), since only it knows
+  every machine's chats.
+- A busy machine is still picked if it is the least busy. Nothing is refused for
+  load: the user asked for a machine, not for a free one.
+- A machine can take the chat only if it is connected and has the harness, the
+  model, the permission mode and, by its name, the repo; with "New worktree" the
+  repo must also be one git can make a worktree of. Never fall back to another model
+  or mode there (`Lacks`). Its row in the menu says what is missing.
+- The home screen still shows one machine's choices (`site`). With "Any machine"
+  that machine is always connected (`keep_to_a_connected_machine`) and has the repo
+  that is chosen: the repo menu lists every connected machine's repos, and picking
+  one that the shown machine lacks moves to a machine that has it, with the choices
+  made so far (`move_with_choices`).
+- The chat that starts elsewhere is the same chat (`start_as` keeps its id) in that
+  machine's folder. Only the machine that is picked is asked to start anything.
+- A machine that has not answered after `ROOM_IS_KNOWN_WITHIN` is passed over. One
+  that answers but cannot say how busy it is comes after all that can.
+- A message that mentions a chat stays on the machine that is shown, because a
+  mention reaches only chats of the same machine.
+- Nothing copies a repo between machines. The same name is taken to be the same
+  project; what is checked out there is the user's business.
+- An agent's `chat_start` does not pick a machine. A subagent runs where its parent
+  runs.
+
 ## The agent's tools for the panel
 
 - The app offers each chat an MCP server named `polar`
@@ -1167,7 +1228,9 @@ host program, and `snapshot/machines.rs` drives the app against a host.
   chat, or the reports of several.
 - `machines` in `settings.json` lists the other machines, each with a `name`, its
   `ssh` name and a `folder`. The name is what the app calls it and is also the
-  folder of its images. `last_machine` is where the last new chat was started.
+  folder of its images. `last_machine` is where the last new chat was started, and
+  `any_machine` says that its machine was left to the app. A draft has `any_machine`
+  too, beside the `machine` whose choices it shows.
 - A draft is a folder in the data folder's `drafts`: `draft.json`, with a `version`,
   and its images in `images`, like a chat's. An attached file or folder is only a path.
 - `queue` in `meta.json` holds the messages that wait to be sent, with their

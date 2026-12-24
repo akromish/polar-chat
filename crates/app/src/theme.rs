@@ -69,6 +69,7 @@ struct Palette {
     bubble_selection: u32,
     accent: u32,
     aurora: u32,
+    link: u32,
     success: u32,
     danger: u32,
     added: u32,
@@ -94,6 +95,7 @@ const DARK: Palette = Palette {
     bubble_selection: 0x6e5526,
     accent: 0xf2b84b,
     aurora: 0xb4b8f0,
+    link: 0x6cb2ff,
     success: 0x8ccb86,
     danger: 0xf47f75,
     added: 0x1c2a1a,
@@ -133,6 +135,7 @@ const LIGHT: Palette = Palette {
     bubble_selection: 0xe2c27c,
     accent: 0x865400,
     aurora: 0x5556b0,
+    link: 0x0a5fce,
     success: 0x2b6e2f,
     danger: 0xb83227,
     added: 0xe6f2df,
@@ -250,6 +253,10 @@ pub fn accent() -> Rgba {
 
 pub fn aurora() -> Rgba {
     rgb(palette().aurora)
+}
+
+pub fn link() -> Rgba {
+    rgb(palette().link)
 }
 
 pub fn aurora_on_text() -> Rgba {
@@ -454,7 +461,7 @@ mod tests {
                 ..
             } = *palette;
             let resting = [background, sidebar, surface, hover, selected, button];
-            let pairings: [(&str, u32, &[u32]); 6] = [
+            let pairings: [(&str, u32, &[u32]); 7] = [
                 (
                     "text",
                     palette.text,
@@ -476,6 +483,11 @@ mod tests {
                 ("muted", palette.muted, &resting),
                 ("accent", palette.accent, &resting),
                 ("aurora", palette.aurora, &[surface, button]),
+                (
+                    "link",
+                    palette.link,
+                    &[background, surface, hover, button, palette.selection],
+                ),
                 (
                     "success",
                     palette.success,

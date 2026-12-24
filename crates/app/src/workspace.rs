@@ -33,6 +33,7 @@ use polar_engine::office::{self, Change};
 use polar_engine::{AppTools, ModelLists, Office};
 use polar_mcp::{AppTool, BrowserTool, Call, ToolOutput};
 use polar_quran::QuranSource;
+use polar_remote::ReadLoad;
 use polar_speech::Dictate;
 use polar_terminal::Command;
 
@@ -44,7 +45,7 @@ use self::roster::Roster;
 use crate::chat_menu::KnownChats;
 use crate::dictation::Dictation;
 use crate::glass::{self, Glass};
-use crate::home_view::{HomeEvent, HomeView, Turn};
+use crate::home_view::{HomeEvent, HomeView, ThisMac, Turn};
 use crate::message_input::MessageInput;
 use crate::panel::{Opened, Panel, PanelEvent};
 use crate::quran_view::{LOOK_AGAIN, QuranEvent, QuranView};
@@ -250,6 +251,8 @@ pub struct WorkspaceOptions {
     pub dictation_words: Vec<String>,
     pub machines: Vec<Machine>,
     pub last_machine: Option<String>,
+    pub any_machine: bool,
+    pub read_load: ReadLoad,
     pub machines_dir: PathBuf,
     pub connect: Connect,
     pub find_offer: FindOffer,
@@ -282,6 +285,7 @@ pub struct Workspace {
     settings_file: PathBuf,
     machines: Vec<Connection>,
     last_machine: Option<String>,
+    any_machine: bool,
     machines_dir: PathBuf,
     connect: Connect,
     theme: ThemeChoice,
@@ -541,6 +545,8 @@ impl Workspace {
             dictation_words,
             machines,
             last_machine,
+            any_machine,
+            read_load,
             machines_dir,
             connect,
             find_offer,
@@ -566,15 +572,12 @@ impl Workspace {
         let known_chats = cx.new(|_| KnownChats::default());
         let home = cx.new(|cx| {
             let (dictation, known_chats) = (dictation.clone(), known_chats.clone());
-            HomeView::new(
+            let here = ThisMac {
                 draft,
-                drafts,
-                working_dir,
-                dictation,
-                known_chats,
-                window,
-                cx,
-            )
+                base: working_dir,
+                read_load,
+            };
+            HomeView::new(here, drafts, dictation, known_chats, window, cx)
         });
         for harness in harnesses.iter() {
             Self::load_models(harness, cx);
@@ -584,7 +587,15 @@ impl Workspace {
             window,
             |this, _, event: &HomeEvent, window, cx| match event {
                 HomeEvent::Started { meta, message } => {
+                    this.remember_any_machine(false);
                     this.start_chat(*meta.clone(), message.clone(), window, cx)
+                }
+                HomeEvent::RoomFound {
+                    candidates,
+                    message,
+                } => {
+                    this.remember_any_machine(true);
+                    this.start_where_there_is_room(candidates, message.clone(), window, cx);
                 }
                 HomeEvent::DraftsChanged => cx.notify(),
             },
@@ -685,6 +696,7 @@ impl Workspace {
             settings_file,
             machines: Vec::new(),
             last_machine: last_machine.clone(),
+            any_machine,
             machines_dir,
             connect,
             theme,
@@ -751,7 +763,10 @@ impl Workspace {
             }
         }
         workspace.home.update(cx, |home, cx| {
-            home.select_machine(last_machine.as_deref(), cx)
+            home.select_machine(last_machine.as_deref(), cx);
+            if any_machine {
+                home.select_any_machine(cx);
+            }
         });
         workspace.keep_quran_current(cx);
         workspace.keep_worktrees_tidy(base, cx);

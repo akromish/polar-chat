@@ -16,9 +16,9 @@ use gpui::{
 use polar_core::{
     Attachment, BackgroundOutcome, BackgroundTask, Cancel, Capabilities, ChatRef, Choice,
     CompletedWorktrees, Decision, Drafts, Effort, Fate, FollowUp, Harness, HarnessEvent, HarnessId,
-    HarnessRegistry, Item, ItemKind, Message, Model, Origin, PermissionChoice, PermissionMode,
-    PlanStatus, PlanStep, Request, RequestKind, Response, RunSettings, Section, Session,
-    SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
+    HarnessRegistry, Item, ItemKind, Load, Message, Model, Origin, PermissionChoice,
+    PermissionMode, PlanStatus, PlanStep, Request, RequestKind, Response, RunSettings, Section,
+    Session, SessionHandle, SessionOptions, Snooze, ThemeChoice, ThreadId, ThreadMeta, ThreadStore,
     TitleChoice, Toggle, ToolStatus, TurnOutcome, Unseen, UpdateChecks, UsageLimit, now_millis,
     snooze_choices,
 };
@@ -31,6 +31,7 @@ mod accessibility;
 mod chats;
 mod drafts;
 mod machines;
+mod moving;
 mod updates;
 
 use crate::home_view::{HomeMenu, HomeView};
@@ -58,6 +59,13 @@ const COMPLETED_HEADING_FROM_BOTTOM: f32 = 53.;
 const RUNNING_HEADING_FROM_BOTTOM: f32 = 204.;
 
 const PICTURE: &[u8] = include_bytes!("../assets/brand/app-icon.png");
+
+const MAC_LOAD: Load = Load {
+    cores: 8,
+    busy_cores: 2.5,
+    memory: 16 << 30,
+    free_memory: 11 << 30,
+};
 
 #[derive(Default)]
 struct StandInMicrophone {
@@ -219,6 +227,8 @@ fn stand_in_options(
         dictation_words: vec!["GPUI".into()],
         machines: Vec::new(),
         last_machine: None,
+        any_machine: false,
+        read_load: Arc::new(|| Ok(MAC_LOAD)),
         machines_dir: data.join("machines"),
         connect: crate::workspace::over_ssh(),
         find_offer: Arc::new(|_| Ok(None)),
