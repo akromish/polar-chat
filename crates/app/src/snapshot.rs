@@ -32,6 +32,7 @@ mod chats;
 mod drafts;
 mod machines;
 mod updates;
+mod visits;
 
 use crate::home_view::{HomeMenu, HomeView};
 use crate::message_input::MessageInput;

@@ -5,6 +5,7 @@ mod families;
 mod machines;
 mod roster;
 mod updates;
+mod visits;
 mod worktrees;
 
 use std::collections::HashMap;
@@ -17,17 +18,18 @@ use anyhow::Context as _;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, ClipboardItem, Context, DispatchPhase,
     Div, ElementId, Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, Role,
-    ScrollHandle, SharedString, Stateful, StyledText, Subscription, Task, Window, canvas, div,
-    ease_in_out, prelude::*, px, relative,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels,
+    Point, Rgba, Role, ScrollHandle, SharedString, Stateful, StyledText, Subscription, Task,
+    Window, canvas, div, ease_in_out, prelude::*, px, relative,
 };
 use polar_core::delegation::Outline;
 use polar_core::{
-    Activity, ChatRef, CompletedWorktrees, Draft, Drafts, Excerpt, Fate, FileLink, FollowUp,
-    HarnessId, HarnessRegistry, Machine, Matches, Message, MessageSearch, Model, PermissionChoice,
-    Query, Section, Sections, Settings, Snooze, SnoozeChoice, ThemeChoice, ThreadId, ThreadMeta,
-    ThreadRuntime, ThreadStore, TitleChoice, Unseen, UpdateChecks, Worktree, age_label, delegation,
-    files, now_millis, paths, snooze_choices, title, worktree,
+    Activity, ChatRef, CompletedWorktrees, Direction, Draft, Drafts, Excerpt, Fate, FileLink,
+    FollowUp, HarnessId, HarnessRegistry, Machine, Matches, Message, MessageSearch, Model,
+    PermissionChoice, Query, Section, Sections, Settings, Snooze, SnoozeChoice, ThemeChoice,
+    ThreadId, ThreadMeta, ThreadRuntime, ThreadStore, TitleChoice, Unseen, UpdateChecks, Visit,
+    Visits, Worktree, age_label, delegation, files, now_millis, paths, snooze_choices, title,
+    worktree,
 };
 use polar_engine::office::{self, Change};
 use polar_engine::{AppTools, ModelLists, Office};
@@ -271,6 +273,7 @@ pub struct Workspace {
     threads: Roster,
     open: HashMap<ThreadId, OpenThread>,
     active: Option<ThreadId>,
+    visits: Visits,
     home: Entity<HomeView>,
     dictation: Entity<Dictation>,
     known_chats: Entity<KnownChats>,
@@ -664,6 +667,7 @@ impl Workspace {
             threads: Roster::new(threads),
             open: HashMap::new(),
             active: None,
+            visits: Visits::default(),
             home,
             dictation,
             known_chats,
@@ -1424,6 +1428,12 @@ impl Workspace {
         if self.dialog.is_some() || self.asking.is_some() {
             return;
         }
+        self.note_page_left(cx);
+        self.show_blank(window, cx);
+        self.visits.add(Visit::Blank);
+    }
+
+    fn show_blank(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mode = self.permission_choice.resolve(&self.threads);
         self.show_home(Turn::ToBlank(mode), window, cx);
         self.home.update(cx, |home, cx| {
@@ -1483,6 +1493,7 @@ impl Workspace {
         self.remember_machine(&id);
         office::name_chat(&mut self.desk(window, cx), &id, &described);
         if !moved_on {
+            self.note_page_became(&id);
             self.clear_search(window, cx);
             self.select(id, window, cx);
         }
@@ -1662,13 +1673,20 @@ impl Workspace {
     }
 
     pub(crate) fn select(&mut self, id: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_page_left(cx);
+        if self.show_chat(id.clone(), window, cx) {
+            self.visits.add(Visit::Chat(id));
+        }
+    }
+
+    fn show_chat(&mut self, id: ThreadId, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.threads.iter().any(|meta| meta.id == id) {
-            return;
+            return false;
         }
         if let Err(error) = self.ensure_open(&id, window, cx) {
             self.problem = Some(format!("{error:#}").into());
             cx.notify();
-            return;
+            return false;
         }
         if let Some(open) = self.open.get(&id) {
             open.thread.update(cx, |thread, cx| thread.mark_seen(cx));
@@ -1686,6 +1704,7 @@ impl Workspace {
         self.problem.take_if(|problem| problem == CHAT_IS_GONE);
         self.active = Some(id);
         cx.notify();
+        true
     }
 
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2562,7 +2581,9 @@ impl Workspace {
                 .on_sidebar()
                 .group(NEW_CHAT)
                 .children(shortcut_on_hover(NEW_CHAT, &crate::NewChat, window))
-                .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)));
+                .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)))
+                .flex_1()
+                .min_w_0();
         let settings = icon_button_in(
             theme::sidebar_muted(),
             "settings",
@@ -2645,7 +2666,7 @@ impl Workspace {
                     .gap_0p5()
                     .px_2()
                     .pb_2()
-                    .child(new_chat)
+                    .child(self.render_top_row(new_chat, cx))
                     .child(self.render_search_field(window, cx)),
             )
             .child(div().flex_none().mx_2().h_px().bg(theme::border()))
@@ -3390,6 +3411,14 @@ impl Render for Workspace {
         div()
             .relative()
             .size_full()
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, window, cx| this.go(Direction::Back, window, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _, window, cx| this.go(Direction::Forward, window, cx)),
+            )
             .flex()
             .flex_col()
             .when(!on_glass, |root| root.bg(theme::background()))

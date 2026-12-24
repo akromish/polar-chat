@@ -336,6 +336,30 @@ pub fn small_icon_button(
     )
 }
 
+pub fn step_button(
+    ink: Rgba,
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    name: impl Into<SharedString>,
+    leads_somewhere: bool,
+) -> Control {
+    let button = icon_control(id, Role::Button, name)
+        .flex_none()
+        .size(px(ICON_BUTTON_SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(theme::CONTROL_RADIUS));
+    match leads_somewhere {
+        true => button
+            .hover(|style| style.bg(theme::hover()))
+            .child(icon(glyph).text_color(ink)),
+        false => button
+            .unavailable()
+            .child(icon(glyph).text_color(theme::border())),
+    }
+}
+
 fn icon_button_sized(
     ink: Rgba,
     id: impl Into<ElementId>,

@@ -28,6 +28,7 @@ pub mod transcript;
 pub mod unsent;
 pub mod update;
 pub mod usage;
+pub mod visits;
 pub mod worktree;
 
 pub use background::{
@@ -69,4 +70,5 @@ pub use transcript::{Change, Transcript};
 pub use unsent::{Drafts, Reopened, Unsent};
 pub use update::{Channel, Feed, How, Installed, InstalledBy, Offer, Version, Way};
 pub use usage::{Outlook, UsageLimit, countdown_label};
+pub use visits::{Direction, Visit, Visits};
 pub use worktree::{Created, Fate, LeftAt, Order, SetAside, Source, Worktree};

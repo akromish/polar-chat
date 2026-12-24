@@ -4,7 +4,7 @@ use gpui::{
     Bounds, KeyUpEvent, TestAppContext, TestDispatcher, VisualTestContext, WindowBounds,
     WindowOptions,
 };
-use polar_core::{FileLink, How};
+use polar_core::{Direction, FileLink, How};
 use serde_json::Value;
 
 use super::updates::{Dated, offer_new};
@@ -272,6 +272,20 @@ impl Reader {
         panic!("{screen}: Tab never comes back to where it started");
     }
 
+    fn steps_that_lead_nowhere(&self) -> Vec<&'static str> {
+        let steps = [
+            (Direction::Back, "Go back"),
+            (Direction::Forward, "Go forward"),
+        ];
+        self.workspace.read_with(&self.cx, |workspace, cx| {
+            let (_, is_hidden) = workspace.sidebar();
+            let idle = steps
+                .into_iter()
+                .filter(|(direction, _)| !is_hidden && !workspace.can_go(*direction, cx));
+            idle.map(|(_, name)| name).collect()
+        })
+    }
+
     fn check(&mut self, screen: &str, beyond_tab: &[&str]) {
         let round = self.tab_round(screen);
         let tree = self.tree();
@@ -294,6 +308,10 @@ impl Reader {
             }
         }
         let mut beyond_tab = beyond_tab.to_vec();
+        let steps = self.steps_that_lead_nowhere();
+        if dialog.is_none() {
+            beyond_tab.extend(steps.iter().copied());
+        }
         skipped.sort_unstable();
         beyond_tab.sort_unstable();
         assert_eq!(skipped, beyond_tab, "{screen}: what Tab does not reach");

@@ -10,9 +10,7 @@ use polar_browser::{Action, BrowserEvent, Color, Page, WebView};
 use polar_mcp::{BrowserTool, Content, ToolOutput};
 
 use crate::theme;
-use crate::ui::{
-    self, Control, Icon, LineInput, LineInputEvent, field_border, icon, icon_control, pane,
-};
+use crate::ui::{self, Icon, LineInput, LineInputEvent, field_border, pane};
 
 actions!(browser, [FocusAddress, Reload, GoBack, GoForward]);
 
@@ -323,23 +321,10 @@ impl BrowserView {
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        icon_control(id, Role::Button, name)
-            .flex_none()
-            .size(px(NAV_BUTTON_SIZE))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(theme::CONTROL_RADIUS))
-            .when(!enabled, Control::unavailable)
+        ui::step_button(theme::muted(), id, glyph, name, enabled)
             .when(enabled, |button| {
-                button
-                    .hover(|style| style.bg(theme::hover()))
-                    .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+                button.on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
             })
-            .child(icon(glyph).text_color(match enabled {
-                true => theme::muted(),
-                false => theme::border(),
-            }))
             .into_any_element()
     }
 

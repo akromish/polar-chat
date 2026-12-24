@@ -418,6 +418,13 @@ harness keeps working in the meantime.
 what was said in them, snoozed and completed ones included. Up, Down and Return
 open a result; Escape, or a click anywhere else, brings the list back.
 
+## Back and forward
+
+The arrows beside "New chat" (Cmd+[ and Cmd+]) go back to the chat or draft you had
+open before, and forward again, as in a web browser. The side buttons of a mouse do
+the same. Chats that are deleted meanwhile are skipped. While the panel's browser has
+the keyboard, the two shortcuts go through its pages instead.
+
 ## Quran
 
 "Quran" at the bottom of the sidebar (Cmd+Shift+R) opens the Quran beside
