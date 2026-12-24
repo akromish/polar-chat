@@ -66,6 +66,10 @@ impl Control {
         self.hinted(words.into(), None)
     }
 
+    pub fn without_hint(self) -> Self {
+        Self { hint: None, ..self }
+    }
+
     pub fn hint_with_shortcut(self, words: impl Into<SharedString>, action: impl Action) -> Self {
         self.hinted(words.into(), Some(Box::new(action)))
     }

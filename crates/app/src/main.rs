@@ -1,3 +1,4 @@
+mod add_machine_view;
 mod background_view;
 mod browser_view;
 mod chat_menu;
@@ -10,6 +11,7 @@ mod file_view;
 mod glass;
 mod greeting;
 mod home_view;
+mod known_scores;
 mod message_input;
 mod model_menu;
 mod panel;
@@ -38,11 +40,11 @@ use gpui::{
     TitlebarOptions, WeakEntity, WindowBounds, WindowOptions, actions, prelude::*, px, size,
 };
 use gpui_platform::application;
-use polar_core::{Drafts, Harness, Settings, ThreadStore, former_name, paths};
+use polar_core::{Direction, Drafts, Harness, Load, Settings, ThreadStore, former_name, paths};
 use polar_engine::AppTools;
 use polar_quran::Library;
 use polar_releases::Releases;
-use polar_remote::installed_harnesses;
+use polar_remote::{OverSsh, Programs, installed_harnesses};
 use polar_speech::Parakeet;
 
 use crate::workspace::{
@@ -58,7 +60,9 @@ actions!(
         ToggleSidebar,
         TogglePanel,
         ToggleDictation,
-        ToggleQuran
+        ToggleQuran,
+        GoBack,
+        GoForward
     ]
 );
 
@@ -135,6 +139,11 @@ fn start(cx: &mut App) -> Result<()> {
 
     let machines_dir = paths::machines_dir(&data_dir);
 
+    let program = std::env::current_exe().unwrap_or_default();
+    let set_up = Arc::new(OverSsh {
+        programs: Programs::beside(&program),
+    });
+
     let releases = Releases::default();
     let find_offer = Arc::new(move |harness: &dyn Harness| releases.offer_for(harness));
 
@@ -170,6 +179,7 @@ fn start(cx: &mut App) -> Result<()> {
                         title_model: settings.title_model,
                         completed_worktrees: settings.completed_worktrees,
                         update_checks: settings.update_checks,
+                        model_scores: settings.model_scores,
                         sidebar_width: settings.sidebar_width,
                         sidebar_hidden: settings.sidebar_hidden,
                         panel_width: settings.panel_width,
@@ -182,9 +192,13 @@ fn start(cx: &mut App) -> Result<()> {
                         dictation_words: settings.dictation_words,
                         machines: settings.machines,
                         last_machine: settings.last_machine,
+                        any_machine: settings.any_machine,
+                        read_load: Arc::new(Load::read),
                         machines_dir,
                         connect: over_ssh(),
+                        set_up,
                         find_offer,
+                        find_scores: Arc::new(polar_scores::ask),
                         settings_file,
                         startup_problem,
                     },
@@ -217,6 +231,9 @@ fn start(cx: &mut App) -> Result<()> {
             MenuItem::action("Toggle Sidebar", ToggleSidebar),
             MenuItem::action("Toggle Panel", TogglePanel),
             MenuItem::action("Toggle Quran", ToggleQuran),
+            MenuItem::separator(),
+            MenuItem::action("Go Back", GoBack),
+            MenuItem::action("Go Forward", GoForward),
         ]),
     ]);
 
@@ -240,6 +257,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-j", TogglePanel, None),
         KeyBinding::new("cmd-shift-d", ToggleDictation, None),
         KeyBinding::new("cmd-shift-r", ToggleQuran, None),
+        KeyBinding::new("cmd-[", GoBack, None),
+        KeyBinding::new("cmd-]", GoForward, None),
         KeyBinding::new("cmd-c", terminal_view::Copy, Some(terminal_view::CONTEXT)),
         KeyBinding::new("cmd-v", terminal_view::Paste, Some(terminal_view::CONTEXT)),
         KeyBinding::new("tab", NoAction, Some(terminal_view::CONTEXT)),
@@ -265,6 +284,24 @@ fn bind_keys(cx: &mut App) {
             Some(browser_view::CONTEXT),
         ),
     ]);
+}
+
+fn go(
+    workspace: &WeakEntity<Workspace>,
+    window_handle: AnyWindowHandle,
+    direction: Direction,
+    cx: &mut App,
+) {
+    let workspace = workspace.clone();
+    cx.defer(move |cx| {
+        window_handle
+            .update(cx, |_, window, cx| {
+                workspace
+                    .update(cx, |workspace, cx| workspace.go(direction, window, cx))
+                    .ok();
+            })
+            .ok();
+    });
 }
 
 fn handle_workspace_actions(
@@ -339,6 +376,14 @@ fn handle_workspace_actions(
                     .ok();
             });
         }
+    });
+    cx.on_action({
+        let workspace = workspace.clone();
+        move |_: &GoBack, cx| go(&workspace, window_handle, Direction::Back, cx)
+    });
+    cx.on_action({
+        let workspace = workspace.clone();
+        move |_: &GoForward, cx| go(&workspace, window_handle, Direction::Forward, cx)
     });
     cx.on_action({
         let workspace = workspace.clone();

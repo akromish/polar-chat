@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::carry::{self, Carried};
 use crate::git::{Cancel, Git};
 use crate::paths;
 use crate::store::ThreadStore;
@@ -19,7 +20,7 @@ pub use put_away::{LeftAt, due, holder};
 pub use removal::{Fate, SetAside, finish_removals};
 
 const FOLDER: &str = ".polar-code/worktrees";
-const BRANCH_PREFIX: &str = "polar";
+pub(crate) const BRANCH_PREFIX: &str = "polar";
 const UNNAMED: &str = "chat";
 const LONGEST_NAME: usize = 40;
 const SHORT_COMMIT: usize = 7;
@@ -72,6 +73,7 @@ pub(crate) enum Work {
         folder: PathBuf,
         title: String,
         chats: ThreadStore,
+        carried: Option<Carried>,
     },
     BringBack {
         worktree: Worktree,
@@ -91,10 +93,11 @@ impl Order {
                 folder,
                 title,
                 chats,
+                carried,
             } => {
                 let named = chats.list()?.into_iter().filter_map(|chat| chat.worktree);
                 let named: Vec<PathBuf> = named.map(|worktree| worktree.path).collect();
-                let made = create(&folder, &title, &named, &self.cancel)?;
+                let made = create(&folder, &title, &named, carried.as_ref(), &self.cancel)?;
                 if self.cancel.is_cancelled() {
                     made.worktree.remove()?;
                 }
@@ -182,21 +185,38 @@ fn main_checkout(git: &Git) -> Result<Option<PathBuf>> {
         .filter(|path| path.join(".git").symlink_metadata().is_ok()))
 }
 
-pub fn create(folder: &Path, title: &str, named: &[PathBuf], cancel: &Cancel) -> Result<Created> {
-    let source = Source::of(folder)?;
+pub fn create(
+    folder: &Path,
+    title: &str,
+    named: &[PathBuf],
+    carried: Option<&Carried>,
+    cancel: &Cancel,
+) -> Result<Created> {
+    let mut source = Source::of(folder)?;
     let git = Git::until_cancelled(&source.root, cancel);
+    if let Some(carried) = carried {
+        source.commit = carried.arrived(&git)?;
+    }
     let worktree = claim(&git, &source, title, named)?;
     let filled = fill(&git, &source, &worktree, cancel).and_then(|problems| {
+        if let Some(changes) = carried.and_then(|carried| carried.changes.as_deref()) {
+            carry::put_changes(&Git::until_cancelled(&worktree.path, cancel), changes)?;
+        }
         cancel.check()?;
         Ok(problems)
     });
     match filled {
-        Ok(problems) => Ok(Created {
-            working_dir: worktree.path.join(&source.inside),
-            worktree,
-            problems,
-            goes_with_chat: true,
-        }),
+        Ok(problems) => {
+            if let Some(carried) = carried {
+                carried.forget(&source.root);
+            }
+            Ok(Created {
+                working_dir: worktree.path.join(&source.inside),
+                worktree,
+                problems,
+                goes_with_chat: true,
+            })
+        }
         Err(error) => {
             worktree.undo();
             Err(error)
@@ -368,9 +388,20 @@ fn submodule_names(git: &Git) -> Result<HashMap<PathBuf, OsString>> {
 }
 
 fn copy_included(from: &Path, to: &Path, cancel: &Cancel) -> Result<()> {
+    let mut failed = None;
+    for file in included(from, cancel)? {
+        cancel.check()?;
+        if let Err(error) = copy_into(from, to, &file) {
+            failed = failed.or(Some(error.context(file.display().to_string())));
+        }
+    }
+    failed.map_or(Ok(()), Err)
+}
+
+pub(crate) fn included(from: &Path, cancel: &Cancel) -> Result<Vec<PathBuf>> {
     let list = from.join(INCLUDE_FILE);
     if !list.is_file() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let git = Git::until_cancelled(from, cancel);
     let mut patterns = OsString::from("--exclude-from=");
@@ -384,17 +415,11 @@ fn copy_included(from: &Path, to: &Path, cancel: &Cancel) -> Result<()> {
     ])?;
     let not_ignored = git.run(["ls-files", "-z", "--others", "--exclude-standard"])?;
     let not_ignored: HashSet<&Path> = nul_paths(&not_ignored).collect();
-    let mut failed = None;
-    for file in nul_paths(&wanted).filter(|file| !not_ignored.contains(file)) {
-        cancel.check()?;
-        if file.as_os_str().as_bytes().ends_with(b"/") {
-            continue;
-        }
-        if let Err(error) = copy_into(from, to, file) {
-            failed = failed.or(Some(error.context(file.display().to_string())));
-        }
-    }
-    failed.map_or(Ok(()), Err)
+    Ok(nul_paths(&wanted)
+        .filter(|file| !not_ignored.contains(file))
+        .filter(|file| !file.as_os_str().as_bytes().ends_with(b"/"))
+        .map(Path::to_owned)
+        .collect())
 }
 
 fn copy_into(from: &Path, to: &Path, file: &Path) -> Result<()> {
@@ -444,7 +469,7 @@ fn submodules(git: &Git, tree: &str) -> Result<Vec<Submodule>> {
         .collect())
 }
 
-fn nul_paths(output: &[u8]) -> impl Iterator<Item = &Path> {
+pub(crate) fn nul_paths(output: &[u8]) -> impl Iterator<Item = &Path> {
     output
         .split(|byte| *byte == 0)
         .filter(|path| !path.is_empty())

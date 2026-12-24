@@ -22,6 +22,7 @@ polar-mcp = { path = "crates/mcp" }
 polar-quran = { path = "crates/quran" }
 polar-releases = { path = "crates/releases" }
 polar-remote = { path = "crates/remote" }
+polar-scores = { path = "crates/scores" }
 polar-speech = { path = "crates/speech" }
 polar-terminal = { path = "crates/terminal" }
 

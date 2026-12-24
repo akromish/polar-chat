@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::carry::Carried;
 use crate::event::{PermissionMode, SessionRef, TurnOutcome};
 use crate::follow_up::Queued;
 use crate::handoff::{Handoff, Parked};
@@ -49,6 +50,7 @@ impl fmt::Display for ThreadId {
 pub enum Unseen {
     Reply,
     Failure,
+    Marked,
 }
 
 impl Unseen {
@@ -84,6 +86,8 @@ pub struct ThreadMeta {
     pub wants_folder: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_folder: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried: Option<Carried>,
     #[serde(default)]
     pub session: Option<SessionRef>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -140,6 +144,7 @@ impl ThreadMeta {
             wants_worktree: false,
             wants_folder: false,
             own_folder: false,
+            carried: None,
             session: None,
             rewound: false,
             handoff: None,
@@ -161,6 +166,7 @@ impl ThreadMeta {
     pub fn work_in(&mut self, worktree: Worktree, working_dir: PathBuf) {
         self.worktree = Some(worktree);
         self.wants_worktree = false;
+        self.carried = None;
         self.working_dir = working_dir;
     }
 
@@ -257,6 +263,18 @@ impl ThreadMeta {
         let title = title_from(title);
         let changed = self.title != title;
         self.title = title;
+        changed
+    }
+
+    pub fn can_mark_unread(&self, now: u64) -> bool {
+        !self.is_completed() && self.unseen.is_none() && self.woke_at(now).is_none()
+    }
+
+    pub fn mark_unread(&mut self, now: u64) -> bool {
+        let changed = self.can_mark_unread(now);
+        if changed {
+            self.unseen = Some(Unseen::Marked);
+        }
         changed
     }
 
@@ -562,6 +580,24 @@ mod tests {
         let after = at(50, false);
         assert_eq!(titles(&after.ready), ["soon, and working", "changed last"]);
         assert_eq!(titles(&after.snoozed), ["later", "until woken"]);
+    }
+
+    #[test]
+    fn only_a_chat_without_news_can_be_marked_unread() {
+        let mut meta = snoozed_chat("Chat", Snooze::Until(50));
+        assert!(!meta.mark_unread(50), "it says already that it woke up");
+        assert!(meta.mark_unread(49));
+        assert_eq!(meta.unseen, Some(Unseen::Marked));
+        assert_eq!(meta.section(49, false), Section::Snoozed);
+        assert!(meta.mark_seen(49));
+
+        meta.unseen = Some(Unseen::Failure);
+        assert!(!meta.mark_unread(49));
+        assert_eq!(meta.unseen, Some(Unseen::Failure));
+
+        meta.set_completed(true);
+        assert!(!meta.mark_unread(49));
+        assert_eq!(meta.unseen, None);
     }
 
     #[test]

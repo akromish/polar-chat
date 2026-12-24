@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result};
 use polar_core::delegation::Outline;
 use polar_core::{
-    Fate, FileLink, HarnessId, HarnessRegistry, MessageSearch, Query, Source, ThreadId,
-    ThreadStore, Transcript, Version, files, paths, worktree,
+    Fate, FileLink, HarnessId, HarnessRegistry, Load, MessageSearch, Query, Source, ThreadId,
+    ThreadStore, Transcript, Version, carry, files, paths, worktree,
 };
 use polar_engine::{AppTools, Engine, EngineOptions, Input, Notice, Office};
 use polar_mcp::{AppTool, Call, ToolOutput};
@@ -35,11 +35,14 @@ const NOBODY_TO_SHOW: &str = "The app that shows this chat is not connected to t
 
 type Discover = Box<dyn Fn() -> HarnessRegistry + Send>;
 
+pub type ReadLoad = Arc<dyn Fn() -> Result<Load> + Send + Sync>;
+
 pub struct HostOptions {
     pub store: ThreadStore,
     pub discover: Discover,
     pub tools: Option<(AppTools, async_channel::Receiver<Call>)>,
     pub home: PathBuf,
+    pub load: ReadLoad,
 }
 
 #[derive(Clone)]
@@ -88,6 +91,7 @@ struct Client {
 struct Desk {
     engine: Engine,
     discover: Discover,
+    load: ReadLoad,
     store: ThreadStore,
     home: PathBuf,
     run: String,
@@ -141,6 +145,7 @@ impl Host {
         let desk = Desk {
             engine,
             discover: options.discover,
+            load: options.load,
             messages: Arc::new(Mutex::new(MessageSearch::new(options.store.clone()))),
             store: options.store,
             home: options.home,
@@ -687,6 +692,35 @@ impl Desk {
                     .collect();
                 answer(located)
             }),
+            Ask::FindRepo {
+                base,
+                name,
+                identity,
+            } => self.in_background(client, id, move || {
+                answer(carry::find(&base, &name, &identity))
+            }),
+            Ask::MakeRoom {
+                base,
+                name,
+                identity,
+                chat,
+            } => self.in_background(client, id, move || {
+                answered(carry::make_room(&base, &name, &identity, &chat))
+            }),
+            Ask::Unpack { base, delivery } => self.in_background(client, id, move || {
+                answered(carry::unpack(&base, &delivery))
+            }),
+            Ask::Outgoing(chat) => {
+                let folder = self.engine.meta(&chat).map(|meta| meta.working_dir.clone());
+                self.in_background(client, id, move || {
+                    let folder = folder.context("this chat has been deleted");
+                    answered(folder.and_then(|folder| carry::outgoing(&folder)))
+                })
+            }
+            Ask::Load => {
+                let read = self.load.clone();
+                self.in_background(client, id, move || answered(read()))
+            }
         }
     }
 

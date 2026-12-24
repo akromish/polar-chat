@@ -27,6 +27,18 @@ pub struct Choices {
     pub new_worktree: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brings: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub any_machine: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lacks {
+    Harness,
+    Model,
+    PermissionMode,
+    Repo,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,6 +148,8 @@ impl Draft {
             repo: None,
             new_worktree: self.new_worktree,
             machine: None,
+            brings: None,
+            any_machine: false,
         }
     }
 
@@ -265,6 +279,14 @@ impl Draft {
         self.folder.as_deref()
     }
 
+    pub fn repo_in(&self, base: Option<&Path>) -> Option<&str> {
+        let folder = self.folder.as_deref()?;
+        match folder.parent()? == base? {
+            true => folder.file_name()?.to_str(),
+            false => None,
+        }
+    }
+
     pub fn select_folder(&mut self, folder: Option<PathBuf>) {
         if self.folder != folder {
             self.source = None;
@@ -337,6 +359,44 @@ impl Draft {
         meta.effort = settings.effort;
         meta.toggles = settings.toggles;
         Some(meta)
+    }
+
+    pub fn start_as(
+        &self,
+        chosen: &ThreadMeta,
+        from: Option<&Path>,
+        base: Option<&Path>,
+        own_folders: &Path,
+    ) -> Result<ThreadMeta, Lacks> {
+        let harness = self.harnesses.get(&chosen.harness).ok_or(Lacks::Harness)?;
+        let models = self.models(&chosen.harness);
+        let has_model = |wanted: &String| models.iter().any(|model| model.id == *wanted);
+        if !chosen.model.as_ref().is_none_or(has_model) {
+            return Err(Lacks::Model);
+        }
+        let modes = harness.capabilities().permission_modes;
+        if chosen.permission_mode.resolve_in(modes) != chosen.permission_mode {
+            return Err(Lacks::PermissionMode);
+        }
+        let pick = ModelPick::new(
+            chosen.model.clone(),
+            chosen.effort,
+            chosen.toggles.iter().cloned(),
+        );
+        let settings = pick.settle(models);
+        let is_in_base = from.is_some() && chosen.working_dir.parent() == from;
+        let working_dir = match (chosen.wants_folder, chosen.working_dir.file_name(), base) {
+            (true, _, _) => own_folders.to_owned(),
+            (false, Some(repo), Some(base)) if is_in_base => base.join(repo),
+            (false, _, _) => return Err(Lacks::Repo),
+        };
+        Ok(ThreadMeta {
+            working_dir,
+            model: settings.model,
+            effort: settings.effort,
+            toggles: settings.toggles,
+            ..chosen.clone()
+        })
     }
 }
 
@@ -959,5 +1019,124 @@ mod tests {
             draft.start(Path::new("/work")).unwrap().permission_mode,
             Ask
         );
+    }
+
+    #[test]
+    fn the_same_chat_starts_elsewhere_in_that_machines_folder() {
+        let from = Path::new("/Users/me/git");
+        let mut here = with_models();
+        here.select_model(&HarnessId::new("alpha"), Some("light"));
+        here.select_effort(Effort::High);
+        here.select_folder(Some(from.join("polar-code")));
+        here.select_permission_mode(Plan);
+        assert_eq!(here.repo_in(Some(from)), Some("polar-code"));
+        let chosen = here.start(Path::new("/Users/me/polar-code")).unwrap();
+
+        let base = Path::new("/home/me/code");
+        let own = Path::new("/home/me/polar-code");
+        let there = with_models().start_as(&chosen, Some(from), Some(base), own);
+        let there = there.unwrap();
+        assert_eq!(there.working_dir, Path::new("/home/me/code/polar-code"));
+        assert_eq!(
+            ThreadMeta {
+                working_dir: chosen.working_dir.clone(),
+                ..there
+            },
+            chosen
+        );
+    }
+
+    #[test]
+    fn a_chat_with_no_repo_gets_a_folder_of_its_own_on_the_other_machine() {
+        let chosen = with_models().start(Path::new("/Users/me/polar-code"));
+        let chosen = chosen.unwrap();
+        let own = Path::new("/home/me/polar-code");
+        let there = with_models().start_as(&chosen, None, None, own).unwrap();
+        assert_eq!(there.working_dir, own);
+        assert!(there.wants_folder);
+        assert_eq!(there.repo, None);
+    }
+
+    #[test]
+    fn a_folder_goes_to_another_machine_only_by_its_name_in_the_base_folder() {
+        let from = Path::new("/Users/me/git");
+        let base = Path::new("/home/me/code");
+        let own = Path::new("/home/me/polar-code");
+        let there = |folder: &Path, from: Option<&Path>, base: Option<&Path>| {
+            let mut here = with_models();
+            here.select_folder(Some(folder.to_owned()));
+            let chosen = here.start(Path::new("/Users/me/polar-code")).unwrap();
+            let there = with_models().start_as(&chosen, from, base, own);
+            there.map(|meta| meta.working_dir)
+        };
+        let inside = from.join("radio");
+        assert_eq!(
+            there(&inside, Some(from), Some(base)),
+            Ok(base.join("radio"))
+        );
+        assert_eq!(there(&inside, Some(from), None), Err(Lacks::Repo));
+        assert_eq!(there(&inside, None, Some(base)), Err(Lacks::Repo));
+        assert_eq!(there(from, Some(from), Some(base)), Err(Lacks::Repo));
+        let elsewhere = Path::new("/Users/me/clients/radio");
+        assert_eq!(there(elsewhere, Some(from), Some(base)), Err(Lacks::Repo));
+
+        let mut here = with_models();
+        for (folder, repo) in [(from, None), (elsewhere, None), (&*inside, Some("radio"))] {
+            here.select_folder(Some(folder.to_owned()));
+            assert_eq!(here.repo_in(Some(from)), repo);
+            assert_eq!(here.repo_in(None), None);
+        }
+    }
+
+    #[test]
+    fn a_chat_does_not_start_where_its_harness_model_or_mode_is_missing() {
+        let alpha = HarnessId::new("alpha");
+        let mut here = with_models();
+        here.select_model(&alpha, Some("light"));
+        let own = Path::new("/work");
+        let chosen = here.start(own).unwrap();
+
+        let mut other_models = Draft::new(registry(), &[], None, None, Ask);
+        let start = |draft: &Draft, chosen: &ThreadMeta| draft.start_as(chosen, None, None, own);
+        let lacks = |draft: &Draft, chosen: &ThreadMeta| start(draft, chosen).unwrap_err();
+        assert_eq!(
+            lacks(&other_models, &chosen),
+            Lacks::Model,
+            "not listed yet"
+        );
+        other_models.set_models(&alpha, vec![model("big", &[], None)]);
+        assert_eq!(lacks(&other_models, &chosen), Lacks::Model);
+
+        let mut only_beta = HarnessRegistry::default();
+        only_beta.register(Arc::new(Stub {
+            id: "beta",
+            modes: &[Ask],
+        }));
+        let without = Draft::new(only_beta, &[], None, None, Ask);
+        assert_eq!(lacks(&without, &chosen), Lacks::Harness);
+
+        let mut narrow = HarnessRegistry::default();
+        narrow.register(Arc::new(Stub {
+            id: "alpha",
+            modes: &[Ask],
+        }));
+        let mut narrow = Draft::new(narrow, &[], None, None, Ask);
+        narrow.set_models(&alpha, vec![model("light", &[], None)]);
+        assert!(start(&narrow, &chosen).is_ok());
+        here.select_permission_mode(FullAccess);
+        let risky = here.start(own).unwrap();
+        assert_eq!(lacks(&narrow, &risky), Lacks::PermissionMode);
+    }
+
+    #[test]
+    fn a_chat_with_no_model_chosen_takes_the_other_machines_default() {
+        let own = Path::new("/work");
+        let chosen = Draft::new(registry(), &[], None, None, Ask)
+            .start(own)
+            .unwrap();
+        assert_eq!(chosen.model, None);
+        let there = with_models().start_as(&chosen, None, None, own).unwrap();
+        assert_eq!(there.model.as_deref(), Some("big"));
+        assert_eq!(there.effort, Some(Effort::High));
     }
 }

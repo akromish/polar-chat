@@ -23,16 +23,9 @@ case "$found" in
   *) echo "Polar Code's host does not run on $found." >&2; exit 1 ;;
 esac
 
-rustup target add "$triple"
-case "$triple" in
-  *-linux-musl)
-    flags="CARGO_TARGET_$(echo "$triple" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
-    export "$flags=-Clinker=rust-lld -Clinker-flavor=ld.lld"
-    ;;
-esac
-cargo build --release --package polar-remote --bin polar-code-host --target "$triple"
+scripts/build-hosts.sh "$triple"
 
-program="${CARGO_TARGET_DIR:-target}/$triple/release/polar-code-host"
+program="${CARGO_TARGET_DIR:-target}/hosts/$triple/polar-code-host"
 ssh -- "$machine" '
   set -eu
   folder="$HOME/.local/bin"

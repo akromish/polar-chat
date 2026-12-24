@@ -1,6 +1,6 @@
 # Terms of use for Polar Code
 
-Effective and last updated: 2026-12-23
+Effective and last updated: 2026-12-24
 
 These terms cover using the Polar Code app. Its source code is under the
 [MIT license](LICENSE), and nothing here limits what that license allows.
@@ -31,6 +31,13 @@ If your access ends, delete the content.
 [The privacy policy](PRIVACY.md#seeing-and-deleting-your-data) says how.
 
 Polar Code is independent and not an official app of Quran Foundation.
+
+## Coding scores
+
+The scores in the model menu are by
+[Artificial Analysis](https://artificialanalysis.ai), and the app gets them through
+[OpenRouter](https://openrouter.ai). They are not covered by the MIT license. Polar
+Code is not endorsed by either.
 
 ## No warranty
 
