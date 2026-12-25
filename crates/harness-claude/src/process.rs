@@ -15,8 +15,9 @@ use polar_core::{
 use serde_json::{Value, json};
 
 use crate::translate::{
-    Translator, USAGE_ARGS, cli_effort, cli_mode, complete_args, completion, control_request,
-    listed_model_ids, mcp_config, models, plan_tool, settings_flag, usage_limits, usage_question,
+    Aside, Translator, USAGE_ARGS, cli_effort, cli_mode, complete_args, completion,
+    control_request, listed_model_ids, mcp_config, models, plan_tool, settings_flag, usage_limits,
+    usage_question,
 };
 
 const STDERR_TAIL_BYTES: usize = 2000;
@@ -32,6 +33,7 @@ const MODELS_ARGS: [&str; 8] = [
     "stdio",
 ];
 const COMPLETE_TIMEOUT: Duration = Duration::from_secs(60);
+const ASIDE_EVERY: Duration = Duration::from_secs(1);
 
 pub(crate) fn complete(binary: &Path, prompt: &Prompt) -> Result<String> {
     let mut child = Command::new(binary)
@@ -327,6 +329,19 @@ pub(crate) fn spawn(binary: &Path, options: SessionOptions) -> Result<SessionHan
     })
 }
 
+fn move_aside_until_read(shared: Arc<Shared>) {
+    thread::spawn(move || {
+        loop {
+            let Aside { lines, goes_on } = lock(&shared.translator).move_aside();
+            let written = lines.into_iter().try_for_each(|line| shared.write(line));
+            if !goes_on || written.is_err() {
+                return;
+            }
+            thread::sleep(ASIDE_EVERY);
+        }
+    });
+}
+
 fn exit_detail(status: Option<ExitStatus>, stderr_tail: &str) -> String {
     let how = match status.and_then(|status| status.code()) {
         Some(code) => format!("Claude Code exited with status {code}"),
@@ -353,8 +368,16 @@ impl Session for ClaudeSession {
     }
 
     fn steer(&mut self, id: &str, message: &Message) -> Result<()> {
-        let line = lock(&self.shared.translator).steer(id, message)?;
-        self.shared.write(line)
+        let (line, is_first) = {
+            let mut translator = lock(&self.shared.translator);
+            let line = translator.steer(id, message)?;
+            (line, translator.begin_moving_aside())
+        };
+        self.shared.write(line)?;
+        if is_first {
+            move_aside_until_read(self.shared.clone());
+        }
+        Ok(())
     }
 
     fn stop_background(&mut self, id: &str) -> Result<()> {

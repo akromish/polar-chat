@@ -1,0 +1,2 @@
+{"dir": "in", "line": {"args": ["run", "--standalone", "--agent", "title", "--model", "scripted/missing", "--archived", "--title", "Polar Code names a chat", "--format", "json", "Name this chat.\n\n<message>\nFix the login bug\n</message>"]}}
+{"dir": "out", "line": {"type": "error", "timestamp": 1798208834035, "sessionID": "ses_d5266b700ffeCYP6d0G3Zmtkn6", "error": {"type": "provider.no-route", "message": "Model unavailable: scripted/missing"}}}

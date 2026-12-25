@@ -234,6 +234,10 @@ impl Draft {
         self.pick.select_effort(&models, effort);
     }
 
+    pub fn leave_effort_to_model(&mut self) {
+        self.pick.leave_effort_to_model();
+    }
+
     pub fn toggles(&self) -> &[Toggle] {
         self.pick.toggles(self.current_models())
     }

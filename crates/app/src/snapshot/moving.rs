@@ -3,8 +3,8 @@ use crate::file_view::FileMenu;
 
 const SIZE: (f32, f32) = (1100., 720.);
 const EXCHANGES: usize = 40;
-const UP: (f32, f32) = (1010., 24.);
-const DOWN: (f32, f32) = (1038., 24.);
+const UP: (f32, f32) = (286., 326.);
+const DOWN: (f32, f32) = (286., 348.);
 const SCROLLBAR_X: f32 = 1093.;
 const TRANSCRIPT_TOP: f32 = 52.;
 const JUMP: (f32, f32) = (680., 600.);

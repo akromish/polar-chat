@@ -1,12 +1,13 @@
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FontWeight,
-    Rgba, Role, SharedString, Stateful, Subscription, Task, Window, canvas, div, list, prelude::*,
-    px, relative,
+    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
+    FontWeight, Pixels, Point, Rgba, Role, SharedString, Stateful, Subscription, Task, Window,
+    canvas, div, list, point, prelude::*, px, relative,
 };
 use polar_core::{
     Activity, Answer, Attachment, ChatState, Choice, CodingScores, DEFAULT_TITLE, Decision,
@@ -29,10 +30,10 @@ use crate::search_menu::Searched;
 use crate::theme;
 use crate::thread::{NOT_CONNECTED, Thread, ThreadEvent};
 use crate::ui::{
-    self, Folders, Icon, LineInputEvent, OpenFile, Submit, TallList, attachment_chip, button,
-    compact_icon_button, control, disclosure, harness_logo, hinted_label, icon, icon_button,
-    icon_button_when, live_disclosure, markdown, problem_banner, round_button, selectable_text,
-    title_bar, working,
+    self, Control, Folders, Icon, LineInputEvent, OpenFile, Submit, TallList, attachment_chip,
+    button, compact_icon_button, control, disclosure, harness_logo, hinted_label, icon,
+    icon_button, icon_control, live_disclosure, markdown, problem_banner, round_button,
+    selectable_text, title_bar, working,
 };
 
 pub struct ThreadView {
@@ -61,6 +62,9 @@ pub struct ThreadView {
     clock: Option<Task<()>>,
     copied: Option<(String, Task<()>)>,
     wanted: Option<String>,
+    menu_button: Rc<Cell<Bounds<Pixels>>>,
+    menu_open: bool,
+    says_what_is_still_asked: bool,
     _subscriptions: [Subscription; 5],
 }
 
@@ -75,6 +79,7 @@ struct Standing {
 pub enum ThreadViewEvent {
     EditRequested(String),
     StopRequested(ThreadId),
+    MenuRequested(Point<Pixels>),
     BringBack,
     ShowBackground,
     ShowSubagents,
@@ -155,6 +160,9 @@ impl ThreadView {
             clock: None,
             copied: None,
             wanted: None,
+            menu_button: Rc::default(),
+            menu_open: false,
+            says_what_is_still_asked: false,
             _subscriptions: [transcript_changes, redraw, submitted, searched, scored],
         };
         view.refresh_layout(cx);
@@ -172,6 +180,10 @@ impl ThreadView {
 
     pub fn set_beside(&mut self, beside: bool) {
         self.beside = beside;
+    }
+
+    pub fn set_menu_open(&mut self, open: bool) {
+        self.menu_open = open;
     }
 
     pub fn chat(&self, cx: &App) -> ThreadId {
@@ -235,8 +247,12 @@ impl ThreadView {
                 pick.select_model(model.as_deref());
                 harness
             }
-            Change::Effort(effort) => {
+            Change::Effort(Some(effort)) => {
                 pick.select_effort(models_of(&current), effort);
+                current
+            }
+            Change::Effort(None) => {
+                pick.leave_effort_to_model();
                 current
             }
             Change::Toggle(toggle, on) => {
@@ -361,9 +377,34 @@ impl ThreadView {
         let transcript = self.thread.read(cx).state().transcript();
         let width = composer::column_room(self.page_width);
         let items = transcript.items().iter().enumerate();
-        items
+        let mut heights: Vec<f32> = items
             .map(|(index, item)| self.expected_height(index, item, width))
-            .collect()
+            .collect();
+        if let (Some(first), Some(still_asked)) = (heights.first_mut(), self.still_asked(cx)) {
+            *first += TRANSCRIPT_START + note_height(&still_asked, width);
+        }
+        heights
+    }
+
+    pub(crate) fn still_asked(&self, cx: &App) -> Option<String> {
+        let runtime = self.thread.read(cx).state();
+        let is_full = runtime.capabilities().permission_modes.len() > 1
+            && runtime.permission_mode() == PermissionMode::FullAccess;
+        let still_asks = runtime.full_access_still_asks().filter(|_| is_full)?;
+        Some(format!(
+            "{}. {still_asks}",
+            PermissionMode::FullAccess.label()
+        ))
+    }
+
+    fn follow_what_is_still_asked(&mut self, cx: &App) {
+        let says = self.still_asked(cx).is_some();
+        if says != self.says_what_is_still_asked {
+            self.says_what_is_still_asked = says;
+            if self.rows.state().item_count() > 0 {
+                self.rows.state().remeasure_items(0..1);
+            }
+        }
     }
 
     fn expected_height(&self, index: usize, item: &Item, width: f32) -> f32 {
@@ -409,36 +450,58 @@ impl ThreadView {
         let last = transcript.own_message_before(transcript.items().len());
         last.filter(|_| standing.scrolls)?;
         let arrow = |id, glyph, name, to: Option<usize>| {
-            icon_button_when(
-                to.is_some(),
-                id,
-                glyph,
-                name,
-                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    if let Some(to) = to {
-                        this.go_to_message(to, cx);
-                    }
-                }),
-            )
-        };
-        Some(
-            div()
+            let glyph = icon(glyph).size(px(theme::SMALL_ICON_SIZE));
+            let arrow = icon_control(id, Role::Button, name)
                 .flex_none()
+                .size(px(MESSAGE_ARROW_SIZE))
                 .flex()
                 .items_center()
-                .on_mouse_down(gpui::MouseButton::Left, ui::keep_double_click)
-                .child(arrow(
-                    "previous-message",
-                    Icon::ChevronUp,
-                    "Your previous message",
-                    standing.previous,
-                ))
-                .child(arrow(
-                    "next-message",
-                    Icon::ChevronDown,
-                    "Your next message",
-                    standing.next,
-                )),
+                .justify_center()
+                .rounded_full();
+            match to {
+                Some(to) => arrow
+                    .hover(|style| style.bg(theme::button()))
+                    .child(glyph.text_color(theme::muted()))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.go_to_message(to, cx);
+                    })),
+                None => arrow.unavailable().child(glyph.text_color(theme::border())),
+            }
+        };
+        let beside_column = (self.page_width - composer::column_room(self.page_width)) / 2.;
+        let inset = ((beside_column - MESSAGE_ARROWS_WIDTH) / 2.).clamp(0., MESSAGE_ARROWS_INSET);
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(inset))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .p(px(MESSAGE_ARROWS_PADDING))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme::border())
+                        .bg(theme::surface())
+                        .occlude()
+                        .child(arrow(
+                            "previous-message",
+                            Icon::ChevronUp,
+                            "Your previous message",
+                            standing.previous,
+                        ))
+                        .child(arrow(
+                            "next-message",
+                            Icon::ChevronDown,
+                            "Your next message",
+                            standing.next,
+                        )),
+                ),
         )
     }
 
@@ -701,6 +764,14 @@ impl ThreadView {
 
     fn render_item(&self, index: usize, cx: &Context<Self>) -> AnyElement {
         let row = self.render_row(index, cx);
+        let still_asked = self.still_asked(cx).filter(|_| index == 0);
+        let row = match still_asked {
+            Some(still_asked) => div()
+                .child(render_still_asked(still_asked))
+                .child(row)
+                .into_any_element(),
+            None => row,
+        };
         let runtime = self.thread.read(cx).state();
         let count = runtime.transcript().items().len();
         match index + 1 == count {
@@ -1633,6 +1704,37 @@ impl ThreadView {
     }
 }
 
+fn render_still_asked(still_asked: String) -> Div {
+    div().w_full().flex().justify_center().child(
+        composer::column().pt(px(TRANSCRIPT_START)).child(
+            div()
+                .flex()
+                .gap_1p5()
+                .text_size(px(theme::SMALL_SIZE))
+                .line_height(px(NOTE_LINE_HEIGHT))
+                .text_color(theme::muted())
+                .child(
+                    div()
+                        .flex_none()
+                        .h(px(NOTE_LINE_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .child(
+                            icon(Icon::Unlock)
+                                .size(px(theme::SMALL_ICON_SIZE))
+                                .text_color(theme::muted()),
+                        ),
+                )
+                .child(div().min_w_0().child(SharedString::from(still_asked))),
+        ),
+    )
+}
+
+fn note_height(text: &str, width: f32) -> f32 {
+    let letters = (width / NOTE_LETTER_WIDTH).max(1.);
+    (text.len() as f32 / letters).ceil() * NOTE_LINE_HEIGHT
+}
+
 fn row_on_its_way(text: &str) -> Div {
     div()
         .flex()
@@ -1693,7 +1795,7 @@ fn handing_over(runtime: &ChatState) -> Option<String> {
 }
 
 impl ThreadView {
-    fn render_header(&self, standing: Standing, window: &Window, cx: &Context<Self>) -> Div {
+    fn render_header(&self, window: &Window, cx: &Context<Self>) -> Div {
         let runtime = self.thread.read(cx).state();
         let machine = self.machine_label(cx);
         let is_reached = machine.is_some() && !self.thread.read(cx).is_offline();
@@ -1719,7 +1821,15 @@ impl ThreadView {
                     .items_center()
                     .gap_2()
                     .children(self.family.parent.as_ref().map(family::parent_link))
-                    .child(ui::title_text(self.title(cx)).font_weight(FontWeight::MEDIUM)),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(ui::title_text(self.title(cx)).font_weight(FontWeight::MEDIUM))
+                            .child(self.render_menu_button(cx)),
+                    ),
             )
             .children([machine, repo, branch].into_iter().flatten().map(|place| {
                 div()
@@ -1746,10 +1856,30 @@ impl ThreadView {
                     .on_mouse_down(gpui::MouseButton::Left, ui::keep_double_click)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ThreadViewEvent::BringBack)))
             }))
-            .children(
-                self.render_message_arrows(standing, cx)
-                    .map(|arrows| arrows.ml_auto()),
-            )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn menu_button_center(&self) -> Point<Pixels> {
+        self.menu_button.get().center()
+    }
+
+    fn render_menu_button(&self, cx: &Context<Self>) -> Control {
+        let seen = self.menu_button.clone();
+        let place = canvas(move |bounds, _, _| seen.set(bounds), |_, _, _, _| {})
+            .absolute()
+            .inset_0();
+        icon_button("chat-menu", Icon::More, CHAT_MENU)
+            .aria_expanded(self.menu_open)
+            .when(self.menu_open, |button| {
+                button.without_hint().bg(theme::button())
+            })
+            .on_mouse_down(gpui::MouseButton::Left, ui::keep_double_click)
+            .on_click(cx.listener(|this, _, _, cx| {
+                let button = this.menu_button.get();
+                let under = point(button.left(), button.bottom() + px(MENU_GAP));
+                cx.emit(ThreadViewEvent::MenuRequested(under));
+            }))
+            .child(place)
     }
 
     fn machine_label(&self, cx: &App) -> Option<SharedString> {
@@ -1761,7 +1891,7 @@ impl ThreadView {
         })
     }
 
-    fn render_header_beside(&self, standing: Standing, cx: &Context<Self>) -> Div {
+    fn render_header_beside(&self, cx: &Context<Self>) -> Div {
         let runtime = self.thread.read(cx).state();
         let is_side_chat = runtime.meta().beside.is_some();
         let is_empty = runtime.transcript().items().is_empty();
@@ -1785,7 +1915,6 @@ impl ThreadView {
                 let outline = runtime.outline();
                 toolbar.children(family::progress(runtime.activity(), Some(&outline)))
             })
-            .children(self.render_message_arrows(standing, cx))
             .when(!is_empty, |toolbar| {
                 toolbar.child(
                     icon_button("open-on-page", Icon::ArrowUpRight, "Open in main view")
@@ -1797,6 +1926,7 @@ impl ThreadView {
 
 impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_what_is_still_asked(cx);
         self.rows.expect(self.expected_heights(cx));
         let standing = self.standing(cx);
         let thread = self.thread.read(cx);
@@ -1810,8 +1940,8 @@ impl Render for ThreadView {
             (runtime.capabilities().permission_modes.len() > 1).then(|| runtime.permission_mode());
         let problem = thread.problem();
         let header = match self.beside {
-            true => self.render_header_beside(standing, cx).into_any_element(),
-            false => self.render_header(standing, window, cx).into_any_element(),
+            true => self.render_header_beside(cx).into_any_element(),
+            false => self.render_header(window, cx).into_any_element(),
         };
 
         let transcript = if is_empty {
@@ -1842,6 +1972,7 @@ impl Render for ThreadView {
                 .child(rows)
                 .child(self.watch_standing(standing, cx))
                 .child(ui::list_scrollbar(&self.rows))
+                .children(self.render_message_arrows(standing, cx))
                 .when(standing.far_from_end, |transcript| {
                     transcript.child(self.render_jump_to_end(cx))
                 })
@@ -2021,6 +2152,10 @@ fn step_name(action: &str, subject: &str, state: Option<ToolState>) -> String {
 
 const EDIT_MESSAGE: &str = "Edit message";
 
+const CHAT_MENU: &str = "More";
+
+const MENU_GAP: f32 = 4.;
+
 const USER_MESSAGE: &str = "user-message";
 
 const REPLY: &str = "reply";
@@ -2053,6 +2188,10 @@ fn prose_height(text: &str, width: f32) -> f32 {
 
 const LETTER_WIDTH: f32 = 7.;
 
+const NOTE_LETTER_WIDTH: f32 = 6.;
+
+const NOTE_LINE_HEIGHT: f32 = 18.;
+
 const BUBBLE_SHARE: f32 = 0.8;
 
 const STEP_HEIGHT: f32 = 32.;
@@ -2060,6 +2199,14 @@ const STEP_HEIGHT: f32 = 32.;
 const MESSAGE_FRAME_HEIGHT: f32 = 52.;
 
 const FAR_FROM_END: f32 = 240.;
+
+const MESSAGE_ARROW_SIZE: f32 = 22.;
+
+const MESSAGE_ARROWS_PADDING: f32 = 2.;
+
+const MESSAGE_ARROWS_WIDTH: f32 = MESSAGE_ARROW_SIZE + 2. * (MESSAGE_ARROWS_PADDING + 1.);
+
+const MESSAGE_ARROWS_INSET: f32 = 12.;
 
 const REPO_MAX_WIDTH: f32 = 200.;
 

@@ -1,6 +1,6 @@
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, Role, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, Role, SharedString, Stateful,
+    Subscription, Window, div, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -264,19 +264,12 @@ impl SettingsView {
             )
     }
 
-    fn render_machines(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_machines(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let rows: Vec<_> = (0..self.machines.len())
             .map(|index| self.render_machine(index, cx).into_any_element())
             .collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .py_4()
-            .border_b_1()
-            .border_color(theme::border())
-            .child(setting_name(
-                "Machines",
+        section("machines", "Machines")
+            .child(section_means(
                 "Other computers to run chats on, reached with ssh. Removing one here leaves its \
                  chats where they are.",
             ))
@@ -587,16 +580,9 @@ impl SettingsView {
     }
 
     fn render_permission_mode(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (label, color) = match self.permission_choice {
-            PermissionChoice::LastUsed => (LAST_USED, theme::text()),
-            PermissionChoice::Mode(PermissionMode::FullAccess) => {
-                (PermissionMode::FullAccess.label(), theme::danger())
-            }
-            PermissionChoice::Mode(mode) => (mode.label(), theme::text()),
-        };
-        let lead = match self.permission_choice {
-            PermissionChoice::LastUsed => None,
-            PermissionChoice::Mode(mode) => Some(composer::permission_icon(mode)),
+        let (lead, label) = match self.permission_choice {
+            PermissionChoice::LastUsed => (None, LAST_USED),
+            PermissionChoice::Mode(mode) => (Some(composer::permission_icon(mode)), mode.label()),
         };
         let trigger = composer::picker(
             "default-permission-mode",
@@ -604,7 +590,7 @@ impl SettingsView {
             lead,
             label,
             None,
-            color,
+            theme::text(),
         )
         .border_1()
         .border_color(theme::border())
@@ -745,18 +731,56 @@ fn setting_name(title: &'static str, description: &'static str) -> gpui::Div {
         )
 }
 
-fn row(
-    title: &'static str,
-    description: &'static str,
-    control: impl IntoElement,
-) -> impl IntoElement {
+fn section(id: &'static str, name: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Group)
+        .aria_label(name)
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .px_1()
+                .text_size(px(theme::LABEL_SIZE))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme::muted())
+                .child(name),
+        )
+}
+
+fn section_means(means: &'static str) -> Div {
+    div()
+        .px_1()
+        .text_size(px(theme::LABEL_SIZE))
+        .text_color(theme::muted())
+        .child(means)
+}
+
+fn card(rows: Vec<Div>) -> Div {
+    let ruled = rows.into_iter().enumerate().map(|(index, row)| {
+        row.when(index > 0, |row| {
+            row.border_t_1().border_color(theme::border())
+        })
+    });
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(theme::CARD_RADIUS))
+        .border_1()
+        .border_color(theme::border())
+        .bg(theme::surface())
+        .children(ruled)
+}
+
+fn row(title: &'static str, description: &'static str, control: impl IntoElement) -> Div {
     div()
         .flex()
         .items_center()
         .gap_6()
-        .py_4()
-        .border_b_1()
-        .border_color(theme::border())
+        .px_4()
+        .py_3()
         .child(setting_name(title, description).flex_1())
         .child(control)
 }
@@ -765,75 +789,85 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
         let words_border = field_border(self.words.read(cx).is_focused(window, cx));
+        let general = section("general", "General").child(card(vec![
+            row(
+                "Appearance",
+                "Light or dark, or whichever the system is using.",
+                self.render_theme_choice(cx),
+            ),
+            row(
+                "Look for harness updates",
+                "Asks once an hour, where your harnesses are released, whether there is a newer version.",
+                self.render_update_checks(cx),
+            ),
+            row(
+                "Coding scores",
+                "Shows in the model menu how well each model does as a coding agent. Asks OpenRouter once a day for scores by Artificial Analysis.",
+                self.render_model_scores(cx),
+            ),
+        ]));
+        let chats = section("chats", "Chats").child(card(vec![
+            row(
+                "Default harness",
+                "What a new chat starts on. You can still change it for each chat.",
+                self.render_default_harness(window, cx),
+            ),
+            row(
+                "Default permissions",
+                "How much a new chat may do without asking. You can still change it for each chat.",
+                self.render_permission_mode(window, cx),
+            ),
+            row(
+                "Title model",
+                "Names each new chat from its first message. It need not be the harness the chat runs on.",
+                self.render_title_model(window, cx),
+            ),
+            row(
+                "Messages while working",
+                "Steer adds a message to the turn that is running. Queue sends it after. \u{2318}Return does the other.",
+                self.render_follow_up(cx),
+            ),
+            row(
+                "Worktrees of completed chats",
+                "Put away removes one after a day, if nothing in it would be lost. The chat\u{2019}s next message makes it again.",
+                self.render_completed_worktrees(cx),
+            ),
+        ]));
+        let dictation = section("dictation", "Dictation").child(card(vec![
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .px_4()
+                .py_3()
+                .child(setting_name(
+                    "Words to expect",
+                    "Names to expect when you dictate, separated by commas. The names of your projects are added for you.",
+                ))
+                .child(
+                    div()
+                        .px_1()
+                        .py_0p5()
+                        .rounded(px(theme::CONTROL_RADIUS))
+                        .border_1()
+                        .border_color(words_border)
+                        .bg(theme::background())
+                        .child(self.words.clone()),
+                ),
+        ]));
         let rows = div()
             .id("settings-rows")
             .size_full()
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(row(
-                "Appearance",
-                "Light or dark, or whichever the system is using.",
-                self.render_theme_choice(cx),
-            ))
-            .child(row(
-                "Default harness",
-                "What a new chat starts on. You can still change it for each chat.",
-                self.render_default_harness(window, cx),
-            ))
-            .child(row(
-                "Default permissions",
-                "How much a new chat may do without asking. You can still change it for each chat.",
-                self.render_permission_mode(window, cx),
-            ))
-            .child(row(
-                "Messages while working",
-                "Steer adds a message to the turn that is running. Queue sends it after. \u{2318}Return does the other.",
-                self.render_follow_up(cx),
-            ))
-            .child(row(
-                "Title model",
-                "Names each new chat from its first message. Any harness can do it, whatever the chat runs on.",
-                self.render_title_model(window, cx),
-            ))
-            .child(row(
-                "Worktrees of completed chats",
-                "Put away removes one after a day, if nothing in it would be lost. The chat\u{2019}s next message makes it again.",
-                self.render_completed_worktrees(cx),
-            ))
-            .child(row(
-                "Look for harness updates",
-                "Asks once an hour, where your harnesses are released, whether there is a newer version.",
-                self.render_update_checks(cx),
-            ))
-            .child(row(
-                "Coding scores",
-                "Shows in the model menu how well each model does as a coding agent. Asks OpenRouter once a day for scores by Artificial Analysis.",
-                self.render_model_scores(cx),
-            ))
+            .gap_6()
+            .pt_2()
+            .pb_4()
+            .child(general)
+            .child(chats)
             .child(self.render_machines(cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .py_4()
-                    .child(setting_name(
-                        "Dictation words",
-                        "Names to expect when you dictate, separated by commas. The names of your projects are added for you.",
-                    ))
-                    .child(
-                        div()
-                            .px_1()
-                            .py_0p5()
-                            .rounded(px(theme::CONTROL_RADIUS))
-                            .border_1()
-                            .border_color(words_border)
-                            .bg(theme::surface())
-                            .child(self.words.clone()),
-                    ),
-            );
+            .child(dictation);
 
         let menu_open = self.harness_menu_open || self.permission_menu_open || self.title_menu_open;
         modal(

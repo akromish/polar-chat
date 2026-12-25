@@ -4,8 +4,8 @@ use polar_core::{
     RunSettings, SessionRef, ToolStatus, TurnOutcome, Upload,
 };
 use polar_harness_claude::translate::{
-    PERMISSION_MODES, Translator, cli_effort, completion, listed_model_ids, models, settings_flag,
-    usage_limits,
+    Aside, PERMISSION_MODES, Translator, cli_effort, completion, listed_model_ids, models,
+    settings_flag, usage_limits,
 };
 use polar_harness_testkit::{PIXEL, validate};
 use serde_json::{Value, json};
@@ -75,6 +75,12 @@ fn replay_with(name: &str, capabilities: Capabilities) -> Vec<HarnessEvent> {
                     .unwrap();
                 events.extend(resolved);
             }
+            ("in", Some("control_request")) if line["request"]["subtype"] == "background_tasks" => {
+                let aside = translator.move_aside();
+                let sent: Vec<&Value> = aside.lines.iter().map(|line| &line["request"]).collect();
+                assert_eq!(sent, [&line["request"]]);
+                assert!(aside.goes_on, "the message is not read yet");
+            }
             ("in", Some("control_request")) if line["request"]["subtype"] == "stop_task" => {
                 let id = line["request"]["task_id"].as_str().unwrap();
                 assert_eq!(Translator::stop_background(id)["request"], line["request"]);
@@ -100,6 +106,11 @@ fn replay_with(name: &str, capabilities: Capabilities) -> Vec<HarnessEvent> {
         panic!("{name} does not translate to a valid stream: {violation}\n{events:#?}");
     }
     assert!(!translator.is_turn_active(), "{name} left a turn running");
+    assert_eq!(
+        translator.move_aside(),
+        Aside::default(),
+        "{name} leaves nothing to move aside"
+    );
     events
 }
 
@@ -201,6 +212,67 @@ fn a_steer_is_read_after_the_tool_that_was_running() {
             "Completed"
         ]
     );
+}
+
+#[test]
+fn a_steer_moves_the_running_command_aside_and_is_read_in_the_same_turn() {
+    assert_eq!(
+        told(&replay("steer-aside")),
+        [
+            "background [\"Run it\"]",
+            "tool Succeeded",
+            "background [\"Run it: sleep 6; echo ok\"]",
+            &format!("took {STEER}"),
+            "said Reply 2.",
+            "Completed",
+            "ended Completed",
+            "background []",
+            "said Reply 3.",
+            "Completed"
+        ]
+    );
+}
+
+#[test]
+fn a_command_that_cannot_move_aside_is_asked_about_only_so_often() {
+    let mut translator = Translator::new("/work", PermissionMode::Ask);
+    assert_eq!(translator.move_aside(), Aside::default(), "nothing runs");
+    let mut steered = false;
+    for raw in fixture("steer-aside").lines() {
+        let entry: Value = serde_json::from_str(raw).unwrap();
+        let line = &entry["line"];
+        match (entry["dir"].as_str().unwrap(), line["type"].as_str()) {
+            ("out", Some("assistant")) => {
+                translator.handle_line(&line.to_string());
+                assert_eq!(
+                    translator.move_aside(),
+                    Aside::default(),
+                    "a command is left alone until a message waits behind it"
+                );
+            }
+            ("in", Some("user")) if line["uuid"].is_string() => {
+                translator.steer(STEER, &"Also say done.".into()).unwrap();
+                steered = true;
+                break;
+            }
+            ("in", Some("user")) => drop(translator.begin_turn()),
+            _ => {}
+        }
+    }
+    assert!(steered);
+    assert!(translator.begin_moving_aside());
+    assert!(!translator.begin_moving_aside(), "one asks at a time");
+    let asked: Vec<usize> = (0..20)
+        .map(|_| translator.move_aside().lines.len())
+        .collect();
+    assert_eq!(asked.iter().sum::<usize>(), 15);
+    assert!(
+        translator.move_aside().goes_on,
+        "it still waits for a command that starts later"
+    );
+    translator.interrupt();
+    assert_eq!(translator.move_aside(), Aside::default());
+    assert!(translator.begin_moving_aside(), "the next steer asks again");
 }
 
 #[test]

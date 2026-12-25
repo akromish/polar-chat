@@ -5,11 +5,13 @@ pub mod translate;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
 
 use anyhow::{Result, bail};
 use polar_core::{
-    AgentCommand, Capabilities, Harness, HarnessId, Installed, Message, Model, PermissionMode,
-    Response, RunSettings, Session, SessionHandle, SessionOptions, ToolKind, Way,
+    AgentCommand, Capabilities, Harness, HarnessId, Installed, Message, Model, ModelChoice,
+    PermissionMode, Prompt, Response, RunSettings, Session, SessionHandle, SessionOptions,
+    ToolKind, Way,
 };
 use polar_json_rpc::Connection;
 
@@ -21,6 +23,7 @@ pub struct AcpHarness {
     command: PathBuf,
     args: Vec<String>,
     takes_steers: bool,
+    model_in_use: Mutex<Option<String>>,
 }
 
 impl AcpHarness {
@@ -33,6 +36,7 @@ impl AcpHarness {
             command: agent.command,
             args: agent.args,
             takes_steers: false,
+            model_in_use: Mutex::new(None),
         }
     }
 
@@ -85,8 +89,34 @@ impl Harness for AcpHarness {
     }
 
     fn models(&self) -> Result<Vec<Model>> {
-        let folder = ask::scratch_folder(&self.id)?;
-        ask::models(&self.name, self.command(&folder), &folder)
+        let folder = ask::scratch_folder(ask::FOR_MODELS, &self.id)?;
+        let models = ask::models(&self.name, self.command(&folder), &folder)?;
+        let in_use = models.iter().find(|model| model.is_default);
+        *self
+            .model_in_use
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = in_use.map(|model| model.id.clone());
+        Ok(models)
+    }
+
+    fn title_model(&self) -> Option<ModelChoice> {
+        let in_use = self
+            .model_in_use
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let model = in_use.clone().filter(|_| self.is_opencode())?;
+        Some(ModelChoice {
+            model,
+            effort: None,
+        })
+    }
+
+    fn complete(&self, prompt: &Prompt) -> Result<String> {
+        if !self.is_opencode() {
+            bail!("{} cannot answer a one-off prompt.", self.name);
+        }
+        let folder = ask::scratch_folder(ask::FOR_TITLES, &self.id)?;
+        opencode::complete(&self.command, &folder, prompt)
     }
 
     fn tool_kind(&self, tool_name: &str) -> ToolKind {

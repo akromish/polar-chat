@@ -20,6 +20,7 @@ const SIGN_IN_NEEDED: i64 = -32000;
 
 const MODEL: &str = "model";
 const EFFORT: &str = "thought_level";
+const OWN_LEVEL: &str = "default";
 
 const COMMAND: &str = "Command";
 const READ: &str = "Read";
@@ -86,28 +87,51 @@ pub fn models(options: &Value) -> Vec<Model> {
     let Some(model) = setting(options, MODEL) else {
         return Vec::new();
     };
-    let effort = setting(options, EFFORT);
     values(model)
         .filter_map(|entry| {
             let id = entry["value"].as_str()?;
             let is_default = model["currentValue"] == id;
-            let effort = effort.filter(|_| is_default);
+            let (efforts, default_effort) = match is_default {
+                true => levels(options),
+                false => (Vec::new(), None),
+            };
             Some(Model {
                 id: id.to_owned(),
                 name: entry["name"].as_str().unwrap_or(id).to_owned(),
                 description: text(&entry["description"]).to_owned(),
                 is_default,
-                efforts: effort.map_or(Vec::new(), |effort| {
-                    values(effort)
-                        .filter_map(|level| effort_from_agent(level["value"].as_str()?))
-                        .collect()
-                }),
-                default_effort: effort
-                    .and_then(|effort| effort_from_agent(effort["currentValue"].as_str()?)),
+                efforts,
+                default_effort,
                 toggles: Vec::new(),
             })
         })
         .collect()
+}
+
+pub fn levels(options: &Value) -> (Vec<Effort>, Option<Effort>) {
+    let Some(effort) = setting(options, EFFORT) else {
+        return (Vec::new(), None);
+    };
+    let named = values(effort)
+        .filter_map(|level| effort_from_agent(level["value"].as_str()?))
+        .collect();
+    let current = effort["currentValue"].as_str().and_then(effort_from_agent);
+    (named, current)
+}
+
+pub fn model_change(options: &Value, session: &Value, model: &Value) -> Option<Value> {
+    let setting = setting(options, MODEL)?;
+    Some(json!({ "sessionId": session, "configId": setting["id"], "value": model }))
+}
+
+pub fn model_in_use(options: &Value) -> Option<&Value> {
+    setting(options, MODEL).map(|setting| &setting["currentValue"])
+}
+
+fn is_own_level(level: &Value) -> bool {
+    level["value"]
+        .as_str()
+        .is_some_and(|value| value.eq_ignore_ascii_case(OWN_LEVEL))
 }
 
 fn tool_servers(tools: Option<&ToolServer>) -> Value {
@@ -135,7 +159,7 @@ enum Call {
 #[derive(Debug, Clone, PartialEq)]
 enum Wish {
     Model(String),
-    Effort(Effort),
+    Effort(Option<Effort>),
 }
 
 #[derive(Debug)]
@@ -298,7 +322,7 @@ impl Acp {
     fn wish(&mut self, settings: &RunSettings) {
         self.wishes.clear();
         self.wishes.extend(settings.model.clone().map(Wish::Model));
-        self.wishes.extend(settings.effort.map(Wish::Effort));
+        self.wishes.push_back(Wish::Effort(settings.effort));
     }
 
     pub fn switch_model(&mut self, settings: &RunSettings) -> Output {
@@ -346,8 +370,11 @@ impl Acp {
             Wish::Model(model) => (setting(&self.options, MODEL)?, json!(model)),
             Wish::Effort(effort) => {
                 let option = setting(&self.options, EFFORT)?;
-                let level = values(option).find(|level| {
-                    level["value"].as_str().and_then(effort_from_agent) == Some(*effort)
+                let level = values(option).find(|level| match effort {
+                    Some(effort) => {
+                        level["value"].as_str().and_then(effort_from_agent) == Some(*effort)
+                    }
+                    None => is_own_level(level),
                 })?;
                 (option, level["value"].clone())
             }

@@ -4,8 +4,6 @@ use polar_core::Direction;
 use super::*;
 
 const SIZE: (f32, f32) = (1100., 720.);
-const BACK: (f32, f32) = (210., 64.);
-const FORWARD: (f32, f32) = (238., 64.);
 
 fn open() -> Harnessed {
     let mut app = open_workspace(ReplayHarness::demo(Duration::ZERO), SIZE, search_store);
@@ -43,11 +41,19 @@ fn offers(app: &mut Harnessed) -> (bool, bool) {
     })
 }
 
+fn pick_in_menu_bar(app: &mut Harnessed, action: impl gpui::Action) {
+    app.window
+        .update(&mut app.cx, |_, window, cx| {
+            window.dispatch_action(Box::new(action), cx)
+        })
+        .unwrap();
+    app.cx.run_until_parked();
+}
+
 #[test]
-fn the_buttons_the_keys_and_the_mouse_go_back_and_forward() {
+fn the_keys_the_menu_bar_and_the_mouse_go_back_and_forward() {
     let mut app = open();
     assert_eq!(offers(&mut app), (false, false));
-    app.save_snapshot("visits-none.png", SIZE);
     let first = select(&mut app, 0);
     let second = select(&mut app, 1);
     assert_ne!(first, second);
@@ -59,7 +65,6 @@ fn the_buttons_the_keys_and_the_mouse_go_back_and_forward() {
         first,
         "also while the composer is typed in"
     );
-    app.save_snapshot("visits-both.png", SIZE);
     app.press("cmd-[");
     assert_eq!(shown(&mut app), "home: ");
     app.press("cmd-[");
@@ -67,9 +72,9 @@ fn the_buttons_the_keys_and_the_mouse_go_back_and_forward() {
     app.press("cmd-] cmd-]");
     assert_eq!(shown(&mut app), second);
 
-    app.click(BACK.0, BACK.1);
+    pick_in_menu_bar(&mut app, crate::GoBack);
     assert_eq!(shown(&mut app), first);
-    app.click(FORWARD.0, FORWARD.1);
+    pick_in_menu_bar(&mut app, crate::GoForward);
     assert_eq!(shown(&mut app), second);
 
     let side_button = |app: &mut Harnessed, direction| {

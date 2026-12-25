@@ -202,7 +202,9 @@ turns and validates what it emits.
   levels it supports in this app's own terms (`Effort`), which level it
   uses by default, whether it is the default model, and its on/off
   switches (`Toggle`). Ask the harness for all of it; do not hard-code a
-  list or a default. `models` may start a process, so the app calls it off
+  list or a default. A model with levels and no default level starts on a level
+  of its own that has no name here: `ModelPick::effort_stops` then has a first
+  stop that leaves the level to the model, which the slider calls "Auto". `models` may start a process, so the app calls it off
   the main thread and the home screen works before it answers.
 - The UI never shows the word "default" as a choice. It shows the model and
   level that will be used and badges the harness's defaults. The chat is
@@ -219,8 +221,13 @@ turns and validates what it emits.
   fake CLI replays recorded answers in order. Ultracode and fast mode are
   switched on with `--settings`.
 - `Harness::full_access_still_asks` is one sentence about what a harness asks for
-  even in full access, or nothing if it asks for nothing. The permission menu and the
-  home screen show it; the app knows no such cases itself. Claude Code can also
+  even in full access, or nothing if it asks for nothing. The permission menu shows it,
+  and a chat in full access says it above its first message (`ThreadView::still_asked`);
+  the app knows no such cases itself. Claude Code's sentence was checked against the CLI:
+  ask rules in its settings, plan mode and its `rm` check on the chat's folder, the home
+  folder and top-level folders all still reach the app in `bypassPermissions`. No flag
+  takes them away without the app answering for the user or dropping the user's deny
+  rules too, so do not look for one again. Claude Code can also
   refuse the mode, when its settings forbid it: it answers `set_permission_mode` with
   an error or starts in another mode. The adapter then reports the mode the session is
   really in, and the runtime says that the harness did not take the one that was asked
@@ -438,11 +445,32 @@ turns and validates what it emits.
   Protocol. OpenCode is built in; others come from `acp_agents` in the
   settings. Prefer a harness's own protocol where it has one, because ACP
   has no permission modes (so none are declared, and no menu is shown), no
-  way to run a prompt outside a chat (so no titles), and reports reasoning
-  levels only for the model in use.
-- An ACP agent lists its models only in answer to a session, and OpenCode
-  cannot delete one. `ask::models` therefore keeps a single session in a
-  folder of its own under the temporary folder and resumes it each time.
+  way to run a prompt outside a chat (so no titles, but for OpenCode), and
+  reports reasoning levels only for the model in use.
+- An ACP agent lists its models only in answer to a session. `ask::models`
+  therefore keeps a single session in a folder of its own under the temporary
+  folder and resumes it each time. For the levels it sets each model in turn in
+  that session and reads what the agent then offers, about 10 ms a model with
+  OpenCode, and puts the session back on the model it was on, because that one
+  is what the list marks as the default. A model it could not ask in
+  `LEVELS_WITHIN` has no levels.
+- OpenCode starts every model on the level `default`, which is none of this app's
+  levels, so its models have no default level. A level that is no longer wanted
+  is set back to `default`.
+- OpenCode names chats with `opencode run --agent title`: its own hidden agent
+  with a short prompt, so a title costs one small request. The app's
+  instructions go in the message, before the text. Its title model is
+  the default model of the last listing, so it has none before the models are
+  listed. `opencode::without_tools` denies that agent every tool through
+  `OPENCODE_CONFIG_CONTENT`, which OpenCode merges over the user's own config:
+  with a `permission` setting of the user's the agent would otherwise get tools.
+  `--title` keeps OpenCode from asking a second model for a title of its own,
+  `--standalone` from leaving its background service running, and the session is
+  deleted afterwards. A message that starts with `-` would be read as a flag, so
+  the instructions come first. `record.py` records `complete` with the same
+  arguments; change both together.
+- `json-rpc`'s fake agent answers a method that was recorded several times in
+  the order it was recorded, then with the last answer.
 - OpenCode's own diff of an edit is cropped and starts at line 1. The
   adapter keeps whichever diff of the edit compared the most lines.
   OpenCode also asks for `fs/write_text_file` after an allowed edit though
@@ -468,7 +496,15 @@ turns and validates what it emits.
 - Claude Code takes a steer as a `user` line with a `uuid` and `priority:
   "next"`, and reports it in `command_lifecycle` lines: `queued` at once,
   `started` when read. During a tool it is read after the tool, in the same
-  turn. During the last reply it is read after the `result`, in a second turn
+  turn. A long command would hold it up for as long as it runs, so the adapter
+  asks the CLI to go on without it, as T3 Code does: `background_tasks` with the
+  call's id, which is what Ctrl+B does. The CLI answers `backgrounded: false`
+  until the command has run for about three seconds, so `process.rs` asks once a
+  second while a steer is unread (`Translator::move_aside`), at most 15 times a
+  call. The call then ends with "manually backgrounded by user" and the command
+  is background work like any other. Only the chat's own `Bash` calls are asked
+  about: a subagent already starts in the background, and no other tool can
+  move. Nothing is interrupted. `record.py --move-aside` records this. During the last reply it is read after the `result`, in a second turn
   of the CLI's own, so the adapter holds the first `result` back and the app
   sees one turn. An unread steer would run by itself after an interrupt, so
   the adapter sends `cancel_async_message` first. A CLI that sends no
@@ -672,6 +708,10 @@ turns and validates what it emits.
   how much room there is. An image in a reply therefore takes its greatest width
   from `ui::set_reply_width`, which a `ThreadView` sets before each row it draws,
   because two chats of different widths can be on screen.
+- The menu of a chat's row in the sidebar also opens from the "More" button beside
+  the open chat's title. The view only says where its button is
+  (`ThreadViewEvent::MenuRequested`); the workspace owns the menu and what it does
+  (`open_title_menu`), so the two can never offer different things.
 - Menus are this app's own (`ui/menu.rs`), not the library's. `ui::popup`
   must be a child of a `.relative()` element wrapping the control it opens
   from, added only while open. It catches every press outside the menu, so
@@ -838,9 +878,11 @@ choices on the home screen, which a draft keeps as its `Choices`.
 ## Back and forward
 
 The rules come from how Orca does it, and the shortcuts from T3 Code. `core`'s `visits`
-module keeps the list, and `workspace/visits.rs` carries a step out and draws the two
-buttons. `snapshot/visits.rs` tests them in the window.
+module keeps the list, and `workspace/visits.rs` carries a step out.
+`snapshot/visits.rs` tests them in the window.
 
+- There are no buttons for it: Cmd+[ and Cmd+], "Go Back" and "Go Forward" in the View
+  menu, and a mouse's side buttons.
 - A `Visit` is what was on the page: a chat, a draft or a blank page. The panel, a
   dialog and the Quran are none. The list is not saved.
 - Whatever puts something else on the page calls `note_page_left` first and adds a visit

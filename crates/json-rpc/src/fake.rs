@@ -87,9 +87,11 @@ fn env_number(name: &str) -> Option<u64> {
     env::var(name).ok()?.parse().ok()
 }
 
-fn recorded_answers(entries: &[Entry], turn_method: &str) -> HashMap<String, Value> {
+type Answers = HashMap<String, Vec<Value>>;
+
+fn recorded_answers(entries: &[Entry], turn_method: &str) -> Answers {
     let mut asked = HashMap::new();
-    let mut answers = HashMap::new();
+    let mut answers = Answers::new();
     for Entry { from_agent, line } in entries {
         let method = line["method"].as_str();
         match (from_agent, method) {
@@ -98,13 +100,23 @@ fn recorded_answers(entries: &[Entry], turn_method: &str) -> HashMap<String, Val
             }
             (true, None) => {
                 if let Some(method) = asked.remove(&line["id"].to_string()) {
-                    answers.insert(method, line.clone());
+                    answers.entry(method).or_default().push(line.clone());
                 }
             }
             _ => {}
         }
     }
     answers
+}
+
+fn answer_in_turn(answers: &Answers, given: &mut HashMap<String, usize>, method: &str) -> Value {
+    let recorded = answers.get(method).map_or(&[][..], Vec::as_slice);
+    let nth = given.entry(method.to_owned()).or_default();
+    let answer = recorded.get(*nth).or(recorded.last());
+    *nth += 1;
+    answer.cloned().unwrap_or_else(
+        || json!({ "error": { "code": -32601, "message": format!("{method} was not recorded") } }),
+    )
 }
 
 fn split_into_turns(entries: Vec<Entry>, turn_method: &str) -> Vec<(Value, Vec<Entry>)> {
@@ -120,8 +132,9 @@ fn split_into_turns(entries: Vec<Entry>, turn_method: &str) -> Vec<(Value, Vec<E
 }
 
 impl Fake {
-    fn serve(&mut self, turns: &[(Value, Vec<Entry>)], answers: &HashMap<String, Value>) {
+    fn serve(&mut self, turns: &[(Value, Vec<Entry>)], answers: &Answers) {
         let mut played = 0;
+        let mut given = HashMap::new();
         while let Ok(message) = self.stdin.recv() {
             let Some(method) = message["method"].as_str() else {
                 continue;
@@ -135,9 +148,7 @@ impl Fake {
                     return;
                 }
             } else if !message["id"].is_null() {
-                let mut answer = answers.get(method).cloned().unwrap_or_else(|| {
-                    json!({ "error": { "code": -32601, "message": format!("{method} was not recorded") } })
-                });
+                let mut answer = answer_in_turn(answers, &mut given, method);
                 answer["id"] = message["id"].clone();
                 self.print(&answer);
             }

@@ -284,6 +284,14 @@ pub fn effort_name(effort: Effort) -> &'static str {
     }
 }
 
+pub fn level_label(level: Option<Effort>) -> &'static str {
+    level.map_or("Auto", effort_label)
+}
+
+pub fn level_name(level: Option<Effort>) -> &'static str {
+    level.map_or("Left to the model", effort_name)
+}
+
 pub fn permission_description(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Ask => "Asks before changing files or running commands.",
@@ -295,25 +303,26 @@ pub fn permission_description(mode: PermissionMode) -> &'static str {
 }
 
 pub fn permission_icon(mode: PermissionMode) -> Svg {
-    let (glyph, color) = match mode {
-        PermissionMode::Ask => (Icon::Question, theme::muted()),
-        PermissionMode::AcceptEdits => (Icon::Pencil, theme::muted()),
-        PermissionMode::Auto => (Icon::Shield, theme::muted()),
-        PermissionMode::Plan => (Icon::Steps, theme::muted()),
-        PermissionMode::FullAccess => (Icon::Unlock, theme::danger()),
+    let glyph = match mode {
+        PermissionMode::Ask => Icon::Question,
+        PermissionMode::AcceptEdits => Icon::Pencil,
+        PermissionMode::Auto => Icon::Shield,
+        PermissionMode::Plan => Icon::Steps,
+        PermissionMode::FullAccess => Icon::Unlock,
     };
     icon(glyph)
         .size(px(theme::COMPACT_ICON_SIZE))
-        .text_color(color)
+        .text_color(theme::muted())
 }
 
 pub fn permission_choice(mode: PermissionMode, still_asks: Option<&str>) -> Choice {
     let is_full = mode == PermissionMode::FullAccess;
     let still_asks = still_asks.filter(|_| is_full);
     let means = std::iter::once(permission_description(mode)).chain(still_asks);
+    let lead = permission_icon(mode).when(is_full, |lock| lock.text_color(theme::danger()));
     Choice::new(mode.label())
         .description(means.collect::<Vec<_>>().join(" "))
-        .lead(Some(permission_icon(mode)))
+        .lead(Some(lead))
         .danger(is_full)
 }
 

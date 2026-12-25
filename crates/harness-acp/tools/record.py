@@ -15,6 +15,11 @@ the recorder's own setup is read or written.
 The `browser-tool` scenario offers the polar-mcp example `canned_tools`:
 `cargo build -p polar-mcp --example canned_tools` first.
 
+The `complete` scenarios run `opencode run` once, with the arguments of
+`opencode::complete_args` and the title agent denied every tool, as
+`opencode::without_tools` does; change them together. Their "in" line holds
+the arguments and their "out" lines what was printed.
+
 Each line of a transcript is {"dir": "in" | "out", "line": {...}}. "out" is
 what the agent printed; "in" is what was sent to it. Paths are replaced, and
 the agent's list of slash commands is left out.
@@ -62,7 +67,15 @@ SCENARIOS = {
     "resume": {"turns": ["Say hello."], "resume": ["And again."],
                "model": [{"text": "Hello there."}, {"text": "Hello again."}]},
     "models": {"turns": [], "list": True},
+    "complete": {"turns": [], "complete": "scripted/small"},
+    "complete-refused": {"turns": [], "complete": "scripted/missing"},
 }
+
+ASKED = "Name this chat.\n\n<message>\nFix the login bug\n</message>"
+
+def complete_args(model):
+    return ["run", "--standalone", "--agent", "title", "--model", model, "--archived",
+            "--title", "Polar Code names a chat", "--format", "json", ASKED]
 
 class Model(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -232,16 +245,33 @@ def record(opencode, name, out_dir):
                    XDG_CACHE_HOME=home + "/cache", XDG_STATE_HOME=home + "/state",
                    OPENCODE_CONFIG_CONTENT=json.dumps(config), OPENCODE_DISABLE_MODELS_FETCH="1",
                    OPENCODE_DISABLE_AUTOUPDATE="1")
-        session = Session(opencode, scenario, env, work, log)
-        if "list" in scenario:
+        if "complete" in scenario:
+            args = complete_args(scenario["complete"])
+            config["agent"] = {"title": {"permission": {"*": "deny"}}}
+            env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
+            ran = subprocess.run([opencode, *args], cwd=work, env=env, text=True, timeout=40,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            log.append(("in", {"args": args}))
+            log.extend(("out", json.loads(line)) for line in ran.stdout.splitlines() if line.startswith("{"))
+            scenario = {"turns": []}
+        session = Session(opencode, scenario, env, work, log) if not log else None
+        if session is None:
+            pass
+        elif "list" in scenario:
             session.initialize()
             session.call("session/list", {"cwd": work})
-            session.call("session/new", {"cwd": work, "mcpServers": []})
+            opened = session.call("session/new", {"cwd": work, "mcpServers": []})
+            model = next(option for option in opened["configOptions"] if option["category"] == "model")
+            others = [entry["value"] for entry in model["options"] if entry["value"] != model["currentValue"]]
+            for value in others + [model["currentValue"]]:
+                session.call("session/set_config_option",
+                             {"sessionId": opened["sessionId"], "configId": model["id"], "value": value})
         else:
             opened = session.open()
             for prompt in scenario["turns"]:
                 session.turn(opened, prompt)
-        session.close()
+        if session:
+            session.close()
         if "resume" in scenario:
             log.clear()
             session = Session(opencode, scenario, env, work, log)

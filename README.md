@@ -109,7 +109,9 @@ it. Type there to start a chat. The menus under the message box choose:
 - **The model**: the harness, one of its models, how hard the model should
   reason, and any switches the model has (for Claude Code, Ultracode and Fast).
   The menu always shows the model and level that will really be used, and marks
-  which of each the harness uses when you choose nothing.
+  which of each the harness uses when you choose nothing. OpenCode does not say
+  which level a model starts on, so there the slider begins with "Auto", which
+  leaves the level to the model, before the levels that model has.
 - **The permission mode**; see [Permissions](#permissions).
 
 A new chat starts on the model and reasoning level of your last chat on
@@ -198,8 +200,13 @@ You can send a message before the agent is done. What happens to it is a
 setting, "Messages while working":
 
 - **Steer** (the default) adds it to the turn that is running. The agent reads
-  it at its next step, such as after the command it is running. Codex also
-  breaks off a reply it is writing.
+  it at its next step, not at once: after the tool it is running, or after the
+  reply it is writing. Codex also breaks off a reply it is writing. So that a long
+  shell command does not keep your message waiting, Claude Code is asked to let the
+  command run on in the background, which it does once the command has run for
+  about three seconds. The command is then listed as background work, and the agent
+  reads your message and can still look at what the command prints. Nothing is
+  stopped for a steer; press Stop if the agent should drop what it is doing.
 - **Queue** keeps it until the turn ends, then sends it. Several go one at a
   time, in order.
 
@@ -538,9 +545,12 @@ the modes the chat's harness supports:
 | Full access | Everything |
 
 Full access does not switch off everything. Claude Code still asks where your own
-Claude settings say so, while it plans, and before it deletes a home or top-level
-folder. Those settings can also forbid the mode. The menu says what is still asked,
-and a chat says so if the harness refuses the mode.
+Claude settings say so (their "ask" rules and hooks), while it plans, and before it
+deletes the chat's folder, your home or a top-level folder. Claude Code has no
+setting that takes these away for an app, short of the app answering for you, which
+Polar Code does not do. Those settings can also forbid the mode. The menu says what
+is still asked, a chat in full access says it above its first message, and a chat
+says so if the harness refuses the mode.
 
 The mode is passed to the harness, which is what enforces it; Polar Code does
 not second-guess it. A change applies to the running session at once, except in
@@ -570,7 +580,8 @@ or sooner if its harness asks something or fails, or you write to it. The
 harness keeps working in the meantime.
 
 Right-click a chat to rename it or to mark it as unread. An unread chat says so on
-its row until you open it again or write to it.
+its row until you open it again or write to it. The "…" beside the open chat's title
+opens the same menu.
 
 ## Search
 
@@ -580,9 +591,9 @@ open a result; Escape, or a click anywhere else, brings the list back.
 
 ## Back and forward
 
-The arrows beside "New chat" (Cmd+[ and Cmd+]) go back to the chat or draft you had
-open before, and forward again, as in a web browser. The side buttons of a mouse do
-the same. Chats that are deleted meanwhile are skipped. While the panel's browser has
+Cmd+[ and Cmd+] go back to the chat or draft you had open before, and forward again,
+as in a web browser. "Go Back" and "Go Forward" in the View menu and the side buttons
+of a mouse do the same. Chats that are deleted meanwhile are skipped. While the panel's browser has
 the keyboard, the two shortcuts go through its pages instead.
 
 ## Quran
@@ -643,7 +654,8 @@ The app follows Claude Code's `autoUpdatesChannel`, and offers nothing if
 
 "Settings" at the bottom of the sidebar opens the settings screen. A change
 there applies at once and is saved to `settings.json`, leaving the rest of
-that file as you wrote it.
+that file as you wrote it. It has four sections: "General" (appearance, updates
+and coding scores), "Chats", "Machines" and "Dictation".
 
 - **Appearance** (`theme`): `"system"` (the default), `"light"` or `"dark"`.
 - **Default harness** (`default_harness`): what a new chat starts on. Unset
@@ -654,9 +666,10 @@ that file as you wrote it.
   `"queue"`; see "Sending while the agent works".
 - **Title model** (`title_model`): the model that names each new chat from
   its first message, from any harness that can name one, whatever the chat runs on:
-  `{"harness": "codex", "model": "…"}`. Unset means the default harness's
-  own choice (Haiku at medium for Claude Code); `"off"` keeps the first
-  line of the first message. Naming sends that message to the chosen
+  `{"harness": "codex", "model": "…"}`. Claude Code, Codex and OpenCode can name
+  chats, so with OpenCode any model you have there can, an OpenRouter one included.
+  Unset means the default harness's own choice (Haiku at medium for Claude Code, and
+  for OpenCode its default model); `"off"` keeps the first line of the first message. Naming sends that message to the chosen
   harness's provider and uses a little quota.
 - **Worktrees of completed chats** (`completed_worktrees`): `"put_away"` (the
   default) or `"keep"`; see "A worktree for one chat".
@@ -668,8 +681,8 @@ that file as you wrote it.
   model list, which is asked once a day. Each is the model's best at any reasoning level.
 - **Machines** (`machines`): other computers to run chats on; see "Chats on
   another machine".
-- **Dictation words** (`dictation_words`): names to expect when you dictate,
-  as a list. The names of the folders in your working folder are added to it.
+- **Dictation**, "Words to expect" (`dictation_words`): names to expect when you
+  dictate, as a list. The names of the folders in your working folder are added to it.
 
 Set by the app as you use it: `sidebar_hidden`, `sidebar_width`,
 `panel_width`, `last_machine`, `any_machine`, `quran_verse` and `quran_reading`. The

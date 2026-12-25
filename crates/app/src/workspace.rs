@@ -364,6 +364,7 @@ struct RowMenu {
     id: ThreadId,
     position: Point<Pixels>,
     offers: Offers,
+    under_title: bool,
 }
 
 #[derive(Clone)]
@@ -1768,6 +1769,9 @@ impl Workspace {
                 ThreadViewEvent::StopRequested(subagent) => {
                     this.stop_chat(subagent, window, cx);
                 }
+                ThreadViewEvent::MenuRequested(position) => {
+                    this.open_title_menu(id.clone(), *position, cx);
+                }
                 ThreadViewEvent::BringBack => this.bring_back(&id, cx),
                 ThreadViewEvent::ShowBackground => this.show_background(&id, window, cx),
                 ThreadViewEvent::ShowSubagents => this.show_subagents(window, cx),
@@ -2132,12 +2136,20 @@ impl Workspace {
         self.change(id, &Change::Snoozed(snoozed), cx);
     }
 
+    fn open_title_menu(&mut self, id: ThreadId, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.open_row_menu(id, position, cx);
+        if let Some(menu) = &mut self.row_menu {
+            menu.under_title = true;
+        }
+    }
+
     fn open_row_menu(&mut self, id: ThreadId, position: Point<Pixels>, cx: &mut Context<Self>) {
         if self.is_draft(&id, cx) {
             self.row_menu = Some(RowMenu {
                 id,
                 position,
                 offers: Offers::Actions(vec![RowAction::Discard]),
+                under_title: false,
             });
             cx.notify();
             return;
@@ -2157,6 +2169,7 @@ impl Workspace {
             id,
             position,
             offers: Offers::Actions(offered),
+            under_title: false,
         });
         cx.notify();
     }
@@ -2166,6 +2179,7 @@ impl Workspace {
             id,
             position,
             offers: Offers::Snoozes(snooze_choices(&jiff::ZonedDateTime::now())),
+            under_title: false,
         });
         cx.notify();
     }
@@ -2175,6 +2189,7 @@ impl Workspace {
             id,
             position,
             offers,
+            under_title,
         }) = self.row_menu.take()
         else {
             return;
@@ -2188,7 +2203,12 @@ impl Workspace {
             Offers::Actions(actions) => match actions.get(index) {
                 Some(RowAction::Complete) => self.set_completed(&id, true, cx),
                 Some(RowAction::Reopen) => self.set_completed(&id, false, cx),
-                Some(RowAction::Snooze) => self.open_snooze_menu(id, position, cx),
+                Some(RowAction::Snooze) => {
+                    self.open_snooze_menu(id, position, cx);
+                    if let Some(menu) = &mut self.row_menu {
+                        menu.under_title = under_title;
+                    }
+                }
                 Some(RowAction::Wake) => self.set_snoozed(&id, None, cx),
                 Some(RowAction::MarkUnread) => self.change(&id, &Change::Unread, cx),
                 Some(RowAction::Rename) => self.ask_to_rename(id, window, cx),
@@ -2804,9 +2824,7 @@ impl Workspace {
                 .on_sidebar()
                 .group(NEW_CHAT)
                 .children(shortcut_on_hover(NEW_CHAT, &crate::NewChat, window))
-                .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)))
-                .flex_1()
-                .min_w_0();
+                .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx)));
         let settings = icon_button_in(
             theme::sidebar_muted(),
             "settings",
@@ -2889,7 +2907,7 @@ impl Workspace {
                     .gap_0p5()
                     .px_2()
                     .pb_2()
-                    .child(self.render_top_row(new_chat, cx))
+                    .child(new_chat)
                     .child(self.render_search_field(window, cx)),
             )
             .child(div().flex_none().mx_2().h_px().bg(theme::border()))
@@ -3673,10 +3691,12 @@ impl Render for Workspace {
                     panel.set_family(family.clone());
                     panel.set_place(fills_window, starts_at_edge);
                 });
+                let menu_open = self.row_menu.as_ref().is_some_and(|menu| menu.under_title);
                 view.update(cx, |view, _| {
                     view.set_beside(false);
                     view.set_page_width(page_width);
                     view.set_family(family);
+                    view.set_menu_open(menu_open);
                 });
                 main.child(view)
             }

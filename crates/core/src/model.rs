@@ -162,10 +162,23 @@ impl ModelPick {
             .or(model.default_effort)
     }
 
+    pub fn effort_stops(&self, models: &[Model]) -> Vec<Option<Effort>> {
+        let Some(model) = self.model(models).filter(|model| !model.efforts.is_empty()) else {
+            return Vec::new();
+        };
+        let own = model.default_effort.is_none().then_some(None);
+        let named = model.efforts.iter().copied().map(Some);
+        own.into_iter().chain(named).collect()
+    }
+
     pub fn select_effort(&mut self, models: &[Model], effort: Effort) {
         if self.effort_choices(models).contains(&effort) {
             self.effort = Some(effort);
         }
+    }
+
+    pub fn leave_effort_to_model(&mut self) {
+        self.effort = None;
     }
 
     pub fn toggles<'a>(&self, models: &'a [Model]) -> &'a [Toggle] {
@@ -309,6 +322,34 @@ mod tests {
         assert_eq!(pick.effort(&models), Some(Effort::High));
         pick.select_effort(&models, Effort::Low);
         assert_eq!(pick.effort(&models), Some(Effort::Low));
+    }
+
+    #[test]
+    fn a_model_whose_own_level_has_no_name_can_be_left_to_itself() {
+        let unnamed = Model {
+            default_effort: None,
+            ..model("theirs", true, &[Effort::Low, Effort::High], &[])
+        };
+        let models = [unnamed, model("plain", false, &[], &[])];
+        let mut pick = ModelPick::default();
+        assert_eq!(
+            pick.effort_stops(&models),
+            [None, Some(Effort::Low), Some(Effort::High)]
+        );
+        assert_eq!(pick.effort(&models), None);
+
+        pick.select_effort(&models, Effort::High);
+        assert_eq!(pick.settle(&models).effort, Some(Effort::High));
+        pick.leave_effort_to_model();
+        assert_eq!(pick.settle(&models).effort, None);
+
+        pick.select_model(Some("plain"));
+        assert_eq!(pick.effort_stops(&models), []);
+        assert_eq!(
+            ModelPick::default().effort_stops(&super::tests::models()),
+            [Some(Effort::High), Some(Effort::Low)],
+            "a model that names its own level has no stop beside its levels"
+        );
     }
 
     #[test]

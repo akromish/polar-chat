@@ -44,7 +44,7 @@ pub enum ModelMenuEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     Model(HarnessId, Option<String>),
-    Effort(Effort),
+    Effort(Option<Effort>),
     Toggle(String, bool),
 }
 
@@ -204,9 +204,9 @@ impl ModelPicker {
             }
             ModelMenuEvent::Effort(SliderEvent::Released(position)) => {
                 self.effort_drag = None;
-                let levels = offer.pick.effort_choices(offer.current_models());
-                let level = levels.get(nearest_stop(*position, levels.len()))?;
-                Some(Change::Effort(*level))
+                let stops = offer.pick.effort_stops(offer.current_models());
+                let stop = stops.get(nearest_stop(*position, stops.len()))?;
+                Some(Change::Effort(*stop))
             }
             ModelMenuEvent::Toggle(toggle) => {
                 let on = offer.pick.is_on(offer.current_models(), toggle);
@@ -429,19 +429,18 @@ impl Menu<'_> {
         if !model.has_options() {
             return None;
         }
-        let levels = model.efforts.as_slice();
-        let effort_control = pick.effort(models).map(|effort| {
-            let selected = levels.iter().position(|level| *level == effort);
+        let stops = pick.effort_stops(models);
+        let effort_control = (!stops.is_empty()).then(|| {
+            let chosen = pick.effort(models);
+            let selected = stops.iter().position(|stop| *stop == chosen);
             let position = self
                 .effort_drag
-                .unwrap_or_else(|| stop_position(selected.unwrap_or(0), levels.len()));
-            let shown = levels
-                .get(nearest_stop(position, levels.len()))
+                .unwrap_or_else(|| stop_position(selected.unwrap_or(0), stops.len()));
+            let shown = stops
+                .get(nearest_stop(position, stops.len()))
                 .copied()
-                .unwrap_or(effort);
-            let marked = model
-                .default_effort
-                .and_then(|default| levels.iter().position(|level| *level == default));
+                .unwrap_or(chosen);
+            let marked = stops.iter().position(|stop| *stop == model.default_effort);
             let on_event = on_event.clone();
             div()
                 .flex_none()
@@ -452,12 +451,12 @@ impl Menu<'_> {
                     div()
                         .flex_none()
                         .w(px(EFFORT_LABEL_WIDTH))
-                        .child(composer::effort_label(shown)),
+                        .child(composer::level_label(shown)),
                 )
                 .child(slider(
                     "Reasoning",
-                    composer::effort_name(shown),
-                    levels.len(),
+                    composer::level_name(shown),
+                    stops.len(),
                     position,
                     marked,
                     self.effort_drag.is_some(),

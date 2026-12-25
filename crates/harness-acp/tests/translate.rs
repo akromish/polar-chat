@@ -598,6 +598,52 @@ fn a_model_picked_mid_turn_waits_for_the_turn_to_end() {
 }
 
 #[test]
+fn a_level_that_is_no_longer_wanted_goes_back_to_the_agents_own() {
+    let recorded = fixture("models");
+    let listed = recorded
+        .iter()
+        .find_map(|(_, line)| line["result"]["configOptions"].as_array())
+        .unwrap();
+    let with_level = |level: &str| {
+        let mut options = Value::Array(listed.clone());
+        options[1]["currentValue"] = json!(level);
+        options
+    };
+    assert_eq!(listed[1]["currentValue"], "default");
+
+    let mut acp = Acp::new(
+        "Agent",
+        SessionOptions {
+            effort: Some(Effort::High),
+            ..options()
+        },
+    );
+    acp.open();
+    acp.receive(answer(1, json!({ "protocolVersion": 1 })));
+    let opened = json!({ "sessionId": "s", "configOptions": listed });
+    let raised = acp.receive(answer(2, opened.clone()));
+    assert_eq!(raised.messages[0]["params"]["configId"], "effort");
+    assert_eq!(raised.messages[0]["params"]["value"], "high");
+    acp.receive(answer(3, json!({ "configOptions": with_level("high") })));
+
+    let lowered = acp.switch_model(&RunSettings::default());
+    assert_eq!(lowered.messages[0]["params"]["configId"], "effort");
+    assert_eq!(lowered.messages[0]["params"]["value"], "default");
+    acp.receive(answer(4, json!({ "configOptions": with_level("default") })));
+    assert_eq!(
+        acp.switch_model(&RunSettings::default()),
+        Output::default(),
+        "it is already there"
+    );
+
+    let mut plain = Acp::new("Agent", options());
+    plain.open();
+    plain.receive(answer(1, json!({ "protocolVersion": 1 })));
+    let quiet = plain.receive(answer(2, opened));
+    assert!(quiet.messages.is_empty(), "a new session is left as it is");
+}
+
+#[test]
 fn a_path_becomes_a_uri() {
     assert_eq!(
         file_uri(Path::new("/a b/c#d/é.txt")),

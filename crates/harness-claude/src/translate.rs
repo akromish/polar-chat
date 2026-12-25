@@ -37,7 +37,7 @@ pub const PERMISSION_MODES: [PermissionMode; 4] = [
 ];
 
 pub const FULL_ACCESS_STILL_ASKS: &str = "Claude Code still asks where its own settings say so, \
-while it plans, and before it deletes a home or top-level folder.";
+while it plans, and before it deletes the chat\u{2019}s folder, your home or a top-level folder.";
 
 const MODE_CHANGE_ID: &str = "polar-mode-";
 
@@ -367,6 +367,12 @@ const QUESTION_TOOL: &str = "AskUserQuestion";
 
 const STEER_CHECK_ID: &str = "polar-steer-check";
 
+const ASIDE_ID: &str = "polar-aside-";
+
+const MOST_ASIDE_REQUESTS: u32 = 15;
+
+const SHELL_TOOL: &str = "Bash";
+
 const DECLINED_MESSAGE: &str = "The user declined this action.";
 
 #[derive(Debug, Default, PartialEq)]
@@ -396,8 +402,23 @@ pub struct Translator {
     declined: HashSet<String>,
     steers: Vec<Steer>,
     held: Option<TurnOutcome>,
+    in_the_way: Vec<InTheWay>,
+    moving_aside: bool,
+    asides_sent: u32,
     background: Vec<BackgroundTask>,
     background_commands: HashMap<String, BackgroundCommand>,
+}
+
+#[derive(Debug)]
+struct InTheWay {
+    tool_use_id: String,
+    asked: u32,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Aside {
+    pub lines: Vec<Value>,
+    pub goes_on: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -474,6 +495,9 @@ impl Translator {
             declined: HashSet::new(),
             steers: Vec::new(),
             held: None,
+            in_the_way: Vec::new(),
+            moving_aside: false,
+            asides_sent: 0,
             background: Vec::new(),
             background_commands: HashMap::new(),
         }
@@ -548,6 +572,37 @@ impl Translator {
         line["uuid"] = id.into();
         line["priority"] = "next".into();
         Ok(line)
+    }
+
+    pub fn begin_moving_aside(&mut self) -> bool {
+        !std::mem::replace(&mut self.moving_aside, true)
+    }
+
+    pub fn move_aside(&mut self) -> Aside {
+        let is_unread = self.turn_active
+            && !self.interrupt_requested
+            && self.held.is_none()
+            && !self.steers.is_empty();
+        if !is_unread {
+            self.moving_aside = false;
+            return Aside::default();
+        }
+        let mut lines = Vec::new();
+        for call in &mut self.in_the_way {
+            if call.asked == MOST_ASIDE_REQUESTS {
+                continue;
+            }
+            call.asked += 1;
+            self.asides_sent += 1;
+            lines.push(control_request(
+                &format!("{ASIDE_ID}{}", self.asides_sent),
+                json!({ "subtype": "background_tasks", "tool_use_id": call.tool_use_id }),
+            ));
+        }
+        Aside {
+            lines,
+            goes_on: true,
+        }
     }
 
     fn handle_lifecycle(&mut self, message: &Value, output: &mut Output) {
@@ -945,6 +1000,15 @@ impl Translator {
                             images: Vec::new(),
                         },
                     };
+                    let waits_for_it = name == SHELL_TOOL
+                        && message["parent_tool_use_id"].is_null()
+                        && block["input"]["run_in_background"] != true;
+                    if waits_for_it {
+                        self.in_the_way.push(InTheWay {
+                            tool_use_id: tool_use_id.to_owned(),
+                            asked: 0,
+                        });
+                    }
                     self.open.push(item.clone());
                     output.events.push(HarnessEvent::ItemStarted { item });
                 }
@@ -1240,6 +1304,7 @@ impl Translator {
         };
         self.steers.clear();
         self.held = None;
+        self.in_the_way.clear();
         self.requests.clear();
         self.questions.clear();
         self.open.clear();
@@ -1257,6 +1322,7 @@ impl Translator {
     }
 
     fn take_open(&mut self, id: &str) -> Option<Item> {
+        self.in_the_way.retain(|call| call.tool_use_id != id);
         let position = self.open.iter().position(|item| item.id == id)?;
         Some(self.open.remove(position))
     }

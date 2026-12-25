@@ -526,14 +526,6 @@ impl HomeView {
         }));
     }
 
-    pub fn still_asks(&self) -> Option<String> {
-        let draft = &self.site.draft;
-        let is_full = draft.offers_permission_modes()
-            && draft.permission_mode() == PermissionMode::FullAccess;
-        let harness = draft.harness().filter(|_| is_full)?;
-        harness.full_access_still_asks().map(str::to_owned)
-    }
-
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
@@ -1458,7 +1450,8 @@ impl HomeView {
             Change::Model(harness, model) => {
                 self.site.draft.select_model(&harness, model.as_deref())
             }
-            Change::Effort(effort) => self.site.draft.select_effort(effort),
+            Change::Effort(Some(effort)) => self.site.draft.select_effort(effort),
+            Change::Effort(None) => self.site.draft.leave_effort_to_model(),
             Change::Toggle(toggle, on) => self.site.draft.set_toggle(&toggle, on),
         }
     }
@@ -1774,14 +1767,6 @@ impl Render for HomeView {
             .children(new_worktree)
             .children(model)
             .children(permission_mode);
-        let still_asks = self.still_asks().map(|still_asks| {
-            div()
-                .px_2()
-                .text_size(px(theme::SMALL_SIZE))
-                .text_color(theme::muted())
-                .text_right()
-                .child(still_asks)
-        });
         let problem = self.problem.clone().map(|problem| {
             div()
                 .px_2()
@@ -1841,7 +1826,6 @@ impl Render for HomeView {
                                 cx,
                             ))
                             .child(choices)
-                            .children(still_asks)
                             .children(starting)
                             .children(problem),
                     ),
